@@ -1,0 +1,12 @@
+[package]
+name = "omega-proof-receiver"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mathematical-kernel = { path = "../.omega/source-rust/subsystems/compiler/psi/semantics/proofs/mathematical" }
+proof-admission = { path = "../.omega/source-rust/subsystems/compiler/psi/semantics/proofs/bounded" }
+semantic-vocabulary = { path = "../.omega/source-rust/subsystems/compiler/foundation/semantic-records" }
+terminal-codec = { path = "../.omega/source-rust/subsystems/compiler/psi/artifact/codec" }
+terminal-psi = { path = "../.omega/source-rust/subsystems/compiler/psi" }

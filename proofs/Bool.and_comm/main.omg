@@ -1,0 +1,16 @@
+use law.omg as law;
+data Commutativity = machine(x: bool, y: bool)
+    ensures (x && y) == (y && x);
+
+machine use_law<Law: Commutativity>(x: bool, y: bool)
+ensures (x && y) == (y && x)
+{
+    Law(x, y);
+}
+
+machine main() {
+    use_law::<|law|::and_comm>(false, false);
+    use_law::<|law|::and_comm>(false, true);
+    use_law::<|law|::and_comm>(true, false);
+    use_law::<|law|::and_comm>(true, true);
+}

@@ -1,0 +1,4 @@
+public machine and_comm(x: bool, y: bool)
+ensures (x && y) == (y && x)
+{
+}
