@@ -17,13 +17,13 @@ def attach(code):
     code = post(
         code,
         "fn insert_with_summaries(",
-        "variable_bounds(old(self)) && right_bound(&term,required) ==> variable_bounds(final(self))",
+        "variable_bounds(old(self)) && full_bound(old(self),&term,required) ==> variable_bounds(final(self))",
     )
     i = code.index("fn insert_with_summaries(")
     j = code.index("        handle\n", i)
     code = (
         code[:j]
-        + """        proof {if variable_bounds(&before) && right_bound(&term,required) {
+        + """        proof {if variable_bounds(&before) && full_bound(&before,&term,required) {
             bounds_after_insert(&before,self,handle,term,required);
         }}
 """
@@ -32,13 +32,31 @@ def attach(code):
     code = post(
         code,
         "fn represented_insert(",
-        "variable_bounds(old(self)) && right_bound(&r,required) ==> variable_bounds(final(self))",
+        "variable_bounds(old(self)) && full_bound(old(self),&r,required) ==> variable_bounds(final(self))",
     )
     code = change(
         code,
         "fn row_bound(&self,row:&Term)->Option<u32> {",
-        "fn row_bound(&self,row:&Term)->(r:Option<u32>) ensures right_bound(row,r) {",
+        "fn row_bound(&self,row:&Term)->(r:Option<u32>) ensures full_bound(self,row,r), right_bound(row,r) {\n        proof {reveal(edges);}",
     )
+    start = code.index("fn row_bound(&self")
+    stop = code.index("fn row_parameters(", start)
+    body = change(
+        code[start:stop],
+        "for i in 0..children.len() {",
+        "for i in iter:0..children.len() invariant bounded_children(self,children@,i as int,required), {",
+    )
+    body = change(
+        body,
+        "            required=required.max(self.required_bindings(child)?.saturating_sub(binders));",
+        """            let previous=required;
+            let child_bound=self.required_bindings(child)?;
+            required=previous.max(child_bound.saturating_sub(binders));
+            assert forall|j:int|0<=j<=i implies {
+                let (h,b)=#[trigger] children@[j];self.entry(h) matches Some(s) && s.1 as int<=required as int+b
+            } by {if j<i {assert(bounded_children(self,children@,i as int,previous));}}""",
+    )
+    code = code[:start] + body + code[stop:]
     code = post(
         code,
         "fn share_row(",

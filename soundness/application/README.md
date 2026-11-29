@@ -34,6 +34,12 @@ The receiver also handles applications of a lambda with a literal annotation, a 
 
 The checker verifies the annotation is a type, binds it while inferring the body, restores the outer bindings, and inserts a Pi node with the inferred body type as its codomain. The same inference cache survives these operations. The application opens that returned Pi and checks its argument and result through the existing continuations. The proof at the request entry is `verify_lambda_request`. A nested lambda or a compound domain, body type or argument lies outside this proof.
 
+## Direct lambda checking and nested substitution
+
+The concrete receiver also checks a lambda directly against a requested Pi with literal domain and codomain. It verifies that the Pi forms a type before checking the lambda's annotation. A different annotation must itself type-check, and the annotation comparison must succeed before the body can use the new binding. The body may be a literal or a variable. `verify_direct_lambda` relates the result to the independent caller's requested type. [Direct checking](../ground/direct_check.rs.in)
+
+For nested codomains, the concrete substitution proof covers arbitrary finite syntax with a closed replacement recognized by the kernel. The compiled receiver client checks type abstraction and repeated application at depths 1, 2, 6 and 17. End-to-end derivability of those nested receipts still requires the typing and conversion proofs for intermediate open function types. [Substitution proof](../remapping/README.md) · [Compiled client](../../receiver/examples/nested_lambdas.rs)
+
 ## Running the checks
 
 Run `python -B soundness/application/check.py` with the pinned Omega checkout and Verus installation. Set `VERUS` to the pinned executable when it is outside the usual local cache. The runner requires all 14 isolated changes to the source arms to fail verification, runs the two targeted kernel tests through `mbx`, then runs the argument-dependent Rust client against the public kernel API.

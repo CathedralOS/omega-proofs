@@ -1,23 +1,45 @@
 spec fn right_bound(t:&Term,r:Option<u32>)->bool {
     match (t,r) {(Term::Variable(i),Some(n))=> n as int == *i as int + 1,_=>true}
 }
+spec fn bounded_children(a:&TermArena,es:Seq<Edge>,upto:int,d:u32)->bool {
+    forall|j:int|0<=j<upto ==> {
+        let (h,b)=#[trigger] es[j];
+        a.entry(h) matches Some(s) && s.1 as int <= d as int+b
+    }
+}
+spec fn full_bound(a:&TermArena,t:&Term,r:Option<u32>)->bool {
+    right_bound(t,r) && (r matches Some(d) ==> bounded_children(a,edges(t),edges(t).len() as int,d))
+}
 spec fn variable_entry(a:&TermArena,h:Handle)->bool {
     match (read(&a.terms,h),a.entry(h)) {
-        (Some(t),Some(s))=>right_bound(&t,Some(s.1)),_=>true
+        (Some(t),Some(s))=>full_bound(a,&t,Some(s.1)),_=>true
     }
 }
 spec fn variable_bounds(a:&TermArena)->bool {forall|h:Handle| #[trigger] variable_entry(a,h)}
+proof fn keep_child_bounds(before:&TermArena,after:&TermArena,t:Term,d:u32)
+    requires full_bound(before,&t,Some(d)),
+        forall|h:Handle| #[trigger] before.terms.live(h) ==> after.entry(h)==before.entry(h)
+    ensures full_bound(after,&t,Some(d))
+{
+    let e=edges(&t);
+    assert forall|j:int|0<=j<e.len() implies {
+        let (h,b)=#[trigger] e[j];after.entry(h) matches Some(s) && s.1 as int <= d as int+b
+    } by {assert(before.entry(e[j].0).is_some());assert(before.terms.live(e[j].0));}
+}
 proof fn bounds_after_insert(before:&TermArena,after:&TermArena,new:Handle,t:Term,r:Option<u32>)
-    requires variable_bounds(before),right_bound(&t,r),after.terms.keeps(&before.terms),
+    requires variable_bounds(before),full_bound(before,&t,r),after.terms.keeps(&before.terms),
         read(&after.terms,new)==Some(t),after.entry(new) matches Some(s) ==> r==Some(s.1),
         forall|h:Handle| #[trigger] after.terms.live(h) ==> h==new || before.terms.live(h),
         forall|h:Handle| #[trigger] before.terms.live(h) ==> after.entry(h)==before.entry(h)
     ensures variable_bounds(after)
 {
     assert forall|h:Handle| #[trigger] variable_entry(after,h) by {
-        if h!=new && after.terms.live(h) {
+        if h==new {
+            if let Some(s)=after.entry(h) {keep_child_bounds(before,after,t,s.1);}
+        } else if after.terms.live(h) {
             assert(before.terms.live(h));assert(read(&before.terms,h)==read(&after.terms,h));
             assert(variable_entry(before,h));
+            if let (Some(row),Some(s))=(read(&before.terms,h),before.entry(h)) {keep_child_bounds(before,after,row,s.1);}
         }
     }
 }

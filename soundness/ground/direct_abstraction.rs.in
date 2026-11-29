@@ -1,0 +1,41 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct BareLambda {root:H,domain:H,body:H,syntax:Abstraction}
+spec fn bare_data(a:&Arena,l:BareLambda)->bool {
+    read(a,physical(l.root))==Some(Term::Lambda{domain:physical(l.domain),body:physical(l.body)}) &&
+    abstraction_shape(tree_at(a,l.root))==Some(l.syntax) &&
+    atom_of(tree_at(a,l.domain))==Some(l.syntax.domain) &&
+    fiber_of(tree_at(a,l.body))==Some(l.syntax.body)
+}
+fn observe_bare(a:&TermArena,h:H)->(r:Option<BareLambda>)
+    requires known(&a.terms,physical(h))
+    ensures r.is_some()==abstraction_shape(tree_at(&a.terms,h)).is_some(),
+        r matches Some(l) ==> l.root==h && bare_data(&a.terms,l)
+{
+    let row=a.represented_row(unpack(h));
+    proof {root_equation(&a.terms,physical(h));reveal(edges);}
+    let Term::Lambda{domain,body}=row else {return None;};
+    proof {assert(edges(row) =~= seq![(*domain,0u32),(*body,1u32)]);
+        assert(known(&a.terms,*domain));assert(known(&a.terms,*body));
+        assert(node(row,associated(&a.terms,edges(row)))->Node_binders =~= seq![0u32,1]);}
+    let d=pack(*domain);let b=pack(*body);
+    let domain=observe(a,d)?;let body=observe_fiber(a,b)?;
+    Some(BareLambda{root:h,domain:d,body:b,syntax:Abstraction{domain,body}})
+}
+spec fn direct_target(p:ProductShape)->bool {!p.sigma && p.fiber is Literal}
+spec fn direct_rule(l:Abstraction,p:ProductShape)->bool {
+    direct_target(p) && (exists|s:Atom|s is Universe && #[trigger] product_rule(p,s)) &&
+    l.domain==p.domain && lambda_body_type(l,p.fiber->Literal_0)
+}
+fn verify_direct_lambda(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+        grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@) &&
+        match *actual {ProofTerm::Mathematical{certificate,..}=>{
+            let j=structural_read(certificate@).unwrap();let want=judgment(chosen.arena,chosen.certificate);
+            match (abstraction_shape(j.term),product_shape(want.expected)){
+                (Some(l),Some(p)) if want.context.len()==0 && direct_target(p)=>direct_rule(l,p),_=>true,
+            }
+        },_=>false}
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;Ok(())
+}

@@ -1,0 +1,112 @@
+spec fn valid_scope(o:Origin,bs:Seq<super::H>)->bool {
+    bs.len()==0 || bs==seq![o.product.domain] || bs==seq![o.bare.domain]
+}
+spec fn in_scope(o:Origin,bs:Seq<super::H>,h:Handle)->bool {
+    valid_scope(o,bs) && match h.row {
+       Row::Complex(Extra::Variable(_,d))=>bs==seq![o.bare.domain] && d==o.bare.syntax.domain,
+       Row::Complex(Extra::Product(_))=>false,_=>true
+    }
+}
+fn compare(s:&mut Storage,o:Ghost<Origin>,q:Query,bs:&mut Vec<super::H>,cache:&mut Cache,pending:&mut Vec<Pending>)->(r:Result<bool,()>)
+    requires stable(old(s),o@),query_backed(world(old(s),o@),q),!(q.terms.left.row is Complex),!(q.terms.right.row is Complex),
+        q.shared_type.row is Universe,valid_scope(o@,old(bs)@),old(cache).valid(world(old(s),o@))
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r.is_ok() ==> final(bs)@==old(bs)@ && final(pending)@==old(pending)@,
+        r==Ok(true) ==> q.terms.left.row==q.terms.right.row
+{
+    pending.push(Pending::ConversionScope{prefix:bs.len()});
+    pending.push(Pending::Conversion(Work::SharedSort(q)));
+    let inferred=child(s,o,q.shared_type,bs,cache,pending)?;
+    let Some(Pending::Conversion(work))=pending.pop() else {unreachable!()};
+    let Step::Complete(equal)=resume(work,JudgmentValue::Inferred(inferred),Ghost(world(s,o@)))?;
+    let Some(Pending::ConversionScope{prefix})=pending.pop() else {unreachable!()};
+    bs.truncate(prefix);Ok(equal)
+}
+fn check_scalar(s:&mut Storage,o:Ghost<Origin>,term:Handle,expected:Handle,bs:&mut Vec<super::H>,cache:&mut Cache,pending:&mut Vec<Pending>)
+    ->(r:Result<(),()>)
+    requires stable(old(s),o@),backed(world(old(s),o@),term),backed(world(old(s),o@),expected),!(expected.row is Complex),
+        in_scope(o@,old(bs)@,term),old(cache).valid(world(old(s),o@))
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r.is_ok()==> final(bs)@==old(bs)@ && final(pending)@==old(pending)@ && proves_row(term.row,expected.row)
+{
+    let ghost first=world(s,o@);
+    pending.push(Pending::CheckExpected{term,expected});
+    let value=child(s,o,expected,bs,cache,pending)?;
+    let Some(Pending::CheckExpected{term,expected})=pending.pop() else {unreachable!()};
+    let sort=formed_sort(value)?;
+    pending.push(Pending::CheckScope{prefix:bs.len()});
+    let ghost before=world(s,o@);
+    let result=store(s,o,sort);
+    proof {retain(before,world(s,o@),Seq::empty(),cache);transitive(first,before,world(s,o@));}
+    let shared_type=result?;
+    pending.push(Pending::CheckActual{expected,shared_type});
+    let ghost before=world(s,o@);let result=child(s,o,term,bs,cache,pending);
+    proof {transitive(first,before,world(s,o@));}
+    let inferred=result?;
+    let Some(Pending::CheckActual{expected,shared_type})=pending.pop() else {unreachable!()};
+    let q=Query::ordinary(inferred,expected,shared_type);
+    pending.push(Pending::Compared(Compared::Check{expected,actual:inferred}));
+    let ghost before=world(s,o@);let result=compare(s,o,q,bs,cache,pending);
+    proof {transitive(first,before,world(s,o@));}
+    let equal=result?;
+    let Some(Pending::Compared(Compared::Check{..}))=pending.pop() else {unreachable!()};
+    if !equal{return Err(());}
+    let Some(Pending::CheckScope{prefix})=pending.pop() else {unreachable!()};
+    bs.truncate(prefix);Ok(())
+}
+pub(super) fn check(s:&mut Storage,bare:super::BareLambda,goal:super::H,p:super::ProductInput)->(r:Result<(),()>)
+    requires super::allocation_ready(&old(s).terms),super::bare_data(&old(s).terms,bare),super::supplied(&old(s).terms,goal,p),super::direct_target(p.shape)
+    ensures final(s).terms.keeps(&old(s).terms),r.is_ok() ==> super::direct_rule(bare.syntax,p.shape)
+{
+    let o=Ghost(Origin{arena:s.terms,bare,term:goal,product:p,checked_bounds:false});
+    let mut cache=Cache::new();let mut pending=Vec::<Pending>::new();let mut bs=Vec::<super::H>::new();
+    let expected=Handle{identity:goal,row:Row::Complex(Extra::Product(p))};
+    let term=bare.root;
+    pending.push(Pending::ExpectedAbstraction{source:term,expected});
+    let scope=if s.required_bindings(super::unpack(goal))==Some(0) {0usize} else {cache.scope(&[])};
+    assert(!cache.entries@.contains_key((scope,goal)));
+    if cache.get((scope,expected)).is_some(){unreachable!();}
+    pending.push(Pending::RememberInference{scope,term:expected});
+    let inferred=infer_leaf(s,o,expected,&mut cache,&mut pending,&mut bs)?;
+    let Some(Pending::RememberInference{scope,term:source})=pending.pop() else {unreachable!()};
+    cache.insert((scope,source),inferred);
+    let Some(Pending::ExpectedAbstraction{source:term,expected})=pending.pop() else {unreachable!()};
+    let sort=formed_sort(inferred)?;
+    proof {assert(super::product_rule(p.shape,lower(sort).unwrap()));}
+    pending.push(Pending::CheckScope{prefix:bs.len()});
+    let head=normal(expected)?;
+    proof {super::old_witness(&o@.arena,&s.terms,super::physical(goal));}
+    let super::Term::Pi{domain:dom,codomain:cod}=s.represented_row(super::unpack(head.identity)) else {return Err(());};
+    let ed=super::pack(*dom);let c=super::pack(*cod);
+    let super::Fiber::Literal(t)=p.shape.fiber else {unreachable!()};
+    let expected_domain=Handle{identity:ed,row:literal(p.shape.domain)};
+    let codomain=Handle{identity:c,row:literal(t)};
+    let domain=Handle{identity:bare.domain,row:literal(bare.syntax.domain)};
+    let body=Handle{identity:bare.body,row:match bare.syntax.body {
+        super::Fiber::Variable(i)=>Row::Complex(Extra::Variable(i,bare.syntax.domain)),super::Fiber::Literal(a)=>literal(a)}};
+    proof {for_bare(s,o@);literal_backed(s,o@,ed,p.shape.domain);literal_backed(s,o@,c,t);
+        literal_backed(s,o@,bare.domain,bare.syntax.domain);
+        if let super::Fiber::Literal(b)=bare.syntax.body {literal_backed(s,o@,bare.body,b);}
+    }
+    pending.push(Pending::CheckLambdaDomain{domain,body,expected_domain,codomain});
+    let inferred=child(s,o,expected_domain,&bs,&mut cache,&mut pending)?;
+    let Some(Pending::CheckLambdaDomain{domain,body,expected_domain,codomain})=pending.pop() else {unreachable!()};
+    let domain_sort=formed_sort(inferred)?;
+    let ghost prior=world(s,o@);let shared=store(s,o,domain_sort);
+    proof {retain(prior,world(s,o@),Seq::empty(),&cache);}
+    let shared_domain=shared?;
+    pending.push(Pending::CheckLambdaAnnotation{domain,body,expected_domain,codomain,shared_domain});
+    if !structural(domain,expected_domain,Ghost(world(s,o@))) {
+        check_scalar(s,o,domain,shared_domain,&mut bs,&mut cache,&mut pending)?;
+    }
+    let Some(Pending::CheckLambdaAnnotation{domain,body,expected_domain,codomain,shared_domain})=pending.pop() else {unreachable!()};
+    let query=Query::ordinary(domain,expected_domain,shared_domain);
+    pending.push(Pending::ComparedAnnotation{domain,body,expected_domain,codomain});
+    let equal=compare(s,o,query,&mut bs,&mut cache,&mut pending)?;
+    let Some(Pending::ComparedAnnotation{domain,body,expected_domain,codomain})=pending.pop() else {unreachable!()};
+    if !equal {return Err(());}
+    bs.push(domain.identity);
+    check_scalar(s,o,body,codomain,&mut bs,&mut cache,&mut pending)?;
+    let Some(Pending::CheckScope{prefix})=pending.pop() else {unreachable!()};
+    bs.truncate(prefix);Ok(())
+}

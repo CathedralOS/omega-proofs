@@ -1,0 +1,50 @@
+// Structural substitution records each edge's binder count. The replacement
+// program supplies a closed term, so entering another binder cannot capture it.
+spec fn substituted(t:Tree,x:Tree,scope:nat)->Tree
+    decreases t,
+{
+    if let Label::Variable(i)=t->Node_label {
+        if i==scope {x} else if i>scope {
+            Tree::Node{label:Label::Variable((i-1) as u32),binders:seq![],children:seq![]}
+        } else {t}
+    } else {
+        Tree::Node{label:t->Node_label,binders:t->Node_binders,
+            children:Seq::new(t->Node_children.len(),|j:int|if 0<=j<t->Node_children.len() {
+                substituted(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat)
+            } else {arbitrary()})}
+    }
+}
+
+proof fn bound_substitution(s:&TermArena,h:Handle,t:Tree,depth:nat,x:Tree,scope:nat)
+    requires variable_bounds(s),denotes(&s.terms,h,t,depth),s.entry(h) matches Some(summary) && summary.1<=scope
+    ensures substituted(t,x,scope)==t
+    decreases depth,
+{
+    unfold(&s.terms,h,t,depth);
+    let row=read(&s.terms,h).unwrap();let es=edges(&row);
+    let n=s.entry(h).unwrap().1;
+    assert(variable_entry(s,h));
+    if let Label::Variable(i)=t->Node_label {
+        assert(row==Term::Variable(i));assert(right_bound(&row,Some(n)));assert(i<scope);
+    } else {
+        let kids=Seq::new(t->Node_children.len(),|j:int|substituted(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat));
+        assert(kids =~= t->Node_children) by {
+            assert forall|j:int|0<=j<kids.len() implies #[trigger] kids[j]==t->Node_children[j] by {
+                let (c,b)=es[j];
+                assert(denotes(&s.terms,c,t->Node_children[j],(depth-1) as nat));
+                assert(s.entry(c) matches Some(m) && m.1 as int<=n as int+b);
+                bound_substitution(s,c,t->Node_children[j],(depth-1) as nat,x,(scope+b) as nat);
+            }
+        }
+        assert(substituted(t,x,scope)->Node_children =~= kids);
+    }
+}
+
+proof fn cached_substitution(s:&TermArena,h:Handle,x:Tree,scope:u32)
+    requires variable_bounds(s),known(&s.terms,h),s.entry(h) matches Some(v) && v.1<=scope
+    ensures substituted(witness(&s.terms,h).0,x,scope as nat)==witness(&s.terms,h).0
+{
+    witness_valid(&s.terms,h);
+    let w=witness(&s.terms,h);
+    bound_substitution(s,h,w.0,w.1,x,scope as nat);
+}

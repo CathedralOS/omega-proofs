@@ -1,0 +1,111 @@
+pub(super) open spec fn closed_argument(s:&TermArena,h:Handle)->bool{
+    known(&s.terms,h) && ((s.entry(h) matches Some(v) && v.1==0) || atom_of(Some(view(&s.terms,h))).is_some())
+}
+proof fn keep_argument(before:&TermArena,now:&TermArena,h:Handle)
+    requires closed_argument(before,h),now.terms.keeps(&before.terms),
+        forall|k:Handle| #[trigger] before.terms.live(k) ==> before.entry(k)==now.entry(k)
+    ensures closed_argument(now,h),view(&before.terms,h)==view(&now.terms,h)
+{old_witness(&before.terms,&now.terms,h);known_is_live(&before.terms,h);}
+fn shift_closed(s:&TermArena,h:Handle,amount:u32)->(r:Handle)
+    requires closed_argument(s,h)
+    ensures r==h
+{
+    if amount==0 {return h;}
+    if s.required_bindings(h)==Some(0) {return h;}
+    let row=s.represented_row(h);
+    proof {root_equation(&s.terms,h);}
+    match row {Term::Two|Term::TwoZero|Term::TwoOne|Term::Empty|Term::Sort(_)=>h,_=>unreachable!()}
+}
+fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(x):Ghost<Tree>)->(r:bool)
+    requires known(&s.terms,h),variable_bounds(s)
+    ensures r ==> wanted(&s.terms,h,d as nat,x)==view(&s.terms,h),
+        r ==> !(read(&s.terms,h) matches Some(Term::Variable(i)) && i>=d)
+{
+    let r=match s.required_bindings(h) {Some(n)=>n<=d,None=>false};
+    proof {if r {cached_substitution(s,h,x,d);assert(variable_entry(s,h));}}
+    r
+}
+// A successful insertion preserves all old roots and all authenticated summaries.
+fn insert(s:&mut TermArena,t:Term)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),!(t is Dummy),
+        forall|i:int|0<=i<edges(&t).len() ==> #[trigger] known(&old(s).terms,edges(&t)[i].0)
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        forall|h:Handle| #[trigger] old(s).terms.live(h) ==> final(s).entry(h)==old(s).entry(h),
+        r matches Ok(h) ==> known(&final(s).terms,h) && read(&final(s).terms,h)==Some(t) &&
+            view(&final(s).terms,h)==node(&t,associated(&old(s).terms,edges(&t)))
+{
+    if !can_insert(&s.terms){return Err(());}
+    let bound=s.row_bound(&t);let params=s.row_parameters(&t);
+    let ghost before=s.terms;let h=s.insert_with_summaries(t,bound,params);
+    proof {inserted_tree(&before,&s.terms,t,h);}
+    Ok(h)
+}
+fn leaf(s:&mut TermArena,h:Handle,scope:u32,x:Handle)->(r:Result<Value,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,h),
+        closed_argument(old(s),x),edges(&read(&old(s).terms,h).unwrap()).len()==0
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        leaf_identity(&old(s).terms,h,scope,x).is_some() ==> *final(s)==*old(s) && r.is_ok(),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(v) ==> backed(&final(s).terms,v) && v.tree@==wanted(&old(s).terms,h,scope as nat,view(&old(s).terms,x))
+            && (leaf_identity(&old(s).terms,h,scope,x) matches Some(id) ==> v.h==id)
+{
+    let ghost before=s.terms;let ghost arg=view(&s.terms,x);
+    proof {root_equation(&s.terms,h);reveal(edges);}
+    let row=s.represented_row(h);
+    let result=match row {
+        Term::Variable(i)=>{
+            if *i==scope {assert(wanted(&before,h,scope as nat,arg)==arg);shift_closed(s,x,scope)}
+            else if *i>scope {
+                let new=Term::Variable(*i-1);
+                let id=insert(s,new)?;
+                proof {assert(associated(&before,edges(&new)) =~= seq![]);
+                    assert(edges(&new).map_values(|e:Edge|e.1) =~= seq![]);
+                    assert(view(&s.terms,id)==wanted(&before,h,scope as nat,arg));}
+                id
+            } else {h}
+        },_=>{
+            proof {
+                assert(view(&before,h)->Node_children =~= seq![]);
+                assert(substituted(view(&before,h),arg,scope as nat)->Node_children =~= seq![]);
+                assert(wanted(&before,h,scope as nat,arg)==view(&before,h));
+            }
+            h
+        }
+    };
+    Ok(Value{h:result,tree:Ghost(wanted(&before,h,scope as nat,arg))})
+}
+fn finish(s:&mut TermArena,start:Ghost<Arena>,h:Handle,scope:u32,children:&[Handle],changed:bool,x:Ghost<Tree>)
+    ->(r:Result<Value,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),old(s).terms.keeps(&start@),known(&start@,h),
+        children.len()>0,children.len()==edges(&read(&start@,h).unwrap()).len(),
+        forall|i:int|0<=i<children.len() ==> known(&old(s).terms,#[trigger] children@[i]) &&
+            view(&old(s).terms,children@[i])==parts(&start@,h,scope as nat,x@)[i],
+        !changed ==> forall|i:int|0<=i<children.len() ==> #[trigger] children@[i]==edges(&read(&start@,h).unwrap())[i].0
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(v) ==> backed(&final(s).terms,v) && v.tree@==wanted(&start@,h,scope as nat,x@)
+{
+    let ghost prev=s.terms;let ghost expected=wanted(&start@,h,scope as nat,x@);
+    proof {old_witness(&start@,&prev,h);root_equation(&start@,h);root_equation(&prev,h);constructor(&start@,h,scope as nat,x@);}
+    let row=s.represented_row(h);
+    let id=if changed {
+        let rebuilt=row.rebuilt(children);
+        proof {
+            let es=edges(&rebuilt);let old_edges=edges(row);
+            assert forall|i:int|0<=i<es.len() implies #[trigger] known(&prev,es[i].0) by {assert(es[i].0==children@[i]);}
+            assert(associated(&prev,es) =~= parts(&start@,h,scope as nat,x@)) by {
+                assert forall|i:int|0<=i<es.len() implies #[trigger] associated(&prev,es)[i]==parts(&start@,h,scope as nat,x@)[i] by {assert(es[i].0==children@[i]);}
+            }
+            assert(es.map_values(|e:Edge|e.1) =~= old_edges.map_values(|e:Edge|e.1));
+        }
+        insert(s,rebuilt)?
+    } else {
+        proof {assert(associated(&prev,edges(row)) =~= parts(&start@,h,scope as nat,x@)) by {
+            assert forall|j:int|0<=j<children.len() implies #[trigger] associated(&prev,edges(row))[j]==parts(&start@,h,scope as nat,x@)[j] by {
+                assert(children@[j]==edges(row)[j].0);assert(known(&prev,children@[j]));
+            }
+        }}
+        h
+    };
+    Ok(Value{h:id,tree:Ghost(expected)})
+}

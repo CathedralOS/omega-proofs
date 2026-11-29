@@ -1,0 +1,23 @@
+fn substitute_fiber(s:&mut Storage,o:Ghost<Origin>,a:super::Applied,codomain:super::H,x:Handle)->(r:Handle)
+    requires stable(old(s),o@),a==o@.input,codomain==a.pi.codomain,x.identity==a.call.argument,x.row==lift(a.call.syntax.argument)
+    ensures *final(s)==*old(s),backed(world(final(s),o@),r),match a.pi.shape.fiber {
+        super::Fiber::Variable(_)=>r==x,super::Fiber::Literal(t)=>r.identity==a.pi.codomain && r.row==lift(t)
+    }
+{
+    let c=super::unpack(codomain);let argument=super::unpack(x.identity);
+    proof {saved(s,o@);literal_backed(s,o@,x.identity,a.call.syntax.argument);
+        super::root_equation(&s.terms,c);reveal(super::edges);
+        match a.pi.shape.fiber {
+            super::Fiber::Variable(i)=>{assert(super::read(&s.terms,c)==Some(super::Term::Variable(i)));},
+            super::Fiber::Literal(t)=>{literal_backed(s,o@,codomain,t);
+                assert(super::atom_of(super::tree_at(&s.terms,codomain))==Some(t));}
+        }
+        assert(super::physical_remap::leaf_identity(&s.terms,c,0,argument).is_some());
+    }
+    let id=super::physical_remap::replace(s,c,0,argument).unwrap();
+    let pair=super::pack(id);
+    match a.pi.shape.fiber {
+        super::Fiber::Variable(_)=>Handle{identity:pair,row:x.row},
+        super::Fiber::Literal(t)=>Handle{identity:pair,row:literal(t)}
+    }
+}
