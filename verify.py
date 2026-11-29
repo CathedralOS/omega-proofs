@@ -1331,6 +1331,67 @@ def integer_square_order_ports():
         yield port(theorem, wrapper, controls)
 
 
+def integer_ordered_unit_ports():
+    zero, one = "|nat|::Nat::Zero", "|sqrt|::one()"
+    def succ(x):
+        return f"|sqrt|::next({x})"
+    def equal(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def part(name, sign, magnitude):
+        return f"|unit|::{name}({sign}, {magnitude})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def result(machine, a, b, wrong):
+        return control(machine, equal(a, b), equal(a, wrong))
+    def port(name, controls, quotient=False):
+        axioms = ("propext", "Classical.choice") + (("Quot.sound",) if quotient else ())
+        return Port("Int." + name, "MathlibIntegerOrderedUnits", "IntegerOrderedUnits." + name, controls,
+                    source_directory="Nat.multiplication", source_name="integer_unit_order.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "integer_associated.omg", "integer_sqrt.omg", "square_order.omg"),
+                    mathlib_module="Mathlib.Data.Int.Order.Units", axiom_dependencies=axioms, replay=False)
+
+    witnesses = [equal(part(p, "s", "n"), part(p, "u", one)) for p in ("positive", "negative")]
+    def drop_coordinate(machine, conclusion):
+        original = "requires " + ",\n        ".join(witnesses) + "\nensures " + conclusion
+        return [control(machine, original, "requires " + keep + "\nensures " + conclusion, "a cited law's premise")
+                for keep in witnesses]
+    normalize = "|unit|::sign(s)"
+    backwards = result("one_magnitude_has_unit", part("positive", "s", "n"), part("positive", normalize, one),
+                       part("positive", "|unit|::flip(s)", one))
+    yield port("isUnit_iff_abs_eq", drop_coordinate("unit_has_magnitude_one", equal("n", one)) + [backwards])
+    two = succ(one)
+    square = f"|nat|::pow(n, {two})"
+    power_sign = f"signed_power(s, {two})"
+    yield port("isUnit_sq", drop_coordinate("square_of_unit", equal(part("positive", power_sign, square), one)))
+
+    both = "|unit|::act(s, s)"
+    yield port("units_mul_self", [result("self_product", both, zero, one)])
+    power_control = result("self_power", power_sign, zero, one)
+    for name in ("units_sq", "units_pow_two"):
+        yield port(name, [power_control])
+    yield port("units_inv_eq_self", [result("inverse_sign", f"|unit|::unit_between(s, {zero})", normalize, "|unit|::flip(s)")])
+    quotient = f"|unit|::act(s, |unit|::unit_between(t, {zero}))"
+    yield port("units_div_eq_mul", [result("div_is_product", quotient, "|unit|::act(s, t)", "|unit|::flip(|unit|::act(s, t))")])
+    magnitude = f"|nat|::mul({one}, {one})"
+    yield port("units_coe_mul_self", [result("square_of_unit_value", part("positive", both, magnitude), one, zero),
+                                     result("square_of_unit_value", part("negative", both, magnitude), zero, one)])
+    yield port("units_pow_eq_pow_mod_two", [result("power_mod_two", "signed_power(s, n)", "signed_power(s, parity(n))", zero)])
+    base = f"signed_power({one}, n)"
+    magnitude = f"|nat|::pow({one}, n)"
+    total = f"|nat|::add({part('positive', base, magnitude)}, {part('negative', base, magnitude)})"
+    yield port("neg_one_pow_ne_zero", [result("negative_one_power_nonzero", total, one, zero)], True)
+
+    three = succ(two)
+    nonzero = equal("n", succ("k"))
+    for op, cap, lhs in [("le_three", three, square), ("lt_four", succ(three), succ(square))]:
+        bounded = equal(cap, f"|nat|::add({lhs}, g)")
+        before = f"requires {bounded},\n        {nonzero}\n"
+        machine = "nonzero_square_" + op
+        bounds = [control(machine, before, "requires " + keep + "\n", "a cited law's premise")
+                  for keep in (bounded, nonzero)]
+        yield port("sq_eq_one_of_sq_" + op, bounds, True)
+
+
 def integer_sqrt_ports():
     zero = "|nat|::Nat::Zero"
     def control(machine, old, new, reason="no available equality proves"):
@@ -2830,6 +2891,7 @@ PORTS = (
     *positive_coercion_ports(),
     *positive_nonzero_ports(),
     *positive_interval_ports(),
+    *integer_ordered_unit_ports(),
     *integer_sqrt_ports(),
     *natural_square_root_ports(),
     *partial_subtraction_ports(),
