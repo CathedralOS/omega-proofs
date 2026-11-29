@@ -5,6 +5,7 @@ from pathlib import Path
 
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import application_map
+from soundness.driver_flow import signature_check
 from soundness.strengthening.grant_consistency_check import (
     check_module,
     module_runner,
@@ -266,6 +267,7 @@ def check(lean, compiler, out, modules):
         "q.context q.term q.term :=",
         "arena_application_return",
     )
+    signature_check.check(run, compiler, CACHE)
     receiver = check_module(
         run, "RuntimeReceiver", {ns + "authorized_ordinary_writes": usual}, CACHE
     )
