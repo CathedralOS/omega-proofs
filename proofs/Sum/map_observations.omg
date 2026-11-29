@@ -1,0 +1,66 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/option.omg as opt;
+use operations.omg as sum;
+use observations.omg as obs;
+
+let map_optional<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, input: |opt|::Optional<A>): |opt|::Optional<B> =
+    match input {
+        |opt|::Optional::None -> |opt|::Optional::None,
+        |opt|::Optional::Some { value } -> |opt|::Optional::Some { value: f(value) }
+    };
+
+let is_left_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(u, v), max(w, x))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<bool>(
+        |obs|::is_left::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),
+        |obs|::is_left::<A, B>(s));
+
+public machine is_left_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s [erased]: |sum|::Sum<A, B>)
+ensures is_left_map_statement::<A, B, C, D>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}
+
+let get_left_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(u, v), max(w, x))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<|opt|::Optional<C>>(
+        |obs|::get_left::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),
+        map_optional::<A, C>(f, |obs|::get_left::<A, B>(s)));
+
+public machine get_left_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s [erased]: |sum|::Sum<A, B>)
+ensures get_left_map_statement::<A, B, C, D>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}
+
+let is_right_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(u, v), max(w, x))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<bool>(
+        |obs|::is_right::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),
+        |obs|::is_right::<A, B>(s));
+
+public machine is_right_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s [erased]: |sum|::Sum<A, B>)
+ensures is_right_map_statement::<A, B, C, D>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}
+
+let get_right_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(u, v), max(w, x))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<|opt|::Optional<D>>(
+        |obs|::get_right::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),
+        map_optional::<B, D>(g, |obs|::get_right::<A, B>(s)));
+
+public machine get_right_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(s [erased]: |sum|::Sum<A, B>)
+ensures get_right_map_statement::<A, B, C, D>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}

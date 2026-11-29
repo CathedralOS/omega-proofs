@@ -333,6 +333,50 @@ def sum_observer_ports():
                        source_dependencies=("observations.omg", "operations.omg"), replay=False)
 
 
+def sum_map_observation_ports():
+    for side, other, parameter, result, function, present, wrapper in [
+        ("left", "right", "A", "C", "f", "Inl", "Left"),
+        ("right", "left", "B", "D", "g", "Inr", "Right"),
+    ]:
+        for kind in ("is", "get"):
+            name = f"{kind}_{side}_map"
+            observation = f"|obs|::{kind}_{side}::<A, B>(s)"
+            if kind == "is":
+                upstream = f"Sum.is{wrapper}_map"
+                lean = f"{side}Map"
+                expected = observation
+                wrong = f"|obs|::is_{other}::<A, B>(s)"
+                case = "Inl"
+            else:
+                upstream = f"Sum.get{wrapper}?_map"
+                lean = f"get{wrapper}Map"
+                expected = f"map_optional::<{parameter}, {result}>({function}, {observation})"
+                wrong = f"|obs|::none::<{result}>()"
+                case = present
+            refusal = (f"cannot prove ensures contract for `{name}` in the case `{case}`",
+                       "no available equality proves the stated Identity")
+            controls = [NegativeControl(f"        {expected});", f"        {wrong});", refusal)]
+            if kind == "get":
+                # Both functions have the same type and can return different payloads.
+                functions = "(f: A -> C) -> (g: B -> D) -> "
+                statement = (functions + f"|proof|::Identity::<|opt|::Optional<{result}>>(\n"
+                             + f"        |obs|::get_{side}::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),\n"
+                             + f"        {expected});")
+                changed = f"(other: {parameter} -> {result}) -> " + statement.replace(
+                    f">({function}, {observation})", f">(other, {observation})")
+                controls.append(NegativeControl(statement, changed, refusal))
+            controls.extend(missing_sum_cases(name, "A, B, C, D"))
+            yield Port(upstream, "SumObservers", f"SumObservers.{lean}", controls, source_directory="Sum",
+                       source_name="map_observations.omg", source_dependencies=("operations.omg", "observations.omg"),
+                       replay=False)
+
+    # Applying either inverse declaration to a sum unfolds to its double-swap equation.
+    double_swap = next(port for port in sum_ports() if port.name == "Sum.swap_swap")
+    for name, wrapper in [("swap_leftInverse", "leftInverse"), ("swap_rightInverse", "rightInverse")]:
+        yield replace(double_swap, name=f"Sum.{name}", lean_file="MathlibSumSwap",
+                      lean_theorem=f"MathlibSumSwap.{wrapper}", mathlib_module="Mathlib.Data.Sum.Basic")
+
+
 def sum_getter_ports():
     for side, opposite, output, other, level, other_level in [
         ("left", "right", "A", "B", "u", "v"), ("right", "left", "B", "A", "v", "u"),
@@ -1255,6 +1299,7 @@ PORTS = (
     *mathlib_option_eliminator_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *sum_map_observation_ports(),
     *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
