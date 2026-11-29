@@ -53,7 +53,12 @@ fn push_children(pending:&mut Vec<H>,node:&Term)
         }
         assert forall|h:H| #[trigger] pending@.contains(h)==
             (original.contains(h) || exists|k:int| i<=k<es.len() && #[trigger] pair(es@[k].0)==h) by {
-            if h==pair(es@[i as int].0) {assert(pair(es@[i as int].0)==h);}
+            assert(pending@.contains(h) == (before.contains(h) || h==pair(es@[i as int].0)));
+            assert(before.contains(h) == (original.contains(h) ||
+                exists|k:int| (i as int)+1<=k<es.len() && #[trigger] pair(es@[k].0)==h));
+            if h==pair(es@[i as int].0) {
+                assert(i<es.len() && pair(es@[i as int].0)==h);
+            }
             if before.contains(h) && !original.contains(h) {
                 let k=choose|k:int| i<k<es.len() && #[trigger] pair(es@[k].0)==h;
                 assert(i<=k<es.len() && pair(es@[k].0)==h);

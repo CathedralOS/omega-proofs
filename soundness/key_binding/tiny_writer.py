@@ -35,15 +35,15 @@ fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u
 
 
 def check_controls(verus, compiler, program, out):
-    for label, before, after, expected in (
+    for label, before, after, expected, function in (
         ("wrong_expected_root", "tiny_word(&mut bytes,expected_index);",
-         "tiny_word(&mut bytes,0);", "assert(bytes@ =~= tiny_frame(w,t))"),
+         "tiny_word(&mut bytes,0);", "assert(bytes@ =~= tiny_frame(w,t))", "tiny_encode"),
         ("read_witness_as_goal", "else {bytes[19]};", "else {w};",
-         "tiny_read(tiny_frame(w,t))==Some(tiny_judgment(w,t))"),
+         "tiny_read(tiny_frame(w,t))==Some(tiny_judgment(w,t))", "tiny_frame_read"),
         ("bypass_tiny_writer", "if c.level_arity==0 && c.signature.len()==0",
-         "if false && c.level_arity==0 && c.signature.len()==0", "encode_other_certificate(a,c)"),
+         "if false && c.level_arity==0 && c.signature.len()==0", "encode_other_certificate(a,c)", "encode_mathematical_certificate"),
     ):
-        verify_case(verus, out, label, change(program, before, after), expected)
+        verify_case(verus, out, label, change(program, before, after), expected, function=function)
     observed = run_example(compiler, out, "tiny_key_bytes")
     (out / "compiled.log").write_text(observed, encoding="utf8")
     if "Tiny keys: all 16 wire shapes, four shared roots and receiver controls matched." not in observed.splitlines():

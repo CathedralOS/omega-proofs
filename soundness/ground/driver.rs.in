@@ -17,25 +17,53 @@ spec fn backed(rows:Rows,h:Handle)->bool {
 
 // The keys are scope, physical slot and generation. The first component of
 // each ghost value records the term at insertion for the proof.
-type CacheKey=(usize,(u32,u32));
-struct Cache { entries:Ghost<Map<CacheKey,(Handle,Handle)>> }
+@@KEYS@@
+type CacheKey=PhysicalKey;
+struct Cache {
+    types:std::collections::HashMap<u128,Handle>,
+    entries:Ghost<Map<CacheKey,(Handle,Handle)>>
+}
 impl Cache {
+    spec fn represents(&self)->bool {
+        &&& vstd::std_specs::hash::hash_map_inv(&self.types)
+        &&& forall|k:CacheKey| #[trigger] self.entries@.contains_key(k) == self.types@.contains_key(key_code(k))
+        &&& forall|k:CacheKey| #[trigger] self.entries@.contains_key(k) ==> self.types@[key_code(k)]==self.entries@[k].1
+    }
+    fn new()->(r:Self) ensures r.represents(),r.entries@==Map::<CacheKey,(Handle,Handle)>::empty() {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        Cache{types:std::collections::HashMap::new(),entries:Ghost(Map::empty())}
+    }
     spec fn valid(&self,rows:Rows)->bool {
-        forall|key:CacheKey| #[trigger] self.entries@.contains_key(key) ==> {
+        self.represents() && forall|key:CacheKey| #[trigger] self.entries@.contains_key(key) ==> {
             let (term,ty)=self.entries@[key];
             &&& term.identity==key.1
             &&& backed(rows,term) && backed(rows,ty)
             &&& proves_atom(term.row,ty.row)
         }
     }
-    #[verifier::external_body]
     fn get(&self,key:(usize,Handle))->(r:Option<Handle>)
+        requires self.represents()
         ensures r==if self.entries@.contains_key((key.0,key.1.identity)) {Some(self.entries@[(key.0,key.1.identity)].1)} else {None}
-    {unimplemented!()}
-    #[verifier::external_body]
+    {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        let raw=(key.0,key.1.identity);
+        let k=physical_key(raw);
+        match self.types.get(&k) {Some(h)=>Some(*h),None=>None}
+    }
     fn insert(&mut self,key:(usize,Handle),value:Handle)
-        ensures final(self).entries@==old(self).entries@.insert((key.0,key.1.identity),(key.1,value))
-    {unimplemented!()}
+        requires old(self).represents()
+        ensures final(self).represents(),final(self).entries@==old(self).entries@.insert((key.0,key.1.identity),(key.1,value))
+    {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        let raw=(key.0,key.1.identity);
+        let scalar=physical_key(raw);
+        self.types.insert(scalar,value);
+        self.entries=Ghost(self.entries@.insert(raw,(key.1,value)));
+        assert forall|k:CacheKey| #[trigger] self.entries@.contains_key(k)==self.types@.contains_key(key_code(k))
+            by {if key_code(k)==scalar {key_injective(k,raw);}}
+        assert forall|k:CacheKey| #[trigger] self.entries@.contains_key(k) implies self.types@[key_code(k)]==self.entries@[k].1
+            by {if key_code(k)==scalar {key_injective(k,raw);}}
+    }
 }
 
 fn infer_atom(node:Atom)->(r:Result<Atom,()>) ensures r matches Ok(ty) ==> proves_atom(node,ty),
@@ -223,7 +251,7 @@ pub(crate) fn certificate_check(storage:&mut Storage,origin:Ghost<Origin>,term_i
         world(old(storage)).contains_key(expected_id),world(old(storage))[expected_id]==expected,
     ensures stable(final(storage),origin@),r.is_ok() ==> proves_atom(term,expected),
 {
-    let mut cache=Cache{entries:Ghost(Map::empty())};
+    let mut cache=Cache::new();
     drive(storage,origin,Handle{identity:term_id,row:term},Handle{identity:expected_id,row:expected},&mut cache)?;
     Ok(())
 }

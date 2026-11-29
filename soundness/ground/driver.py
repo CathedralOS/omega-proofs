@@ -395,6 +395,7 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
     for tag, value in (
         ("RULES", rules),
         ("STORAGE", storage),
+        ("KEYS", (HERE.parent / "arena/physical_keys.rs.in").read_text(encoding="utf8")),
         ("INFER", infer),
         ("FOCUS", focus),
         ("NORMAL", normal),
@@ -415,9 +416,16 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
     from soundness.ground import named
+    from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
 
     kernel = read(compiler)
+    for fragment in (
+        "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] struct InferenceScope(usize);",
+        "types: HashMap<(InferenceScope, TermHandle), TermHandle>,",
+    ):
+        if fragment not in " ".join(kernel["typing.rs"].split()):
+            raise ValueError("Review the key of the inference cache")
     raw = kernel["typing.rs"]
     verify_case(verus, out, "atomic_driver", generate(kernel))
     from soundness.batch.check import reviewed
@@ -431,8 +439,11 @@ def check(verus, compiler, out, receiver=None):
         receiver = concrete_program(compiler, sources, stored)
     composed = specialize(receiver, kernel, compiler)
     with_names = named.attach(composed, compiler)
-    verify_case(verus, out, "atomic_receiver", with_names)
-    named.check_controls(verus, compiler, with_names, out / "names")
+    with_keys = tiny_parse.attach(tiny_writer.attach(with_names, compiler))
+    verify_case(verus, out, "atomic_receiver", with_keys)
+    tiny_parse.check_controls(verus, with_keys, out / "wire")
+    tiny_writer.check_controls(verus, compiler, with_keys, out / "keys")
+    named.check_controls(verus, compiler, with_keys, out / "names")
     declaration_controls(verus, compiler, composed, out / "declarations")
     for name, old, new, diagnostic in (
         (
@@ -481,6 +492,13 @@ def check(verus, compiler, out, receiver=None):
             generate({**kernel, "term.rs": altered}),
             "postcondition not satisfied",
         )
+    packed = generate(kernel)
+    encoding = "((k.0 as u128)<<64) | ((k.1.0 as u128)<<32) | (k.1.1 as u128)"
+    if packed.count(encoding) != 2:
+        raise ValueError("Review the executable and specification cache key encodings")
+    verify_case(verus, out, "forget_cached_generation",
+                packed.replace(encoding, "((k.0 as u128)<<64) | ((k.1.0 as u128)<<32)"),
+                "assertion failed", function="key_injective")
     raw_focus = kernel["conversion.rs"]
     function = "fn weak_head_focus(node: &Term) -> Option<(TermHandle, usize)> {\n    match node {"
     altered = change(raw_focus, function, function + "\n        Term::Two => None,")

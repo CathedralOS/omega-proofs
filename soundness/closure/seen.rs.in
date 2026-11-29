@@ -1,0 +1,28 @@
+// HashSet membership observes the handle's slot and generation. Scope zero
+// selects the same two fields in the shared injective key representation.
+struct Seen { items:std::collections::HashSet<u128>,entries:Ghost<ISet<TermHandle>> }
+impl Seen {
+    spec fn valid(&self)->bool {
+        &&& vstd::std_specs::hash::hash_set_inv(&self.items)
+        &&& forall|h:TermHandle| #[trigger] self.entries@.contains(h)==self.items@.contains(key_code((0usize,h)))
+    }
+    fn new()->(s:Self)
+        ensures s.valid(),s.entries@==ISet::<TermHandle>::empty()
+    {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        Seen{items:std::collections::HashSet::new(),entries:Ghost(ISet::empty())}
+    }
+    fn insert(&mut self,h:TermHandle)->(fresh:bool)
+        requires old(self).valid()
+        ensures final(self).valid(),fresh==!old(self).entries@.contains(h),
+            final(self).entries@==old(self).entries@.insert(h)
+    {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        let key=physical_key((0usize,h));
+        let fresh=self.items.insert(key);
+        self.entries=Ghost(self.entries@.insert(h));
+        assert forall|k:TermHandle| #[trigger] self.entries@.contains(k)==self.items@.contains(key_code((0usize,k)))
+            by {if key_code((0usize,k))==key {key_injective((0usize,k),(0usize,h));}}
+        fresh
+    }
+}

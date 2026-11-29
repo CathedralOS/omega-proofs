@@ -1,0 +1,75 @@
+// Each worklist reads every element of the source BTreeSet once. Rust consumes
+// the set there; iterating its immutable elements gives the same membership.
+struct Ordinals { items:BTreeSet<u32> }
+impl Ordinals {
+    spec fn valid(&self)->bool { btree_set_wf(&self.items) }
+    spec fn values(&self)->ISet<u32> {ordinals(&self.items)}
+
+    fn new()->(r:Self)
+        ensures r.valid(),r.values()==ISet::<u32>::empty()
+    {
+        broadcast use vstd::std_specs::btree::group_btree_axioms;
+        let r=Self{items:BTreeSet::new()};
+        assert(r.values() =~= ISet::empty());
+        r
+    }
+    fn insert(&mut self,x:u32)->(fresh:bool)
+        requires old(self).valid()
+        ensures final(self).valid(),fresh==!old(self).values().contains(x),
+            final(self).values()==old(self).values().insert(x)
+    {
+        broadcast use vstd::std_specs::btree::group_btree_axioms;
+        let fresh=self.items.insert(x);
+        assert(self.values() =~= old(self).values().insert(x));
+        fresh
+    }
+}
+
+fn push_ordinals(out:&mut Vec<u32>,from:Ordinals)
+    requires from.valid()
+    ensures members(final(out)@) =~= members(old(out)@).union(from.values())
+{
+    broadcast use {vstd::std_specs::btree::group_btree_axioms,vstd::seq::group_seq_axioms,
+        vstd::seq_lib::group_seq_properties};
+    let ghost goal=members(out@).union(from.values());
+    let mut it=from.items.iter();
+    assert(members(it.remaining().unref()) =~= from.values());
+    loop
+        invariant goal==members(old(out)@).union(from.values()),it.decrease() is Some,
+            members(out@).union(members(it.remaining().unref()))==goal
+        decreases it.decrease()->Some_0
+    {
+        let ghost before=it.remaining();
+        match it.next() {
+            None=>{
+                assert(before.len()==0);
+                assert(members(before.unref()) =~= ISet::empty());
+                assert(members(out@) =~= goal);
+                return;
+            }
+            Some(item)=>{
+                let ghost prior=out@;
+                let ghost rest=it.remaining();
+                assert(before =~= seq![item]+rest);
+                assert(before.unref() =~= seq![*item]+rest.unref());
+                proof {
+                    skip_members(before.unref(),0);
+                    assert(before.unref().skip(0) =~= before.unref());
+                    assert(before.unref().skip(1) =~= rest.unref());
+                }
+                out.push(*item);
+                proof {tail_members(out@);assert(out@.drop_last() =~= prior);}
+                assert(members(out@).union(members(rest.unref())) =~= goal);
+            }
+        }
+    }
+}
+fn ordinal_vector(from:Ordinals)->(out:Vec<u32>)
+    requires from.valid()
+    ensures members(out@) =~= from.values()
+{
+    let mut result=Vec::new();
+    assert(members(result@) =~= ISet::empty());
+    push_ordinals(&mut result,from);
+    result
+}
