@@ -16,6 +16,7 @@ def check_graph(run):
         "reconstruct_source",
         "reconstruct_complete",
         "reconstructed_bottom_needs_grant",
+        "reconstructed_convertible_needs_grant",
     ):
         name = f"Omega.Strengthening.StoredGraph.{theorem}"
         match = re.findall(
