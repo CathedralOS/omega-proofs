@@ -1,0 +1,88 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat { case Zero; case Succ(prev: Nat); }
+public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
+
+machine head_default<T>(xs: List<T>, pad: T) -> T {
+    transition xs { List::Nil -> (pad), List::Cons { head, tail } -> (head) }
+}
+
+machine tail_of<T>(xs: List<T>) -> List<T> {
+    transition xs { List::Nil -> List::Nil, List::Cons { head, tail } -> (tail) }
+}
+
+machine length<T>(xs: List<T>) -> Nat
+terminates by xs
+{
+    transition xs { List::Nil -> Nat::Zero, List::Cons { head, tail } -> Nat::Succ { prev: length::<T>(tail) } }
+}
+
+machine append<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append::<T>(tail, ys) }
+    }
+}
+
+// Every successor emits one head, using pad when the input is exhausted.
+machine take_d<T>(n: Nat, xs: List<T>, pad: T) -> List<T>
+terminates by n
+{
+    transition n {
+        Nat::Zero -> List::Nil,
+        Nat::Succ { prev } -> List::Cons { head: head_default::<T>(xs, pad), tail: take_d::<T>(prev, tail_of::<T>(xs), pad) }
+    }
+}
+
+public machine take_d_length<T>(n: Nat, xs: List<T>, pad: T)
+terminates by n
+ensures |proof|::Identity::<Nat>(length::<T>(take_d::<T>(n, xs, pad)), n)
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, xs, pad) }
+    machine step(prev: Nat, xs: List<T>, pad: T) { take_d_length::<T>(prev, tail_of::<T>(xs), pad); }
+}
+
+public machine take_d_left<T>(xs: List<T>, ys: List<T>, pad: T)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(take_d::<T>(length::<T>(xs), append::<T>(xs, ys), pad), xs)
+{
+    transition xs { List::Nil -> {}, List::Cons { head, tail } -> step(tail, ys, pad) }
+    machine step(tail: List<T>, ys: List<T>, pad: T) { take_d_left::<T>(tail, ys, pad); }
+}
+
+// An ordinary prefix stops at the first empty list.
+machine prepend_if_present<T>(xs: List<T>, rest: List<T>) -> List<T> {
+    transition xs {
+        List::Nil -> List::Nil,
+        List::Cons { head, tail } -> List::Cons { head: head, tail: rest }
+    }
+}
+
+machine take<T>(n: Nat, xs: List<T>) -> List<T>
+terminates by n
+{
+    transition n {
+        Nat::Zero -> List::Nil,
+        Nat::Succ { prev } -> (prepend_if_present::<T>(xs, take::<T>(prev, tail_of::<T>(xs))))
+    }
+}
+
+machine take_left<T>(xs: List<T>, ys: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(take::<T>(length::<T>(xs), append::<T>(xs, ys)), xs)
+{
+    transition xs { List::Nil -> {}, List::Cons { head, tail } -> step(tail, ys) }
+    machine step(tail: List<T>, ys: List<T>) { take_left::<T>(tail, ys); }
+}
+
+// A prefix and its remaining suffix witness every request that fits in the input.
+public machine take_d_eq_take<T>(prefix: List<T>, suffix: List<T>, pad: T)
+ensures |proof|::Identity::<List<T>>(
+    take_d::<T>(length::<T>(prefix), append::<T>(prefix, suffix), pad),
+    take::<T>(length::<T>(prefix), append::<T>(prefix, suffix)))
+{
+    take_d_left::<T>(prefix, suffix, pad);
+    take_left::<T>(prefix, suffix);
+}
