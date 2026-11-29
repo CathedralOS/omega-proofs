@@ -1,0 +1,4 @@
+let annotation = zero;
+    let expected_body = one;
+    let extra: [TermHandle; 0] = [];
+    let goal_body = arena.insert(Term::Pi { domain: zero, codomain: one });

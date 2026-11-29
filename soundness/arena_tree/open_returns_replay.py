@@ -19,10 +19,11 @@ from soundness.strengthening.grant_consistency_check import reject_in_theorem
 HERE = Path(__file__).resolve().parent
 
 
-def fixture(case, pairs):
+def fixture(case, pairs, *, closed=False):
     key, seq = journal.lean_key, journal.lean_list
     heap = optimized_replay.physical_rows
-    u, zero, one, _, goal, _, witness = case.roots
+    module = "ClosedReturns" if closed else "OpenReturns"
+    u, goal, witness = case.roots[0], case.entry.goal, case.entry.witness
     lookups = [o.lookup for o in case.opens]
 
     def keys(handles):
@@ -40,12 +41,24 @@ def fixture(case, pairs):
             f"{v.index},{v.position},{v.distance},{heap(v.before)},{heap(v.after)}⟩"
         )
 
-    def returned(bindings, subject):
-        (value,) = {
-            e.result for e in case.events
-            if e.kind in ("hit", "after") and e.bindings == bindings and e.key[1] == subject
-        }
-        return key(value)
+    if closed:
+        dependent = case.roots[4]
+        returns = [e for e in case.events if e.kind in ("hit", "after")]
+        writer = next(i for i, e in enumerate(returns)
+                      if e.kind == "after" and e.key == (0, dependent) and e.bindings == (u,))
+        hit = next(i for i, e in enumerate(returns)
+                   if e.kind == "hit" and e.key == (0, dependent) and e.bindings == (u, dependent))
+        crossing = (HERE / "ClosedReuse.lean.in").read_text(encoding="utf8")
+        metadata = case.return_summaries[writer]
+        bounds = seq(f"({key(h)},{arena_summary.opt(n)})" for h, (n, _) in metadata.items())
+        crossing = crossing.replace("@@DEPENDENT@@", key(dependent)).replace("@@WRITER_BOUNDS@@", bounds)
+        crossing = crossing.replace("@@WRITE_INDEX@@", str(writer)).replace("@@HIT_INDEX@@", str(hit))
+        inner = "identityType"
+        codomain = "identityType"
+    else:
+        crossing = ""
+        inner = "(.var 0)"
+        codomain = "(.var 1)"
 
     values = {
         "CELLS": heap(case.exit.rows),
@@ -64,10 +77,11 @@ def fixture(case, pairs):
         "WITNESS": key(witness),
         "GOAL": key(goal),
         "U": key(u),
-        "ZERO": key(zero),
-        "ONE": key(one),
-        "UTYPE": returned((), u),
-        "LIFTED": returned((u, zero), zero),
+        "MODULE": module,
+        "CROSSING": crossing,
+        "REQUESTED": f".pi (.univ 0) (.pi {inner} {codomain})",
+        "SUBMITTED": f".lam (.univ 0) (.lam {inner} (.var 0))",
+        "CHANGED": f".pi (.univ 0) (.pi {inner} (.univ 1))",
     }
     source = (HERE / "OpenReturns.lean.in").read_text(encoding="utf8")
     for name, value in values.items():
@@ -77,10 +91,14 @@ def fixture(case, pairs):
     return source
 
 
-def check(lean, compiler, out, modules):
+def check(lean, compiler, out, modules, *, closed=False):
     out, compiler = out.resolve(), compiler.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    case = open_returns_observer.run(compiler, out / "public-check")
+    if closed:
+        from soundness.arena_tree import closed_returns_observer as observer
+    else:
+        observer = open_returns_observer
+    case = observer.run(compiler, out / "public-check")
     mir = compile_mir(compiler)
     rust_return_rules.check(mir, compiler)
     kernel = compiler / KERNEL
@@ -88,19 +106,23 @@ def check(lean, compiler, out, modules):
     sources, pairs = paired_routes.bundle(mir, typing, term)
     extra = (
         "ScopeSession", "VariableWrites", "ScopeObservations", "ContextReturns",
-        "VariableReturnRule", "ContextFormation",
+        "VariableReturnRule", "ClosedFormation", "ContextFormation", "LambdaChecks",
     )
     run = optimized_replay.compile_model(lean, out, modules, sources, extra)
-    source = fixture(case, pairs)
-    status, report = run("OpenReturns", source)
+    source = fixture(case, pairs, closed=closed)
+    module = "ClosedReturns" if closed else "OpenReturns"
+    status, report = run(module, source)
     if status or "sorryAx" in report:
         raise ValueError(report)
     usual = "propext, Classical.choice, Quot.sound"
-    optimized_replay.check_axioms(
-        report, "Omega.Strengthening.Runtime.OpenReturns",
-        dict.fromkeys(("binder_identity", "open_hit_writer", "physical_returns", "shift_calls", "at_return", "checked", "wire_request"), usual),
-    )
-    reject_in_theorem(run, source, "WrongBinderResult", "(k:=u)", "(k:=o)", "checked")
+    theorems = ["binder_identity", "open_hit_writer", "physical_returns", "shift_calls",
+                "at_return", "checked", "wire_request"]
+    if closed:
+        theorems.extend(("writer_type", "crossed_contexts"))
+        reject_in_theorem(run, source, "WrongWriter", "writer.bindings = [u]", "writer.bindings = []", "crossed_contexts")
+    optimized_replay.check_axioms(report, f"Omega.Strengthening.Runtime.{module}", dict.fromkeys(theorems, usual))
+    reject_in_theorem(run, source, "WrongRequestedType", "∧ Checks sig .empty submitted requested :=",
+                      "∧ Checks sig .empty requested submitted :=", "checked")
     return report
 
 
@@ -110,5 +132,6 @@ if __name__ == "__main__":
     parser.add_argument("--compiler", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--modules", required=True, nargs="+", type=Path)
+    parser.add_argument("--closed-dependent", action="store_true", help="Replay the dependent Pi across two caller contexts")
     args = parser.parse_args()
-    print(check(args.lean, args.compiler, args.out, args.modules))
+    print(check(args.lean, args.compiler, args.out, args.modules, closed=args.closed_dependent))

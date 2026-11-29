@@ -170,7 +170,15 @@ def compile_model(lean, out, modules, sources, extra=()):
             "verified": usual, "Examples.shifted_middle": usual, "Examples.changed_return_refused": sequence,
         },
         "ScopeObservations": {"lookup_path": usual, "same_scope": usual},
-        "ContextFormation": {"sound": usual},
+        "ContextFormation": {
+            "sound": usual, "Example.parent_reuse": sequence, "Example.typed_sibling": usual,
+        },
+        "ClosedFormation": {
+            "transported": usual, "closed_synthesis": usual, "uniform": usual, "Example.dependent_binder": usual,
+            "check_of_stored": usual, "check_of_receipt": usual, "stored_formation": usual,
+            "Example.observed_counts": sequence,
+        },
+        "LambdaChecks": {"public_check": usual},
         "ReturnRules": {
             "verified": usual,
             "snapshot_declarations": usual,

@@ -33,65 +33,17 @@ theorem physical_children (live : reindex read ids = some v)
     arena_handle_return live initialWitness witnessRequest d.witnessRun
       (fun e mem => fresh e (by simp [d.history,mem])),d.formed,d.compared⟩
 
--- Validate a structural comparison record by inspecting both physical trees.
--- Missing keys fail, even when both are missing. Different keys may agree.
-private -- Rust compares the stored rows before typing their free variables. The
--- physical keys select the roots, and postorder readback follows every child.
-def sameTreeRows (g : Graph) : Nat → Fin g.size → Fin g.size → Bool
-  | 0,_,_ => false
-  | n+1,i,j =>
-    match g.sourceRow i,g.sourceRow j with
-    | .variable a,.variable b | .constant a,.constant b | .sort a,.sort b => a == b
-    | .pi a b,.pi c d | .lambda a b,.lambda c d | .apply a b,.apply c d =>
-      sameTreeRows g n (widen i a) (widen j c) && sameTreeRows g n (widen i b) (widen j d)
-    | _,_ => false
-
-private theorem sameTreeRows_iff (g : Graph) (i j : Fin g.size) (enough : i.val < fuel) :
-    sameTreeRows g fuel i j = true ↔ treeAt g i = treeAt g j := by
-  induction fuel generalizing i j with
-  | zero => omega
-  | succ n ih =>
-    have child (a : Fin i.val) (b : Fin j.val) :=
-      ih (widen i a) (widen j b) (show a.val < n by have := a.isLt; omega)
-    conv => rhs; lhs; rw [treeAt]
-    conv => rhs; rhs; rw [treeAt]
-    cases l : g.sourceRow i <;> cases r : g.sourceRow j <;> simp [sameTreeRows,l,r,child]
-
-def equalRows (v : View ids) (ds : List (DeclRow (Fin ids.length))) (q : Query Key) : Bool :=
-  match rank ids q.left,rank ids q.right with
-  | some i,some j => sameTreeRows (v.graph ds) ids.length i j
-  | _,_ => false
+def equalRows (v : View ids) (ds : List (DeclRow (Fin ids.length))) (q : Query Key) :=
+  StructuralRows.equalRows v ds q.left q.right
 
 theorem equalRows_read (live : reindex read ids = some v)
-    (equal : equalRows v ds q = true) (goal : Reads read q.right t) : Reads read q.left t := by
-  unfold equalRows at equal
-  split at equal
-  · rename_i i j left right
-    have trees := (sameTreeRows_iff (v.graph ds) (fuel:=ids.length) i j i.isLt).mp equal
-    have lhs := view_reads live ds i
-    have rhs := view_reads live ds j
-    rw [rank_sound left] at lhs
-    rw [rank_sound right] at rhs
-    rwa [trees,unique_read rhs goal] at lhs
-  · contradiction
+    (equal : equalRows v ds q = true) (goal : Reads read q.right t) : Reads read q.left t :=
+  StructuralRows.equalRows_read live equal goal
 
 theorem equalRows_exact (live : reindex read ids = some v) (l : q.left ∈ ids) (r : q.right ∈ ids)
     (lhs : Reads read q.left a) (rhs : Reads read q.right b) :
-    equalRows v ds q = true ↔ a = b := by
-  constructor
-  · exact fun eq => unique_read lhs (equalRows_read live eq rhs)
-  · intro eq
-    let i : Fin ids.length := ⟨ids.idxOf q.left,List.idxOf_lt_length_iff.mpr l⟩
-    let j : Fin ids.length := ⟨ids.idxOf q.right,List.idxOf_lt_length_iff.mpr r⟩
-    have left : rank ids q.left = some i := by simp [rank,handle,i,List.idxOf_lt_length_iff.mpr l]
-    have right : rank ids q.right = some j := by simp [rank,handle,j,List.idxOf_lt_length_iff.mpr r]
-    simp only [equalRows,left,right]
-    apply (sameTreeRows_iff (v.graph ds) (fuel:=ids.length) i j i.isLt).mpr
-    have aRead := view_reads live ds i
-    have bRead := view_reads live ds j
-    rw [rank_sound left] at aRead
-    rw [rank_sound right] at bRead
-    exact (unique_read aRead lhs).trans (eq.trans (unique_read rhs bRead))
+    equalRows v ds q = true ↔ a = b :=
+  StructuralRows.equalRows_exact live l r lhs rhs
 
 -- Restrict the observer to the comparator's structural success case. A
 -- positive observation must pass the independent, executable row comparison.

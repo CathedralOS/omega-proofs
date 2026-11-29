@@ -1,0 +1,6 @@
+let inner_pi = caller.insert(Term::Pi { domain: bound, codomain: earlier });
+    let dependent = caller.insert(Term::Pi { domain: sort, codomain: inner_pi });
+    let other_body = caller.insert(Term::Pi { domain: dependent, codomain: u1 });
+    let other = caller.insert(Term::Pi { domain: sort, codomain: other_body });
+    let requested_body = caller.insert(Term::Pi { domain: dependent, codomain: dependent });
+    let requested = caller.insert(Term::Pi { domain: sort, codomain: requested_body });

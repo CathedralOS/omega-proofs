@@ -1,0 +1,6 @@
+let inner_pi = arena.insert(Term::Pi { domain: zero, codomain: one });
+    let dependent = arena.insert(Term::Pi { domain: u, codomain: inner_pi });
+    let annotation = dependent;
+    let expected_body = dependent;
+    let extra = [inner_pi, dependent];
+    let goal_body = arena.insert(Term::Pi { domain: dependent, codomain: dependent });
