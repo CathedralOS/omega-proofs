@@ -29,3 +29,19 @@ theorem OmegaProofs.mulMulMulCommLeft (a b c d : G) : a * b * c * d = a * c * b 
 #print axioms OmegaProofs.mulRotate
 #print axioms OmegaProofs.mulRotateRight
 #print axioms OmegaProofs.mulMulMulCommLeft
+
+namespace OmegaProofs
+section
+local instance : CommSemigroup Bool where
+  mul := (· && ·)
+  mul_assoc := Bool.and_assoc
+  mul_comm := Bool.and_comm
+
+theorem andMulLeftComm (a b c : Bool) : (a && (b && c)) = (b && (a && c)) :=
+  mul_left_comm a b c
+
+#print axioms andMulLeftComm
+end
+
+example : (fun a _ : Bool => a) false true ≠ (fun a _ : Bool => a) true false := by decide
+end OmegaProofs

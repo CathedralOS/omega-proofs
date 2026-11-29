@@ -1,0 +1,22 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as semigroup;
+
+machine bool_identity(x: bool, y: bool)
+requires x == y
+ensures |proof|::Identity::<bool>(x, y)
+{}
+
+// Left projection is associative. At (false, true), swapping the inputs changes the result.
+BoolProduct satisfies |semigroup|::CommutativeSemigroup<bool> {
+    machine mul(a: bool, b: bool) -> bool
+    ensures result == a
+    reaches none crashes none terminates { a }
+    machine mul_comm(a: @bool, b: @bool) {}
+    machine mul_assoc(a: @bool, b: @bool, c: @bool) {
+        let ab: bool = BoolProduct::mul($a, $b);
+        let bc: bool = BoolProduct::mul($b, $c);
+        let lhs: bool = BoolProduct::mul(ab, $c);
+        let rhs: bool = BoolProduct::mul($a, bc);
+        bool_identity(lhs, rhs);
+    }
+}

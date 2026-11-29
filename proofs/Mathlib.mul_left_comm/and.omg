@@ -1,0 +1,52 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as semigroup;
+
+machine bool_identity(x: bool, y: bool)
+requires x == y
+ensures |proof|::Identity::<bool>(x, y)
+{}
+
+machine comm_values(a: bool, b: bool, ab: bool, ba: bool)
+requires (!b || (ab == a)), (b || !ab), (!a || (ba == b)), (a || !ba)
+ensures ab == ba
+{
+    transition (ab == ba) { true -> equal(), false -> unequal() }
+    machine equal() {}
+    machine unequal() {}
+}
+
+machine assoc_values(a: bool, b: bool, c: bool, ab: bool, bc: bool, lhs: bool, rhs: bool)
+requires (!b || (ab == a)), (b || !ab)
+requires (!c || (bc == b)), (c || !bc)
+requires (!c || (lhs == ab)), (c || !lhs)
+requires (!bc || (rhs == a)), (bc || !rhs)
+ensures lhs == rhs
+{
+    transition (lhs == rhs) { true -> equal(), false -> unequal() }
+    machine equal() {}
+    machine unequal() {}
+}
+
+BoolProduct satisfies |semigroup|::CommutativeSemigroup<bool> {
+    machine mul(a: bool, b: bool) -> bool
+    ensures (!b || (result == a)), (b || !result)
+    reaches none crashes none terminates {
+        transition (a && b) { true -> yes(), false -> no() }
+        machine yes() -> bool { true }
+        machine no() -> bool { false }
+    }
+    machine mul_comm(a: @bool, b: @bool) {
+        let ab: bool = BoolProduct::mul($a, $b);
+        let ba: bool = BoolProduct::mul($b, $a);
+        comm_values($a, $b, ab, ba);
+        bool_identity(ab, ba);
+    }
+    machine mul_assoc(a: @bool, b: @bool, c: @bool) {
+        let ab: bool = BoolProduct::mul($a, $b);
+        let bc: bool = BoolProduct::mul($b, $c);
+        let lhs: bool = BoolProduct::mul(ab, $c);
+        let rhs: bool = BoolProduct::mul($a, bc);
+        assoc_values($a, $b, $c, ab, bc, lhs, rhs);
+        bool_identity(lhs, rhs);
+    }
+}
