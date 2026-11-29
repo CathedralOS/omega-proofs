@@ -1,0 +1,95 @@
+enum TypeTail { Binders { domain:TermHandle, codomains:Terms } }
+enum Work { TypeSort { types:Terms, tail:TypeTail, retained:u64 } }
+enum Request { Infer { term:TermHandle, next:Work } }
+
+spec fn request(term:TermHandle, types:Terms, domain:TermHandle, codomains:Terms, retained:u64)->Request {
+    Request::Infer{term,next:Work::TypeSort{types,tail:TypeTail::Binders{domain,codomains},retained}}
+}
+spec fn same_binders(l:&HeadTerm,r:&HeadTerm)->bool {
+    (l is Pi && r is Pi) || (l is Sigma && r is Sigma)
+}
+spec fn binder_projection(l:&HeadTerm,r:&HeadTerm,retained:u64)->Option<Request> {
+    match (l,r) {
+        (HeadTerm::Pi{domain:a,codomain:b},HeadTerm::Pi{domain:c,codomain:d})
+        |(HeadTerm::Sigma{domain:a,codomain:b},HeadTerm::Sigma{domain:c,codomain:d}) =>
+            Some(request(*a,Terms{left:*a,right:*c},*a,Terms{left:*b,right:*d},retained)),
+        _=>None,
+    }
+}
+fn terms(left:TermHandle,right:TermHandle)->(t:Terms)
+    ensures t.left==left && t.right==right,
+@@TERMS@@
+fn schedule_infer(term:TermHandle,next:Work)->(r:Request)
+    ensures r==(Request::Infer{term,next}),
+@@INFER@@
+fn type_comparison(types:Terms,tail:TypeTail,retained:u64)->(r:Request)
+    ensures r==(Request::Infer{term:types.left,next:Work::TypeSort{types,tail,retained}}),
+@@TYPE_COMPARISON@@
+fn select_binder(l:HeadTerm,r:HeadTerm,retained:u64)->(result:Option<Request>)
+    ensures result==binder_projection(&l,&r,retained),
+            (result is Some)==same_binders(&l,&r),
+{
+    match (l,r) { @@SELECT@@ }
+}
+spec fn is_binder_query(q:Query)->bool {
+    same_binders(&head_at(q.terms.left),&head_at(q.terms.right))
+}
+spec fn exact_binder(q:Query,work:Request)->bool {
+    is_binder_query(q) &&
+    binder_projection(&head_at(q.terms.left),&head_at(q.terms.right),q.retained)==Some(work)
+}
+spec fn public_binder(context:&Context,original:Query,next:Query,work:Request)->bool {
+    both_typed(context,original) && both_typed(context,next) && forwarded(context,original,next) &&
+    (exists|s:Sort| s is Type && #[trigger] sorted(context,original,s)) && exact_binder(next,work)
+}
+
+enum Pending {Conversion(Work), Other}
+enum Operation {Infer(TermHandle)}
+enum Dispatch {Binder(Query, Operation), Other(Step)}
+
+spec fn scheduled(initial:Seq<Pending>,after:Seq<Pending>,r:Request,op:Operation)->bool {
+    match r {Request::Infer{term,next}=>op==Operation::Infer(term) && after==initial.push(Pending::Conversion(next))}
+}
+fn drive_infer(pending:&mut Vec<Pending>,r:Request)->(op:Operation)
+    ensures scheduled(old(pending)@,final(pending)@,r,op),
+{
+    let current;
+    match r {Request::Infer{term,next}=>{
+        @@DISPATCH@@
+    }}
+    current
+}
+spec fn other(context:&Context,query:Query,step:Step)->bool {
+    match step {
+        Step::Binder(_,_)=>false,
+        Step::OriginalShortcut=>direct_equality(context,query),
+        Step::ReducedShortcut(next)=>direct_equality(context,query) && forwarded(context,query,next) &&
+            meaning(next.terms.left)==meaning(next.terms.right),
+        Step::Complete(true)=>direct_equality(context,query),
+        Step::Complete(false)=>both_typed(context,query) && refused(context,query) &&
+            (exists|s:Sort| #[trigger] sorted(context,query,s)),
+        Step::Delegated(next)=>may_delegate(context,next) && !is_binder_query(next) &&
+            both_typed(context,query) && forwarded(context,query,next) &&
+            (exists|s:Sort| #[trigger] sorted(context,query,s)),
+    }
+}
+fn public_first(arena:&mut TermArena,context:&Context,query:Query,budget:&mut Budget,
+    pending:&mut Vec<Pending>)->(r:Result<Dispatch,CoreError>)
+    ensures match r {
+        Ok(Dispatch::Binder(next,op))=>{
+            let w=binder_projection(&head_at(next.terms.left),&head_at(next.terms.right),next.retained)->Some_0;
+            public_binder(context,query,next,w) && scheduled(old(pending)@,final(pending)@,w,op)
+        },
+        Ok(Dispatch::Other(step))=>other(context,query,step) && final(pending)@==old(pending)@,
+        Err(_)=>final(pending)@==old(pending)@,
+    }
+{
+    match public_frame(arena,context,query,budget)? {
+        Step::Binder(next,w)=>{
+            let op=drive_infer(pending,w);
+            assert(public_binder(context,query,next,w));
+            Ok(Dispatch::Binder(next,op))
+        },
+        step=>{assert(other(context,query,step)); Ok(Dispatch::Other(step))},
+    }
+}

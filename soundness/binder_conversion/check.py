@@ -6,7 +6,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from soundness.binder_conversion.leaves import leaf_source
+import verify
+from soundness.binder_conversion.leaves import certificate_source, leaf_source
+from soundness.closure.check_rust import read_sources as closure_sources
 from soundness.conversion.check import ROOT, one, read, replace, require
 
 HERE = Path(__file__).resolve().parent
@@ -193,10 +195,30 @@ def check(lean, compiler, out):
         ),
     ):
         run(name, replace(source, old, new), False)
-    composition(lean, out, sources)
+    composition(lean, out, sources, closure_sources(compiler))
+    report = verify.run(
+        [
+            "mbx",
+            "run",
+            "--quiet",
+            "--locked",
+            "--manifest-path",
+            ROOT / "receiver/Cargo.toml",
+            "--example",
+            "binder_certificate",
+        ],
+        cwd=compiler,
+    )
+    verdicts = "16 dependent certificates: 2 accepted, 2 missing witness grants, 4 type mismatches, 8 retargeted"
+    if not {
+        f"{family} {verdicts}"
+        for family in ("PolyIdentity", "DependentPair", "BetaEndpoint")
+    } <= set(report.splitlines()):
+        raise RuntimeError(report)
+    (out / "compiled-certificates.log").write_text(report, encoding="utf-8")
 
 
-def composition(lean, out, sources):
+def composition(lean, out, sources, closure_rust):
     out = out.resolve()
     env = dict(os.environ, LEAN_PATH=str(out))
 
@@ -268,7 +290,7 @@ def composition(lean, out, sources):
     if rc or "sorryAx" in report:
         raise RuntimeError(report)
     (out / "Leaves.lean").write_text(leaf_source(sources), encoding="utf-8")
-    rc, report = invoke("Leaves")
+    rc, report = invoke("Leaves", True)
     for theorem in ("vector_sound", "heads_sound", "concrete_binders"):
         if (
             rc
@@ -308,6 +330,95 @@ def composition(lean, out, sources):
             for line in report.splitlines()
         ):
             raise RuntimeError(f"Expected {label} to fail in {failed}:\n{report}")
+    typing = sources["typing.rs"]
+    # Both source modules have a standalone benchmark main. Import the
+    # unchanged closure declarations through the theorem that this proof uses.
+    closure = (HERE.parent / "closure" / "Closure.lean").read_text(encoding="utf-8")
+    closure = (
+        closure[: closure.index("-- The unvisited list provides a termination measure")]
+        + "\nend Omega.Closure\n"
+    )
+    (out / "ClosureCore.lean").write_text(closure, encoding="utf-8")
+    rc, report = invoke("ClosureCore", True)
+    if rc or "sorryAx" in report:
+        raise RuntimeError(report)
+    (out / "Certificate.lean").write_text(
+        certificate_source(typing, closure_rust), encoding="utf-8"
+    )
+    rc, report = invoke("Certificate", True)
+    for name, deps in (
+        ("witness_typing", "propext, Quot.sound"),
+        ("requested_from_grants", "propext, Classical.choice, Quot.sound"),
+    ):
+        if (
+            rc
+            or f"'Omega.BinderCertificate.{name}' depends on axioms: [{deps}]"
+            not in report.splitlines()
+        ):
+            raise RuntimeError(report)
+    for label, before, after in (
+        (
+            "WrongWitnessRow",
+            "let Some(declaration) = signature.get(index) else",
+            "let Some(declaration) = signature.get(0) else",
+        ),
+        (
+            "UseExpectedTwice",
+            "Query::ordinary(inferred, expected, shared_type)",
+            "Query::ordinary(expected, expected, shared_type)",
+        ),
+        (
+            "AcceptRefusedConversion",
+            "Compared::Check { expected, actual } => {\n                                if !equal",
+            "Compared::Check { expected, actual } => {\n                                if equal",
+        ),
+    ):
+        rewritten = certificate_source(replace(typing, before, after), closure_rust)
+        (out / (label + ".lean")).write_text(rewritten, encoding="utf-8")
+        rc, report = invoke(label)
+        if not rc or not any(
+            "'Omega.BinderCertificate.witness_typing' depends on axioms:" in line
+            and "sorryAx" in line
+            for line in report.splitlines()
+        ):
+            raise RuntimeError(f"Expected {label} to fail at witness_typing:\n{report}")
+    wrong_edge = replace(
+        closure_rust["signature.rs"], "out.insert(*declaration);", "out.insert(0);"
+    )
+    (out / "WrongGrantOrdinal.lean").write_text(
+        certificate_source(typing, {**closure_rust, "signature.rs": wrong_edge}),
+        encoding="utf-8",
+    )
+    rc, report = invoke("WrongGrantOrdinal")
+    if not rc or not any(
+        "'Omega.BinderCertificate.requested_from_grants' depends on axioms:" in line
+        and "sorryAx" in line
+        for line in report.splitlines()
+    ):
+        raise RuntimeError(
+            "Expected the incorrect grant ordinal to invalidate authorized derivation:\n"
+            + report
+        )
+    for directory, name in (
+        ("key_table", "Table"),
+        ("key_framing", "Framing"),
+        ("key_binding", "Binding"),
+    ):
+        shutil.copyfile(
+            HERE.parent / directory / (name + ".lean"), out / (name + ".lean")
+        )
+        rc, report = invoke(name, True)
+        if rc or "sorryAx" in report:
+            raise RuntimeError(report)
+    shutil.copyfile(HERE / "KeyedCertificate.lean", out / "KeyedCertificate.lean")
+    rc, report = invoke("KeyedCertificate")
+    for name in ("matching_keys", "witness_at_requested_key"):
+        if (
+            rc
+            or f"'Omega.BinderCertificate.{name}' depends on axioms: [propext, Classical.choice, Quot.sound]"
+            not in report.splitlines()
+        ):
+            raise RuntimeError(report)
 
 
 if __name__ == "__main__":

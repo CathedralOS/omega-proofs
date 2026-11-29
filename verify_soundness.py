@@ -26,6 +26,9 @@ from soundness.conversion_heads.check import check as check_conversion_heads
 from soundness.binder_conversion.check import check as check_binder_conversion
 from soundness.binder_semantics.check import check as check_binder_semantics
 from soundness.binder_cases.check import check as check_binder_cases
+from soundness.binder_entry.check import check as check_binder_entry
+from soundness.arena_tree.check import check as check_arena_tree
+from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
 from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.module_roster.check import check as check_module_roster
@@ -129,6 +132,7 @@ def checks():
     check_arena_lookup(verus, verify.COMPILER, out / "arena")
     check_arena_insert(verus, verify.COMPILER, out / "arena")
     check_arena_store(verus, verify.COMPILER, out / "arena")
+    check_arena_tree(verus, verify.COMPILER, out / "arena-tree")
     check_arena_bound(verus, verify.COMPILER, out / "arena")
     check_parameter_arity(verus, verify.COMPILER, out / "arena")
     check_rebuild(verus, verify.COMPILER, out / "rebuild-rust")
@@ -142,6 +146,8 @@ def checks():
     check_conversion_heads(verus, verify.COMPILER, out / "conversion-heads")
     check_binder_semantics(lean, out / "binder-semantics")
     check_binder_conversion(lean, verify.COMPILER, out / "binder-conversion")
+    check_binder_entry(verus, verify.COMPILER, out / "binder-entry")
+    check_id_conversion(lean, verify.COMPILER, out / "id-conversion")
     check_binder_cases(verify.COMPILER, out / "binder-cases")
     check_identity(lean, verify.COMPILER, out / "identity")
     check_ground(verus, verify.COMPILER, out / "ground")

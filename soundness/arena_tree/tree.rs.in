@@ -1,0 +1,283 @@
+verus! {
+type TermHandle=Handle;
+@@LEVEL@@
+@@SORT@@
+@@TERM@@
+type Edge=(Handle,u32);
+#[verifier::opaque]
+spec fn edges(t:&Term)->Seq<Edge> {match t { @@EDGES@@ _=>seq![] }}
+impl Term {
+    fn ordered_edges(&self)->(v:Vec<Edge>)
+        ensures v@==edges(self),
+    {
+        proof {reveal(edges);}
+        match self { @@ORDERED@@ _=>vec![], }
+    }
+}
+
+enum Label {Compound(nat), Variable(u32), Universe(Sort), Global(u32,Seq<Level>), Two, Zero, One, Empty, Dummy}
+spec fn label(t:&Term)->Label {match t {
+    @@COMPOUNDS@@
+    Term::Variable(i)=>Label::Variable(*i),Term::Sort(s)=>Label::Universe(*s),
+    Term::Constant{declaration,levels}=>Label::Global(*declaration,levels@),
+    Term::Two=>Label::Two,Term::TwoZero=>Label::Zero,Term::TwoOne=>Label::One,Term::Empty=>Label::Empty,Term::Dummy=>Label::Dummy,
+}}
+// A constructor label and its ordered child handles recover the entire stored row.
+proof fn row_complete(a:&Term,b:&Term)
+    requires label(a)==label(b),edges(a)==edges(b),
+    ensures match (a,b) {
+        (Term::Constant{declaration:x,levels:xs},Term::Constant{declaration:y,levels:ys})=>x==y && xs@==ys@,
+        _=>*a==*b,
+    },
+{
+    reveal(edges);
+    match (a,b) {@@MATCH_VARIANTS@@}
+}
+enum Tree { Node { label:Label, binders:Seq<u32>, children:Seq<Tree> } }
+spec fn read(a:&Arena,h:Handle)->Option<Term>{
+    if a.live(h) {Some(a.items@[h.arena_index-1])} else {None}
+}
+spec fn node(r:&Term,children:Seq<Tree>)->Tree {
+    Tree::Node{label:label(r),binders:edges(r).map_values(|e:Edge|e.1),children}
+}
+// A finite witness follows each row in its actual generation, in child-slot order.
+spec fn denotes(a:&Arena,h:Handle,t:Tree,d:nat)->bool decreases d {
+    if d==0 || read(a,h).is_none() {false} else {
+        let row=read(a,h).unwrap();
+        let es=edges(&row);
+        let ts=t->Node_children;
+        !(row is Dummy) && t==node(&row,ts) && ts.len()==es.len() &&
+            es.len()<=4 &&
+            (es.len()>0 ==> denotes(a,es[0].0,ts[0],(d-1) as nat)) &&
+            (es.len()>1 ==> denotes(a,es[1].0,ts[1],(d-1) as nat)) &&
+            (es.len()>2 ==> denotes(a,es[2].0,ts[2],(d-1) as nat)) &&
+            (es.len()>3 ==> denotes(a,es[3].0,ts[3],(d-1) as nat))
+    }
+}
+
+proof fn unfold(a:&Arena,h:Handle,t:Tree,d:nat)
+    ensures denotes(a,h,t,d)==(if d==0 || read(a,h).is_none() {false} else {
+        let row=read(a,h).unwrap();
+        let es=edges(&row);
+        let ts=t->Node_children;
+        !(row is Dummy) && t==node(&row,ts) && ts.len()==es.len() &&
+            (forall|i:int| 0<=i<es.len() ==> #[trigger] denotes(a,es[i].0,ts[i],(d-1) as nat))
+    }),
+{
+    reveal_with_fuel(denotes,1);
+    if d>0 && read(a,h).is_some() {
+        let row=read(a,h).unwrap();
+        let es=edges(&row);
+        let ts=t->Node_children;
+        assert(es.len()<=4) by {reveal(edges);}
+        if denotes(a,h,t,d) {
+            assert forall|i:int| 0<=i<es.len() implies #[trigger] denotes(a,es[i].0,ts[i],(d-1) as nat) by {
+                assert(i==0 || i==1 || i==2 || i==3);
+            }
+        }
+        if !(row is Dummy) && t==node(&row,ts) && ts.len()==es.len() && (forall|i:int| 0<=i<es.len() ==> #[trigger] denotes(a,es[i].0,ts[i],(d-1) as nat)) {
+            if es.len()>0 {assert(denotes(a,es[0].0,ts[0],(d-1) as nat));}
+            if es.len()>1 {assert(denotes(a,es[1].0,ts[1],(d-1) as nat));}
+            if es.len()>2 {assert(denotes(a,es[2].0,ts[2],(d-1) as nat));}
+            if es.len()>3 {assert(denotes(a,es[3].0,ts[3],(d-1) as nat));}
+            assert(denotes(a,h,t,d));
+        }
+        if denotes(a,h,t,d) {
+            assert(!(row is Dummy));
+            assert(t==node(&row,ts));
+            assert(ts.len()==es.len());
+        }
+
+    }
+}
+proof fn retained(a:&Arena,b:&Arena,h:Handle,t:Tree,d:nat)
+    requires b.keeps(a),denotes(a,h,t,d),
+    ensures denotes(b,h,t,d),
+    decreases d,
+{
+    unfold(a,h,t,d);unfold(b,h,t,d);
+    let r=read(a,h).unwrap();
+    assert(read(b,h)==Some(r));
+    let es=edges(&r);
+    let ts=t->Node_children;
+    assert forall|i:int| 0<=i<es.len() implies #[trigger] denotes(b,es[i].0,ts[i],(d-1) as nat) by {
+        retained(a,b,es[i].0,ts[i],(d-1) as nat);
+    }
+}
+
+proof fn more_depth(a:&Arena,h:Handle,t:Tree,d:nat,e:nat)
+    requires denotes(a,h,t,d),e>=d,
+    ensures denotes(a,h,t,e),
+    decreases d,
+{
+    unfold(a,h,t,d);unfold(a,h,t,e);
+    let es=edges(&read(a,h).unwrap());
+    let ts=t->Node_children;
+    assert forall|i:int| 0<=i<es.len() implies #[trigger] denotes(a,es[i].0,ts[i],(e-1) as nat) by {
+        more_depth(a,es[i].0,ts[i],(d-1) as nat,(e-1) as nat);
+    }
+}
+proof fn unique_tree(a:&Arena,h:Handle,t:Tree,u:Tree,d:nat,e:nat)
+    requires denotes(a,h,t,d),denotes(a,h,u,e),
+    ensures t==u,
+    decreases d,
+{
+    unfold(a,h,t,d);unfold(a,h,u,e);
+    let es=edges(&read(a,h).unwrap());
+    let ts=t->Node_children;
+    let us=u->Node_children;
+    assert(ts =~= us) by {
+        assert forall|i:int| 0<=i<ts.len() implies #[trigger] ts[i]==us[i] by {
+            unique_tree(a,es[i].0,ts[i],us[i],(d-1) as nat,(e-1) as nat);
+        }
+    }
+}
+
+spec fn known(a:&Arena,h:Handle)->bool {exists|t:Tree,d:nat| #[trigger] denotes(a,h,t,d)}
+spec fn witness(a:&Arena,h:Handle)->(Tree,nat) {
+    choose|p:(Tree,nat)| denotes(a,h,p.0,p.1)
+}
+proof fn witness_valid(a:&Arena,h:Handle)
+    requires known(a,h), ensures denotes(a,h,witness(a,h).0,witness(a,h).1),
+{
+    let (t,d)=choose|t:Tree,d:nat| #[trigger] denotes(a,h,t,d);
+    assert(exists|p:(Tree,nat)| denotes(a,h,p.0,p.1)) by {assert(denotes(a,h,(t,d).0,(t,d).1));}
+}
+spec fn child_depth(a:&Arena,es:Seq<Edge>)->nat decreases es.len() {
+    if es.len()==0 {0} else { vstd::math::max(witness(a,es.last().0).1 as int,child_depth(a,es.drop_last()) as int) as nat }
+}
+proof fn bounds(a:&Arena,es:Seq<Edge>,i:int)
+    requires 0<=i<es.len(),
+    ensures child_depth(a,es)>=witness(a,es[i].0).1,
+    decreases es.len(),
+{
+    if i<es.len()-1 {bounds(a,es.drop_last(),i);}
+}
+spec fn associated(a:&Arena,es:Seq<Edge>)->Seq<Tree> {
+    es.map_values(|e:Edge|witness(a,e.0).0)
+}
+spec fn all_known(a:&Arena)->bool {forall|h:Handle| #[trigger] a.live(h) ==> known(a,h)}
+proof fn old_witness(a:&Arena,b:&Arena,h:Handle)
+    requires b.keeps(a),known(a,h),
+    ensures known(b,h),witness(b,h).0==witness(a,h).0,
+{
+    witness_valid(a,h);
+    let p=witness(a,h);
+    retained(a,b,h,p.0,p.1);
+    assert(known(b,h));
+    witness_valid(b,h);
+    unique_tree(b,h,p.0,witness(b,h).0,p.1,witness(b,h).1);
+}
+proof fn inserted_tree(a:&Arena,b:&Arena,r:Term,h:Handle)
+    requires b.keeps(a),read(b,h)==Some(r),!(r is Dummy),
+        forall|i:int| 0<=i<edges(&r).len() ==> #[trigger] known(a,edges(&r)[i].0),
+    ensures known(b,h),witness(b,h).0==node(&r,associated(a,edges(&r))),
+{
+    reveal_with_fuel(denotes,2);
+    let es=edges(&r);
+    let ts=associated(a,es);
+    let d=child_depth(a,es);
+    let t=node(&r,ts);
+    assert forall|i:int| 0<=i<es.len() implies #[trigger] denotes(b,es[i].0,ts[i],d) by {
+        let child=es[i].0;
+        witness_valid(a,child);
+        let p=witness(a,child);
+        bounds(a,es,i);
+        more_depth(a,child,p.0,p.1,d);
+        retained(a,b,child,p.0,d);
+    }
+    unfold(b,h,t,d+1);
+    assert(denotes(b,h,t,d+1));
+    assert(known(b,h));
+    witness_valid(b,h);
+    unique_tree(b,h,t,witness(b,h).0,d+1,witness(b,h).1);
+}
+// Every represented handle also satisfies the local constructor equation used by term traversals.
+proof fn root_equation(a:&Arena,h:Handle)
+    requires known(a,h),
+    ensures read(a,h).is_some(),!(read(a,h).unwrap() is Dummy),
+        forall|i:int| 0<=i<edges(&read(a,h).unwrap()).len() ==> #[trigger] known(a,edges(&read(a,h).unwrap())[i].0),
+        witness(a,h).0==node(&read(a,h).unwrap(),associated(a,edges(&read(a,h).unwrap()))),
+{
+    witness_valid(a,h);
+    let p=witness(a,h);
+    unfold(a,h,p.0,p.1);
+    let r=read(a,h).unwrap();
+    let es=edges(&r);
+    let ts=p.0->Node_children;
+    assert forall|i:int| 0<=i<es.len() implies #[trigger] known(a,es[i].0) && ts[i]==witness(a,es[i].0).0 by {
+        let c=es[i].0;
+        assert(denotes(a,c,ts[i],(p.1-1) as nat));
+        assert(known(a,c)); witness_valid(a,c);
+        unique_tree(a,c,ts[i],witness(a,c).0,(p.1-1) as nat,witness(a,c).1);
+    }
+    assert(ts =~= associated(a,es)) by {
+        assert forall|i:int| 0<=i<ts.len() implies #[trigger] associated(a,es)[i]==ts[i] by {
+            assert(known(a,es[i].0));
+        }
+    }
+}
+proof fn no_self_edge(a:&Arena,h:Handle,t:Tree,d:nat,i:int)
+    requires denotes(a,h,t,d),0<=i<edges(&read(a,h).unwrap()).len(),
+        edges(&read(a,h).unwrap())[i].0==h,
+    ensures false,
+    decreases d,
+{
+    unfold(a,h,t,d);
+    no_self_edge(a,h,(t->Node_children)[i],(d-1) as nat,i);
+}
+proof fn known_is_live(a:&Arena,h:Handle)
+    requires known(a,h),
+    ensures a.live(h),!(read(a,h).unwrap() is Dummy),
+{
+    witness_valid(a,h);
+    let p=witness(a,h);
+    unfold(a,h,p.0,p.1);
+}
+proof fn empty_is_represented(a:&Arena)
+    requires a.items.len()==0,
+    ensures all_known(a),
+{
+    assert forall|h:Handle| ! #[trigger] a.live(h) by {}
+}
+impl TermArena {
+    fn try_node(&self,h:Handle)->(r:Option<&Term>)
+        ensures r==if self.terms.live(h) {Some(&self.terms.items@[h.arena_index-1])} else {None},
+    { @@TRY_NODE@@ }
+    fn represented_row(&self,h:Handle)->(r:&Term)
+        requires known(&self.terms,h),
+        ensures *r==read(&self.terms,h).unwrap(),!(*r is Dummy),
+    {
+        proof {known_is_live(&self.terms,h);}
+        self.try_node(h).unwrap()
+    }
+}
+impl TermArena {
+    fn represented_insert(&mut self,r:Term,required:Option<u32>,flag:Option<bool>)->(h:Handle)
+        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
+            old(self).terms.items.len()+2<=usize::MAX,
+            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
+            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+            !(r is Dummy), forall|i:int| 0<=i<edges(&r).len() ==> #[trigger] known(&old(self).terms,edges(&r)[i].0),
+        ensures final(self).terms.valid_metadata(),!old(self).terms.live(h),final(self).terms.live(h),
+            known(&final(self).terms,h),witness(&final(self).terms,h).0==node(&r,associated(&old(self).terms,edges(&r))),
+            forall|k:Handle| #[trigger] known(&old(self).terms,k) ==> known(&final(self).terms,k) &&
+                witness(&final(self).terms,k).0==witness(&old(self).terms,k).0,
+            all_known(&old(self).terms) ==> all_known(&final(self).terms),
+    {
+        let ghost a=self.terms;
+        let h=self.insert_with_summaries(r,required,flag);
+        proof {
+            inserted_tree(&a,&self.terms,r,h);
+            assert forall|k:Handle| #[trigger] known(&a,k) implies known(&self.terms,k) &&
+                witness(&self.terms,k).0==witness(&a,k).0 by {old_witness(&a,&self.terms,k);}
+            if all_known(&a) {
+                assert forall|k:Handle| #[trigger] self.terms.live(k) implies known(&self.terms,k) by {
+                    if k!=h {assert(a.live(k));}
+                }
+            }
+        }
+        h
+    }
+}
+}

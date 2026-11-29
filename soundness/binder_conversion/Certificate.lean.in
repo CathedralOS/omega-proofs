@@ -1,0 +1,77 @@
+import Leaves
+import ClosureCore
+
+namespace Omega.BinderCertificate
+open BinderSemantics BinderComposition BinderLeaves OmegaProofs.Universe
+
+abbrev Closed := Ty Leaf 0
+
+-- The signature stores the read-back type of each ordinary, arity-zero
+-- declaration. A closed witness references one of those declarations.
+structure Statement where
+  signature : List Closed
+  expected : Closed
+
+def checkWitness (b : Backend Leaf) (claim : Statement) (index policy : Nat) : Option Bool := do
+  let expected := claim.expected
+  let inferredSort ← b.infer [] (b.handle expected)
+  let shared ← b.sort [] (b.handle expected) inferredSort
+  let inferred ← claim.signature[@@INDEX@@]?
+  let equal ← compareTree (backend b levelsEqual) policy shared .empty @@LEFT@@ @@RIGHT@@
+  if @@REJECT@@ then return false
+  return true
+
+theorem witness_typing {b : Backend Leaf} {claim : Statement} {index policy : Nat}
+    (ok : checkWitness b claim index policy = some true) :
+    ∃ ty sort, claim.signature[index]? = some ty ∧
+      compareTree (backend b levelsEqual) policy sort .empty ty claim.expected = some true := by
+  cases hi : b.infer [] (b.handle claim.expected) <;> simp [checkWitness,hi] at ok
+  rename_i i
+  cases hs : b.sort [] (b.handle claim.expected) i <;> simp [hs] at ok
+  rename_i shared
+  cases hr : claim.signature[index]? <;> simp [hr] at ok
+  rename_i actual
+  cases hc : compareTree (backend b levelsEqual) policy shared .empty actual claim.expected with
+  | none => simp [hc] at ok
+  | some yes =>
+    cases yes with
+    | false => simp [hc] at ok
+    | true => exact ⟨actual,shared,rfl,hc⟩
+
+inductive Vertex where | witness | decl (i : Nat) | other (i : Nat) deriving DecidableEq
+
+def edges (index : Nat) (rest : Vertex → List Vertex) : Vertex → List Vertex
+  | .witness => [.decl @@EDGE_INDEX@@]
+  | v => rest v
+
+def atDecl (property : Nat → Prop) : Vertex → Prop
+  | .decl i => property i
+  | _ => False
+
+-- The witnessed constant contributes the edge to its opaque declaration.
+-- All dependencies through other terms and declarations may contribute more.
+theorem requested_from_grants (b : Backend Leaf) (received requested : Statement)
+    (index policy : Nat) (isOpaque permitted : Nat → Prop) (declaredOpaque : isOpaque index)
+    (rest : Vertex → List Vertex) (otherRoots visited : List Vertex)
+    (walk : Omega.Closure.Run (edges index rest) [] (.witness :: otherRoots) visited)
+    (grants : ∀ v ∈ visited, atDecl isOpaque v → atDecl permitted v)
+    (sameStatement : received = requested)
+    (accepted : checkWitness b received index policy = some true)
+    (m : Model V) (ι : Interpret V) (p : Nat → Nat) (witness : Nat → V)
+    (premises : ∀ i ty, permitted i → requested.signature[i]? = some ty →
+      Mem m (meaning ι p) ty Fin.elim0 (witness i)) :
+    permitted index ∧ Mem m (meaning ι p) requested.expected Fin.elim0 (witness index) := by
+  subst requested
+  have root : Omega.Closure.Reach (edges index rest) (.witness :: otherRoots) .witness :=
+    .root (by simp)
+  have used : Omega.Closure.Reach (edges index rest) (.witness :: otherRoots) (.decl index) :=
+    .step root (by simp [edges])
+  have grant : permitted index :=
+    Omega.Closure.completed_authorization walk (atDecl isOpaque) (atDecl permitted) grants _ used declaredOpaque
+  obtain ⟨ty,s,row,checked⟩ := witness_typing accepted
+  have conv := concrete_binders b m ι p .empty ty received.expected policy s checked
+  exact ⟨grant,(conv Fin.elim0 trivial (witness index)).mp (premises index ty grant row)⟩
+
+#print axioms witness_typing
+#print axioms requested_from_grants
+end Omega.BinderCertificate

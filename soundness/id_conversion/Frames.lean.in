@@ -1,0 +1,127 @@
+import Init
+
+namespace Omega.IdConversion
+abbrev Handle := Nat
+abbrev Scope := List Handle
+structure Head where
+  carrier : Handle
+  left : Handle
+  right : Handle
+structure Pair where
+  left : Handle
+  right : Handle
+structure Query where
+  operands : Pair
+  shared : Handle
+  retained : Nat
+inductive Script where
+  | done (value : Bool)
+  | infer (scope : Scope) (term : Handle) (next : Handle → Script)
+  | sort (scope : Scope) (term inferred : Handle) (next : Handle → Script)
+  | compare (scope : Scope) (q : Query) (next : Bool → Script)
+
+def shipped (g : Scope) (l r : Head) (policy : Nat) : Script :=
+  let types : Pair := @@TYPES@@
+  let carrier := @@CARRIER@@
+  let left : Pair := @@LEFT@@
+  let right : Pair := @@RIGHT@@
+  .infer g @@INFER@@ fun inferred =>
+  .sort g @@SORT@@ inferred fun shared =>
+  .compare g ⟨types, shared, @@TYPERET@@⟩ fun yes =>
+    if @@CARRIERSTOP@@ then .done @@REFUSAL@@ else
+    .compare g ⟨@@FIRST@@, @@FIRSTTYPE@@, @@FIRSTRET@@⟩ fun ok =>
+      if @@NEXT@@ then .compare g ⟨@@LAST@@, @@LASTTYPE@@, @@LASTRET@@⟩ .done else .done @@ENDREFUSAL@@
+
+-- A script is observable before its children answer. In particular, later
+-- endpoint queries cannot occur after an earlier false comparison.
+def rule (g : Scope) (l r : Head) (k : Nat) : Script :=
+  .infer g l.carrier fun inferred =>
+  .sort g l.carrier inferred fun sortCode =>
+  .compare g ⟨⟨l.carrier,r.carrier⟩,sortCode,k⟩ fun same =>
+    if !same then .done false else
+    .compare g ⟨⟨l.left,r.left⟩,l.carrier,k⟩ fun first =>
+      if first then .compare g ⟨⟨l.right,r.right⟩,l.carrier,k⟩ .done else .done false
+
+theorem trace_exact (g : Scope) (l r : Head) (k : Nat) : shipped g l r k = rule g l r k := by rfl
+
+structure Backend where
+  infer : Scope → Handle → Option Handle
+  sort : Scope → Handle → Handle → Option Handle
+  compare : Scope → Query → Option Bool
+
+def execute (b : Backend) : Script → Option Bool
+  | .done v => some v
+  | .infer g t next => (b.infer g t).bind (fun r => execute b (next r))
+  | .sort g t i next => (b.sort g t i).bind (fun r => execute b (next r))
+  | .compare g q next => (b.compare g q).bind (fun r => execute b (next r))
+
+theorem accepted_children (b : Backend) (g : Scope) (l r : Head) (k : Nat)
+    (ok : execute b (shipped g l r k) = some true) :
+    ∃ i s, b.infer g l.carrier = some i ∧ b.sort g l.carrier i = some s ∧
+      b.compare g ⟨⟨l.carrier,r.carrier⟩,s,k⟩ = some true ∧
+      b.compare g ⟨⟨l.left,r.left⟩,l.carrier,k⟩ = some true ∧
+      b.compare g ⟨⟨l.right,r.right⟩,l.carrier,k⟩ = some true := by
+  rw [trace_exact] at ok
+  cases hi : b.infer g l.carrier with
+  | none => simp [rule,execute,hi] at ok
+  | some i =>
+    cases hs : b.sort g l.carrier i with
+    | none => simp [rule,execute,hi,hs] at ok
+    | some s =>
+      cases hc : b.compare g ⟨⟨l.carrier,r.carrier⟩,s,k⟩ with
+      | none => simp [rule,execute,hi,hs,hc] at ok
+      | some c =>
+        cases c with
+        | false => simp [rule,execute,hi,hs,hc] at ok
+        | true =>
+          cases hx : b.compare g ⟨⟨l.left,r.left⟩,l.carrier,k⟩ with
+          | none => simp [rule,execute,hi,hs,hc,hx] at ok
+          | some x =>
+            cases x with
+            | false => simp [rule,execute,hi,hs,hc,hx] at ok
+            | true =>
+              cases hy : b.compare g ⟨⟨l.right,r.right⟩,l.carrier,k⟩ with
+              | none => simp [rule,execute,hi,hs,hc,hx,hy] at ok
+              | some y =>
+                cases y with
+                | false => simp [rule,execute,hi,hs,hc,hx,hy] at ok
+                | true => exact ⟨i,s,rfl,hs,hc,rfl,rfl⟩
+
+universe u v
+-- Interpret an Id head by any family over a type and two typed endpoints.
+-- Equality of the carriers transports the two right-hand endpoints to the left.
+theorem family_congruence (F : (A : Type u) → A → A → Sort v)
+    {A B : Type u} (h : A = B) (x y : A) (p q : B)
+    (hx : x = cast h.symm p) (hy : y = cast h.symm q) : F A x y = F B p q := by
+  cases h
+  cases hx
+  cases hy
+  rfl
+
+theorem accepted_semantics (b : Backend) (g : Scope) (l r : Head) (k : Nat)
+    (ok : execute b (shipped g l r k) = some true)
+    (F : (A : Type u) → A → A → Sort v) {A B : Type u} (x y : A) (p q : B)
+    (types : ∀ i s, b.infer g l.carrier = some i → b.sort g l.carrier i = some s →
+      b.compare g ⟨⟨l.carrier,r.carrier⟩,s,k⟩ = some true → A = B)
+    (first : ∀ h : A = B, b.compare g ⟨⟨l.left,r.left⟩,l.carrier,k⟩ = some true → x = cast h.symm p)
+    (last : ∀ h : A = B, b.compare g ⟨⟨l.right,r.right⟩,l.carrier,k⟩ = some true → y = cast h.symm q) :
+    F A x y = F B p q := by
+  obtain ⟨i,s,hi,hs,hc,hx,hy⟩ := accepted_children b g l r k ok
+  let h := types i s hi hs hc
+  exact family_congruence F h x y p q (first h hx) (last h hy)
+
+theorem accepted_identity_type (b : Backend) (g : Scope) (l r : Head) (k : Nat)
+    (ok : execute b (shipped g l r k) = some true) {A B : Type u} (x y : A) (p q : B)
+    (types : ∀ i s, b.infer g l.carrier = some i → b.sort g l.carrier i = some s →
+      b.compare g ⟨⟨l.carrier,r.carrier⟩,s,k⟩ = some true → A = B)
+    (first : ∀ h : A = B, b.compare g ⟨⟨l.left,r.left⟩,l.carrier,k⟩ = some true → x = cast h.symm p)
+    (last : ∀ h : A = B, b.compare g ⟨⟨l.right,r.right⟩,l.carrier,k⟩ = some true → y = cast h.symm q) :
+    (x = y) = (p = q) :=
+  accepted_semantics b g l r k ok (fun _ s t => s = t) x y p q types first last
+
+#print axioms trace_exact
+#print axioms accepted_children
+#print axioms family_congruence
+#print axioms accepted_semantics
+#print axioms accepted_identity_type
+end Omega.IdConversion

@@ -7,6 +7,54 @@ from soundness.conversion.check import one, replace, require
 HERE = Path(__file__).resolve().parent
 
 
+def certificate_source(typing, closure):
+    require(
+        closure["certificate.rs"],
+        "let roots: Vec<TermHandle> = certificate .context .iter() .copied() .chain([certificate.term, certificate.expected]) .collect();",
+    )
+    require(
+        closure["signature.rs"],
+        "self.body.is_none() && matches!(self.kind, DeclarationKind::Ordinary)",
+    )
+    edge = one(
+        closure["signature.rs"],
+        r"if let Term::Constant \{ declaration, \.\. \} = node \{\s*out.insert\((\*declaration|0)\);",
+    )
+    require(
+        typing,
+        "Operation::Check { term, expected } => { pending.push(Pending::CheckExpected { term, expected }); current = Operation::Infer(expected); continue; }",
+    )
+    require(
+        typing,
+        "let shared_type = arena.insert(Term::Sort(expected_sort)); pending.push(Pending::CheckActual { expected, shared_type, }); current = Operation::Infer(term); continue;",
+    )
+    require(typing, "if levels.len() != declaration.level_arity as usize")
+    require(typing, "instantiate_levels(arena, declaration.ty, &levels).map_err")
+    idx = one(typing, r"let Some\(declaration\) = signature.get\((index|0)\) else")
+    left, right = one(
+        typing,
+        r"Pending::CheckActual \{\s*expected,\s*shared_type,\s*\} => \{\s*let query =\s*comparison::Query::ordinary\((\w+), (\w+), shared_type\);",
+    )
+    require(
+        typing,
+        "pending.push(Pending::Compared(Compared::Check { expected, actual: inferred, })); current = Operation::Convert(query);",
+    )
+    guard = one(
+        typing,
+        r"Compared::Check \{ expected, actual \} => \{\s*if (!?)equal \{\s*return Err\(CoreError::TypeMismatch \{ expected, actual \}\);\s*\}\s*value = JudgmentValue::Checked;",
+    )
+    src = (HERE / "Certificate.lean.in").read_text(encoding="utf-8")
+    for key, value in (
+        ("INDEX", idx),
+        ("EDGE_INDEX", "index" if edge == "*declaration" else "0"),
+        ("LEFT", left),
+        ("RIGHT", right),
+        ("REJECT", guard + "equal"),
+    ):
+        src = replace(src, "@@" + key + "@@", value)
+    return src
+
+
 def leaf_source(src):
     term = src["term.rs"]
     raw = one(
