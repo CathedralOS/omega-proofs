@@ -1,0 +1,16 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+
+let identity<u: |proof|::Level, A: |proof|::Type<u>>(a: A): A = a;
+
+let map_id_apply_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(|opt|::map::<A, A>(identity::<A>(), x), x);
+
+public machine map_id_apply<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures map_id_apply_statement::<A>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}

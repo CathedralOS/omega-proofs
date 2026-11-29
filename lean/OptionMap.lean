@@ -24,3 +24,9 @@ theorem OmegaProofs.optionMapSome {α : Type u} {β : Type v} (a : α) (f : α �
 
 #print axioms OmegaProofs.optionMapNone
 #print axioms OmegaProofs.optionMapSome
+
+-- https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Option/Lemmas.lean#L313
+theorem OmegaProofs.optionMapIdApply {α : Type u} {x : Option α} :
+    Option.map (id : α → α) x = x := Option.map_id_apply
+
+#print axioms OmegaProofs.optionMapIdApply
