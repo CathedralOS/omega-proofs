@@ -1,0 +1,262 @@
+type Slot=(TermHandle,usize);
+#[derive(Clone,Copy)]
+enum ENode {Apply{function:TermHandle,argument:TermHandle},Lambda{domain:TermHandle,body:TermHandle},
+    Pi{domain:TermHandle,codomain:TermHandle},Boundary}
+uninterp spec fn enode(h:TermHandle)->ENode;
+#[verifier::external_body]
+fn read(h:TermHandle)->(r:ENode)
+    ensures r==enode(h), match r {
+        ENode::Apply{function,argument}=>meaning(h)==application(meaning(function),meaning(argument)),
+        ENode::Lambda{domain,body}=>meaning(h)==lambda(meaning(domain),meaning(body)),
+        ENode::Pi{domain,codomain}=>meaning(h)==pi(meaning(domain),meaning(codomain)) &&
+            application_node(h)==(AppTerm::Pi{domain,codomain}), _=>true,
+    },
+{unimplemented!()}
+spec fn frame_ok(f:Slot)->bool {f.1==0 && enode(f.0) is Apply}
+spec fn app_frames(fs:Seq<Slot>)->bool {forall|i:int|0<=i<fs.len() ==> frame_ok(#[trigger] fs[i])}
+spec fn apply_pending(fs:Seq<Slot>,focus:Tree)->Tree decreases fs.len() {
+    if fs.len()==0 {focus} else {
+        let arg=enode(fs.last().0)->Apply_argument;
+        apply_pending(fs.drop_last(),application(focus,meaning(arg)))
+    }
+}
+spec fn at_redex(fs:Seq<Slot>,d:TermHandle,b:TermHandle,a:TermHandle)->Tree {
+    apply_pending(fs,application(lambda(meaning(d),meaning(b)),meaning(a)))
+}
+spec fn fits_spine(t:Tree)->bool {
+    forall|fs:Seq<Slot>,d:TermHandle,b:TermHandle,a:TermHandle|
+        app_frames(fs) && #[trigger] at_redex(fs,d,b,a)==t ==> sub_fits(meaning(b),0,a)
+}
+proof fn push_frame(fs:Seq<Slot>,h:TermHandle,x:TermHandle,d:usize,child:TermHandle)
+    requires app_frames(fs),d==0,enode(h)==(ENode::Apply{function:child,argument:x}),
+        meaning(h)==application(meaning(child),meaning(x)),
+    ensures app_frames(fs.push((h,d))),apply_pending(fs.push((h,d)),meaning(child))==apply_pending(fs,meaning(h)),
+        weight(meaning(child))<weight(meaning(h)),
+{
+    let extended=fs.push((h,d));
+    assert(extended.drop_last() =~= fs);
+    assert forall|i:int| 0<=i<extended.len() implies frame_ok(#[trigger] extended[i]) by {
+        if i<fs.len() {assert(extended[i]==fs[i]);}
+    }
+    let children=meaning(h)->Node_1;
+    assert(children.len()==2 && children[0].1==meaning(child));
+}
+proof fn pop_frame(fs:Seq<Slot>,last:Slot)
+    requires app_frames(fs.push(last)),
+    ensures app_frames(fs),frame_ok(last),
+{
+    assert(fs.push(last)[fs.len() as int]==last);
+    assert forall|i:int| 0<=i<fs.len() implies frame_ok(#[trigger] fs[i]) by {assert(fs.push(last)[i]==fs[i]);}
+}
+struct Fuel {remaining_steps:u32}
+enum Stop {StepCeiling}
+spec fn reaches_beta(h:TermHandle,framed:bool,limit:nat)->bool decreases limit {
+    match enode(h) {
+        ENode::Apply{function,..}=>limit>0 && reaches_beta(function,true,(limit-1) as nat),
+        ENode::Lambda{..}=>framed, _=>false,
+    }
+}
+spec fn will_fire(h:TermHandle,framed:bool)->bool {
+    exists|n:nat| #[trigger] reaches_beta(h,framed,n)
+}
+proof fn descend_ready(h:TermHandle,framed:bool,child:TermHandle)
+    requires will_fire(h,framed),enode(h) is Apply,child==enode(h)->Apply_function,
+    ensures will_fire(child,true),
+{
+    let n=choose|n:nat| #[trigger] reaches_beta(h,framed,n);
+    assert(reaches_beta(child,true,(n-1) as nat));
+}
+proof fn arrived_ready(h:TermHandle,framed:bool)
+    requires will_fire(h,framed),!(enode(h) is Apply),
+    ensures framed,enode(h) is Lambda,
+{let n=choose|n:nat| #[trigger] reaches_beta(h,framed,n);}
+impl Fuel {
+    fn consume(&mut self)->(r:Result<(),Stop>)
+        ensures r is Ok <==> old(self).remaining_steps>0,
+            r is Ok ==> final(self).remaining_steps+1==old(self).remaining_steps,
+            r is Err ==> final(self).remaining_steps==old(self).remaining_steps,
+    @@CONSUME@@
+}
+enum Observed {Boundary,Beta{current:TermHandle,frames:Vec<Slot>,domain:TermHandle,body:TermHandle,argument:TermHandle}}
+spec fn typed_redex(g:Seq<Tree>,r:Redex,pd:Derivation,pb:Derivation,pa:Derivation)->bool {
+    derives(pd,g,r.domain,sort_at(r.i)) && derives(pb,g.push(r.domain),r.family,sort_at(r.j)) &&
+    derives(pa,g,r.arg,r.domain)
+}
+spec fn actual_step(t:Tree,out:TermHandle,fs:Seq<Slot>,d:TermHandle,b:TermHandle,a:TermHandle)->bool {
+    app_frames(fs) && t==at_redex(fs,d,b,a) && meaning(out)==replace(meaning(b),0,meaning(a))
+    && forall|g:Seq<Tree>,r:Redex,pd:Derivation,pb:Derivation,pa:Derivation|
+        {r.domain==meaning(d) && r.family==meaning(b) && r.arg==meaning(a) &&
+         #[trigger] typed_redex(g,r,pd,pb,pa) ==>
+             connects(TypePath::Link(r,true,pd,pb,pa,Box::new(TypePath::Same)),
+                 g,red(r),meaning(out)) &&
+             (fs.len()==0 ==> connects(TypePath::Link(r,true,pd,pb,pa,Box::new(TypePath::Same)),
+                 g,t,apply_pending(fs,meaning(out))))}
+}
+proof fn certify(t:Tree,out:TermHandle,fs:Seq<Slot>,d:TermHandle,b:TermHandle,a:TermHandle)
+    requires app_frames(fs),t==at_redex(fs,d,b,a),meaning(out)==replace(meaning(b),0,meaning(a)),
+    ensures actual_step(t,out,fs,d,b,a),
+{
+    assert forall|g:Seq<Tree>,r:Redex,pd:Derivation,pb:Derivation,pa:Derivation|
+        {r.domain==meaning(d) && r.family==meaning(b) && r.arg==meaning(a) &&
+         #[trigger] typed_redex(g,r,pd,pb,pa) ==>
+            connects(TypePath::Link(r,true,pd,pb,pa,Box::new(TypePath::Same)),g,red(r),meaning(out)) &&
+            (fs.len()==0 ==> connects(TypePath::Link(r,true,pd,pb,pa,Box::new(TypePath::Same)),
+                g,t,apply_pending(fs,meaning(out))))} by {
+
+        if r.domain==meaning(d) && r.family==meaning(b) && r.arg==meaning(a) && typed_redex(g,r,pd,pb,pa) {
+            assert(connects(TypePath::Same,g,contract(r),meaning(out)));
+        }
+    }
+}
+fn focus(n:&ENode)->(r:Option<(TermHandle,usize)>)
+    ensures match n {
+        ENode::Apply{function,..}=>r==Some((*function,0)), _=>r is None,
+    },
+{match n {@@FOCUS@@ _=>None}}
+
+// Stop at one beta and return the exact state at the outer-loop back edge.
+fn observe(mut current:TermHandle,mut frames:Vec<Slot>,budget:&mut Fuel)->(r:Result<Observed,Stop>)
+    requires arena_shape(),obeys_key_model::<Key>(),app_frames(frames@),
+        fits_spine(apply_pending(frames@,meaning(current))),
+    ensures will_fire(current,frames@.len()>0) ==> (if old(budget).remaining_steps==0 {r is Err}
+        else {r matches Ok(Observed::Beta{..})}),
+    match r {
+        Ok(Observed::Beta{current:h,frames:rest,domain:d,body:b,argument:a})=>
+            actual_step(apply_pending(frames@,meaning(current)),h,rest@,d,b,a) &&
+            final(budget).remaining_steps+1==old(budget).remaining_steps,
+        Ok(Observed::Boundary)=>final(budget).remaining_steps==old(budget).remaining_steps,
+        Err(_)=>old(budget).remaining_steps==0 && final(budget).remaining_steps==0,
+    },
+{
+    let ghost original=apply_pending(frames@,meaning(current));
+    let ghost ready=will_fire(current,frames@.len()>0);
+    loop
+        invariant app_frames(frames@),original==apply_pending(frames@,meaning(current)),fits_spine(original),
+            ready ==> will_fire(current,frames@.len()>0),
+        ensures app_frames(frames@),original==apply_pending(frames@,meaning(current)),fits_spine(original),
+            ready ==> (frames@.len()>0 && enode(current) is Lambda),
+        decreases weight(meaning(current)),
+    {
+        let n=read(current);
+        match focus(&n) {
+            Some((child,slot))=>{
+                proof {
+                    push_frame(frames@,current,n->Apply_argument,slot,child);
+                    if ready {descend_ready(current,frames@.len()>0,child);}
+                }
+                @@PUSH@@
+            }
+            None=>{proof {if ready {arrived_ready(current,frames@.len()>0);}} break;}
+        }
+    }
+    let ghost full=frames@;
+    if let Some((parent,slot))=@@POP@@ {
+        assert(full =~= frames@.push((parent,slot)));
+        proof {pop_frame(frames@,(parent,slot));}
+        match (read(parent),read(current)) {
+            (ENode::Apply{argument,..},ENode::Lambda{domain,body})=>{
+                assert(full.drop_last() =~= frames@);
+                assert(original==at_redex(frames@,domain,body,argument));
+                @@BETA@@
+                proof {certify(original,current,frames@,domain,body,argument);}
+                return Ok(Observed::Beta{current,frames,domain,body,argument});
+            }
+            _=>{}
+        }
+    }
+    Ok(Observed::Boundary)
+}
+
+// A Pi does not unfold or select a child. With an empty stack the next
+// evaluator iteration returns exactly this handle.
+fn return_pi(current:TermHandle,mut frames:Vec<Slot>)->(r:Result<TermHandle,Stop>)
+    requires enode(current) is Pi,frames@.len()==0,
+    ensures r==Ok(current),
+{
+    let n=read(current);
+    if focus(&n).is_some() {unreachable!()}
+    if frames.pop().is_some() {unreachable!()}
+    @@RETURN@@
+}
+proof fn beta_components(r:Redex,d:TermHandle,b:TermHandle,a:TermHandle)
+    requires red(r)==at_redex(seq![],d,b,a),
+    ensures r.domain==meaning(d),r.family==meaning(b),r.arg==meaning(a),
+{
+    let xs=red(r)->Node_1;
+    assert(xs[0].1==lambda(r.domain,r.family) && xs[0].1==lambda(meaning(d),meaning(b)));
+    let ys=xs[0].1->Node_1;
+    assert(ys[0].1==r.domain && ys[0].1==meaning(d));
+    assert(ys[1].1==r.family && ys[1].1==meaning(b));
+    assert(xs[1].1==r.arg && xs[1].1==meaning(a));
+}
+spec fn app_depth(t:Tree)->nat decreases t {
+    match t {Tree::Node(tag,xs) if tag==3 && xs.len()==2=>1+app_depth(xs[0].1),_=>0}
+}
+proof fn pending_depth(fs:Seq<Slot>,t:Tree)
+    ensures app_depth(apply_pending(fs,t))==fs.len()+app_depth(t),
+    decreases fs.len(),
+{
+    if fs.len()>0 {
+        let parent=fs.last().0;
+        let arg=enode(parent)->Apply_argument;
+        pending_depth(fs.drop_last(),application(t,meaning(arg)));
+        assert(application(t,meaning(arg))->Node_1[0].1==t);
+    }
+}
+spec fn decodes_as_pi(t:Tree)->bool {
+    forall|h:TermHandle| #[trigger] meaning(h)==t ==> enode(h) is Pi
+}
+fn beta_pi(term:TermHandle,budget:&mut Fuel,Ghost(g):Ghost<u64>,Ghost(r):Ghost<Redex>,
+    Ghost(pd):Ghost<Derivation>,Ghost(pb):Ghost<Derivation>,Ghost(pa):Ghost<Derivation>)
+    ->(result:Result<Option<TermHandle>,Stop>)
+    requires arena_shape(),obeys_key_model::<Key>(),fits_spine(meaning(term)),meaning(term)==red(r),
+        typed_redex(context_meaning(g),r,pd,pb,pa),
+    ensures (will_fire(term,false) && decodes_as_pi(contract(r))) ==>
+        (if old(budget).remaining_steps>0 {result matches Ok(Some(_))} else {result is Err}),
+        result matches Ok(Some(h)) ==> enode(h) is Pi &&
+        application_node(h)==(AppTerm::Pi{domain:enode(h)->Pi_domain,codomain:enode(h)->Pi_codomain}) &&
+        meaning(h)==pi(meaning(enode(h)->Pi_domain),meaning(enode(h)->Pi_codomain)) &&
+        convertible(g,meaning(term),meaning(h)) && meaning(h)==contract(r) &&
+        final(budget).remaining_steps+1==old(budget).remaining_steps,
+{
+    let event=observe(term,Vec::new(),budget)?;
+    if let Observed::Beta{current,frames,domain,body,argument}=event {
+        proof {
+            let local=application(lambda(meaning(domain),meaning(body)),meaning(argument));
+            pending_depth(frames@,local);
+            assert(app_depth(local)==1) by {reveal_with_fuel(app_depth,2);}
+            assert(app_depth(red(r))==1) by {reveal_with_fuel(app_depth,2);}
+            assert(frames@ =~= Seq::<Slot>::empty());
+            beta_components(r,domain,body,argument);
+        }
+        if frames.is_empty() && matches!(read(current),ENode::Pi{..}) {
+            proof {
+                assert(frames@ =~= Seq::<Slot>::empty());
+                beta_components(r,domain,body,argument);
+                let p=TypePath::Link(r,true,pd,pb,pa,Box::new(TypePath::Same));
+                assert(connects(p,context_meaning(g),meaning(term),meaning(current)));
+            }
+            return Ok(Some(return_pi(current,frames)?));
+        }
+    }
+    Ok(None)
+}
+
+// Consume this evaluator result as the normalized function-type premise of
+// application checking. The child's inferred type is the starting judgment.
+fn expose_function_pi(f:TermHandle,inferred:TermHandle,budget:&mut Fuel,Ghost(g):Ghost<u64>,Ghost(r):Ghost<Redex>,
+    Ghost(pd):Ghost<Derivation>,Ghost(pb):Ghost<Derivation>,Ghost(pa):Ghost<Derivation>)
+    ->(res:Result<Option<TermHandle>,Stop>)
+    requires arena_shape(),obeys_key_model::<Key>(),fits_spine(meaning(inferred)),meaning(inferred)==red(r),
+        typed_redex(context_meaning(g),r,pd,pb,pa),typed(g,meaning(f),meaning(inferred)),
+    ensures (will_fire(inferred,false) && decodes_as_pi(contract(r))) ==>
+        (if old(budget).remaining_steps>0 {res matches Ok(Some(_))} else {res is Err}),
+        res matches Ok(Some(h)) ==> application_node(h) is Pi &&
+            typed(g,meaning(f),pi(meaning(application_node(h)->Pi_domain),meaning(application_node(h)->Pi_codomain))),
+{
+    let result=beta_pi(inferred,budget,Ghost(g),Ghost(r),Ghost(pd),Ghost(pb),Ghost(pa))?;
+    if let Some(h)=result {
+        proof {transport(g,meaning(f),meaning(inferred),meaning(h));}
+    }
+    Ok(result)
+}

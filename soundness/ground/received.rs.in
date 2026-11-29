@@ -1,0 +1,20 @@
+verus! {
+// The witness comes from the received, checked certificate. No typing hypothesis
+// about the caller's choice of witness occurs in the entry's preconditions.
+fn received_ground(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,grants:&BTreeSet<u32>,
+    budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<H>(),syntax_key_laws(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=> match structural_read(certificate@){
+            None=>false,Some(j)=>{
+                let wanted=carrier(value(*chosen));
+                &&& carrier(j)==wanted
+                &&& ground(j.term) && ground(wanted.expected) ==> ground_derivation(j.term,wanted.expected)
+            }
+        }
+    },
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)
+}
+}

@@ -1,0 +1,76 @@
+import Init
+
+namespace Omega.IdentityElimination
+
+inductive Head (H L : Type) where
+  | identity (ty fixed recorded : H)
+  | pi (domain family : H)
+  | relevant (level : L)
+  | other
+
+/-- Terms here are interpreted in their indicated local contexts. The signature and
+    universe parameters are fixed throughout a run. -/
+structure Rules (H L : Type) where
+  app : H → H → H
+  refl : H → H → H
+  ident : H → H → H → H
+  liftOne : H → H
+  variableZero : H
+  has : List H → H → H → Prop
+  converts : List H → H → H → H → Prop
+  hasHeadType : List H → H → Head H L → Prop
+  reducesTo : List H → H → Head H L → Prop
+  isSortOf : List H → H → H → Prop
+
+structure Checks (r : Rules H L) where
+  typed : (g : List H) → (t ty : H) → Option (PLift (r.has g t ty))
+  equal : (g : List H) → (a b ty : H) → Option (PLift (r.converts g a b ty))
+  headType : (g : List H) → (t : H) → Option { h : Head H L // r.hasHeadType g t h }
+  whnf : (g : List H) → (t : H) → Option { h : Head H L // r.reducesTo g t h }
+  sortOf : (g : List H) → (t : H) → Option { s : H // r.isSortOf g t s }
+
+/-- The hereditary substitution needed for full inversion of typing and conversion
+    is an obligation of the child judgments. This is the local dependent J rule. -/
+inductive Derives (r : Rules H L) (g : List H) (m base y p : H) : H → Prop where
+  | elim (hp : r.hasHeadType g p (.identity A x z))
+      (endpoint : r.has g y A) (agrees : r.converts g z y A)
+      (hm : r.hasHeadType g m (.pi dom family))
+      (domSort : r.isSortOf g dom s) (domEq : r.converts g dom A s)
+      (second : r.reducesTo (g ++ [dom]) family (.pi pd target))
+      (pdSort : r.isSortOf (g ++ [dom]) pd u)
+      (pdEq : r.converts (g ++ [dom]) pd (r.ident (r.liftOne A) (r.liftOne x) r.variableZero) u)
+      (relevant : r.reducesTo (g ++ [dom,pd]) target (.relevant l))
+      (baseOk : r.has g base (r.app (r.app m x) (r.refl A x))) :
+      Derives r g m base y p (r.app (r.app m y) p)
+
+-- Ghost witnesses are retained below for each successful child call. A change to
+-- an executable operand makes the corresponding constructor premise fail to typecheck.
+def infer (r : Rules H L) (w : Checks r) (g : List H) (m base y p : H) :
+    Option {out : H // Derives r g m base y p out} := do
+  let ⟨.identity A x z, hp⟩ ← w.headType g @@PROOF@@ | none
+  let ⟨hy⟩ ← w.typed g @@ENDPOINT@@ @@ENDTY@@
+  let ⟨hz⟩ ← w.equal g @@RECORDED@@ @@SUPPLIED@@ @@SHAREDTY@@
+  let ⟨.pi dom family, hm⟩ ← w.headType g @@MOTIVE@@ | none
+  let ⟨s, hs⟩ ← w.sortOf g dom
+  let ⟨hd⟩ ← w.equal g @@DOM@@ @@CARRIER@@ s
+  let extended := g ++ [@@BIND@@]
+  let ⟨.pi pd target, hpi⟩ ← w.whnf extended family | none
+  let ⟨u,hu⟩ ← w.sortOf extended pd
+  let expected := r.ident (r.liftOne @@LIFTA@@) (r.liftOne @@LIFTX@@) r.variableZero
+  let ⟨heq⟩ ← w.equal extended @@PD@@ expected u
+  let ⟨.relevant l, hl⟩ ← w.whnf (extended ++ [pd]) target | none
+  let baseType := r.app (r.app @@BASEM@@ @@BASEX@@) (r.refl @@REFLA@@ @@REFLX@@)
+  let ⟨hb⟩ ← w.typed g @@BASE@@ baseType
+  return ⟨r.app (r.app @@RETM@@ @@RETY@@) @@RETP@@,
+    .elim hp hy hz hm hs hd hpi hu heq (by simpa [extended,List.append_assoc] using hl) hb⟩
+
+theorem infer_sound (r : Rules H L) (w : Checks r) (g : List H) (m base y p v : H)
+    (ok : (infer r w g m base y p).map Subtype.val = some v) : Derives r g m base y p v := by
+  cases step : infer r w g m base y p with
+  | none => simp [step] at ok
+  | some result =>
+    obtain rfl : result.val = v := by simpa [step] using ok
+    exact result.property
+
+#print axioms infer_sound
+end Omega.IdentityElimination

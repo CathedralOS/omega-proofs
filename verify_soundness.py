@@ -23,6 +23,10 @@ from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
 from soundness.conversion.check import check as check_conversion
 from soundness.dependent.check import check as check_dependent
+from soundness.indexed_roots.check import check as check_indexed_roots
+from soundness.identity.check import check as check_identity
+from soundness.ground.check import check as check_ground
+from soundness.typed_beta.check import check as check_typed_beta
 from soundness.inference_cache.check import check as check_inference_cache
 from soundness.importing.check import check as check_import
 from soundness.level_substitution.check import check as check_level_substitution
@@ -129,8 +133,12 @@ def checks():
     check_telescope(lean, verus, verify.COMPILER, out / "telescope", out / "term-substitution")
     check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_conversion(verus, verify.COMPILER, out / "conversion")
+    check_identity(lean, verify.COMPILER, out / "identity")
+    check_ground(verus, verify.COMPILER, out / "ground")
     check_application(verus, verify.COMPILER, out / "application")
     check_application_typed(lean, verus, verify.COMPILER, out / "application-typed")
+    check_typed_beta(lean, verus, verify.COMPILER, out / "typed-beta")
+    check_indexed_roots(verus, verify.COMPILER, out / "indexed-roots")
     check_inference_cache(verus, verify.COMPILER, out / "inference-cache", lean)
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")

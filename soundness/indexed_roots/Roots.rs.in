@@ -1,0 +1,289 @@
+use vstd::std_specs::cmp::OrdSpec;
+verus! {
+// IDs are handles into the two immutable modules. The source-identity predicate
+// uses both owning tables. A callback receipt describes one call during this run.
+#[derive(Copy,Clone)]
+struct Src { id:u64, parameter_count:usize, semantic_declaration:u64, callable:u64 }
+struct Row {source_contract:Src, ensure_ordinal:u32, evidence_source_position:u32, type_identity:u64,
+    certificate:Vec<u8>, assumption_closure:Vec<u32>}
+struct Module { identities:u64, rows:Vec<Row> }
+uninterp spec fn nonempty_text(table:u64,id:u64)->Option<Seq<char>>;
+uninterp spec fn source_identity(table:u64,a:Src,expected_table:u64,e:Src)->bool;
+uninterp spec fn grant_receipt(run:u64,call:int,trusted:Row,granted:Set<u32>)->bool;
+#[verifier::external_body]
+fn name_present(table:u64,id:u64)->(r:bool) ensures r==nonempty_text(table,id).is_some() {unimplemented!()}
+#[verifier::external_body]
+fn same_text(left:u64,l:u64,right:u64,r:u64)->(yes:bool)
+    ensures yes==(nonempty_text(left,l)==nonempty_text(right,r)) {unimplemented!()}
+#[verifier::external_body]
+fn same_source(left:u64,l:&Src,right:u64,r:&Src)->(yes:bool)
+    ensures yes==source_identity(left,*l,right,*r) {unimplemented!()}
+spec fn has_source(m:&Module,a:Row)->bool {
+    a.evidence_source_position<a.source_contract.parameter_count &&
+    nonempty_text(m.identities,a.type_identity).is_some() &&
+    nonempty_text(m.identities,a.source_contract.semantic_declaration).is_some() &&
+    nonempty_text(m.identities,a.source_contract.callable).is_some()
+}
+spec fn matching(m:&Module,a:Row,e:&Module,r:Row)->bool {
+    source_identity(m.identities,a.source_contract,e.identities,r.source_contract) &&
+        a.ensure_ordinal==r.ensure_ordinal && a.evidence_source_position==r.evidence_source_position &&
+        nonempty_text(m.identities,a.type_identity)==nonempty_text(e.identities,r.type_identity)
+}
+fn valid_source(m:&Module,actual:&Row)->(yes:bool) ensures yes==has_source(m,*actual)
+{ !( @@INVALID@@ ) }
+fn candidate(m:&Module,actual:&Row,e:&Module,row:&Row)->(yes:bool) ensures yes==matching(m,*actual,e,*row)
+{ @@MATCH@@ }
+spec fn unique_at(m:&Module,a:Row,e:&Module,j:usize)->bool {
+    j<e.rows.len() && matching(m,a,e,e.rows@[j as int]) &&
+        forall|k:int| 0<=k<e.rows.len() && #[trigger] matching(m,a,e,e.rows@[k]) ==> k==j
+}
+fn find_expected(m:&Module,actual:&Row,e:&Module)->(found:Result<usize,()>)
+    ensures found is Ok ==> unique_at(m,*actual,e,found->Ok_0)
+{
+    let mut first:Option<usize>=None;
+    let mut j=0;
+    while j<e.rows.len()
+        invariant j<=e.rows.len(),
+            match first {Some(p)=>p<j && matching(m,*actual,e,e.rows@[p as int]),None=>true},
+            forall|k:int| 0<=k<j && #[trigger] matching(m,*actual,e,e.rows@[k]) ==> first==Some(k as usize)
+        decreases e.rows.len()-j
+    {
+        if candidate(m,actual,e,&e.rows[j]) { @@UNIQUE@@ first=Some(j); }
+        j+=1;
+    }
+    match first {Some(p)=>Ok(p),None=>Err(())}
+}
+#[verifier::external_body]
+fn grants(run:u64,ordinal:usize,trusted:&Row)->(r:Result<BTreeSet<u32>,()>)
+    ensures r is Ok ==> btree_set_wf(&r->Ok_0) && grant_receipt(run,ordinal as int,*trusted,(r->Ok_0)@)
+{unimplemented!()}
+struct Item {decoded:DecodedCertificate,actual:usize,position:usize,granted:BTreeSet<u32>}
+spec fn prepared(m:&Module,e:&Module,run:u64,i:int,item:Item)->bool {
+    let a=m.rows@[i];
+    let t=e.rows@[item.position as int];
+    let j=value(item.decoded);
+    &&& item.actual==i && has_source(m,a) && unique_at(m,a,e,item.position)
+    &&& structural_read(a.certificate@)==Some(j)
+    &&& match structural_read(t.certificate@) {
+        Some(w)=>w.context.len()==0 && j.context.len()==0 && w.arity==j.arity && carrier(j)==carrier(w),None=>false}
+    &&& btree_set_wf(&item.granted) && grant_receipt(run,i,t,item.granted@)
+}
+fn prepare_item(m:&Module,e:&Module,i:usize,position:usize,run:u64)->(r:Result<Item,()>)
+    requires i<m.rows.len(),has_source(m,m.rows@[i as int]),unique_at(m,m.rows@[i as int],e,position)
+    ensures r is Ok ==> prepared(m,e,run,i as int,r->Ok_0) && r->Ok_0.position==position
+{
+    let actual=&m.rows[i]; let trusted=&e.rows[position];
+    @@DECODE@@
+    @@CLOSED@@
+    @@KEY@@
+    let granted=@@GRANT@@?;
+    Ok(Item{decoded,actual:i,position,granted})
+}
+spec fn missing(bits:Seq<bool>)->nat decreases bits.len() {
+    if bits.len()==0 {0} else {missing(bits.drop_first()) + if bits[0] {0nat} else {1nat}}
+}
+proof fn empty_marks(bits:Seq<bool>)
+    requires forall|i:int| 0<=i<bits.len() ==> !#[trigger] bits[i]
+    ensures missing(bits)==bits.len()
+    decreases bits.len()
+{
+    if bits.len()>0 { assert forall|i:int| 0<=i<bits.drop_first().len() implies !#[trigger] bits.drop_first()[i] by {assert(!bits[i+1]);} empty_marks(bits.drop_first());}
+}
+proof fn mark(bits:Seq<bool>,j:int)
+    requires 0<=j<bits.len(),!bits[j]
+    ensures missing(bits.update(j,true))+1==missing(bits)
+    decreases bits.len()
+{
+    if j==0 {assert(bits.update(j,true).drop_first()=~=bits.drop_first());}
+    else {assert(bits.update(j,true).drop_first()=~=bits.drop_first().update(j-1,true));mark(bits.drop_first(),j-1);}
+}
+proof fn complete_marks(bits:Seq<bool>)
+    requires missing(bits)==0
+    ensures forall|i:int| 0<=i<bits.len() ==> #[trigger] bits[i]
+    decreases bits.len()
+{
+    if bits.len()>0 {complete_marks(bits.drop_first());assert forall|i:int| 0<=i<bits.len() implies #[trigger] bits[i] by {
+        if i>0 {assert(bits.drop_first()[i-1]);}
+    }}
+}
+spec fn used(items:Seq<Item>,j:int)->bool {exists|i:int| 0<=i<items.len() && #[trigger] items[i].position==j}
+spec fn ordered_requests(items:Seq<Item>)->bool {
+    forall|i:int,k:int| 0<=i<k<items.len() ==> #[trigger] items[i].position!=#[trigger] items[k].position
+}
+fn prepare_roster(m:&Module,e:&Module,run:u64)->(r:Result<Vec<Item>,()>)
+    ensures r is Ok ==> {
+        let items=(r->Ok_0)@;
+        &&& items.len()==m.rows.len() && items.len()==e.rows.len() && ordered_requests(items)
+        &&& forall|i:int| 0<=i<items.len() ==> #[trigger] prepared(m,e,run,i,items[i])
+        &&& forall|j:int| 0<=j<e.rows.len() ==> #[trigger] used(items,j)
+    }
+{
+    @@LENGTH@@
+    let mut matched=vec![false;e.rows.len()];
+    let mut pending=Vec::<Item>::new();
+    proof {empty_marks(matched@);}
+    let mut i=0;
+    while i<m.rows.len()
+        invariant i<=m.rows.len(),e.rows.len()==m.rows.len(),pending.len()==i,matched.len()==e.rows.len(),
+            missing(matched@)+i==matched.len(),ordered_requests(pending@),
+            forall|k:int| 0<=k<i ==> #[trigger] prepared(m,e,run,k,pending@[k]),
+            forall|j:int| 0<=j<matched.len() ==> #[trigger] matched@[j]==used(pending@,j)
+        decreases m.rows.len()-i
+    {
+        let actual=&m.rows[i];
+        if !valid_source(m,actual){return Err(());}
+        let position=find_expected(m,actual,e)?;
+        @@USED@@
+        let ghost before=matched@;
+        @@MARK@@
+        let item=prepare_item(m,e,i,position,run)?;
+        let ghost old_items=pending@;
+        pending.push(item);
+        proof {
+            mark(before,position as int);
+            assert forall|j:int| 0<=j<matched.len() implies #[trigger] matched@[j]==used(pending@,j) by {
+                if j==position {assert(pending@[i as int].position==j);} else {
+                    if used(old_items,j) {let k=choose|k:int| 0<=k<old_items.len() && #[trigger] old_items[k].position==j;assert(pending@[k].position==j);}
+                    if used(pending@,j) {let k=choose|k:int| 0<=k<pending.len() && #[trigger] pending@[k].position==j;assert(old_items[k].position==j);}
+                }
+            }
+            assert forall|k:int| 0<=k<i implies #[trigger] old_items[k].position!=position by {
+                if old_items[k].position==position {assert(used(old_items,position as int));}
+            }
+        }
+        i+=1;
+    }
+    proof {
+        complete_marks(matched@);
+        assert forall|j:int| 0<=j<e.rows.len() implies #[trigger] used(pending@,j) by {assert(matched@[j]);}
+    }
+    Ok(pending)
+}
+
+spec fn exact_closure(order:Seq<u32>,dep:Set<u32>)->bool {
+    order.to_set()==dep && forall|i:int,j:int| 0<=i<j<order.len() ==> #[trigger] order[i]<#[trigger] order[j]
+}
+fn closure_differs(set:&BTreeSet<u32>,claimed:&Vec<u32>)->(different:bool)
+    requires btree_set_wf(set)
+    ensures !different ==> exact_closure(claimed@,set@)
+{
+    broadcast use vstd::std_specs::btree::group_btree_axioms;
+    let mut iter=set.iter();
+    let ghost all=iter.remaining();
+    let mut pos=0usize;
+    loop
+        invariant
+            pos<=claimed.len(),pos<=all.len(),iter.decrease() is Some,
+            iter.remaining()==all.skip(pos as int),all.unref().to_set()==set@,increasing_seq(all),
+            forall|i:int| 0<=i<pos ==> #[trigger] claimed@[i]==*all[i]
+        decreases iter.decrease()->Some_0
+    {
+        let ghost before=iter.remaining();
+        match iter.next() {
+            Some(item)=>{
+                if pos==claimed.len() || *item!=claimed[pos] {return true;}
+                assert(iter.remaining() =~= all.skip(pos+1));
+                pos+=1;
+            }
+            None=>{
+                if pos!=claimed.len() {return true;}
+                proof {
+                    vstd::std_specs::btree::axiom_increasing_seq_meaning(all);
+                    assert(claimed@ =~= all.unref());
+                    assert forall|i:int,j:int| 0<=i<j<claimed.len() implies #[trigger] claimed@[i]<#[trigger] claimed@[j] by {
+                        assert(<&u32 as OrdSpec>::cmp_spec(&all[i],&all[j]) is Less);
+                    }
+                }
+                return false;
+            }
+        }
+    }
+}
+fn verify_closure(item:&Item,actual:&Row)->(r:Result<(),()>)
+    requires btree_set_wf(&item.granted)
+    ensures r is Ok ==> exact_closure(actual.assumption_closure@,dependencies(value(item.decoded))) &&
+        dependencies(value(item.decoded)).subset_of(item.granted@)
+{
+    let decoded=&item.decoded;let granted=&item.granted;
+    @@CLOSURE@@
+    @@ATTACHED@@
+    @@DIFFERENCE@@
+    @@UNGRANTED@@
+    proof {
+        assert(ungranted@ =~= Set::empty());
+        assert forall|i:u32| closure@.contains(i) implies granted@.contains(i) by {
+            if !granted@.contains(i) {assert(ungranted@.contains(i));}
+        }
+    }
+    Ok(())
+}
+spec fn allowed(m:&Module,e:&Module,run:u64,i:int,p:usize)->bool {
+    let a=m.rows@[i]; let trusted=e.rows@[p as int];
+    &&& has_source(m,a) && unique_at(m,a,e,p)
+    &&& match (structural_read(a.certificate@),structural_read(trusted.certificate@)) {
+        (Some(j),Some(t))=>t.context.len()==0 && j.context.len()==0 && j.arity==t.arity &&
+            carrier(j)==carrier(t) && kernel_checked(j) && exact_closure(a.assumption_closure@,dependencies(j)) &&
+            exists|g:Set<u32>| #[trigger] grant_receipt(run,i,trusted,g) && dependencies(j).subset_of(g),
+        _=>false}
+}
+spec fn bijection(m:&Module,e:&Module,run:u64,map:Seq<usize>)->bool {
+    map.len()==m.rows.len() &&
+        (forall|i:int| 0<=i<map.len() ==> #[trigger] allowed(m,e,run,i,map[i])) &&
+        (forall|i:int,k:int| 0<=i<k<map.len() ==> #[trigger] map[i]!=#[trigger] map[k]) &&
+        (forall|j:int| 0<=j<e.rows.len() ==> #[trigger] map.contains(j as usize))
+}
+spec fn complete_request(m:&Module,e:&Module,run:u64)->bool {
+    m.rows.len()==e.rows.len() && exists|map:Seq<usize>| #[trigger] bijection(m,e,run,map)
+}
+#[verifier::loop_isolation(false)]
+fn verify_indexed(m:&Module,e:&Module,run:u64,arena:&TermArena,budget:&mut Budget)->(r:Result<(),()>)
+    requires obeys_key_model::<H>(),syntax_key_laws()
+    ensures r is Ok ==> complete_request(m,e,run)
+{
+    let pending=prepare_roster(m,e,run)?;
+    let mut judgments=Vec::<(u64,Certificate)>::new();let mut i=0;
+    while i<pending.len()
+        invariant i<=pending.len(),judgments.len()==i,
+            forall|k:int| 0<=k<i ==> #[trigger] original(judgments@[k].0,&judgments@[k].1)==value(pending@[k].decoded)
+        decreases pending.len()-i
+    {
+        let decoded=&pending[i].decoded;
+        let certificate=@@INPUT@@.clone();
+        judgments.push((@@ARENA@@.initial,certificate));
+        assert(original(judgments@[i as int].0,&judgments@[i as int].1)==value(pending@[i as int].decoded));
+        i+=1;
+    }
+    @@BATCH@@
+    let ghost map=pending@.map_values(|p:Item|p.position);
+    let mut i=0;
+    while i<pending.len()
+        invariant i<=pending.len(),pending.len()==m.rows.len(),pending.len()==e.rows.len(),
+            map.len()==pending.len(),forall|i:int| 0<=i<map.len() ==> #[trigger] map[i]==pending@[i].position,
+            forall|k:int| 0<=k<pending.len() ==> #[trigger] prepared(m,e,run,k,pending@[k]),
+            forall|k:int| 0<=k<pending.len() ==> #[trigger] kernel_checked(original(judgments@[k].0,&judgments@[k].1)),
+            forall|k:int| 0<=k<pending.len() ==> #[trigger] original(judgments@[k].0,&judgments@[k].1)==value(pending@[k].decoded),
+            forall|k:int| 0<=k<i ==> #[trigger] allowed(m,e,run,k,map[k])
+        decreases pending.len()-i
+    {
+        let item=&pending[i];
+        assert(prepared(m,e,run,i as int,*item));
+        verify_closure(item,&m.rows[item.actual])?;
+        proof {
+            assert(kernel_checked(original(judgments@[i as int].0,&judgments@[i as int].1)));
+            assert(grant_receipt(run,i as int,e.rows@[item.position as int],item.granted@));
+            assert(allowed(m,e,run,i as int,item.position));
+        }
+        i+=1;
+    }
+    proof {
+        assert forall|j:int| 0<=j<e.rows.len() implies #[trigger] map.contains(j as usize) by {
+            assert(used(pending@,j));
+            let k=choose|k:int| 0<=k<pending.len() && #[trigger] pending@[k].position==j;
+            assert(map[k]==j);
+        }
+        assert(bijection(m,e,run,map));
+        assert(complete_request(m,e,run));
+    }
+    Ok(())
+}
+}

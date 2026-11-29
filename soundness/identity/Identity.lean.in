@@ -1,0 +1,51 @@
+namespace Omega.Identity
+
+/-- The source projection interprets every handle in a single well-formed ambient context. -/
+inductive Layer (L : Type) where | relevant (level : L) | strict (level : L)
+inductive Input (H : Type) where | identity (ty left right : H) | refl (ty value : H)
+inductive Output (H L : Type) where | sortType (sort : Layer L) | identity (ty left right : H)
+
+structure Children (H L : Type) where
+  isType : H → Layer L → Prop
+  hasType : H → H → Prop
+  inferSort : H → Option (Layer L)
+  check : H → H → Bool
+  sortSound : ∀ t s, inferSort t = some s → isType t s
+  checkSound : ∀ t ty, check t ty = true → hasType t ty
+
+inductive Derives (w : Children H L) : Input H → Output H L → Prop where
+  | form : w.isType A (.relevant l) → w.hasType x A → w.hasType y A →
+      Derives w (.identity A x y) (.sortType (.relevant l))
+  | refl : w.isType A (.relevant l) → w.hasType a A →
+      Derives w (.refl A a) (.identity A a a)
+
+-- This code is generated from the normal-return paths of the Rust continuations.
+@@PROGRAM@@
+
+theorem infer_sound (w : Children H L) (t : Input H) (out : Output H L)
+    (success : infer w t = some out) : Derives w t out := by
+  cases t with
+  | identity A x y =>
+    cases hs : w.inferSort A with
+    | none => simp [infer,hs] at success
+    | some s =>
+      cases s with
+      | strict l => simp [infer,hs] at success
+      | relevant l =>
+        by_cases hx : w.check x A = true <;> by_cases hy : w.check y A = true <;>
+          simp [infer,hs,hx,hy] at success
+        subst out
+        exact .form (w.sortSound _ _ hs) (w.checkSound _ _ hx) (w.checkSound _ _ hy)
+  | refl A x =>
+    cases hs : w.inferSort A with
+    | none => simp [infer,hs] at success
+    | some s =>
+      cases s with
+      | strict l => simp [infer,hs] at success
+      | relevant l =>
+        by_cases hx : w.check x A = true <;> simp [infer,hs,hx] at success
+        subst out
+        exact .refl (w.sortSound _ _ hs) (w.checkSound _ _ hx)
+
+#print axioms infer_sound
+end Omega.Identity

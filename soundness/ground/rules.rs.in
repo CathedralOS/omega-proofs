@@ -1,0 +1,42 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Atom { Two, TwoZero, TwoOne, Empty, Universe(bool,u32) }
+
+spec fn number(x:Atom)->int {
+    match x {
+        Atom::Two=>0, Atom::TwoZero=>1, Atom::TwoOne=>2, Atom::Empty=>3,
+        Atom::Universe(strict,n)=>4 + 2*(n as int) + if strict {1int} else {0int},
+    }
+}
+spec fn ground(n:int)->bool {exists|x:Atom| #[trigger] number(x)==n}
+spec fn proves_atom(t:Atom,ty:Atom)->bool {
+    match t {
+        Atom::Two=>ty==Atom::Universe(false,0),
+        Atom::TwoZero|Atom::TwoOne=>ty==Atom::Two,
+        Atom::Empty=>ty==Atom::Universe(true,0),
+        Atom::Universe(_,l)=>match ty { Atom::Universe(false,k)=> k as nat == l as nat+1,_=>false },
+    }
+}
+spec fn ground_derivation(t:int,ty:int)->bool {
+    exists|x:Atom,y:Atom| number(x)==t && number(y)==ty && #[trigger] proves_atom(x,y)
+}
+proof fn number_injective(x:Atom,y:Atom)
+    requires number(x)==number(y),
+    ensures x==y,
+{
+    match (x,y) {
+        (Atom::Universe(s,_), Atom::Universe(t,_)) => { if s != t {} },
+        _ => {},
+    }
+}
+proof fn exact_atoms(x:Atom,y:Atom)
+    requires ground_derivation(number(x),number(y)),
+    ensures proves_atom(x,y),
+{
+    let (a,b)=choose|a:Atom,b:Atom| number(a)==number(x) && number(b)==number(y) && #[trigger] proves_atom(a,b);
+    number_injective(a,x);
+    number_injective(b,y);
+}
+uninterp spec fn other_derivation(sig:Seq<DeclView>,arity:u32,ctx:Seq<int>,t:int,ty:int)->bool;
+spec fn derives(sig:Seq<DeclView>, arity:u32, ctx:Seq<int>,term:int,ty:int)->bool {
+    if ground(term) && ground(ty) {ground_derivation(term,ty)} else {other_derivation(sig,arity,ctx,term,ty)}
+}
