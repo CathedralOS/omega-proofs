@@ -1,0 +1,320 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use integer_associated.omg as unit;
+use integer_sqrt.omg as sqrt;
+use square_order.omg as order;
+
+machine signed_power(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|unit|::act(s, signed_power(s, prev)))
+    }
+}
+
+machine parity(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|unit|::flip(parity(prev)))
+    }
+}
+
+public machine self_product(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::act(s, s), |nat|::Nat::Zero)
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine self_power(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::Nat::Zero)
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine inverse_sign(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::unit_between(s, |nat|::Nat::Zero), |unit|::sign(s))
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine div_is_product(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::act(s, |unit|::unit_between(t, |nat|::Nat::Zero)), |unit|::act(s, t))
+{
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> negative(s)
+    }
+    machine negative(s: |nat|::Nat) {
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+public machine square_of_unit_value(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(|unit|::act(s, s), |nat|::mul(|sqrt|::one(), |sqrt|::one())), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(|unit|::act(s, s), |nat|::mul(|sqrt|::one(), |sqrt|::one())), |nat|::Nat::Zero)
+{
+    self_product(s);
+}
+
+public machine unit_has_magnitude_one(s: |nat|::Nat, n: |nat|::Nat, u: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|unit|::positive(s, n), |unit|::positive(u, |sqrt|::one())),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(s, n), |unit|::negative(u, |sqrt|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(n, |sqrt|::one())
+{
+    |unit|::recover_magnitude(s, n);
+    |unit|::recover_magnitude(u, |sqrt|::one());
+    |unit|::equal_sums(|unit|::positive(s, n), |unit|::negative(s, n), |unit|::positive(u, |sqrt|::one()), |unit|::negative(u, |sqrt|::one()));
+    |order|::chain(n, |nat|::add(|unit|::positive(s, n), |unit|::negative(s, n)), |nat|::add(|unit|::positive(u, |sqrt|::one()), |unit|::negative(u, |sqrt|::one())));
+    |order|::chain(n, |nat|::add(|unit|::positive(u, |sqrt|::one()), |unit|::negative(u, |sqrt|::one())), |sqrt|::one());
+}
+
+public machine one_magnitude_has_unit(s: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |sqrt|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(s, n), |unit|::positive(|unit|::sign(s), |sqrt|::one())),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(s, n), |unit|::negative(|unit|::sign(s), |sqrt|::one()))
+{
+    |unit|::normalized_parts(s, |sqrt|::one());
+}
+
+public machine square_of_unit(s: |nat|::Nat, n: |nat|::Nat, u: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|unit|::positive(s, n), |unit|::positive(u, |sqrt|::one())),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(s, n), |unit|::negative(u, |sqrt|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero)
+{
+    unit_has_magnitude_one(s, n, u);
+    self_power(s);
+    one_square(n);
+}
+
+machine one_square(n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |sqrt|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::pow(n, |sqrt|::next(|sqrt|::one())), |sqrt|::one())
+{}
+
+public machine unit_power_magnitude(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::pow(|sqrt|::one(), n), |sqrt|::one())
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(k: |nat|::Nat) {
+    unit_power_magnitude(k);
+    |nat|::mul_one(|nat|::pow(|sqrt|::one(), k));
+    }
+}
+
+public machine negative_one_power_nonzero(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|unit|::positive(signed_power(|sqrt|::one(), n), |nat|::pow(|sqrt|::one(), n)), |unit|::negative(signed_power(|sqrt|::one(), n), |nat|::pow(|sqrt|::one(), n))), |sqrt|::one())
+{
+    unit_power_magnitude(n);
+    |unit|::recover_magnitude(signed_power(|sqrt|::one(), n), |nat|::pow(|sqrt|::one(), n));
+}
+
+machine parity_step(s: |nat|::Nat, f: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::act(s, |sqrt|::choose(f, |nat|::Nat::Zero, |unit|::sign(s))), |sqrt|::choose(|unit|::flip(f), |nat|::Nat::Zero, |unit|::sign(s)))
+{
+    transition f {
+        |nat|::Nat::Zero -> positive(s),
+        |nat|::Nat::Succ { prev } -> negative(s)
+    }
+    machine positive(s: |nat|::Nat) {
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine negative(s: |nat|::Nat) {
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+public machine power_by_parity(s: |nat|::Nat, n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(signed_power(s, n), |sqrt|::choose(parity(n), |nat|::Nat::Zero, |unit|::sign(s)))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(s, prev)
+    }
+    machine step(s: |nat|::Nat, k: |nat|::Nat) {
+    power_by_parity(s, k);
+    parity_step(s, parity(k));
+    }
+}
+
+machine at_tag(s: |nat|::Nat, f: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(signed_power(s, |unit|::sign(f)), |sqrt|::choose(f, |nat|::Nat::Zero, |unit|::sign(s)))
+{
+    transition f {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> negative(s)
+    }
+    machine negative(s: |nat|::Nat) {
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+machine normalized_flip(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::sign(|unit|::flip(k)), |unit|::flip(k))
+{
+    transition k {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine normalized_parity(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::sign(parity(n)), parity(n))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(k: |nat|::Nat) {
+    normalized_flip(parity(k));
+    }
+}
+
+machine power_equal(s: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(signed_power(s, a), signed_power(s, b))
+{}
+
+public machine power_mod_two(s: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(signed_power(s, n), signed_power(s, parity(n)))
+{
+    power_by_parity(s, n);
+    at_tag(s, parity(n));
+    normalized_parity(n);
+    power_equal(s, |unit|::sign(parity(n)), parity(n));
+    |order|::chain(signed_power(s, n), |sqrt|::choose(parity(n), |nat|::Nat::Zero, |unit|::sign(s)), signed_power(s, |unit|::sign(parity(n))));
+    |order|::chain(signed_power(s, n), signed_power(s, |unit|::sign(parity(n))), signed_power(s, parity(n)));
+}
+
+machine peel(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(a), |sqrt|::next(b))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |difference|::pred_succ(a);
+    |difference|::pred_succ(b);
+}
+
+machine subtract_equal(a: |nat|::Nat, b: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, d), |difference|::sub(b, d))
+{}
+
+machine zero_part(a: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, d), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Zero)
+{
+    |difference|::add_sub_cancel(a, d);
+    subtract_equal(|nat|::add(a, d), |nat|::Nat::Zero, d);
+    |difference|::zero_sub(d);
+    |order|::chain(a, |difference|::sub(|nat|::add(a, d), d), |difference|::sub(|nat|::Nat::Zero, d));
+    |order|::chain(a, |difference|::sub(|nat|::Nat::Zero, d), |nat|::Nat::Zero);
+}
+
+machine magnitude_at_most_one(k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g))
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::next(k), |sqrt|::one())
+{
+    |order|::root_bound_of_power(|nat|::Nat::Zero, |sqrt|::next(k), |sqrt|::next(|sqrt|::next(|sqrt|::one())), g);
+    |nat|::succ_add(k, |order|::root_gain(|nat|::mul(|sqrt|::next(k), |sqrt|::next(k)), g));
+    |order|::chain(|sqrt|::one(), |nat|::add(|sqrt|::next(k), |order|::root_gain(|nat|::mul(|sqrt|::next(k), |sqrt|::next(k)), g)), |sqrt|::next(|nat|::add(k, |order|::root_gain(|nat|::mul(|sqrt|::next(k), |sqrt|::next(k)), g))));
+    peel(|nat|::Nat::Zero, |nat|::add(k, |order|::root_gain(|nat|::mul(|sqrt|::next(k), |sqrt|::next(k)), g)));
+    zero_part(k, |order|::root_gain(|nat|::mul(|sqrt|::next(k), |sqrt|::next(k)), g));
+}
+
+public machine square_le_three(s: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g))
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero)
+{
+    magnitude_at_most_one(k, g);
+    one_square(|sqrt|::next(k));
+    self_power(s);
+}
+
+public machine square_lt_four(s: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(|sqrt|::next(|sqrt|::next(|sqrt|::one()))), |nat|::add(|sqrt|::next(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), g))
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero)
+{
+    |nat|::succ_add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g);
+    |order|::chain(|sqrt|::next(|sqrt|::next(|sqrt|::next(|sqrt|::one()))), |nat|::add(|sqrt|::next(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), g), |sqrt|::next(|nat|::add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g)));
+    peel(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g));
+    square_le_three(s, k, g);
+}
+
+machine equal_power(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::pow(a, |sqrt|::next(|sqrt|::one())), |nat|::pow(b, |sqrt|::next(|sqrt|::one())))
+{}
+
+machine equal_next(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::next(a), |sqrt|::next(b))
+{}
+
+machine same_parts(s: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(s, a), |unit|::positive(s, b)),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(s, a), |unit|::negative(s, b))
+{}
+
+public machine nonzero_square_le_three(s: |nat|::Nat, n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(n, |sqrt|::next(|sqrt|::one())), g)),
+        |proof|::Identity::<|nat|::Nat>(n, |sqrt|::next(k))
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero)
+{
+    equal_power(n, |sqrt|::next(k));
+    |order|::same_add(|nat|::pow(n, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g);
+    |order|::chain(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(n, |sqrt|::next(|sqrt|::one())), g), |nat|::add(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())), g));
+    square_le_three(s, k, g);
+    same_parts(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())));
+    |order|::chain(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |sqrt|::one());
+    |order|::chain(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero);
+}
+
+public machine nonzero_square_lt_four(s: |nat|::Nat, n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::next(|sqrt|::next(|sqrt|::next(|sqrt|::one()))), |nat|::add(|sqrt|::next(|nat|::pow(n, |sqrt|::next(|sqrt|::one()))), g)),
+        |proof|::Identity::<|nat|::Nat>(n, |sqrt|::next(k))
+ensures |proof|::Identity::<|nat|::Nat>(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |sqrt|::one()),
+        |proof|::Identity::<|nat|::Nat>(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero)
+{
+    equal_power(n, |sqrt|::next(k));
+    equal_next(|nat|::pow(n, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())));
+    |order|::same_add(|sqrt|::next(|nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |sqrt|::next(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), g);
+    |order|::chain(|sqrt|::next(|sqrt|::next(|sqrt|::next(|sqrt|::one()))), |nat|::add(|sqrt|::next(|nat|::pow(n, |sqrt|::next(|sqrt|::one()))), g), |nat|::add(|sqrt|::next(|nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), g));
+    square_lt_four(s, k, g);
+    same_parts(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one())));
+    |order|::chain(|unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |unit|::positive(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |sqrt|::one());
+    |order|::chain(|unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(n, |sqrt|::next(|sqrt|::one()))), |unit|::negative(signed_power(s, |sqrt|::next(|sqrt|::one())), |nat|::pow(|sqrt|::next(k), |sqrt|::next(|sqrt|::one()))), |nat|::Nat::Zero);
+}
