@@ -1,4 +1,4 @@
-import RuntimeHeadCheck
+import RuntimePiComparison
 import SignatureEntries
 import VariableWrites
 
@@ -93,28 +93,29 @@ theorem inferred_type (live : reindex read ids = some v) (invoked : Inferred rea
 
 def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (ops : HeadMachine.Operations σ) (B : Type) (w goal : Key) : Prop :=
-  ∃ (p : Host B Locals Key), ∃ sort limit scopes final hist,
+  ∃ (p : Host Key Locals Key), ∃ sort, ∃ phases : Omega.DriverFlow.PiProgram.Calls (State σ) Key B,
+    ∃ limit scopes final hist,
     p.context [] = ⟨0,.empty⟩ ∧ RecordedRequest v ds limit scopes (p.request [] goal) ∧
     RecordedRequest v ds limit scopes (p.request [] w) ∧
-    Exec (Root.headStructural p read pre v ds ops sort)
-      (.ready (ordinary (Root.headStructural p read pre v ds ops sort) [] w goal) [] (fun _ => none)) final hist ∧
+    Exec (Root.piObserved p read pre v ds ops sort phases)
+      (.ready (ordinary (Root.piObserved p read pre v ds ops sort phases) [] w goal) [] (fun _ => none)) final hist ∧
     Writes v ds read limit scopes hist
 
 theorem body_checked (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
     (prim : HeadMachine.PrimitiveReads read ops) (invoked : BodyRun read pre v ds ops B w goal) :
     ∃ T : Tm 0, Reads read goal (erase T) ∧ CheckedAt read (signature (v.graph ds)) w T := by
-  obtain ⟨p,sort,_,_,_,_,empty,wanted,witness,ran,writes⟩ := invoked
+  obtain ⟨p,sort,phases,_,_,_,_,empty,wanted,witness,ran,writes⟩ := invoked
   obtain ⟨_,k,_,typedGoal,typedWitness,_,matched⟩ :=
-    Root.physical_children (p:=Root.headStructural p read pre v ds ops sort)
+    Root.physical_children (p:=Root.piObserved p read pre v ds ops sort phases)
       live .empty wanted witness ran (fun z hz => recorded_ordinary_write live ds (ordinary_write live writes z hz))
   change PhysicalTyping read _ (p.context []) goal _ at typedGoal
   change PhysicalTyping read _ (p.context []) w k at typedWitness
   rw [empty] at typedGoal typedWitness
   obtain ⟨T,_,goalRead,_,_⟩ := typedGoal
   obtain ⟨t,I,wRead,iRead,synth⟩ := typedWitness
-  obtain ⟨_,_,_,_,_,_,relevant,comparison⟩ := matched.2 rfl
+  obtain ⟨_,_,_,receipt⟩ := matched.2 rfl
   exact ⟨T,goalRead,k,I,⟨t,I,wRead,iRead,synth⟩,iRead,
-    Root.comparison_converts live packed prim relevant comparison iRead goalRead⟩
+    Root.pi_receipt_converts live packed prim receipt iRead goalRead⟩
 
 structure Evidence (read : Reader) (v : View ids) (ops : HeadMachine.Operations σ) (calls : Calls σ)
     (B : Type) : Prop where
@@ -192,17 +193,16 @@ theorem authorized (live : reindex read ids = some v) (actual : List Declaration
     (goalRequest : RecordedRequest v ds limit scopes (p.request ctx ids[e.val]))
     (witnessRequest : RecordedRequest v ds limit scopes (p.request ctx ids[h.val]))
     (empty : p.context ctx = ⟨0,.empty⟩)
-    (exec : Exec (Root.headStructural p read actual v ds ops sort)
-      (.ready (ordinary (Root.headStructural p read actual v ds ops sort) ctx ids[h.val] ids[e.val]) ctx initial) final hist)
+    (exec : Exec (Root.piObserved p read actual v ds ops sort phases)
+      (.ready (ordinary (Root.piObserved p read actual v ds ops sort phases) ctx ids[h.val] ids[e.val]) ctx initial) final hist)
     (writes : Writes v ds read limit scopes hist)
     (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
     (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
     ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
       ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
-  exact Root.authorized_returned_heads live actual decls ops (infer read ops calls)
-    (fun packed ok => public_inference live packed prim ev ok)
-    (fun packed ok => body_checked live packed prim (ev.checked packed ok))
-    prior signatureRun h e T requested prim past goalRequest witnessRequest empty exec (ordinary_write live writes) walk grants policy
+  have formed := signature_formed live decls prim ev prior signatureRun
+  exact Root.authorized_pi_receipt live actual decls formed h e T requested prim past
+    goalRequest witnessRequest empty exec (ordinary_write live writes) walk grants policy
 
 #print axioms authorized
 #print axioms inferred_type
