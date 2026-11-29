@@ -15,9 +15,11 @@ use terminal_codec::{
 enum Goal {
     Universal,
     Identity,
+    Declaration(u32),
 }
 
 struct Types {
+    level: u32,
     sort: TermHandle,
     parameter: TermHandle,
     universal: TermHandle,
@@ -42,6 +44,7 @@ impl Types {
             codomain: arrow,
         });
         Self {
+            level,
             sort,
             parameter,
             universal,
@@ -49,10 +52,11 @@ impl Types {
         }
     }
 
-    fn goal(&self, goal: Goal) -> TermHandle {
+    fn goal(&self, arena: &mut TermArena, goal: Goal) -> TermHandle {
         match goal {
             Goal::Universal => self.universal,
             Goal::Identity => self.identity,
+            Goal::Declaration(index) => name(arena, index),
         }
     }
 }
@@ -96,6 +100,25 @@ fn declarations(a: &mut TermArena, t: &Types) -> Vec<Declaration> {
     ]
 }
 
+// Row 5 reduces to the universal type through two definitions and a beta
+// step. Its discarded argument names row 0, which the original goal retains.
+fn alias_declarations(a: &mut TermArena, t: &Types) -> Vec<Declaration> {
+    let mut rows = declarations(a, t);
+    let sort = a.insert(Term::Sort(Sort::Type(Level::Constant(
+        t.level.checked_add(1).unwrap(),
+    ))));
+    rows.push(Declaration::definition(0, sort, t.universal));
+    let body = name(a, 4);
+    let function = a.insert(Term::Lambda {
+        domain: t.universal,
+        body,
+    });
+    let argument = name(a, 0);
+    let alias = a.insert(Term::Apply { function, argument });
+    rows.push(Declaration::definition(0, sort, alias));
+    rows
+}
+
 struct Submission {
     proof: ProofTerm,
     key: Vec<u8>,
@@ -113,7 +136,8 @@ impl Submission {
         let t = Types::new(&mut a, level);
         let rows = signature(&mut a, &t);
         let term = witness(&mut a, &t);
-        let c = MathematicalCertificate::with_signature(rows, vec![], term, t.goal(goal));
+        let expected = t.goal(&mut a, goal);
+        let c = MathematicalCertificate::with_signature(rows, vec![], term, expected);
         assert_eq!(
             certificate_assumption_closure(&a, &c),
             required.iter().copied().collect()
@@ -127,7 +151,7 @@ impl Submission {
         caller.insert(Term::TwoOne);
         let t = Types::new(&mut caller, level);
         let rows = signature(&mut caller, &t);
-        let ty = t.goal(goal);
+        let ty = t.goal(&mut caller, goal);
         let wanted = MathematicalCertificate::with_signature(rows, vec![], ty, ty);
         let key = mathematical_carrier_key(&caller, &wanted).unwrap();
         Self { proof, key }
@@ -198,6 +222,40 @@ fn main() {
             }
             proof.verify(&[1]).unwrap();
         }
+        let alias = Submission::build(
+            level,
+            alias_declarations,
+            |a, _| name(a, 3),
+            Goal::Declaration(5),
+            &[0, 1],
+        );
+        for (grants, missing) in [
+            (&[][..], &[0, 1][..]),
+            (&[0][..], &[1][..]),
+            (&[1][..], &[0][..]),
+        ] {
+            assert!(matches!(
+                alias.verify(grants),
+                Err(Error::UngrantedAssumptions(ref actual)) if actual == &missing.iter().copied().collect()
+            ));
+        }
+        alias.verify(&[0, 1]).unwrap();
+        let direct = Submission::build(
+            level,
+            alias_declarations,
+            |a, _| name(a, 3),
+            Goal::Universal,
+            &[1],
+        );
+        // The two goals compute to the same type but identify distinct requests.
+        let retargeted = Submission {
+            proof: alias.proof,
+            key: direct.key,
+        };
+        assert!(matches!(
+            retargeted.verify(&[0, 1]),
+            Err(Error::KernelCarrierMismatch)
+        ));
     }
     println!("Universal grants: both literal levels matched all receiver decisions.");
 }

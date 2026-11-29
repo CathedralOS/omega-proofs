@@ -49,38 +49,71 @@ private theorem bottom_formation (s : Sig) (l : Nat) :
     Checks s .empty (ordinaryBottom l) (.univ (max (l+1) l)) :=
   ⟨_,.pi .sort .refl (.var 0) .refl,_,.refl,.refl⟩
 
--- Unused declarations may have any well-formed type. If the witness and
--- its goal reached only definitions, strengthening would yield a closed
--- derivation in the ranked model.
-theorem ordinary_bottom_needs_opaque {t : Tm 0} (bounded : Bounded s count)
-    (wf : GoodSig s) (checked : Checks s .empty t (ordinaryBottom l)) :
-    ∃ i d, Needed s .empty t (ordinaryBottom l) i ∧ s i = some d ∧ d.body = none := by
-  apply Classical.byContradiction
-  intro noneReachable
-  have permit : ∀ i d, Needed s .empty t (ordinaryBottom l) i →
-      s i = some d → d.body = none → i ∈ ([] : List Nat) :=
-    fun i d used hit bodyless => False.elim (noneReachable ⟨i,d,used,hit,bodyless⟩)
-  obtain ⟨g,derivation⟩ := no_premises
-    (authorized_judgment bounded wf .empty checked (bottom_formation s l) permit 0)
-  exact Consistency.no_universal_element .relevant (.lit l) (closed g t) derivation
+-- Keep the original goal in the dependency walk. Its type may unfold through
+-- a definition or reduce away an argument that names an opaque declaration.
+theorem convertible_grants_have_no_assignment {t T : Tm 0}
+    (ok : Authorized u count level s .empty t T grants) (eq : Conv s T (ordinaryBottom l)) :
+    ∃ w : Telescope u (restrict s (Needed s .empty t T)) count,
+      (∀ j, w.name j ∈ grants) ∧ ∀ ρ σ τ, ¬ Consistency.Envs ρ w.ctx σ τ := by
+  obtain ⟨w,_,_,_,_,permitted,ext,_,world,_,typed⟩ := ok
+  cases ext
+  let K := Needed s .empty t T
+  have restricted : Conv (restrict s K) T (ordinaryBottom l) :=
+    conversion_transport (fun _ used _ edge => .step used edge) (restrict_agrees s K) eq
+      (fun _ seen => .root (by simp [roots,seen])) (by simp [InSet,ordinaryBottom,refs])
+  have same := lower_conv restricted w.values Fin.elim0 world.unfolds
+  refine ⟨w,permitted,?_⟩
+  intro ρ σ τ assignment
+  apply Consistency.no_universal_under_assignment .relevant (.lit l) _ assignment
+  apply FormationTyping.DependentRules.Derivation.coreConvert typed same
+  exact .pi (.sort trivial) (.var 0)
 
--- Each binder names a reachable opaque declaration. Together their declared
--- types must have no satisfying assignment in the closed consistency model.
 theorem bottom_grants_have_no_assignment {t : Tm 0}
     (ok : Authorized u count level s .empty t (ordinaryBottom l) grants) :
     ∃ w : Telescope u (restrict s (Needed s .empty t (ordinaryBottom l))) count,
-      (∀ j, w.name j ∈ grants) ∧
-      ∀ ρ σ τ, ¬ Consistency.Envs ρ w.ctx σ τ := by
-  obtain ⟨w,_,_,_,_,permitted,ext,_,_,_,typed⟩ := ok
-  cases ext
-  refine ⟨w,permitted,?_⟩
-  intro ρ σ τ assignment
-  exact Consistency.no_universal_under_assignment .relevant (.lit l) _ assignment typed
+      (∀ j, w.name j ∈ grants) ∧ ∀ ρ σ τ, ¬ Consistency.Envs ρ w.ctx σ τ :=
+  convertible_grants_have_no_assignment ok ⟨_,.refl,.refl⟩
 
-#print axioms bottom_grants_have_no_assignment
+theorem convertible_bottom_needs_opaque {t T : Tm 0} (bounded : Bounded s count)
+    (wf : GoodSig s) (checked : Checks s .empty t T) (formed : Checks s .empty T (.univ level))
+    (eq : Conv s T (ordinaryBottom l)) :
+    ∃ i d, Needed s .empty t T i ∧ s i = some d ∧ d.body = none := by
+  apply Classical.byContradiction
+  intro absent
+  have permit : ∀ i d, Needed s .empty t T i →
+      s i = some d → d.body = none → i ∈ ([] : List Nat) :=
+    fun i d used hit bodyless => False.elim (absent ⟨i,d,used,hit,bodyless⟩)
+  obtain ⟨w,granted,impossible⟩ := convertible_grants_have_no_assignment
+    (authorized_judgment bounded wf .empty checked formed permit 0) eq
+  rcases w with ⟨n,ctx,values,names,formed',rows,origin,retained⟩
+  cases n with
+  | zero =>
+    cases ctx
+    exact impossible (fun _ => 0) Fin.elim0 Fin.elim0 .empty
+  | succ i => exact List.not_mem_nil (granted 0)
+
+theorem ordinary_bottom_needs_opaque {t : Tm 0} (bounded : Bounded s count)
+    (wf : GoodSig s) (checked : Checks s .empty t (ordinaryBottom l)) :
+    ∃ i d, Needed s .empty t (ordinaryBottom l) i ∧ s i = some d ∧ d.body = none :=
+  convertible_bottom_needs_opaque bounded wf checked (bottom_formation s l) ⟨_,.refl,.refl⟩
 
 -- Identify one specific ordinal in the completed walk and the caller's
 -- grants. Granting an unrelated declaration cannot satisfy this conclusion.
+theorem completed_convertible_needs_grant {H : Type} [DecidableEq H] {w e : H}
+    {out : List (Vertex H)} {grants : List Nat} {t T : Tm 0}
+    {get : H → TermRow H} {rows : Nat → Option (DeclRow H)}
+    (bounded : Bounded s count) (wf : GoodSig s) (checked : Checks s .empty t T)
+    (formed : Checks s .empty T (.univ level)) (eq : Conv s T (ordinaryBottom l))
+    (agrees : RowsAgree get rows s) (witness : Stored get w t) (expected : Stored get e T)
+    (walk : Closure.Run (next get rows) [] (heapRoots [] w e) out)
+    (policy : (out.filterMap (onlyOpaque rows)).all grants.contains = true) :
+    ∃ i d, Needed s .empty t T i ∧ s i = some d ∧ d.body = none ∧
+      i ∈ out.filterMap (onlyOpaque rows) ∧ i ∈ grants := by
+  obtain ⟨i,d,used,hit,bodyless⟩ := convertible_bottom_needs_opaque bounded wf checked formed eq
+  have roots := same_roots (Γ := .empty) (ctx := []) (Paired.nil) witness expected
+  have found := (report_exact agrees roots (completed_report walk) i).mpr ⟨needed_seen used,d,hit,bodyless⟩
+  exact ⟨i,d,used,hit,bodyless,found,List.contains_iff_mem.mp (List.all_eq_true.mp policy i found)⟩
+
 theorem completed_bottom_needs_grant {H : Type} [DecidableEq H] {w e : H}
     {out : List (Vertex H)} {grants : List Nat} {t : Tm 0}
     {get : H → TermRow H} {rows : Nat → Option (DeclRow H)}
@@ -89,12 +122,20 @@ theorem completed_bottom_needs_grant {H : Type} [DecidableEq H] {w e : H}
     (walk : Closure.Run (next get rows) [] (heapRoots [] w e) out)
     (policy : (out.filterMap (onlyOpaque rows)).all grants.contains = true) :
     ∃ i d, Needed s .empty t (ordinaryBottom l) i ∧ s i = some d ∧ d.body = none ∧
-      i ∈ out.filterMap (onlyOpaque rows) ∧ i ∈ grants := by
-  obtain ⟨i,d,used,hit,bodyless⟩ := ordinary_bottom_needs_opaque bounded wf checked
-  have roots := same_roots (Γ := .empty) (ctx := []) (Paired.nil) witness expected
-  have found := (report_exact agrees roots (completed_report walk) i).mpr ⟨needed_seen used,d,hit,bodyless⟩
-  exact ⟨i,d,used,hit,bodyless,found,List.contains_iff_mem.mp (List.all_eq_true.mp policy i found)⟩
+      i ∈ out.filterMap (onlyOpaque rows) ∧ i ∈ grants :=
+  completed_convertible_needs_grant bounded wf checked (bottom_formation s l) ⟨_,.refl,.refl⟩
+    agrees witness expected walk policy
 
+-- The receiver fixture uses these two definitions as its requested type.
+-- The argument names row 0 even though evaluation discards it.
+example (inner : s 4 = some ⟨.univ (l+1), some (ordinaryBottom l)⟩)
+    (outer : s 5 = some ⟨.univ (l+1), some (.app (.lam (ordinaryBottom l) (.const 4)) (.const 0))⟩) :
+    Conv s (.const 5 : Tm 0) (ordinaryBottom l) :=
+  ⟨_,.cons (.delta outer rfl) (.cons .beta (.cons (.delta inner rfl) .refl)),.refl⟩
+
+#print axioms convertible_grants_have_no_assignment
+#print axioms bottom_grants_have_no_assignment
+#print axioms completed_convertible_needs_grant
 #print axioms ordinary_bottom_needs_opaque
 #print axioms completed_bottom_needs_grant
 end Omega.Strengthening.GlobalTerms
