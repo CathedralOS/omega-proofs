@@ -1,0 +1,80 @@
+#[derive(Copy,Clone)]
+enum Work {Enter{term:Handle,scope:u32},Finish{term:Handle,scope:u32}}
+#[derive(Copy,Clone)]
+struct Value {h:Handle,tree:Ghost<Tree>}
+#[derive(Copy,Clone)]
+struct Memo {term:Ghost<Handle>,scope:Ghost<u32>,value:Value}
+pub(super) open spec fn view(a:&Arena,h:Handle)->Tree {witness(a,h).0}
+pub(super) open spec fn wanted(a:&Arena,h:Handle,d:nat,x:Tree)->Tree {substituted(view(a,h),x,d)}
+pub(super) open spec fn leaf_identity(a:&Arena,h:Handle,d:u32,x:Handle)->Option<Handle>{
+    let t=read(a,h).unwrap();
+    if edges(&t).len()>0 {None}
+    else if let Term::Variable(i)=t {if i==d {Some(x)} else if i<d {Some(h)} else {None}}
+    else {Some(h)}
+}
+spec fn parts(a:&Arena,h:Handle,d:nat,x:Tree)->Seq<Tree>{
+    let e=edges(&read(a,h).unwrap());
+    Seq::new(e.len(),|j:int|wanted(a,e[j].0,(d+e[j].1) as nat,x))
+}
+spec fn values(v:Seq<Value>)->Seq<Tree> {v.map_values(|z:Value|z.tree@)}
+spec fn backed(a:&Arena,v:Value)->bool {known(a,v.h) && view(a,v.h)==v.tree@}
+spec fn valid_values(a:&Arena,v:Seq<Value>)->bool {forall|i:int|0<=i<v.len() ==> backed(a,#[trigger] v[i])}
+spec fn code(h:Handle,d:u32)->u128 {((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
+fn key(h:Handle,d:u32)->(k:u128) ensures k==code(h,d){((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
+proof fn unique_key(h:Handle,d:u32,g:Handle,e:u32)
+    requires code(h,d)==code(g,e) ensures h==g && d==e
+{
+    let a=h.arena_index;let b=h.generation;let c=g.arena_index;let f=g.generation;
+    assert(((((a as u128)<<64)|((b as u128)<<32)|(d as u128)) ==
+            (((c as u128)<<64)|((f as u128)<<32)|(e as u128))) ==> a==c && b==f && d==e) by(bit_vector);
+}
+spec fn memo_good(start:&Arena,now:&Arena,x:Tree,m:Map<u128,Memo>)->bool {
+    forall|k:u128| #[trigger] m.contains_key(k) ==> {
+        let z=m[k];k==code(z.term@,z.scope@) && known(start,z.term@) && backed(now,z.value) &&
+        z.value.tree@==wanted(start,z.term@,z.scope@ as nat,x)
+    }
+}
+proof fn retain_values(start:&Arena,old:&Arena,now:&Arena,x:Tree,v:Seq<Value>,m:Map<u128,Memo>)
+    requires now.keeps(old),valid_values(old,v),memo_good(start,old,x,m)
+    ensures valid_values(now,v),memo_good(start,now,x,m)
+{
+    assert forall|i:int|0<=i<v.len() implies backed(now,#[trigger] v[i]) by {old_witness(old,now,v[i].h);}
+    assert forall|k:u128| #[trigger] m.contains_key(k) implies {
+        let z=m[k];k==code(z.term@,z.scope@) && known(start,z.term@) && backed(now,z.value) &&
+        z.value.tree@==wanted(start,z.term@,z.scope@ as nat,x)
+    } by {old_witness(old,now,m[k].value.h);}
+}
+spec fn completes(a:&Arena,x:Tree,p:Seq<Work>,v:Seq<Tree>,goal:Tree)->bool decreases p.len() {
+    if p.len()==0 {v==seq![goal]} else {
+        match p.last(){
+            Work::Enter{term,scope}=>known(a,term) && completes(a,x,p.drop_last(),v.push(wanted(a,term,scope as nat,x)),goal),
+            Work::Finish{term,scope}=>{
+                let cs=parts(a,term,scope as nat,x);let cut=v.len()-cs.len();
+                known(a,term) && cs.len()>0 && cut>=0 && v.skip(cut)==cs &&
+                completes(a,x,p.drop_last(),v.take(cut).push(wanted(a,term,scope as nat,x)),goal)
+            }
+        }
+    }
+}
+proof fn enter(a:&Arena,x:Tree,p:Seq<Work>,v:Seq<Tree>,h:Handle,d:u32,g:Tree)
+    requires known(a,h) ensures completes(a,x,p.push(Work::Enter{term:h,scope:d}),v,g)==completes(a,x,p,v.push(wanted(a,h,d as nat,x)),g)
+{assert(p.push(Work::Enter{term:h,scope:d}).drop_last() =~= p);}
+proof fn start_finish(a:&Arena,x:Tree,p:Seq<Work>,v:Seq<Tree>,h:Handle,d:u32,g:Tree)
+    requires known(a,h),parts(a,h,d as nat,x).len()>0,completes(a,x,p,v.push(wanted(a,h,d as nat,x)),g)
+    ensures completes(a,x,p.push(Work::Finish{term:h,scope:d}),v+parts(a,h,d as nat,x),g)
+{
+    let cs=parts(a,h,d as nat,x);assert((v+cs).take(v.len() as int) =~= v);assert((v+cs).skip(v.len() as int) =~= cs);
+    assert(p.push(Work::Finish{term:h,scope:d}).drop_last() =~= p);
+}
+proof fn pushed(v:Seq<Value>,r:Value) ensures values(v.push(r))==values(v).push(r.tree@)
+{assert(values(v.push(r)) =~= values(v).push(r.tree@));}
+proof fn constructor(a:&Arena,h:Handle,d:nat,x:Tree)
+    requires known(a,h),edges(&read(a,h).unwrap()).len()>0
+    ensures wanted(a,h,d,x)==node(&read(a,h).unwrap(),parts(a,h,d,x))
+{
+    root_equation(a,h);let t=view(a,h);let e=edges(&read(a,h).unwrap());
+    if t->Node_label is Variable {assert(read(a,h).unwrap() is Variable);reveal(edges);assert(false);}
+    let a1=Seq::new(t->Node_children.len(),|j:int|substituted(t->Node_children[j],x,(d+t->Node_binders[j]) as nat));
+    assert(a1 =~= parts(a,h,d,x));
+    assert(substituted(t,x,d)->Node_children =~= a1);
+}

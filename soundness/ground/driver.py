@@ -423,7 +423,7 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
 
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
-    from soundness.ground import application_driver, lambda_driver, named, products
+    from soundness.ground import application_driver, direct_lambda, lambda_driver, named, physical_substitution, products
     from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
 
@@ -451,7 +451,12 @@ def check(verus, compiler, out, receiver=None):
     with_keys = products.attach(with_keys, compiler)
     with_keys = application_driver.attach(with_keys, compiler)
     with_keys = lambda_driver.attach(with_keys, compiler)
+    with_keys = physical_substitution.attach(with_keys, compiler)
+    with_substitution = with_keys
+    with_keys = direct_lambda.attach(with_substitution, compiler)
     verify_case(verus, out, "atomic_receiver", with_keys)
+    physical_substitution.controls(verus,compiler,with_substitution,out/"substitution")
+    direct_lambda.controls(verus,compiler,with_substitution,out/"direct-lambdas")
     lambda_driver.check_controls(verus, compiler, with_keys, out / "lambdas")
     application_driver.check_controls(verus, compiler, with_keys, out / "applications")
     products.check_controls(verus, compiler, with_keys, out / "products")

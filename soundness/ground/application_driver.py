@@ -235,8 +235,8 @@ def check_controls(verus, compiler, code, out):
         ),
         (
             "return_codomain_instead_of_argument",
-            "assert(i==0);x",
-            "assert(i==0);Handle{identity:codomain,row:x.row}",
+            "super::Fiber::Variable(_)=>Handle{identity:pair,row:x.row}",
+            "super::Fiber::Variable(_)=>Handle{identity:codomain,row:x.row}",
             "postcondition not satisfied",
             "substitute_fiber",
             "application_driver",

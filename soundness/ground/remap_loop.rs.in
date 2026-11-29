@@ -1,0 +1,124 @@
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+#[verifier::rlimit(50)]
+pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,root),closed_argument(old(s),x)
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        leaf_identity(&old(s).terms,root,scope,x).is_some() ==> *final(s)==*old(s) && r.is_ok(),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(h) ==> known(&final(s).terms,h) &&
+            view(&final(s).terms,h)==wanted(&old(s).terms,root,scope as nat,view(&old(s).terms,x)) &&
+            (leaf_identity(&old(s).terms,root,scope,x) matches Some(id) ==> h==id)
+{
+    broadcast use {vstd::std_specs::hash::group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost start=s.terms;let ghost arg=view(&start,x);let ghost goal=wanted(&start,root,scope as nat,arg);
+    let ghost exact=leaf_identity(&start,root,scope,x);
+    if permits_skip(s,root,scope,Ghost(arg)){return Ok(root);}
+    let mut pending=vec![Work::Enter{term:root,scope}];
+    let mut results=Vec::<Value>::new();
+    let mut mapped=std::collections::HashMap::<u128,Memo>::new();
+    proof {let p=seq![];let v=seq![];
+        assert(pending@ =~= p.push(Work::Enter{term:root,scope}));
+        assert(values(results@) =~= v);assert(v.push(goal) =~= seq![goal]);enter(&start,arg,p,v,root,scope,goal);}
+    loop
+        invariant allocation_ready(&s.terms),variable_bounds(s),s.terms.keeps(&start),closed_argument(s,x),view(&s.terms,x)==arg,
+            forall|k:Handle| #[trigger] start.live(k) ==> s.entry(k)==old(s).entry(k),
+            vstd::std_specs::hash::hash_map_inv(&mapped),memo_good(&start,&s.terms,arg,mapped@),
+            valid_values(&s.terms,results@),completes(&start,arg,pending@,values(results@),goal),
+            exact.is_some() ==> *s==*old(s),
+            exact matches Some(id) ==> (pending@==seq![Work::Enter{term:root,scope}] && results.len()==0 && mapped@.len()==0) ||
+                (pending.len()==0 && results.len()==1 && results@[0].h==id),
+    {
+        let ghost p=pending@;let ghost v=results@;
+        let Some(work)=pending.pop() else {
+            assert(values(v)==seq![goal]);assert(values(v)[0]==v[0].tree@);assert(v.len()==1);
+            return Ok(results.pop().unwrap().h);
+        };
+        assert(p==pending@.push(work));
+        let (term,scope)=match work {Work::Enter{term,scope}|Work::Finish{term,scope}=>(term,scope)};
+        proof {old_witness(&start,&s.terms,term);root_equation(&start,term);}
+        let encoded=key(term,scope);
+        let ghost expect=wanted(&start,term,scope as nat,arg);
+        let ghost before=*s;
+        let result=match work {
+            Work::Enter{..}=>{
+                proof {enter(&start,arg,pending@,values(v),term,scope,goal);}
+                if let Some(hit)=mapped.get(&encoded) {
+                    let found=hit.value;
+                    proof {unique_key(term,scope,hit.term@,hit.scope@);pushed(v,found);}
+                    results.push(found);continue;
+                }
+                if permits_skip(s,term,scope,Ghost(arg)) {Value{h:term,tree:Ghost(expect)}}
+                else {
+                    let slots=s.represented_row(term).ordered_edges();
+                    let ghost es=edges(&read(&start,term).unwrap());
+                    if slots.is_empty() {
+                        let r=leaf(s,term,scope,x);
+                        proof {keeps_transitive(&start,&before.terms,&s.terms);}
+                        r?
+                    } else {
+                        let ghost prefix=pending@;
+                        pending.push(Work::Finish{term,scope});
+                        proof {start_finish(&start,arg,prefix,values(v),term,scope,goal);}
+                        let mut n=slots.len();assert(parts(&start,term,scope as nat,arg).take(n as int) =~= parts(&start,term,scope as nat,arg));
+                        while n>0
+                            invariant n<=slots.len(),completes(&start,arg,pending@,values(v)+parts(&start,term,scope as nat,arg).take(n as int),goal),
+                            decreases n,
+                        {
+                            n-=1;
+                            let (child,b)=slots[n];
+                            let d=scope.checked_add(b).ok_or(())?;
+                            proof {
+                                let pre=values(v)+parts(&start,term,scope as nat,arg).take(n as int);
+                                assert(known(&start,child));
+                                assert(pre.push(wanted(&start,child,d as nat,arg)) =~= values(v)+parts(&start,term,scope as nat,arg).take(n+1));
+                                enter(&start,arg,pending@,pre,child,d,goal);
+                            }
+                            pending.push(Work::Enter{term:child,scope:d});
+                        }
+                        assert(values(v)+parts(&start,term,scope as nat,arg).take(0) =~= values(v));
+                        continue;
+                    }
+                }
+            },
+            Work::Finish{..}=>{
+                let slots=s.represented_row(term).ordered_edges();
+                let mut children=[term;4];
+                let ghost cut=v.len()-slots.len();
+                let mut n=slots.len();
+                while n>0
+                    invariant n<=slots.len(),results@==v.take(cut+n),results.len()==cut+n,
+                        forall|j:int|n<=j<slots.len() ==> #[trigger] children@[j]==v[cut+j].h,
+                    decreases n,
+                {
+                    n-=1;children[n]=results.pop().unwrap().h;
+                    assert(results@ =~= v.take(cut+n));
+                }
+                let kids=&children[..slots.len()];let mut i=0usize;let mut changed=false;
+                while i<slots.len() && !changed
+                    invariant i<=slots.len(),!changed ==> forall|j:int|0<=j<i ==> #[trigger] slots@[j].0==kids@[j],
+                    decreases slots.len()-i,
+                {changed=!slots[i].0.same_handle(&kids[i]);i+=1;}
+                proof {
+                    assert forall|j:int|0<=j<kids.len() implies known(&s.terms,#[trigger] kids@[j]) &&
+                        view(&s.terms,kids@[j])==parts(&start,term,scope as nat,arg)[j] by {
+                        assert(backed(&s.terms,v[cut+j]));
+                        assert(values(v).skip(cut)[j]==values(v)[cut+j]);}
+                    assert(values(results@) =~= values(v).take(cut));
+                }
+                let r=finish(s,Ghost(start),term,scope,kids,changed,Ghost(arg));
+                proof {keeps_transitive(&start,&before.terms,&s.terms);}
+                r?
+            },
+        };
+        proof {
+            keeps_transitive(&start,&before.terms,&s.terms);
+            keep_argument(&before,s,x);
+            retain_values(&start,&before.terms,&s.terms,arg,results@,mapped@);
+            assert(result.tree@==expect);assert(backed(&s.terms,result));
+            pushed(results@,result);
+        }
+        mapped.insert(encoded,Memo{term:Ghost(term),scope:Ghost(scope),value:result});
+        results.push(result);
+    }
+}
