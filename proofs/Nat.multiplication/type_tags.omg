@@ -1,0 +1,23 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+// Lean defines Multiplicative Nat as Nat, with identity conversions in both directions.
+machine to_add(x: |nat|::Nat) -> |nat|::Nat { transition { _ -> (x) } }
+machine of_add(n: |nat|::Nat) -> |nat|::Nat { transition { _ -> (n) } }
+
+// The tagged monoid uses the Nat additive scalar action, whose implementation is n * x.
+machine power(x: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (of_add(|nat|::mul(n, to_add(x)))) }
+}
+
+public machine to_add_pow(x: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(to_add(power(x, n)), |nat|::mul(to_add(x), n))
+{
+    |nat|::mul_comm(n, to_add(x));
+}
+
+public machine of_add_mul(a: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(of_add(|nat|::mul(a, b)), power(of_add(a), b))
+{
+    to_add_pow(of_add(a), b);
+}
