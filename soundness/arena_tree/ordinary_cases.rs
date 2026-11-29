@@ -363,7 +363,73 @@ fn open_beta_case() {
     println!("physical roots {}", key(result));
 }
 
+// Both occurrences of x on the left share a row. The right term uses
+// separate rows for x; changing only its last occurrence to y breaks equality.
+fn open_comparison_case() {
+    let mut arena = TermArena::new();
+    let domain = arena.insert(Term::Sort(Sort::Type(Level::Constant(1))));
+    let result_function = arena.insert(Term::Pi {
+        domain,
+        codomain: domain,
+    });
+    let function_type = arena.insert(Term::Pi {
+        domain,
+        codomain: result_function,
+    });
+    let context = Context::empty()
+        .extend(function_type)
+        .extend(domain)
+        .extend(domain);
+    let mut application = |share, last_index| {
+        let f = arena.insert(Term::Variable(2));
+        let x = arena.insert(Term::Variable(1));
+        let last = if share {
+            x
+        } else {
+            arena.insert(Term::Variable(last_index))
+        };
+        let first = arena.insert(Term::Apply {
+            function: f,
+            argument: x,
+        });
+        arena.insert(Term::Apply {
+            function: first,
+            argument: last,
+        })
+    };
+    let shared = application(true, 1);
+    let separate = application(false, 1);
+    let different = application(false, 0);
+    for (other, equal) in [(separate, true), (different, false)] {
+        assert_eq!(arena.structurally_equal_shifted(shared, other, 0), equal);
+        assert_eq!(
+            mathematical_kernel::convertible(
+                &mut arena,
+                &context,
+                shared,
+                other,
+                domain,
+                &mut Budget::default(),
+            )
+            .unwrap(),
+            equal
+        );
+    }
+    println!("physical case opencompare");
+    let mut seen = Vec::new();
+    for h in [shared, separate, different] {
+        emit(&arena, h, &mut seen);
+    }
+    println!(
+        "physical roots {} {} {}",
+        key(shared),
+        key(separate),
+        key(different)
+    );
+}
+
 fn main() {
+    open_comparison_case();
     open_beta_case();
     root_checks();
     sort_case();

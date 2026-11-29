@@ -52,6 +52,18 @@ private def compareRoots (a b : Key) : Option Bool := do
 example : compareRoots @@ROOT_INFERRED@@ @@ROOT_GOAL@@ = some true := by decide
 example : compareRoots @@ROOT_INFERRED@@ @@ROOT_OTHER@@ = some false := by decide
 
+private def compareOpenRows (l r : Key) := do
+  let v ← reindex (fun h => opencompare.lookup h) (opencompare.map Prod.fst)
+  return Root.equalRows v [] ⟨l,r,l⟩
+
+example : readRoot opencompare @@OPEN_SHARED@@ 0 = none := by decide
+example : readRoot opencompare @@OPEN_SHARED@@ 3 = some (.app (.app (.var 2) (.var 1)) (.var 1)) := by decide
+example : (@@OPEN_SHARED@@ : Key) ≠ @@OPEN_SEPARATE@@ := by decide
+example : compareOpenRows @@OPEN_SHARED@@ @@OPEN_SEPARATE@@ = some true := by decide
+example : compareOpenRows @@OPEN_SHARED@@ @@OPEN_DIFFERENT@@ = some false := by decide
+example : let h : Key := @@OPEN_SHARED@@
+    compareOpenRows ⟨h.slot,h.generation+1⟩ ⟨h.slot,h.generation+1⟩ = some false := by decide
+
 private def identity : Tree := .lam (.univ 0) (.lam (.var 0) (.var 0))
 private def identityType : Tree := .pi (.univ 0) (.pi (.var 0) (.var 1))
 
