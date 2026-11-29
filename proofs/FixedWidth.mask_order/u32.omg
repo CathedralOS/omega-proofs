@@ -1,0 +1,53 @@
+machine successor_below_max(x: u32)
+requires x <= 4294967294u32
+ensures x < (x +% 1u32)
+{}
+
+machine all_ones()
+ensures (0u32 -% 1u32) == 4294967295u32
+{}
+
+machine below_max(x: u32)
+requires x != 4294967295u32
+ensures x <= 4294967294u32
+{}
+
+machine transitive(x: u32, y: u32, z: u32)
+requires x <= y
+requires y < z
+ensures x < z
+{}
+
+public machine and_le_left(x0: u32, x1: u32)
+ensures ((x0 & x1) <= x0)
+{}
+
+public machine and_le_right(x0: u32, x1: u32)
+ensures ((x0 & x1) <= x1)
+{}
+
+public machine left_le_or(x0: u32, x1: u32)
+ensures (x0 <= (x0 | x1))
+{}
+
+public machine right_le_or(x0: u32, x1: u32)
+ensures (x1 <= (x0 | x1))
+{}
+
+public machine lt_add_one(x0: u32)
+requires (x0 != (0u32 -% 1u32))
+ensures (x0 < (x0 +% 1u32))
+{
+    all_ones();
+    below_max(x0);
+    successor_below_max(x0);
+}
+
+public machine and_lt_add_one(x0: u32, x1: u32)
+requires (x1 != (0u32 -% 1u32))
+ensures ((x0 & x1) < (x1 +% 1u32))
+{
+    and_le_right(x0, x1);
+    lt_add_one(x1);
+    transitive(x0 & x1, x1, x1 +% 1u32);
+}

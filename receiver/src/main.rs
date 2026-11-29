@@ -59,8 +59,7 @@ fn replay(id: &str, path: &Path) -> Result<()> {
                 "{} matched integer-theory assumptions",
                 integer_theory::assumption_count(ty, order)
             ),
-            Port::WordAndComm(_) | Port::WordOrComm(_) | Port::WordXorSelf(_) =>
-                String::from("independently checked word-decision assumptions"),
+            Port::Word(_, _) => String::from("independently checked word-decision assumptions"),
             _ => String::from("no axioms"),
         },
         port.negative()
@@ -119,7 +118,7 @@ fn replay_citation(
         return Err("the saved theorem has unexpected free hypotheses or level parameters".into());
     }
     match port {
-        Port::WordAndComm(_) | Port::WordOrComm(_) | Port::WordXorSelf(_) => {
+        Port::Word(_, _) => {
             let node = proof_admission::ProofNode {
                 conclusion: required.clone(),
                 rule: proof_admission::ProofRule::Primitive(

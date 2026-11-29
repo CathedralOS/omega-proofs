@@ -1,0 +1,13 @@
+use u8.omg as bounds;
+
+data MaskBound = machine(x: u8, y: u8) ensures x <= (x | y);
+
+machine apply_bound<Law: MaskBound>(x: u8, y: u8)
+ensures x <= (x | y)
+{
+    Law(x, y);
+}
+
+machine main() {
+    apply_bound::<|bounds|::left_le_or>(255u8, 1u8);
+}

@@ -2445,6 +2445,42 @@ def fixed_width_order_equivalences():
                            replay=False)
 
 
+def fixed_width_mask_order_ports():
+    for width in INTEGER_WIDTHS:
+        carrier, scalar = f"UInt{width}", f"u{width}"
+        both = f"x0: {scalar}, x1: {scalar}"
+        for name, parameters, lean_statement, requirement, goal, false_goal in (
+            ("and_le_left", both, f"∀ (x y : {carrier}), x &&& y ≤ x",
+             "", "((x0 & x1) <= x0)", "((x0 & x1) < x0)"),
+            ("and_le_right", both, f"∀ (x y : {carrier}), x &&& y ≤ y",
+             "", "((x0 & x1) <= x1)", "((x0 & x1) < x1)"),
+            ("left_le_or", both, f"∀ (x y : {carrier}), x ≤ x ||| y",
+             "", "(x0 <= (x0 | x1))", "(x0 < (x0 | x1))"),
+            ("right_le_or", both, f"∀ (x y : {carrier}), y ≤ x ||| y",
+             "", "(x1 <= (x0 | x1))", "(x1 < (x0 | x1))"),
+            ("lt_add_one", f"x0: {scalar}", f"∀ (x : {carrier}), x ≠ -1 → x < x + 1",
+             f"requires (x0 != (0{scalar} -% 1{scalar}))\n",
+             f"(x0 < (x0 +% 1{scalar}))", f"((x0 +% 1{scalar}) < x0)"),
+            ("and_lt_add_one", both, f"∀ (x y : {carrier}), y ≠ -1 → x &&& y < y + 1",
+             f"requires (x1 != (0{scalar} -% 1{scalar}))\n",
+             f"((x0 & x1) < (x1 +% 1{scalar}))", "((x0 & x1) < x1)"),
+        ):
+            header = f"public machine {name}({parameters})\n"
+            original = header + requirement + "ensures " + goal
+            controls = [NegativeControl(original, header + requirement + "ensures " + false_goal,
+                                        (f"cannot prove ensures contract for exit from {name}",))]
+            if requirement:
+                helper = "below_max" if name == "lt_add_one" else "lt_add_one"
+                controls.append(NegativeControl(original, header + "ensures " + goal,
+                                                (f"cannot prove requires contract for call {helper} from {name}",)))
+            declaration = f"{carrier}.{name}"
+            replay = width in (8, 64) and name in ("and_le_left", "left_le_or")
+            yield Port(declaration, "FixedWidthMaskOrder", declaration, controls,
+                       source_directory="FixedWidth.mask_order", source_name=f"{scalar}.omg",
+                       axiom_dependencies=("propext", "Quot.sound"), lean_type=lean_statement, replay=replay,
+                       saved_caller=f"{scalar}_{name}_caller.omg" if replay else "main.omg")
+
+
 def fixed_width_ring_ports():
     # The signed and unsigned declarations can use different axioms for the same law.
     common = (
@@ -3334,6 +3370,7 @@ PORTS = (
     ),
     *fixed_width_comparison_ports(),
     *fixed_width_order_equivalences(),
+    *fixed_width_mask_order_ports(),
     *fixed_width_bound_ports(),
     *fixed_width_ring_ports(),
     *fixed_width_bitwise_ports(),
@@ -3963,6 +4000,9 @@ def verify_artifact_substitutions(out, receiver=None):
                 ):
                     refuse(port, supplied, out / port / f"cross-{kind}-refusal.log")
     for expected, supplied, label in (
+        ("UInt8.left_le_or", "UInt8.and_le_left", "bound-operation"),
+        ("UInt64.and_le_left", "UInt8.and_le_left", "bound-width"),
+        ("UInt8.and_comm", "UInt8.and_le_left", "bound-relation"),
         ("Int8.or_comm", "Int8.and_comm", "operation"),
         ("UInt8.and_comm", "Int8.and_comm", "signedness"),
         ("Int16.and_comm", "Int8.and_comm", "width"),
