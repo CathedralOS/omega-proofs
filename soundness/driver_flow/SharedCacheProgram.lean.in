@@ -1,0 +1,32 @@
+import LeafCacheProgram
+
+namespace Omega.Strengthening.Runtime.SharedCache
+open ArenaGrants Omega.DriverFlow.Handles
+
+abbrev Fresh (σ ε : Type) :=
+  List Key → Key → TermRow Key → Table Key → σ → Option (Except ε Key × Table Key × σ)
+
+inductive Event (ε : Type) | hit (out : Key) | stored (out : Key) | refused (error : ε)
+  deriving DecidableEq
+
+structure Result (σ ε : Type) where
+  scope : Nat
+  heap : σ
+  table : Table Key
+  event : Event ε
+
+/-- The fresh body executes with the live cache. Its recursive calls may
+    populate entries before it returns either an inferred handle or an error. -/
+def run (ops : LeafCache.Primitives σ) (fresh : Fresh σ ε) (hs : List Key) (subject : Key)
+    (initial : Table Key) (s : σ) : Option (Result σ ε) := do
+  let (scope,afterScope) := LeafCache.selectedScope ops hs subject s
+  match initial (scope,subject) with
+  | some cached => return ⟨scope,afterScope,initial,.hit @HIT@⟩
+  | none =>
+    let row ← ops.read subject afterScope
+    let (answer,childTable,next) ← fresh hs subject row initial afterScope
+    match answer with
+    | .error e => return ⟨scope,next,childTable,.refused e⟩
+    | .ok child => return ⟨scope,next,put @BASE@ (scope,@STORE_KEY@) @STORE_VALUE@,.stored @RETURN@⟩
+
+end Omega.Strengthening.Runtime.SharedCache

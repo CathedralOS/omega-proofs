@@ -9,6 +9,7 @@ from soundness.driver_flow import (
     beta_readback,
     binder_program,
     leaf_cache,
+    shared_cache,
     variable_write,
     public_entries,
     signature_check,
@@ -24,7 +25,7 @@ from soundness.strengthening.grant_consistency_check import (
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / "inference_cache"
 CASES = {
-    "inferenceTree": tuple("TREE_" + field for field in ("U0", "U1", "S", "A", "F", "PI", "VAR", "APP", "LAMBDA", "RESULT", "WRONG", "CARRIER", "CARRIER_TYPE", "PI_RESULT")),
+    "inferenceTree": tuple("TREE_" + field for field in ("U0", "U1", "S", "A", "F", "PI", "VAR", "APP", "LAMBDA", "RESULT", "WRONG", "CARRIER", "CARRIER_TYPE", "PI_RESULT", "BAD_APPLY")),
     "leafcache": ("LEAF_SORT","SECOND_SORT","LEAF_SUCCESSOR","SEPARATE_SUCCESSOR","LEAF_ALIAS","LEAF_BODY"),
     "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
     "binders": tuple("BINDER_" + name for name in ("OUTER", "ANNOTATION", "SMALL", "LARGE", "X", "Y", "SMALL_HEAD", "LARGE_HEAD", "PI", "FORMATION", "BODY", "LAMBDA", "LAMBDA_TYPE", "BODY_TYPE", "BAD_PI")),
@@ -133,6 +134,7 @@ def fixture(output):
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@SHARED_CACHE@@", (HERE / "SharedCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@CACHE_EXECUTION@@", (HERE / "CacheExecutionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SIGNATURE_PROOF@@", (HERE / "SignatureExample.lean.in").read_text(encoding="utf8"))
@@ -429,6 +431,7 @@ def check(lean, compiler, out, modules):
     }, CACHE)
     binder_program.check(run, compiler, CACHE, mir)
     leaf_cache.check(run, compiler, CACHE, mir)
+    shared_cache.check(run, compiler, CACHE, mir)
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():

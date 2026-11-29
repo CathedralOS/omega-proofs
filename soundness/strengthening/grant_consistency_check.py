@@ -101,6 +101,8 @@ def module_runner(lean, out, module_dirs):
             "BinderProgram",
             "BinderExecution",
             "RecursiveBinder",
+            "SharedCacheProgram",
+            "SharedCacheExecution",
             "LeafCacheProgram",
             "LeafCacheExecution",
             "RuntimePiComparison",

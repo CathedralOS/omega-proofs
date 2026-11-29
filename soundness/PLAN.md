@@ -60,6 +60,8 @@ The missing function-type inversion can be pursued independently of the producti
 
 For scheduled inference of variables, literal universes and constants with no universe arguments, the receiver now takes a run of the extracted cache program. Lean derives typing at the handle that the child returned and the cache stored. A failed lookup or computation preserves the previous cache table. The theorem still requires a faithful view of the arena, correct scope selection and local contracts for allocation, binder shifting and instantiation. [Cache execution theorem](inference_cache/LeafCacheExecution.lean)
 
+For all six ordinary physical rows, the compiled driver now supplies the cache lookup and the write on return from a fresh inference. Nested calls share the table. A hit obtains typing from previous writes. On success the parent stores the child’s returned handle and preserves the other entries the child left. On refusal it returns the child’s table. The theorem assumes the fresh body restores the suspended caller when it succeeds, preserves the history of nested writes and establishes typing for its returned handle. The public application fixture exercises a child hit on the path to an argument mismatch. [Shared cache theorem](inference_cache/SharedCacheExecution.lean) · [Compiled application replay](arena_tree/SharedCacheExample.lean.in)
+
 ## Extending the theorem
 
 Once the shared judgment can express the hard dependent comparison, develop these families concurrently. Attach each family to the same driver theorem and prove that its successful operations preserve the same arena, cache and context invariants.

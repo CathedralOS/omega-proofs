@@ -1,0 +1,54 @@
+namespace InferenceTree
+open OrdinaryInference Omega.DriverFlow.Handles
+
+-- Run each inference callback of the compiled application through the shared
+-- wrapper. The counter observes instantiation or shifting and therefore
+-- distinguishes the second lookup of f from a second fresh inference.
+private def cacheOps : LeafCache.Primitives Nat where
+  required h _ := match reader h with
+    | some (.constant _) => some 0
+    | some (.variable i) => some (i+1)
+    | some (.apply _ _) => if h = @@TREE_BAD_APPLY@@ then some 0 else some 1
+    | _ => none
+  scope _ s := (7,s)
+  read h _ := reader h
+  shift h n s := if n = 1 then some (h,s+1) else none
+  insertSort _ _ := none
+  instantiate h s := (.ok h,s+1)
+
+private def cachedChildren (hs : List Key) : Application.Calls (Table Key × Nat) where
+  infer st h := do
+    let fresh : SharedCache.Fresh Nat LeafCache.Fault := fun ctx _ row table s => do
+      let (answer,next) ← LeafCache.compute cacheOps pre ctx row s
+      return (answer,table,next)
+    let r ← SharedCache.run cacheOps fresh hs h st.2.1 st.2.2
+    match r.event with
+    | .hit k | .stored k => return (k,(st.1,r.table,r.heap))
+    | .refused _ => none
+  insert l s := if l = 0 then some (@@TREE_CARRIER@@,s) else none
+  compare st x d c := if d = @@TREE_A@@ ∧ c = @@TREE_CARRIER@@ then some (x == d,st) else none
+  replace b a s := if b = @@TREE_A@@ ∧ a = @@TREE_VAR@@ then some (@@TREE_A@@,s) else none
+
+private def applicationBody : SharedCache.Fresh Nat (Key × Key) := fun hs h _ table s => do
+  let heads : HeadMachine.Operations (Table Key × Nat) :=
+    ⟨fun k st => (some k,st),fun _ _ _ => none,fun _ _ _ => none⟩
+  let (result,_,m,n) ← Application.runAt reader ids pre heads (cachedChildren hs) (1,table,s) h
+  match result with
+  | .returned out => return (.ok out,m,n)
+  | .mismatch d actual => return (.error (d,actual),m,n)
+  | _ => none
+
+private def empty : Table Key := fun _ => none
+private def probe (h : Key) := do
+  let r ← SharedCache.run cacheOps applicationBody [@@TREE_A@@] h empty 0
+  return (r.event,r.heap,r.table (0,@@TREE_F@@),r.table (7,@@TREE_VAR@@),
+    r.table (0,@@TREE_A@@),r.table (r.scope,h))
+
+-- Both subjects and the exact mismatch operands come from public infer_type.
+-- A successful parent preserves three child writes. The refused f f reuses
+-- its callee for the argument, retains two child writes, and skips its own.
+example : probe @@TREE_APP@@ =
+    some (.stored @@TREE_A@@,3,some @@TREE_PI@@,some @@TREE_A@@,some @@TREE_S@@,some @@TREE_A@@) := rfl
+example : probe @@TREE_BAD_APPLY@@ =
+    some (.refused (@@TREE_A@@,@@TREE_PI@@),2,some @@TREE_PI@@,none,some @@TREE_S@@,none) := rfl
+end InferenceTree
