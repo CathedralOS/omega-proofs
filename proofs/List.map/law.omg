@@ -2,16 +2,16 @@ use {omega}/language/core/foundation.omg as proof;
 
 public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
 
-let map<u: |proof|::Level, v: |proof|::Level,
+public let map<u: |proof|::Level, v: |proof|::Level,
     A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, xs: List<A>): List<B> =
     match xs {
         List::Nil -> List::Nil,
         List::Cons { head, tail } -> List::Cons { head: f(head), tail: map::<A, B>(f, tail) }
     };
 
-let nil<u: |proof|::Level, A: |proof|::Type<u>>(): List<A> = List::Nil;
+public let nil<u: |proof|::Level, A: |proof|::Type<u>>(): List<A> = List::Nil;
 
-let cons<u: |proof|::Level, A: |proof|::Type<u>>(head: A, tail: List<A>): List<A> =
+public let cons<u: |proof|::Level, A: |proof|::Type<u>>(head: A, tail: List<A>): List<A> =
     List::Cons { head: head, tail: tail };
 
 let append<u: |proof|::Level, A: |proof|::Type<u>>(xs: List<A>, ys: List<A>): List<A> =

@@ -600,6 +600,36 @@ def list_map_ports():
                    "        nil::<C>());", ("propext",), case="Cons", arguments="u, v, w, A, B, C")
 
 
+def list_map_consumer_ports():
+    mapped = "|list|::map::<A, B>(f, xs)"
+    for name, machine, wrapper, expected, wrong, case, axioms in [
+        ("map_singleton", "map_singleton", "mapSingleton", "singleton::<B>(f(a))", "|list|::nil::<B>()", None, ()),
+        ("head?_map", "head_map", "headMap", "map_optional::<A, B>(f, head_optional::<A>(xs))",
+         "|opt|::Optional::None", "Cons", ()),
+        ("map_tail?", "map_tail_optional", "mapTailOptional", f"tail_optional::<B>({mapped})",
+         "|opt|::Optional::None", "Cons", ()),
+        ("map_tail", "map_tail", "mapTail", f"tail::<B>({mapped})", mapped, "Cons", ("propext",)),
+        ("map_concat", "map_concat", "mapConcat", f"concat::<B>({mapped}, f(a))", mapped, "Nil", ("propext",)),
+    ]:
+        refusal = f"cannot prove ensures contract for `{machine}`"
+        wrong_result = refusal if not case else f"{refusal} in the case `{case}`"
+        controls = [NegativeControl(f"        {expected});", f"        {wrong});",
+                                    (wrong_result, "no available equality proves the stated Identity"))]
+        if case:
+            start = f"ensures {machine}_statement::<A, B>(xs)\n{{\n    transition xs {{\n"
+            empty = "        |list|::List::Nil -> {},\n"
+            controls.append(NegativeControl(start + empty, start, ("match over `List` does not cover `List::Nil`",)))
+        if machine == "map_concat":
+            citation = "map_concat::<u, v, A, B>(tail);"
+            controls.extend((
+                NegativeControl(citation, "", (f"{refusal} in the case `Cons`",)),
+                NegativeControl(citation, citation.replace("(tail)", "(xs)"), ("not a field of the dispatched case",)),
+            ))
+        yield Port(f"List.{name}", "ListMap", f"ListMap.{wrapper}", controls, source_directory="List.map",
+                   source_name="consumers.omg", source_dependencies=("law.omg",), axiom_dependencies=axioms,
+                   replay=False)
+
+
 def list_flatten_ports():
     def law(name, wrapper, changes, axioms=("propext",)):
         controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{name}`",))
@@ -1525,6 +1555,7 @@ PORTS = (
     *list_slice_ports(),
     *list_flatten_ports(),
     *list_map_ports(),
+    *list_map_consumer_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
