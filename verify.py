@@ -82,6 +82,33 @@ def product_ports():
                        [("C -> E", "(h, f)", "(other, f)"), ("D -> F", "(i, g)", "(other, g)")])
 
 
+def product_projection_ports():
+    maps = "(f: A -> C) -> (g: B -> D) -> "
+    source_pair = "|prod|::swap::<A, B>(p)"
+    mapped_pair = "|prod|::map::<A, B, C, D>(f, g, p)"
+    for name, wrapper, parameters, output, left, right in [
+        ("fst_swap", "fstSwap", "A, B", "B", f"|prod|::first::<B, A>({source_pair})", "|prod|::second::<A, B>(p)"),
+        ("snd_swap", "sndSwap", "A, B", "A", f"|prod|::second::<B, A>({source_pair})", "|prod|::first::<A, B>(p)"),
+        ("map_fst", "mapFst", "A, B, C, D", "C", f"|prod|::first::<C, D>({mapped_pair})", "f(|prod|::first::<A, B>(p))"),
+        ("map_snd", "mapSnd", "A, B, C, D", "D", f"|prod|::second::<C, D>({mapped_pair})", "g(|prod|::second::<A, B>(p))"),
+    ]:
+        equality = f"|proof|::Identity::<{output}>("
+        if name.startswith("map_"):
+            equality = maps + equality + f"\n        {left},\n        "
+        else:
+            equality += left + ", "
+        original = equality + right + ");"
+        wrong = f"(change: {output} -> {output}) -> " + equality + f"change({right}));"
+        case = f"ensures {name}_statement::<{parameters}>(p)\n{{\n"
+        split = "    transition p { |prod|::Pair::Mk { first, second } -> {} }"
+        failure = f"cannot prove ensures contract for `{name}`"
+        reason = "no available equality proves the stated Identity"
+        yield Port(f"Prod.{name}", "ProdProjections", f"ProductProjections.{wrapper}", [
+            NegativeControl(original, wrong, (failure + " in the case `Mk`", reason)),
+            NegativeControl(case + split, case, (failure + ":", reason)),
+        ], source_directory="Prod", source_name="projections.omg", source_dependencies=("operations.omg",), replay=False)
+
+
 def option_consumer_ports():
     def equation(name, group, original, replacement, *, case=None, axioms=()):
         diagnostic = f"cannot prove ensures contract for `{name}`"
@@ -796,6 +823,7 @@ PORTS = (
     *sum_getter_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
+    *product_projection_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
