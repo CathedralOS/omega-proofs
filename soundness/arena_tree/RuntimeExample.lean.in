@@ -4,7 +4,7 @@ import BetaReadback
 import VariableWrites
 import RuntimePrefix
 import RuntimeCheck
-import RuntimeHeadCheck
+import RuntimePiComparison
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -207,4 +207,5 @@ example : refusesDecl ⟨false,0,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,1,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,0,@@PARENT@@,some @@STALE@@⟩ := by decide
 @@SORT_PROOF@@
+@@PI_PROOF@@
 end Omega.Strengthening.Runtime.Example

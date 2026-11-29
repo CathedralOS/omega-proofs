@@ -1,0 +1,100 @@
+private def piRead : Reader := fun h => picompare.lookup h
+private def piView := (reindex piRead (picompare.map Prod.fst)).get (by decide)
+private abbrev piState (n : Nat) : Root.ComparisonState Unit := some (n, ())
+
+-- The retained heap contains both bound variables, the beta redex and all
+-- four Pi heads printed by the public Rust example. A single beta step uses
+-- the redex's own argument; the other heads need no contraction.
+private def piOps : HeadMachine.Operations Unit where
+  instantiateEmpty := fun _ s => (none,s)
+  substitute := fun b x s =>
+    if b = @@PI_INNER@@ ∧ x = @@PI_OUTER@@ then some (x,s) else none
+  insertApply := fun _ _ _ => none
+
+-- These fixture callbacks reuse the displayed universe handles. Contexts on
+-- the open terms are checked explicitly. Allocation and inference histories
+-- of the public Rust call are separate from this finite comparison replay.
+private def fixtureInfer (ctx : List Key) (h : Key) : Option Key :=
+  if h = @@PI_LARGE@@ then some @@PI_TOP@@
+  else if h = @@PI_SMALL@@ then some @@PI_LARGE@@
+  else if h = @@PI_LEFT_INNER@@ ∧ ctx = [@@PI_SMALL@@] then some @@PI_LARGE@@
+  else if h = @@PI_OUTER@@ ∧ ctx = [@@PI_SMALL@@,@@PI_SMALL@@] then some @@PI_SMALL@@
+  else none
+
+private def piCalls : Omega.DriverFlow.PiProgram.Calls (Root.ComparisonState Unit) Key Nat where
+  infer := fun i ctx h v o => fixtureInfer ctx h = some v ∧ i = o
+  sort := fun i _ _ v l o => (if v = @@PI_SMALL@@ then some 0 else if v = @@PI_LARGE@@ then some 1 else none) = l ∧ i = o
+  insert := fun i l v o => (l = 0 ∧ v = @@PI_SMALL@@ ∨ l = 1 ∧ v = @@PI_LARGE@@) ∧ i = o
+
+private def piSort (_ : List Key) : Root.SortCall Unit := fun s h v =>
+  if h = @@PI_LARGE@@ ∧ v = @@PI_TOP@@ ∨ h = @@PI_SMALL@@ ∧ v = @@PI_LARGE@@
+  then (s,.ok false) else (s,.error ())
+
+private abbrev piReceipt := Root.PiReceipt piRead [] piView [] piOps piSort piCalls
+
+private theorem piDomain (ctx : List Key) (depth : Nat) :
+    piReceipt (depth+1) (piState 1) ctx @@PI_SMALL@@ @@PI_SMALL@@ @@PI_LARGE@@ true (piState 1) := by
+  exact ⟨@@PI_TOP@@, piState 1, 1, (), 1, (), .complete true, ⟨rfl,rfl⟩, rfl, rfl, rfl, rfl⟩
+
+private theorem piInner :
+    piReceipt 2 (piState 1) [@@PI_SMALL@@] @@PI_LEFT_INNER@@ @@PI_BETA_INNER@@ @@PI_LARGE@@ true (piState 0) := by
+  refine ⟨@@PI_TOP@@, piState 1, 1, (), 1, (), .delegated @@PI_LEFT_INNER@@ @@PI_BETA_INNER@@ @@PI_LARGE@@,
+    ⟨rfl,rfl⟩,rfl,rfl,@@PI_SMALL@@,@@PI_OUTER@@,@@PI_SMALL@@,@@PI_REDEX@@,rfl,rfl,?_⟩
+  apply (Omega.DriverFlow.PiProgram.accepted _ _).mpr
+  refine ⟨@@PI_LARGE@@,piState 1,⟨rfl,rfl⟩,1,piState 1,⟨rfl,rfl⟩,@@PI_LARGE@@,piState 1,⟨Or.inr ⟨rfl,rfl⟩,rfl⟩,
+    piState 1,piDomain _ _,@@PI_SMALL@@,piState 1,⟨rfl,rfl⟩,0,piState 1,⟨rfl,rfl⟩,
+    @@PI_SMALL@@,piState 1,⟨Or.inl ⟨rfl,rfl⟩,rfl⟩,?_⟩
+  exact ⟨@@PI_LARGE@@,piState 1,1,(),0,(),.complete true,⟨rfl,rfl⟩,rfl,rfl,rfl,rfl⟩
+
+example : piReceipt 3 (piState 1) [] @@PI_LEFT@@ @@PI_BETA@@ @@PI_LARGE@@ true (piState 0) := by
+  refine ⟨@@PI_TOP@@,piState 1,1,(),1,(), .delegated @@PI_LEFT@@ @@PI_BETA@@ @@PI_LARGE@@,
+    ⟨rfl,rfl⟩,rfl,rfl,@@PI_SMALL@@,@@PI_LEFT_INNER@@,@@PI_SMALL@@,@@PI_BETA_INNER@@,rfl,rfl,?_⟩
+  apply (Omega.DriverFlow.PiProgram.accepted _ _).mpr
+  exact ⟨@@PI_LARGE@@,piState 1,⟨rfl,rfl⟩,1,piState 1,⟨rfl,rfl⟩,@@PI_LARGE@@,piState 1,⟨Or.inr ⟨rfl,rfl⟩,rfl⟩,
+    piState 1,piDomain _ _,@@PI_LARGE@@,piState 1,⟨rfl,rfl⟩,1,piState 1,⟨rfl,rfl⟩,
+    @@PI_LARGE@@,piState 1,⟨Or.inr ⟨rfl,rfl⟩,rfl⟩,piInner⟩
+
+private theorem piPrimitives : HeadMachine.PrimitiveReads piRead piOps := by
+  constructor
+  · intro b s h last no; cases no
+  · intro b x s h last found
+    simp only [piOps] at found
+    split at found
+    · rename_i eq
+      obtain ⟨rfl,rfl⟩ := eq
+      cases found
+      exact BetaReadback.at_session (B:=.var 0) (x:=.var 1) (by decide)
+    · contradiction
+  · intro f x s h last no; cases no
+
+-- No reduct changes either of the two closed Pi trees in the refusal. Distinct
+-- variable indices underneath both binders therefore rule out every true receipt.
+private def fixed : Tm n → Bool
+  | .var _ | .univ _ => true
+  | .pi A B => fixed A && fixed B
+  | _ => false
+
+private theorem fixed_end {sig : Sig} {t u : Tm n} (rigid : fixed t = true) (steps : Steps sig t u) : t = u := by
+  have moves {n} {a b : Tm n} (st : Step sig a b) : fixed a = false := by
+    induction st <;> simp_all [fixed]
+  cases steps with
+  | refl => rfl
+  | cons st _ => simp_all [moves st]
+
+private theorem refusesPi {l r : Key} {A B : Tm 0}
+    (la : readRoot picompare l 0 = some (erase A)) (rb : readRoot picompare r 0 = some (erase B))
+    (fa : fixed A = true) (fb : fixed B = true) (different : A ≠ B) :
+    ¬ piReceipt depth initial ctx l r shared true final := by
+  intro accepted
+  have live : reindex piRead (picompare.map Prod.fst) = some piView := by rfl
+  obtain ⟨_,left,right⟩ := Root.pi_receipt_converts live (show projectDeclarations piView [] = some [] from rfl)
+    piPrimitives accepted (root_interprets picompare _ A la) (root_interprets picompare _ B rb)
+  exact different ((fixed_end fa left).trans (fixed_end fb right).symm)
+
+example : ¬ piReceipt depth initial ctx @@PI_LEFT@@ @@PI_OTHER_BINDER@@ shared true final := by
+  apply refusesPi (A:=.pi (.univ 0) (.pi (.univ 0) (.var 1))) (B:=.pi (.univ 0) (.pi (.univ 0) (.var 0)))
+  all_goals first | decide | (intro e; have h := congrArg erase e; simp [erase] at h)
+
+example : ¬ piReceipt depth initial ctx @@PI_LEFT@@ @@PI_OTHER_DOMAIN@@ shared true final := by
+  apply refusesPi (A:=.pi (.univ 0) (.pi (.univ 0) (.var 1))) (B:=.pi (.univ 0) (.pi (.var 0) (.var 1)))
+  all_goals first | decide | (intro e; have h := congrArg erase e; simp [erase] at h)

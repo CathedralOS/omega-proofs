@@ -21,6 +21,7 @@ from soundness.strengthening.grant_consistency_check import (
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / "inference_cache"
 CASES = {
+    "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
@@ -117,6 +118,7 @@ def fixture(output):
     src = (
         (HERE / "RuntimeExample.lean.in")
         .read_text(encoding="utf8")
+        .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
         .replace("@@GRANTS@@", str(grants))
@@ -389,7 +391,12 @@ def check(lean, compiler, out, modules):
         run, heads, "IgnoreRightHead", "⟨leftHead,rightHead,carrier⟩",
         "⟨leftHead,leftHead,carrier⟩", "returned_heads_convert",
     )
-    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
+    check_module(run, "RuntimePiComparison", {ns + "Root." + name: usual for name in (
+        "pi_receipt_converts", "checked_pi_receipt", "authorized_pi_receipt",
+    )}, CACHE)
+    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs"))
+    if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
+        raise RuntimeError(output)
     example = fixture(output)
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
