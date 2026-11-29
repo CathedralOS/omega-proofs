@@ -233,7 +233,7 @@ def check_controls(verus, program, out):
             "decode_witness_as_goal",
             "let decoded=DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected}}",
             "let decoded=DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected:term}}",
-            "assert(value(decoded)==tiny_judgment",
+            "assert(certificate_bytes(decoded",
             "parse_certificate",
         ),
         (
