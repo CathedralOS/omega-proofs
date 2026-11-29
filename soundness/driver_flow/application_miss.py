@@ -153,10 +153,7 @@ class Application(State):
     def run(self):
         s = self.s
         pc = s.arm(s.term_switch, "Term", "Apply")
-        inspected = only(
-            re.findall(r"discriminant\((_\d+)\)", s.g.blocks[s.term_switch][-2]),
-            "application subject",
-        )
+        inspected = s.term_node[0]
         value = self.block(pc, {inspected: ("Apply", "function", "argument")})
         resumed = set()
         while True:

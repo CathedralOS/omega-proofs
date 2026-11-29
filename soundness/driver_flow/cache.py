@@ -1,39 +1,61 @@
 """Check the pair used by the actual cache lookup and remembered inference."""
 
 import re
+from typing import NamedTuple
 
 from soundness.driver_flow.envelope import require
 
 
-def stored_pair(s, arg):
-    pair = re.fullmatch(r"\(move (_\d+), move (_\d+)\)", s.g.origin(arg))
+def stored_pair(g, arg):
+    pair = re.fullmatch(r"\(move (_\d+), move (_\d+)\)", g.origin(arg))
     require(pair is not None, "cache key is not a scope/handle pair")
-    return tuple(s.field(a) for a in pair.groups())
+    return pair.groups()
+
+
+class Access(NamedTuple):
+    read: int
+    write: int
+    query: tuple
+    remembered: tuple
+    stored: str
+    methods: bool
+
+def access(g):
+    def args(pc):
+        return re.findall(r"move (_\d+)", g.blocks[pc][-1].partition(" -> ")[0])
+
+    methods = any(" = InferredTypes::get(" in g.blocks[pc][-1] for pc in g.normal)
+    if methods:
+        read, write = g.find(" = InferredTypes::get("), g.find(" = InferredTypes::insert(")
+        cache, sc, term = args(read)
+        target, prior_sc, original, ty = args(write)
+        query, remembered = (sc, term), (prior_sc, original)
+        valid = g.origin(cache) == g.binding("inferred_types")
+    else:
+        table = "HashMap::<(InferenceScope, Handle<Term>), Handle<Term>>::"
+        read, write = g.find(table + "get::"), g.find(table + "insert(")
+        cache, key = args(read)
+        target, saved, ty = args(write)
+        query, remembered = stored_pair(g, key), stored_pair(g, saved)
+        valid = g.origin(cache).startswith(f"((*{g.binding('inferred_types')}).")
+    require(
+        valid and g.origin(cache) == g.origin(target),
+        "different inference cache",
+    )
+    return Access(read, write, query, remembered, ty, methods)
 
 
 def check_cache(s):
     g = s.g
-    table = "HashMap::<(InferenceScope, Handle<Term>), Handle<Term>>::"
-    read = g.find(table + "get::")
-    write = g.find(table + "insert(")
-
-    def args(pc):
-        return re.findall(r"move (_\d+)", g.blocks[pc][-1].partition(" -> ")[0])
-
-    cache, key = args(read)
-    target, remembered, ty = args(write)
-    require(
-        g.origin(cache) == g.origin(target) and g.origin(cache).startswith("((*_5)."),
-        "different inference cache",
-    )
-    scope, term = stored_pair(s, key)
+    read, write, key, remembered, ty, _ = access(g)
+    scope, term = map(s.field, key)
     pre = s.segments(s.outer, {s.outer: s.arm(s.outer, "Operation", "Infer")}, True)
     require(
         (("push", "RememberInference", (scope, term)),) in pre and term == "Infer.0",
         "cached another input",
     )
     require(
-        stored_pair(s, remembered) == ("RememberInference.0", "RememberInference.1")
+        tuple(map(s.field, remembered)) == ("RememberInference.0", "RememberInference.1")
         and s.field(ty) == "inferred",
         "wrong cache insertion",
     )

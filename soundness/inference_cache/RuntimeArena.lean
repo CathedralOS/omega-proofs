@@ -136,6 +136,28 @@ inductive Reads (read : Reader) : Key → Tree → Prop where
   | lam : read h = some (.lambda a b) → Reads read a A → Reads read b B → Reads read h (.lam A B)
   | app : read h = some (.apply a b) → Reads read a A → Reads read b B → Reads read h (.app A B)
 
+namespace Reader
+
+def Keeps (earlier later : Reader) :=
+  ∀ h row, earlier h = some row → later h = some row
+
+theorem rows_kept {old new : List (Key × TermRow Key)} (pre : new.take old.length = old) :
+    Keeps (fun k => old.lookup k) (fun k => new.lookup k) := by
+  intro k row h
+  rw [← List.take_append_drop old.length new, pre]
+  simp [List.lookup_append, h]
+
+theorem retain (keep : Keeps earlier later) (typed : Reads earlier h t) : Reads later h t := by
+  induction typed with
+  | var r => exact .var (keep _ _ r)
+  | const r => exact .const (keep _ _ r)
+  | univ r => exact .univ (keep _ _ r)
+  | pi r _ _ i j => exact .pi (keep _ _ r) i j
+  | lam r _ _ i j => exact .lam (keep _ _ r) i j
+  | app r _ _ i j => exact .app (keep _ _ r) i j
+
+end Reader
+
 theorem unique_read (a : Reads read h x) (b : Reads read h y) : x = y := by
   induction a generalizing y <;> cases b <;> simp_all <;> constructor <;> solve_by_elim
 

@@ -21,11 +21,6 @@ def check_observed_terms(s):
         require(g.origin(arena) == "_1", "dispatch used another arena")
         return g.origin(term)
 
-    inspected = re.search(r"discriminant\((_[0-9]+)\)", g.blocks[s.term_switch][-2])[1]
-    expected = f"(({s.current} as Infer).0: arena::Handle<term::Term>)"
-    require(
-        row_input(inspected) == expected, "inference inspected a different source term"
-    )
     construction = only(
         (
             line

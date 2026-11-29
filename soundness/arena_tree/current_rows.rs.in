@@ -1,0 +1,11 @@
+    pub fn observed_current_dump_rows(&self) {
+@@ROW_HELPERS@@
+    for (h, term) in self.terms.iter() {
+        let required=self.required_bindings(h);
+        let flag=self.has_level_params(h);
+        println!("current cell {} {} {}", key(h),
+            required.map_or_else(|| "-".into(), |v| v.to_string()),
+            flag.map_or_else(|| "-".into(), |v| u32::from(v).to_string()));
+        row(h, term);
+    }
+    }

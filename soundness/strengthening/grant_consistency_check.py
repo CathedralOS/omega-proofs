@@ -61,7 +61,7 @@ def reject_in_theorem(run, source, name, before, after, theorem):
         raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
 
 
-def module_runner(lean, out, module_dirs):
+def module_runner(lean, out, module_dirs, *, compile_modules=()):
     if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
         raise ValueError(f"Expected Lean commit {LEAN_COMMIT}")
     out = Path(out).resolve()
@@ -192,7 +192,7 @@ def module_runner(lean, out, module_dirs):
             "BinderWorld",
             "ArgumentSynthesis",
         )
-        artifact = ["-o", name + ".olean"] if name in compiled else []
+        artifact = ["-o", name + ".olean"] if name in compiled or name in compile_modules else []
         result = subprocess.run(
             [lean, "-DwarningAsError=true", *artifact, name + ".lean"],
             cwd=out,

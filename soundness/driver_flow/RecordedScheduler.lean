@@ -111,12 +111,62 @@ structure Result (C H : Type) where
   writes : List (Write C H)
   events : List (CallTrace.Event H C H)
 
+-- Only Convert has the direct arm. CheckConversion still infers the carrier.
+def directPair : DriverFlow.Rule × DriverScope.Rule :=
+  (⟨.op "Convert" .converted,[],.delivered .converted⟩,⟨none,false,[]⟩)
+
+def hasDirect := DriverFlow.Compiled.program.contains directPair.1
+
+-- The physical handles include their generations. A successful immediate
+-- delivery leaves the entire cursor and the observed frame payloads alone.
+def directReturn [DecidableEq H] (cur : Cursor C H) (before after : Sample H) :
+    Option (Cursor C H × List (Write C H)) :=
+  match before.action with
+  | .convert left right _ =>
+    if left = right ∧ after.action = .converted true ∧ before.frames = after.frames ∧
+        before.bindings = after.bindings then some (cur,[]) else none
+  | _ => none
+
+theorem directReturn_iff [DecidableEq H] {cur : Cursor C H} {before after : Sample H} :
+    directReturn cur before after = some ans ↔
+      (∃ k carrier, before.action = .convert k k carrier) ∧ after.action = .converted true ∧
+        before.frames = after.frames ∧ before.bindings = after.bindings ∧ ans = (cur,[]) := by
+  cases old : before.action <;> simp [directReturn,old]
+  grind
+
+-- On a build with the early return, equal handles cannot take the longer
+-- carrier path. The pinned compiler predates that arm and always infers it.
+def fallback [DecidableEq H] (available : Bool) : Action H → Action H → Bool
+  | .convert l r c,.infer h .. => !(available && l == r) && c == h
+  | .convert ..,_ => false
+  | _,_ => true
+
+theorem fallback_iff [DecidableEq H] {l r c h : H} :
+    fallback available (.convert l r c) (.infer h closed scope) = true ↔
+      (available = false ∨ l ≠ r) ∧ c = h := by
+  cases available <;> simp [fallback]
+
+
+-- Values erased by Handles.Point remain available in the observed tick.
+-- This implication only has content when Convert immediately delivers.
+private structure ConvertPost (rules : Rules) (i : Nat) (cur : Cursor C H) (before after : Sample H)
+    (ans : Cursor C H × List (Write C H)) : Prop where
+  direct : ∀ {left right carrier answer}, before.action = .convert left right carrier →
+    after.action = .converted answer →
+    rules.routes[i]? = some directPair ∧ left = right ∧ answer = true ∧ before.frames = after.frames ∧
+      before.bindings = after.bindings ∧ ans = (cur,[])
+  carrier : ∀ {left right carrier term closed scope}, before.action = .convert left right carrier →
+    after.action = .infer term closed scope → (hasDirect = false ∨ left ≠ right) ∧ term = carrier
+
+private abbrev Checked [DecidableEq H] (host : Host H C H) (cur : Cursor C H)
+    (before after : Sample H) (ans : Cursor C H × List (Write C H)) :=
+  Handles.Step Handles.Compiled.operands DriverFlow.Compiled.program (cur.atSample host before)
+    (ans.1.atSample host after) ans.2 ∧ DriverScope.Step DriverScope.Compiled.program
+    (before.bindings,cur.scopes) (after.bindings,ans.1.scopes)
+
 private def step [DecidableEq H] (rules : Rules) (host : Host H C H) (cur : Cursor C H)
     (before after : Sample H) (i : Nat) :
-    Option {ans : Cursor C H × List (Write C H) //
-      Handles.Step Handles.Compiled.operands DriverFlow.Compiled.program (cur.atSample host before)
-        (ans.1.atSample host after) ans.2 ∧ DriverScope.Step DriverScope.Compiled.program
-        (before.bindings,cur.scopes) (after.bindings,ans.1.scopes)} := do
+    Option {ans // Checked host cur before after ans ∧ ConvertPost rules i cur before after ans} := do
   if h : i < rules.routes.length then
     let pair := rules.routes[i]
     guard (keepFrames pair.1 before after && operandsMatch before after && queryMatches host before &&
@@ -131,9 +181,89 @@ private def step [DecidableEq H] (rules : Rules) (host : Host H C H) (cur : Curs
       | none => none
       | some next =>
         have mem := rules.compiled pair (List.getElem_mem h)
-        return ⟨(⟨u.stack,next,u.table⟩,u.writes),ObservedHandleStep.single_sound mem.1 one,
-          DriverScope.ObservedScopeStep.advanceRule_sound mem.2 two⟩
+        if direct : pair = directPair then
+          match hit : directReturn cur before after with
+          | none => none
+          | some ans =>
+            have facts := directReturn_iff.mp hit
+            have member : directPair.1 ∈ DriverFlow.Compiled.program ∧
+                directPair.2 ∈ DriverScope.Compiled.program := direct ▸ mem
+            have control : Handles.Step Handles.Compiled.operands DriverFlow.Compiled.program
+                (cur.atSample host before) (cur.atSample host after) [] := by
+              obtain ⟨⟨k,c,start⟩,finish,_⟩ := facts
+              simp only [Cursor.atSample,Sample.handle,start,finish]
+              exact .fresh directPair.1 member.1 rfl (by decide) rfl
+            have scope : DriverScope.Step DriverScope.Compiled.program
+                (before.bindings,cur.scopes) (after.bindings,cur.scopes) := by
+              rw [facts.2.2.2.1]
+              exact .run directPair.2 member.2 rfl rfl .done
+            have checked : ConvertPost rules i cur before after (cur,[]) := by
+              constructor
+              · intro l r carrier answer started finished
+                obtain ⟨⟨k,c,start⟩,finish,frames,bindings,_⟩ := facts
+                rw [started] at start
+                rw [finished] at finish
+                cases start
+                cases finish
+                exact ⟨(List.getElem?_eq_getElem h).trans (congrArg some direct),rfl,rfl,frames,bindings,rfl⟩
+              · intro _ _ _ _ _ _ _ inferred
+                rw [facts.2.1] at inferred
+                contradiction
+            return ⟨(cur,[]),⟨control,scope⟩,checked⟩
+        else
+          if routed : fallback hasDirect before.action after.action then
+            have checked : ConvertPost rules i cur before after (⟨u.stack,next,u.table⟩,u.writes) := by
+              constructor
+              · intro l r carrier answer start finish
+                simp [fallback,start,finish] at routed
+              · intro l r carrier term closed scope start inferred
+                rw [start,inferred] at routed
+                exact ⟨(fallback_iff.mp routed).1,(fallback_iff.mp routed).2.symm⟩
+            return ⟨(⟨u.stack,next,u.table⟩,u.writes),⟨ObservedHandleStep.single_sound mem.1 one,
+              DriverScope.ObservedScopeStep.advanceRule_sound mem.2 two⟩,checked⟩
+          else none
   else none
+
+-- This exposes the tick that walk uses, along with its exact result.
+def tick [DecidableEq H] (rules : Rules) (host : Host H C H) (cur : Cursor C H)
+    (before after : Sample H) (i : Nat) :=
+  (step rules host cur before after i).map Subtype.val
+
+theorem tick_direct [DecidableEq H] {rules : Rules} {host : Host H C H} {cur : Cursor C H}
+    {a b : Sample H} (start : a.action = .convert left right carrier) (finish : b.action = .converted answer)
+    (accepted : tick rules host cur a b i = some ans) :
+    rules.routes[i]? = some directPair ∧ left = right ∧ answer = true ∧ a.frames = b.frames ∧
+      a.bindings = b.bindings ∧ ans = (cur,[]) := by
+  obtain ⟨⟨_,_,checked⟩,_,rfl⟩ := Option.map_eq_some_iff.mp accepted
+  exact checked.direct start finish
+
+theorem tick_carrier [DecidableEq H] {rules : Rules} {host : Host H C H} {cur : Cursor C H}
+    {a b : Sample H} (start : a.action = .convert left right carrier) (infer : b.action = .infer h closed scope)
+    (accepted : tick rules host cur a b i = some ans) : (hasDirect = false ∨ left ≠ right) ∧ h = carrier := by
+  obtain ⟨⟨_,_,checked⟩,_,rfl⟩ := Option.map_eq_some_iff.mp accepted
+  exact checked.carrier start infer
+
+namespace Example
+private abbrev H := Nat × Nat
+private def left : H := (7,2)
+private def stale : H := (7,3)
+private def carrier : H := (9,1)
+private def waiting : Frame H := ⟨"CheckScope",some 1,[],none⟩
+private def atPoint (a : Action H) : Sample H := ⟨a,[waiting],[left]⟩
+private def cur : Cursor Unit H := ⟨[],[.saved [left]], fun _ => some carrier⟩
+
+theorem direct_controls :
+    directReturn cur (atPoint (.convert left left carrier)) (atPoint (.converted true)) = some (cur,[]) ∧
+    directReturn cur (atPoint (.convert left left carrier)) (atPoint (.converted false)) = none ∧
+    directReturn cur (atPoint (.convert left stale carrier)) (atPoint (.converted true)) = none ∧
+    directReturn cur (atPoint (.convert left left carrier)) {atPoint (.converted true) with bindings := [stale]} = none ∧
+    directReturn cur (atPoint (.convert left left carrier)) {atPoint (.converted true) with frames := []} = none ∧
+    fallback true (.convert left left carrier) (.infer carrier true 0) = false ∧
+    fallback true (.convert left stale carrier) (.infer carrier true 0) = true ∧
+    fallback true (.convert left stale carrier) (.infer stale true 0) = false ∧
+    fallback false (.convert left left carrier) (.infer carrier true 0) = true := by
+  repeat' constructor
+end Example
 
 -- Each transition uses the handle and binding projections of one MIR path.
 -- The initial table and every cache write come from the preceding transition.
@@ -144,13 +274,46 @@ private def walk [DecidableEq H] (rules : Rules) (host : Host H C H) (cur : Curs
   match rest with
   | [] => some ⟨⟨s,cur,[],[]⟩,.stop⟩
   | (candidates,t)::more => do
-    let ⟨(next,added),control,scope⟩ ← candidates.findSome? (step rules host cur s t)
+    let ⟨(next,added),control,scope⟩ ← candidates.findSome? fun i =>
+      (step rules host cur s t i).map fun u => (⟨u.val,u.property.1⟩ : {ans // Checked host cur s t ans})
     let ⟨later,replayed⟩ ← walk rules host next t more
     return ⟨⟨later.last,later.cursor,later.writes ++ added,CallTrace.event s.bindings (cur.atSample host s) ++ later.events⟩,
       .next control scope replayed⟩
 
 def replay [DecidableEq H] (rules : Rules) (host : Host H C H) (trace : Trace H) :=
   (walk rules host Cursor.initial trace.first trace.steps).map Subtype.val
+
+private theorem walk_direct_adjacent [DecidableEq H] {rules : Rules} {host : Host H C H}
+    (rest : List (List Nat × Sample H)) {cur : Cursor C H} {s before after : Sample H}
+    (ran : (walk rules host cur s rest).isSome = true)
+    (adjacent : (before,after) ∈ (s :: rest.map Prod.snd).zip (rest.map Prod.snd))
+    (start : before.action = .convert left right carrier) (finish : after.action = .converted answer) :
+    left = right ∧ answer = true ∧ before.frames = after.frames ∧ before.bindings = after.bindings := by
+  induction rest generalizing cur s with
+  | nil => simp at adjacent
+  | cons pair rest ih =>
+    obtain ⟨candidates,t⟩ := pair
+    obtain ⟨_,completed⟩ := Option.isSome_iff_exists.mp ran
+    simp only [walk] at completed
+    obtain ⟨⟨⟨next,added⟩,_⟩,selected,tail⟩ := Option.bind_eq_some_iff.mp completed
+    change (before,after) ∈ (s,t) :: (t :: rest.map Prod.snd).zip (rest.map Prod.snd) at adjacent
+    rcases List.mem_cons.mp adjacent with first | later
+    · obtain ⟨rfl,rfl⟩ := Prod.mk.inj first
+      obtain ⟨i,_,chosen⟩ := List.exists_of_findSome?_eq_some selected
+      obtain ⟨u,stepped,_⟩ := Option.map_eq_some_iff.mp chosen
+      have ok : tick rules host cur before after i = some u.val := by simp [tick,stepped]
+      obtain ⟨_,same,yes,frames,bindings,_⟩ := tick_direct start finish ok
+      exact ⟨same,yes,frames,bindings⟩
+    · obtain ⟨_,went,_⟩ := Option.bind_eq_some_iff.mp tail
+      exact ih (Option.isSome_iff_exists.mpr ⟨_,went⟩) later
+
+theorem replay_direct_adjacent [DecidableEq H] {rules : Rules} {host : Host H C H} {trace : Trace H}
+    (ran : replay rules host trace = some result)
+    (adjacent : (before,after) ∈ trace.samples.zip trace.samples.tail)
+    (start : before.action = .convert left right carrier) (finish : after.action = .converted answer) :
+    left = right ∧ answer = true ∧ before.frames = after.frames ∧ before.bindings = after.bindings := by
+  obtain ⟨_,done,_⟩ := Option.map_eq_some_iff.mp ran
+  exact walk_direct_adjacent trace.steps (Option.isSome_iff_exists.mpr ⟨_,done⟩) adjacent start finish
 
 private theorem replay_ticks [DecidableEq H] {rules : Rules} {host : Host H C H}
     {t : Trace H} {r : Result C H} (ran : replay rules host t = some r) :
@@ -177,6 +340,16 @@ def accepts [DecidableEq H] (rules : Rules) (host : Host H C H) (w goal : H)
           r.cursor.stack.isEmpty ∧ r.cursor.scopes.isEmpty then some r else none
   else none
 
+theorem direct_adjacent [DecidableEq H] {rules : Rules} {host : Host H C H} {trace : Trace H}
+    (accepted : accepts rules host w goal trace = some result)
+    (adjacent : (before,after) ∈ trace.samples.zip trace.samples.tail)
+    (start : before.action = .convert left right carrier) (finish : after.action = .converted answer) :
+    left = right ∧ answer = true ∧ before.frames = after.frames ∧ before.bindings = after.bindings := by
+  unfold accepts at accepted
+  split at accepted <;> try contradiction
+  obtain ⟨_,ran,_⟩ := Option.bind_eq_some_iff.mp accepted
+  exact replay_direct_adjacent ran adjacent start finish
+
 theorem accepts_sound [DecidableEq H] {rules : Rules} {host : Host H C H} {w goal : H}
     {trace : Trace H} {r : Result C H} (ok : accepts rules host w goal trace = some r) :
     CallTrace.Execution host (.ready (publicCheck w goal) [] (fun _ => none)) r.cursor.table r.writes r.events := by
@@ -199,4 +372,10 @@ theorem accepts_sound [DecidableEq H] {rules : Rules} {host : Host H C H} {w goa
   simpa [CallTrace.Execution,Call.start] using complete
 
 #print axioms accepts_sound
+#print axioms replay_direct_adjacent
+#print axioms direct_adjacent
+#print axioms tick_direct
+#print axioms tick_carrier
+#print axioms fallback_iff
+#print axioms Example.direct_controls
 end Omega.DriverFlow.RecordedScheduler

@@ -33,3 +33,9 @@ The registered gate writes the observed trace to `observed-scopes.log` beside th
 ```console
 python -B -m soundness.arena_tree.cache_journal path/to/observed-scopes.log path/to/public.log
 ```
+
+## Optimized named-lambda check
+
+On Omega `cb249322`, the accepted call produced 27 scheduler snapshots and the wrong witness produced 19. The two identical-handle conversions delivered true without inferring a carrier. Lean matches every hit, miss and store in both replays against another Rust observation. It proves the types of all six accepted inference returns using the rows present at each return. The two comparisons and the recovered types establish the requested lambda judgment, and the dependency walk requires assumption zero. The wire receiver checked the request in a separately constructed caller arena. [Observer](current_observer.py) · [Return theorem](../inference_cache/DirectLambdaReturn.lean) · [Grant check](OptimizedCheck.lean.in)
+
+Run the optimized proof with `python -B -m soundness.arena_tree.optimized_replay --lean LEAN --compiler OMEGA_CHECKOUT --out OUTPUT --modules MODULE_DIR ...`. Use this revision and the compiled mathematical dependencies of the pinned runtime gate. The command rebuilds the scheduler programs, their dependent proofs and the public fixture in the specified output directory.

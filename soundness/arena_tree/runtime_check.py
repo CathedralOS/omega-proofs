@@ -577,7 +577,10 @@ def check(lean, compiler, out, modules):
         ("advanceRule_sound", "Example.saved_prefix_checked", "Example.guarded_frames_checked")
     }, driver)
     check_module(run, "RecordedScheduler", {
-        "Omega.DriverFlow.RecordedScheduler.accepts_sound": usual
+        **{"Omega.DriverFlow.RecordedScheduler." + name: usual for name in
+           ("accepts_sound", "tick_direct", "tick_carrier", "direct_adjacent", "replay_direct_adjacent")},
+        **{"Omega.DriverFlow.RecordedScheduler." + name: ("propext",) for name in
+           ("fallback_iff", "Example.direct_controls")}
     }, driver)
     pairs = paired_routes.project(check_schedule, mir)
     status, log = run("PairedRoutes", paired_routes.render(pairs))

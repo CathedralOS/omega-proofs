@@ -7,7 +7,7 @@ from soundness.driver_flow.application_values import call, constructor, success
 from soundness.driver_flow.comparison_callbacks import bodies
 from soundness.driver_flow.envelope import require
 from soundness.driver_flow.handle_values import HANDLE, inputs, method
-from soundness.driver_flow.mir import Graph, only
+from soundness.driver_flow.mir import Graph, driver_body, only
 
 HERE = Path(__file__).resolve().parent
 
@@ -167,6 +167,8 @@ def forwarded_boolean(s):
 
 
 def root_protocol(s, mir):
+    from soundness.driver_flow import reflexive_conversion
+
     g = s.g
     formation = only(s.resume("CheckExpected"), "goal formation")
     require(
@@ -216,7 +218,15 @@ def root_protocol(s, mir):
 
     # The existing handoffs gate checks the three caller-side arguments of
     # Query::ordinary. Follow that value into Work::SharedSort in Convert.
-    dispatch = only(s.dispatch("Convert"), "conversion entry")
+    paths = s.dispatch("Convert")
+    direct = (("deliver", "Converted"), ("pop",))
+    require((direct in paths) == (reflexive_conversion.arm_source(s.typing) == "reflexive"),
+            "compiled Convert routes disagree with the source dispatcher")
+    if direct in paths:
+        require(reflexive_conversion.project(driver_body(mir), s.typing) == ("left", "right", "true"),
+                "unrecognized direct comparison return")
+        paths = paths - {direct}
+    dispatch = only(paths, "conversion through shared-sort inference")
     require(
         [e[0] for e in dispatch] == ["save", "push", "push", "run", "dispatch"]
         and dispatch[1] == ("push", "ConversionScope", (dispatch[0][1],))

@@ -1,0 +1,8 @@
+fn current_dump(arena: &TermArena, ctx: &Context, phase: &str,
+                witness: TermHandle, goal: TermHandle, budget: &Budget) {
+    println!("current dump {phase} {} {} {} {}", key(witness), key(goal), budget.remaining(), arena.len());
+    arena.observed_current_dump_rows();
+    println!("current declarations {}",ctx.signature().len());
+    emit_declarations(ctx.signature().declarations());
+    println!("current done");
+}
