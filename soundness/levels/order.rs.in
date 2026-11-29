@@ -1,0 +1,65 @@
+use vstd::std_specs::btree::group_btree_axioms;
+use vstd::std_specs::iter::IteratorSpec;
+
+verus! {
+// The value iterator returns zero on an empty map, or its greatest offset.
+#[verifier::external_body]
+fn greatest(form: &NormalLevel) -> (n: u64)
+    ensures forall|i:u32| form.offsets@.contains_key(i) ==> #[trigger] form.offsets@[i] <= n,
+        n == 0 || exists|i:u32| form.offsets@.contains_key(i) && #[trigger] form.offsets@[i] == n,
+{ @@GREATEST@@ }
+
+fn floor(form: &NormalLevel) -> (n: u64)
+    ensures form.constant <= n,
+        forall|i:u32| form.offsets@.contains_key(i) ==> #[trigger] form.offsets@[i] <= n,
+        n == form.constant || exists|i:u32| form.offsets@.contains_key(i) && #[trigger] form.offsets@[i] == n,
+{ @@FLOOR@@ }
+
+fn ordered_offsets(left: &NormalLevel, right: &NormalLevel) -> (yes: bool)
+    requires btree_map_wf(&left.offsets), btree_map_wf(&right.offsets),
+    ensures yes ==> forall|i:u32| #[trigger] left.offsets@.contains_key(i) ==>
+        right.offsets@.contains_key(i) && left.offsets@[i] <= right.offsets@[i],
+{
+    broadcast use group_btree_axioms;
+    let mut entries = left.offsets.iter();
+    let ghost items = entries.remaining();
+    let compare = |(param, left_offset): (&u32, &u64)| -> (ok:bool)
+        ensures ok ==> right.offsets@.contains_key(*param) && *left_offset <= right.offsets@[*param],
+    { @@LOOKUP@@ };
+    let yes = entries.all(compare);
+    if yes {
+        assert forall|i:u32| left.offsets@.contains_key(i) implies
+            right.offsets@.contains_key(i) && #[trigger] left.offsets@[i] <= right.offsets@[i] by {
+            assert(items.contains((&i, &left.offsets@[i])));
+            let pos = choose|j:int| 0<=j<items.len() && #[trigger] items[j] == (&i, &left.offsets@[i]);
+            assert(compare.ensures((items[pos],), true));
+        }
+    }
+    yes
+}
+
+fn level_leq(left: &Level, right: &Level, Ghost(p): Ghost<Assignment>) -> (yes:bool)
+    requires denotation(left, zero()) <= u64::MAX, denotation(right, zero()) <= u64::MAX,
+    ensures yes ==> denotation(left, p) <= denotation(right, p),
+{
+    let ghost b = denotation(right,p);
+    let left = normal_form(left, Ghost(p), Ghost(b));
+    let right = normal_form(right, Ghost(p), Ghost(b));
+    let l = floor(&left);
+    let r = floor(&right);
+    let yes = @@DECISION@@;
+    proof {
+        if yes {
+            if r != right.constant {
+                let i = choose|i:u32| right.offsets@.contains_key(i) && #[trigger] right.offsets@[i] == r;
+                assert(p(i) + right.offsets@[i] <= b);
+            }
+            assert forall|i:u32| left.offsets@.contains_key(i) implies p(i) + #[trigger] left.offsets@[i] <= b by {
+                assert(right.offsets@.contains_key(i));
+                assert(p(i) + right.offsets@[i] <= b);
+            }
+        }
+    }
+    yes
+}
+}

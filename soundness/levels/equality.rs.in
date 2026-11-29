@@ -1,0 +1,71 @@
+use vstd::std_specs::btree::group_btree_axioms;
+use vstd::std_specs::iter::{IteratorSpec, zip_postcondition};
+
+verus! {
+// The standard implementation short-circuits before either iterator is made.
+// Names for its intermediate values let ghost snapshots expose their contents.
+fn map_equals(map: &BTreeMap<u32, u64>, other: &BTreeMap<u32, u64>) -> (yes: bool)
+    requires btree_map_wf(map), btree_map_wf(other),
+    ensures yes ==> map@ == other@,
+{
+    broadcast use group_btree_axioms;
+    broadcast use zip_postcondition;
+    if @@LENGTHS@@ {
+        let left = @@LEFT_ITER@@;
+        let right = @@RIGHT_ITER@@;
+        let ghost ls = left.remaining();
+        let ghost rs = right.remaining();
+        let mut zip = left.zip(right);
+        let ghost pairs = zip.remaining();
+        assert(ls.len() == rs.len());
+        assert(pairs == ls.zip_truncate(rs));
+        let same = |(a, b): ((&u32, &u64), (&u32, &u64))| -> (r: bool)
+            ensures r ==> a == b,
+        { @@PAIR_EQ@@ };
+        let yes = zip.all(same);
+        proof {
+            if yes {
+                assert(ls =~= rs) by {
+                    assert forall|i: int| 0 <= i < ls.len() implies #[trigger] ls[i] == rs[i] by {
+                        assert(pairs[i] == (ls[i], rs[i]));
+                        assert(same.ensures((pairs[i],), true));
+                    }
+                }
+                assert forall|k: u32| #[trigger] map@.contains_key(k) implies
+                    other@.contains_key(k) && map@[k] == other@[k] by {
+                    assert(ls.contains((&k, &map@[k])));
+                    let i = choose|i:int| 0 <= i < ls.len() && #[trigger] ls[i] == (&k, &map@[k]);
+                    assert(other@.contains_key(*rs[i].0));
+                    assert(other@[*rs[i].0] == *rs[i].1);
+                }
+                assert forall|k: u32| #[trigger] other@.contains_key(k) implies map@.contains_key(k) by {
+                    assert(rs.contains((&k, &other@[k])));
+                    let i = choose|i:int| 0 <= i < rs.len() && #[trigger] rs[i] == (&k, &other@[k]);
+                    assert(map@.contains_key(*ls[i].0));
+                }
+                assert(map@ =~= other@);
+            }
+        }
+        yes
+    } else { false }
+}
+
+impl NormalLevel {
+    fn derived_eq(&self, other: &Self) -> (yes: bool)
+        requires btree_map_wf(&self.offsets), btree_map_wf(&other.offsets),
+        ensures yes ==> self.constant == other.constant && self.offsets@ == other.offsets@,
+    {
+        @@DERIVED_EQ@@
+    }
+}
+
+fn levels_equal(left: &Level, right: &Level, Ghost(p): Ghost<Assignment>) -> (yes: bool)
+    requires denotation(left, zero()) <= u64::MAX, denotation(right, zero()) <= u64::MAX,
+    ensures yes ==> denotation(left, p) == denotation(right, p),
+{
+    let ghost x = denotation(left, p);
+    let ghost y = denotation(right, p);
+    let ghost b = if x < y {x} else {y};
+    @@LEVELS_EQ@@
+}
+}

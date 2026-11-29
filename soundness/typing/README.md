@@ -1,0 +1,27 @@
+# Leaf type inference
+
+When the pinned Rust kernel returns a type for a leaf, the type meets a separately written rule for that leaf. For example, a variable's type is its stored binding type lifted through exactly the intervening binders. A constant's type comes from the named declaration after substituting the supplied universe levels. The proof concerns normal returns on contexts whose stored type handles represent terms. [Declarative judgment and specifications](leaves.rs.in)
+
+| Leaf | Rule checked on the Rust result |
+| --- | --- |
+| Dummy | Returns the dummy-term error. |
+| Two | Has type `Type(0)`. |
+| TwoZero, TwoOne | Both have type `Two`. |
+| Empty | Has type `Strict(0)`. |
+| Either sort at level `l` | Has type `Type(successor(l))`. Every parameter of `l` must lie in the context's universe telescope. The successor of the largest closed `u32` literal reports overflow. |
+| Variable `i` | Looks up slot `depth − 1 − i` and lifts the stored type with cutoff zero by `i + 1`. A missing slot or unrepresentable `u32` distance returns the unbound-variable error with the index and context depth. |
+| Constant with universe arguments | Looks up the declaration index, checks its exact arity, checks each actual level against the caller's telescope, and instantiates that declaration's stored type. The verified error order distinguishes an unknown declaration, the wrong number of actuals, and an out-of-scope actual. |
+
+The [checker](check.py) extracts the Rust `infer_leaf_type` body, `Context::lookup`, `binding_position`, signature lookup, sort access and level successor. It includes the complete Rust scope traversal from the [universe parameter check](../binders/check_level.py). The instrumentation annotates the arguments proved in scope after each iteration. It writes the constructor callback to `Option::map` as an equivalent closure so Verus can check its result. It checks both production call sites for leaf inference.
+
+The judgment uses a logical map from arena handles to mathematical terms. Its definitions of lifting and universe substitution recurse under constructors and track how many variables a child binds. Four implementation contracts remain explicit. Insertion must return a handle representing the inserted node, cloning a level must preserve it, shifting must produce the specified cutoff-sensitive lift when it returns, and successful universe instantiation must produce the specified substitution with all required parameters supplied. The proof also uses Verus's standard-library contracts for primitive arithmetic, collections, options and results. It proves neither storage representation for every generational handle nor termination of the two term-remapping operations. The projection models a signature as its ordered declarations and a context as its bindings, universe arity and signature.
+
+Run from the repository root with the pinned Verus release used by the [universe proof](../levels/README.md).
+
+```sh
+python -B -m soundness.typing.check --verus /path/to/verus
+```
+
+At Omega `67cc23a6`, Verus verified 20 obligations. Nine separate mutations failed, including admitting dummy, changing the Boolean or empty type, skipping either universe-scope check, using the wrong variable or declaration, dropping arity checking and instantiating another stored type. The default output directory `.out/typing/` contains the generated Rust source and verifier logs for every run.
+
+Constructor inference remains a separate obligation. In particular, dependent Pi and Sigma rules combine extended contexts, instantiated types and conversion. The general conversion judgment and its interaction with those rules remain open.

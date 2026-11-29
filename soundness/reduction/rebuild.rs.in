@@ -1,0 +1,32 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle = u64;
+type Sort = u64;
+type Level = u64;
+#[derive(Clone)]
+@@TERM@@
+
+spec fn constructor(t: &Term) -> nat {
+    match t {
+        @@TAGS@@
+        _ => 0,
+    }
+}
+
+spec fn slots(t: &Term) -> Seq<TermHandle> {
+    match t {
+        @@SLOTS@@
+        _ => seq![],
+    }
+}
+
+impl Term {
+    fn with_children(&self, children: &[TermHandle]) -> (out: Term)
+        requires children@.len() == slots(self).len(), children@.len() > 0,
+        ensures constructor(&out) == constructor(self),
+            slots(&out) == children@,
+    {
+        @@BODY@@
+    }
+}
+}

@@ -1,0 +1,214 @@
+use vstd::prelude::*;
+verus! {
+@@TERM@@
+type TermHandle = u64;
+@@SORT@@
+
+// Pairs collect ordered children and Bind marks the number of binders on a
+// child edge. An opaque constructor label is sufficient at every other head.
+pub enum Expr {
+    Atom(nat), Two, Var(nat), Universe(bool, Level), Global(u32, Seq<Level>),
+    Pair(Box<Expr>, Box<Expr>), Bind(nat, Box<Expr>),
+}
+
+spec fn lift(e: &Expr, cutoff: nat, amount: nat) -> Expr
+    decreases e,
+{
+    match e {
+        Expr::Var(i) => Expr::Var(if *i < cutoff {*i} else {*i + amount}),
+        Expr::Pair(l, r) => Expr::Pair(Box::new(lift(l,cutoff,amount)), Box::new(lift(r,cutoff,amount))),
+        Expr::Bind(n, child) => Expr::Bind(*n, Box::new(lift(child,cutoff + *n,amount))),
+        _ => *e,
+    }
+}
+
+spec fn level_subst(l: &Level, args: Seq<Level>) -> Level
+    decreases l,
+{
+    match l {
+        Level::Parameter(i) => args[*i as int],
+        Level::Constant(_) => *l,
+        Level::Successor(c) => Level::Successor(Box::new(level_subst(c,args))),
+        Level::Maximum(x,y) => Level::Maximum(Box::new(level_subst(x,args)),Box::new(level_subst(y,args))),
+    }
+}
+
+spec fn levels_scoped(args: Seq<Level>, arity:u32) -> bool {
+    forall|i:int| 0<=i<args.len() ==> scoped(&args[i],arity)
+}
+
+spec fn can_instantiate(e:&Expr, arity:u32) -> bool
+    decreases e,
+{
+    match e {
+        Expr::Universe(_,l) => scoped(l,arity),
+        Expr::Global(_,ls) => levels_scoped(*ls,arity),
+        Expr::Pair(x,y) => can_instantiate(x,arity) && can_instantiate(y,arity),
+        Expr::Bind(_,c) => can_instantiate(c,arity),
+        _ => true,
+    }
+}
+
+spec fn subst(e:&Expr, args:Seq<Level>) -> Expr
+    decreases e,
+{
+    match e {
+        Expr::Universe(strict,l) => Expr::Universe(*strict,level_subst(l,args)),
+        Expr::Global(d,ls) => Expr::Global(*d,ls.map_values(|l:Level|level_subst(&l,args))),
+        Expr::Pair(l,r) => Expr::Pair(Box::new(subst(l,args)),Box::new(subst(r,args))),
+        Expr::Bind(n,c) => Expr::Bind(*n,Box::new(subst(c,args))),
+        _ => *e,
+    }
+}
+
+spec fn sort_level(s: &Sort) -> Level {
+    match s { Sort::Type(l) | Sort::Strict(l) => *l }
+}
+
+spec fn next_level(l: Level) -> Option<Level> {
+    match l {
+        Level::Constant(n) => if n < u32::MAX { Some(Level::Constant((n + 1) as u32)) } else { None },
+        _ => Some(Level::Successor(Box::new(l))),
+    }
+}
+
+pub struct Declaration { level_arity:u32, ty:TermHandle }
+pub struct Signature { declarations:Vec<Declaration> }
+pub struct Context { bindings:Vec<TermHandle>, level_arity:u32, signature:Signature }
+pub struct TermArena { repr: Ghost<Map<TermHandle,Expr>> }
+
+spec fn represented(ctx:&Context, m:Map<TermHandle,Expr>) -> bool {
+    (forall|i:int| 0 <= i < ctx.bindings@.len() ==> m.contains_key(ctx.bindings@[i])) &&
+    (forall|i:int| 0 <= i < ctx.signature.declarations@.len() ==> m.contains_key(ctx.signature.declarations@[i].ty))
+}
+
+@@BINDING_POSITION@@
+
+#[verifier::external_body]
+fn shift(arena:&mut TermArena, h:TermHandle, cutoff:u32, amount:u32) -> (r:TermHandle)
+    requires old(arena).repr@.contains_key(h),
+    ensures final(arena).repr@.contains_key(r) &&
+        final(arena).repr@[r] == lift(&old(arena).repr@[h],cutoff as nat,amount as nat),
+{ unimplemented!() }
+
+spec fn judgment(ctx:&Context, stored:Map<TermHandle,Expr>, leaf:&Term, ty:Expr) -> bool {
+    match leaf {
+        Term::Two => ty == Expr::Universe(false, Level::Constant(0)),
+        Term::TwoZero | Term::TwoOne => ty == Expr::Two,
+        Term::Empty => ty == Expr::Universe(true, Level::Constant(0)),
+        Term::Sort(s) => scoped(&sort_level(s),ctx.level_arity) &&
+            (match ty { Expr::Universe(false,l) => next_level(sort_level(s)) == Some(l), _ => false }),
+        Term::Variable(i) => {
+            let pos = ctx.bindings@.len()-1-*i as int;
+            let h = ctx.bindings@[pos];
+            0 <= pos && stored.contains_key(h) && ty == lift(&stored[h],0,*i as nat + 1)
+        },
+        Term::Constant{declaration,levels} => {
+            let d = ctx.signature.declarations@[*declaration as int];
+            *declaration < ctx.signature.declarations@.len() && levels@.len() == d.level_arity &&
+                levels_scoped(levels@,ctx.level_arity) && stored.contains_key(d.ty) &&
+                can_instantiate(&stored[d.ty],d.level_arity) && ty == subst(&stored[d.ty],levels@)
+        },
+        _ => false,
+    }
+}
+
+spec fn leaf_node(t:&Term) -> bool {
+    matches!(t, Term::Dummy|Term::Variable(_)|Term::Sort(_)|Term::Two|Term::TwoZero|Term::TwoOne|Term::Empty|Term::Constant{..})
+}
+
+spec fn inserted(t:Term) -> Expr {
+    match t {
+        Term::Two => Expr::Two,
+        Term::Sort(Sort::Type(l)) => Expr::Universe(false,l),
+        Term::Sort(Sort::Strict(l)) => Expr::Universe(true,l),
+        _ => arbitrary(),
+    }
+}
+
+impl TermArena {
+    #[verifier::external_body]
+    fn insert(&mut self, t:Term) -> (h:TermHandle)
+        requires t is Two || t is Sort,
+        ensures final(self).repr@.contains_key(h), final(self).repr@[h] == inserted(t),
+    { unimplemented!() }
+}
+
+impl Context {
+    fn level_arity(&self) -> (n:u32) ensures n == self.level_arity { @@CONTEXT_ARITY@@ }
+    fn signature(&self) -> (s:&Signature) ensures *s == self.signature { @@CONTEXT_SIGNATURE@@ }
+    fn len(&self) -> (n:usize) ensures n == self.bindings@.len() { @@CONTEXT_DEPTH@@ }
+    fn lookup(&self, arena:&mut TermArena, index:u32) -> (r:Option<TermHandle>)
+        requires represented(self,old(arena).repr@),
+        ensures r.is_some() == (index < self.bindings@.len() && index < u32::MAX),
+        if let Some(h) = r {
+            let pos = self.bindings@.len() - 1 - index as int;
+            let src = self.bindings@[pos];
+            0 <= pos && old(arena).repr@.contains_key(src) && final(arena).repr@.contains_key(h) &&
+                final(arena).repr@[h] == lift(&old(arena).repr@[src],0,index as nat + 1)
+        } else {true},
+    @@LOOKUP@@
+}
+
+impl Signature {
+    fn len(&self) -> (n:usize) ensures n == self.declarations@.len() { @@SIGNATURE_LEN@@ }
+    fn get(&self,index:u32) -> (r:Option<&Declaration>)
+        ensures r == if index < self.declarations@.len() {Some(&self.declarations@[index as int])} else {None},
+    { @@SIGNATURE_GET@@ }
+}
+
+impl Sort {
+    fn level(&self) -> (r:Level) ensures r == sort_level(self) { @@SORT_LEVEL@@ }
+}
+impl Clone for Level {
+    #[verifier::external_body]
+    fn clone(&self) -> (r:Level) ensures r == *self { unimplemented!() }
+}
+impl Level {
+    fn successor(self) -> (r:Option<Level>) ensures r == next_level(self) { @@SUCCESSOR@@ }
+}
+
+#[verifier::external_body]
+fn instantiate_levels(arena:&mut TermArena, ty:TermHandle, args:&[Level]) -> (r:Result<TermHandle,u32>)
+    requires old(arena).repr@.contains_key(ty), args@.len() <= u32::MAX,
+    ensures if let Ok(h) = r {
+        old(arena).repr@.contains_key(ty) && final(arena).repr@.contains_key(h) &&
+        can_instantiate(&old(arena).repr@[ty],args@.len() as u32) &&
+        final(arena).repr@[h] == subst(&old(arena).repr@[ty],args@)
+    } else {true},
+{ unimplemented!() }
+
+#[verifier::loop_isolation(false)]
+fn infer_leaf_type(arena:&mut TermArena, context:&Context, node:Term) -> (r:Result<TermHandle,CoreError>)
+    requires leaf_node(&node), represented(context,old(arena).repr@),
+    ensures
+        r.is_ok() ==> final(arena).repr@.contains_key(r->Ok_0) &&
+            judgment(context,old(arena).repr@,&node,final(arena).repr@[r->Ok_0]),
+        node is Dummy ==> r == Err::<TermHandle,CoreError>(CoreError::DummyTerm),
+        (node is Two || node is TwoOne || node is TwoZero || node is Empty) ==> r.is_ok(),
+        match node { Term::Sort(s) => r.is_ok() == (scoped(&sort_level(&s),context.level_arity)
+                && next_level(sort_level(&s)).is_some()), _ => true },
+        match node {
+            Term::Variable(i) => r.is_ok() == (i < context.bindings@.len() && i < u32::MAX) &&
+                (r.is_err() ==> r == Err::<TermHandle,CoreError>(CoreError::UnboundVariable {
+                    index:i, context_depth: context.bindings@.len() as usize })),
+            Term::Sort(s) => if !scoped(&sort_level(&s),context.level_arity) {
+                matches!(r,Err(CoreError::UnboundLevelParameter {index,arity}) if arity == context.level_arity && index >= arity)
+            } else {next_level(sort_level(&s)).is_none() ==> r == Err::<TermHandle,CoreError>(CoreError::LevelOverflow)},
+            Term::Constant{declaration,levels} => {
+                if declaration >= context.signature.declarations@.len() {
+                    r == Err::<TermHandle,CoreError>(CoreError::UnknownDeclaration{declaration, signature_len:context.signature.declarations@.len() as usize})
+                } else {
+                    let d = context.signature.declarations@[declaration as int];
+                    if levels@.len() != d.level_arity {
+                        r == Err::<TermHandle,CoreError>(CoreError::DeclarationArityMismatch {
+                            declaration,expected:d.level_arity,supplied:levels@.len() as usize})
+                    } else if !levels_scoped(levels@,context.level_arity) {
+                        matches!(r,Err(CoreError::UnboundLevelParameter {index,arity}) if arity == context.level_arity && index >= arity)
+                    } else { true }
+                }
+            },
+            _ => true,
+        },
+@@BODY@@
+}

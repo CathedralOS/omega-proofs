@@ -1,0 +1,99 @@
+use vstd::prelude::*;
+verus! {
+
+// These abstract values distinguish caller terms by their mathematical
+// meaning, permitting sharing to return different handles for the same syntax.
+type Handle = u64;
+uninterp spec fn meaning(term: Handle) -> int;
+spec fn meanings(terms: Seq<Handle>) -> Seq<int> {
+    terms.map(|_i: int, t: Handle| meaning(t))
+}
+uninterp spec fn formed_signature(sig: Seq<int>) -> bool;
+uninterp spec fn is_type(sig: Seq<int>, arity: u32, prefix: Seq<int>, ty: int) -> bool;
+uninterp spec fn derives(sig: Seq<int>, arity: u32, ctx: Seq<int>, term: int, ty: int) -> bool;
+spec fn formed_context(sig: Seq<int>, arity: u32, ctx: Seq<int>) -> bool {
+    forall|i: int| 0 <= i < ctx.len() ==> #[trigger] is_type(sig, arity, ctx.take(i), ctx[i])
+}
+
+struct MathematicalCertificate {
+    signature: Vec<Handle>, level_arity: u32, context: Vec<Handle>, term: Handle, expected: Handle,
+}
+struct Context { sig: Ghost<Seq<int>>, level_arity: u32, bindings: Ghost<Seq<int>> }
+struct TermArena {}
+struct Budget {}
+#[derive(Debug)]
+struct CoreError {}
+struct Signature { declarations: Ghost<Seq<int>> }
+
+mod batch {
+    use super::*;
+    #[verifier::external_body]
+    pub(super) fn share_certificate_in_place(_arena: &mut TermArena, c: &MathematicalCertificate)
+        -> (r: Result<MathematicalCertificate, CoreError>)
+        ensures r.is_ok() ==> {
+            let d = r.unwrap();
+            &&& meanings(d.signature@) == meanings(c.signature@)
+            &&& d.level_arity == c.level_arity
+            &&& meanings(d.context@) == meanings(c.context@)
+            &&& meaning(d.term) == meaning(c.term)
+            &&& meaning(d.expected) == meaning(c.expected)
+        },
+    { unimplemented!() }
+}
+
+#[verifier::external_body]
+fn check_signature(_arena: &mut TermArena, sig: &Vec<Handle>, _budget: &mut Budget)
+    -> (r: Result<Signature, CoreError>)
+    ensures r.is_ok() ==> r.unwrap().declarations@ == meanings(sig@) && formed_signature(meanings(sig@)),
+{ unimplemented!() }
+
+impl Context {
+    fn with_level_arity(arity: u32) -> (c: Self)
+        ensures c.level_arity == arity, c.bindings@ == Seq::<int>::empty(),
+    { Context { sig: Ghost(Seq::empty()), level_arity: arity, bindings: Ghost(Seq::empty()) } }
+    fn with_signature(self, sig: Signature) -> (c: Self)
+        ensures c.level_arity == self.level_arity, c.sig == sig.declarations, c.bindings == self.bindings,
+    { Context { sig: sig.declarations, ..self } }
+    fn extend(self, binding: Handle) -> (c: Self)
+        ensures c.level_arity == self.level_arity, c.sig == self.sig,
+            c.bindings@ == self.bindings@.push(meaning(binding)),
+    { Context { bindings: Ghost(self.bindings@.push(meaning(binding))), ..self } }
+}
+
+#[verifier::external_body]
+fn infer_sort(_arena: &mut TermArena, c: &Context, t: Handle, _budget: &mut Budget)
+    -> (r: Result<(), CoreError>)
+    requires formed_signature(c.sig@), formed_context(c.sig@, c.level_arity, c.bindings@),
+    ensures r.is_ok() ==> is_type(c.sig@, c.level_arity, c.bindings@, meaning(t)),
+{ unimplemented!() }
+
+#[verifier::external_body]
+fn check_type(_arena: &mut TermArena, c: &Context, t: Handle, ty: Handle, _budget: &mut Budget)
+    -> (r: Result<(), CoreError>)
+    requires formed_signature(c.sig@), formed_context(c.sig@, c.level_arity, c.bindings@),
+    ensures r.is_ok() ==> derives(c.sig@, c.level_arity, c.bindings@, meaning(t), meaning(ty)),
+{ unimplemented!() }
+
+proof fn extend_formed(sig: Seq<int>, arity: u32, prefix: Seq<int>, next: int)
+    requires formed_context(sig, arity, prefix), is_type(sig, arity, prefix, next),
+    ensures formed_context(sig, arity, prefix.push(next)),
+{
+    let xs = prefix.push(next);
+    assert forall|i: int| 0 <= i < xs.len() implies #[trigger] is_type(sig, arity, xs.take(i), xs[i]) by {
+        if i == prefix.len() { assert(xs.take(i) =~= prefix); }
+        else { assert(xs.take(i) =~= prefix.take(i)); }
+    }
+}
+
+fn verify_mathematical_certificate(
+    arena: &mut TermArena, certificate: &MathematicalCertificate, budget: &mut Budget,
+) -> (result: Result<(), CoreError>)
+    ensures result.is_ok() ==> {
+        let sig = meanings(certificate.signature@);
+        let ctx = meanings(certificate.context@);
+        &&& formed_signature(sig)
+        &&& formed_context(sig, certificate.level_arity, ctx)
+        &&& derives(sig, certificate.level_arity, ctx, meaning(certificate.term), meaning(certificate.expected))
+    },
+@@BODY@@
+}

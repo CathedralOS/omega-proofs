@@ -160,6 +160,53 @@ theorem levelsEqual_sound (l r : Level) (h : levelsEqual l r = true) (ρ : Nat �
 #print axioms loop_result_sound
 #print axioms levelsEqual_sound
 
+-- A normal form denotes a constant floor and one affine term per parameter.
+-- An offset on the left must be dominated by the *same* parameter on the right.
+def formLeq (l r : Form) : Bool :=
+  decide (value (fun _ => 0) l ≤ value (fun _ => 0) r) &&
+    l.offsets.all fun a => r.offsets.any fun b => decide (a.1 = b.1 ∧ a.2 ≤ b.2)
+
+private theorem entry_le_value (ρ : Nat → Nat) (xs : Offsets) (a : Nat × Nat)
+    (h : a ∈ xs) : ρ a.1 + a.2 ≤ offsetValue ρ xs := by
+  induction xs with
+  | nil => contradiction
+  | cons x xs ih =>
+    rcases List.mem_cons.mp h with rfl | ht
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih ht) (Nat.le_max_right _ _)
+
+private theorem entries_bounded (ρ : Nat → Nat) (xs : Offsets) (bound : Nat)
+    (h : ∀ a ∈ xs, ρ a.1 + a.2 ≤ bound) : offsetValue ρ xs ≤ bound := by
+  induction xs with
+  | nil => exact Nat.zero_le _
+  | cons a xs ih =>
+    exact Nat.max_le.mpr ⟨h a (.head _), ih (fun b hb => h b (.tail _ hb))⟩
+
+theorem formLeq_sound (l r : Form) (h : formLeq l r = true) (ρ : Nat → Nat) :
+    value ρ l ≤ value ρ r := by
+  obtain ⟨floor, offsets⟩ := Bool.and_eq_true_iff.mp h
+  have floor' := of_decide_eq_true floor
+  have rightFloor := largest_le ρ r.offsets
+  change offsetValue (fun _ => 0) r.offsets ≤ offsetValue ρ r.offsets at rightFloor
+  apply Nat.max_le.mpr
+  constructor
+  · unfold value at floor' ⊢
+    omega
+  · apply entries_bounded
+    intro a ha
+    obtain ⟨b, hb, he⟩ := List.any_eq_true.mp (List.all_eq_true.mp offsets a ha)
+    obtain ⟨key, off⟩ := of_decide_eq_true he
+    have bound := entry_le_value ρ r.offsets b hb
+    rw [key]
+    unfold value
+    omega
+
+theorem levelLeq_sound (l r : Level) (h : formLeq (normalize l) (normalize r) = true)
+    (ρ : Nat → Nat) : denote ρ l ≤ denote ρ r := by
+  simpa only [normalize_preserves] using formLeq_sound _ _ h ρ
+
+#print axioms levelLeq_sound
+
 private def pairs (xs ys : List Level) : List Level :=
   xs.flatMap fun x => ys.map (Level.maximum x)
 

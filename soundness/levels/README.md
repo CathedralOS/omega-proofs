@@ -45,4 +45,25 @@ python -B check_loop.py --verus /path/to/verus
 
 The loop check verifies eight obligations. Five mutations exercise its assumptions and conclusion. Removing the input bound breaks initialization. Saving the wrong branch or recording a parameter at key zero breaks the invariant. Permitting floor absorption without a witnessing map entry breaks the result. Ignoring the constant floor breaks the corollary that matching output fields imply equal input values.
 
-The two map contracts remain trust obligations. Connecting the corollary to the shipped comparator also requires proving that the derived Rust `PartialEq` implementation implies equal floors and map views. The Verus denotation and the Lean denotation are separately defined, and their equivalence has not been mechanically proved. Completeness of universe equality, the separate universe-ordering decision, and type checking as a whole remain open.
+## From Rust equality to equal universe values
+
+Under the same input bound and two adapter contracts, Verus proves that when Omega's `levels_equal` returns true, both inputs evaluate to the same natural number under every assignment. The entry-update adapter also promises to preserve the standard library's map well-formedness invariant. That invariant allows Verus to apply its standard specification for iterating over the map. The proof adds no project assumption about equality.
+
+The [equality checker](check_equality.py) runs `mbx rustc` on the pinned `mathematical-kernel` package with Rust 1.100.0 and checks the expansion of `#[derive(PartialEq)]`. Rust compares the constant floors and then the maps. For the map operator, the checker pins the standard-library source and resolves its borrowed iterator conversion. Rust checks the lengths, zips the entries in iteration order, and requires every pair of keys and values to compare equal. Verus proves this implies equality of the entire map views using its bundled iterator contracts. [Rust map comparison](https://github.com/rust-lang/rust/blob/0ef1bc386059596dada8fb65b50425aab2ea637a/library/alloc/src/collections/btree/map.rs#L2613-L2617)
+
+The generated verification code expands those two operator calls, gives intermediate values names and adds ghost arguments and assertions. The Rust package expansion and standard-library operations must match the reviewed expressions for the check to run. This link relies on the small extraction script, rustc, Verus and its standard-library specifications. [Equality proof](equality.rs.in)
+
+```sh
+rustup component add rust-src --toolchain 1.100.0
+python -B check_equality.py --verus /path/to/verus
+```
+
+The composed proof verifies eleven obligations. Dropping the map length check, comparing keys alone, ignoring the constant floor, or comparing the left input with itself each breaks the proof. The script retains generated source and logs under `target/verus-equality/`.
+
+The two map contracts and the input bound still qualify the result. The Verus denotation and the Lean denotation are separately defined, and their equivalence has not been mechanically proved. Completeness of universe equality and type checking as a whole remain open.
+
+## Universe ordering
+
+Omega uses `level_leq` to check the universe of a constructor field against the universe of the inductive family. If the function returns true, the left expression must be at most the right expression under every natural-number assignment to the parameters. Lean proves this by comparing the values at the all-zero assignment and then bounding every left parameter by the right offset for that same parameter. [Lean theorem](UniverseLevels.lean)
+
+Verus proves the same implication for the extracted Rust decision and normalizer. It checks the two comparisons, the map lookup and the universal test over the left iterator. The extraction inlines the pinned standard library's `Option::is_some_and` match. The value maximum uses an additional contract: the largest offset bounds every entry and, when nonzero, occurs at some entry. The input bound and map-update contracts of the normalizer still apply. Three controls drop the floor comparison, ignore parameter offsets, or always look up parameter zero. [Source extraction](check_order.py) · [Verus proof](order.rs.in)
