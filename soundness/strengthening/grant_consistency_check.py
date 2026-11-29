@@ -82,6 +82,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimeArena",
             "RuntimeJudgment",
             "RuntimeSignature",
+            "RuntimeGrantPaths",
             "ApplicationMap",
             "Table",
             "Framing",

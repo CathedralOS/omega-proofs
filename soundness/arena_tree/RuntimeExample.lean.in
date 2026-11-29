@@ -1,4 +1,4 @@
-import RuntimeSignature
+import RuntimeGrantPaths
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -47,6 +47,27 @@ example : readRoot reused @@STALE@@ 0 = none := by decide
 example : (reindex (fun key => dangling.lookup key) (dangling.map Prod.fst)).isNone := by decide
 private def declarations : List DeclarationEntry := @@DECLS@@
 private def reported : List Nat := @@GRANTS@@
+
+-- Check the observed Rust list against the completed walk on the two-coordinate
+-- keys. The order of reported assumptions can differ between traversals.
+private def observed (starts : List (Vertex Key)) (expected : List Nat) :=
+  (walk (physicalNext (fun k => names.lookup k) declarations) 50 [] starts).map fun done =>
+    decide (expected.Perm (done.val.filterMap (onlyOpaque (physicalRows declarations))))
+
+private theorem observed_report (starts : List (Vertex Key)) (expected : List Nat)
+    (ok : observed starts expected = some true) :
+    PhysicalReport (fun k => names.lookup k) declarations starts expected := by
+  obtain ⟨done,_,perm⟩ := Option.map_eq_some_iff.mp ok
+  have same : expected.Perm (done.val.filterMap (onlyOpaque (physicalRows declarations))) :=
+    of_decide_eq_true perm
+  exact fun i => same.mem_iff.trans (completed_physical_report done.property i)
+
+example : PhysicalReport (fun k => names.lookup k) declarations [.term @@ALIAS@@] [0,1] :=
+  observed_report _ _ (by decide)
+example : PhysicalReport (fun k => names.lookup k) declarations [.term @@GOAL@@] [0,3] :=
+  observed_report _ _ (by decide)
+example : PhysicalReport (fun k => names.lookup k) declarations (heapRoots [] @@ALIAS@@ @@GOAL@@) reported :=
+  observed_report _ _ (by decide)
 
 private def declarationsMatch : Bool := Id.run do
   let ids := names.map Prod.fst

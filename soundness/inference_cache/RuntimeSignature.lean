@@ -28,7 +28,7 @@ def DeclReads (read : Reader) (entry : DeclarationEntry) (d : Decl) : Prop :=
 
 variable {read : Reader} {ids : List Key} {v : View ids}
 
-private theorem fields (numbered : numberDecl ids entry = some r) :
+theorem numberDecl_fields (numbered : numberDecl ids entry = some r) :
     entry.ordinary = true ∧ entry.levelArity = 0 ∧ ids[r.type.val] = entry.type ∧
       r.body.map (fun i => ids[i.val]) = entry.body := by
   unfold numberDecl at numbered
@@ -50,7 +50,7 @@ private theorem fields (numbered : numberDecl ids entry = some r) :
 theorem declaration_readback (ok : reindex read ids = some v) (ds)
     (entry : DeclarationEntry) (numbered : numberDecl ids entry = some r) (d : Decl) :
     readDecl (v.graph ds) r = some d ↔ DeclReads read entry d := by
-  obtain ⟨kind,arity,ty,body⟩ := fields numbered
+  obtain ⟨kind,arity,ty,body⟩ := numberDecl_fields numbered
   cases d with | mk A b =>
     cases r with | mk h k =>
       rw [decl_exact]
@@ -78,7 +78,7 @@ private theorem row_at {xs : List α} {ys : List β} (f : α → Option β) (map
     obtain ⟨_,hx,_,tail,rfl⟩ := mapped
     cases i <;> simp [hx,ih tail]
 
-private theorem projected {actual : List DeclarationEntry} (ok : projectDeclarations v actual = some ds) :
+theorem projected_declarations {actual : List DeclarationEntry} (ok : projectDeclarations v actual = some ds) :
     actual.mapM (numberDecl ids) = some ds ∧ allRead (v.graph ds) = true := by
   unfold projectDeclarations at ok
   cases h : actual.mapM (numberDecl ids) <;> simp [h] at ok
@@ -98,7 +98,7 @@ theorem signature_readback (ok : reindex read ids = some v) (actual : List Decla
     (numbered : projectDeclarations v actual = some ds) (i : Nat) (d : Decl) :
     signature (v.graph ds) i = some d ↔
       ∃ entry, actual[i]? = some entry ∧ DeclReads read entry d := by
-  have m := (projected numbered).1
+  have m := (projected_declarations numbered).1
   have slot := row_at _ m i
   have len := map_length m
   cases e : actual[i]? with
@@ -114,7 +114,7 @@ theorem signature_readback (ok : reindex read ids = some v) (actual : List Decla
 private theorem physical_declaration (ok : reindex read ids = some v)
     (numbered : projectDeclarations v actual = some ds) (hit : actual[i]? = some entry) :
     ∃ d, signature (v.graph ds) i = some d ∧ DeclReads read entry d := by
-  have ⟨m,formed⟩ := projected numbered
+  have ⟨m,formed⟩ := projected_declarations numbered
   have inRange : i < actual.length := by
     by_cases h : i < actual.length
     · exact h
@@ -185,7 +185,7 @@ theorem authorized_physical_result (ok : reindex read ids = some v) (actual : Li
   have rootRead := (physical_readback ok ds h t).mp (subject ▸ it)
   obtain ⟨allowed,good,_,checked,perm⟩ := grants_preserve_judgment wf GoodCtx.empty
     (show Checks (signature (v.graph ds)) .empty t T from ⟨I,der,comparison⟩)
-    (signature_agrees (projected declarations).2) Paired.nil (read_exact.mp rootRead)
+    (signature_agrees (projected_declarations declarations).2) Paired.nil (read_exact.mp rootRead)
     (read_exact.mp ((physical_readback ok ds e T).mp requested)) walk policy
   exact ⟨t,it,allowed,good,checked,perm⟩
 
