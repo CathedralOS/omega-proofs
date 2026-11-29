@@ -96,7 +96,8 @@ def generate(text):
         text,
         r"fn scope\(&mut self, context: &Context\) -> InferenceScope \{(.*?)^        \}",
     )
-    offset = one(body, r"let bindings = &context.bindings\[(.*?)\.\.\];").replace(
+    original_offset = one(body, r"let bindings = &context.bindings\[(.*?)\.\.\];")
+    offset = original_offset.replace(
         "self.initial_bindings", "initial_bindings"
     )
     comparison = one(text, r"    mod comparison \{(.*?)^    \}")
@@ -126,6 +127,7 @@ def generate(text):
     truncate, last = one(
         body, r"(self.active_bindings.truncate\([^)]*\);)\s*(let mut scope = .*?;)"
     )
+    original_last = last
     last = replace(last, "InferenceScope(0)", "0")
     # The option combinator is expanded so Verus can see the last frame.
     last = replace(
@@ -138,7 +140,16 @@ def generate(text):
         body,
         r"(for &binding in &bindings\[common\.\.\]) \{\s*(let next = .*?;\s*scope = .*?;)\s*(self.active_bindings.push\(.*?\);)\s*\}\s*(scope)\s*$",
     )
-    del iterator
+    # Every executable token in this method must belong to a projected
+    # operation. A map mutation between two recognized statements would
+    # otherwise disappear when the extracted loop is assembled.
+    checked_body(
+        body,
+        f"let bindings = &context.bindings[{original_offset}..]; "
+        f"{common} {{ {bump} }} {truncate} {original_last} "
+        f"{iterator} {{ {intern} {push} }} {end}",
+        "scope",
+    )
     intern = re.sub(r"InferenceScope\((self.scopes.len\(\) \+ [01])\)", r"\1", intern)
     intern = replace(
         intern, "scope = *self.scopes.entry(", "let result = self.scopes.or_insert("
@@ -241,7 +252,23 @@ def check(verus, compiler, out, lean=None):
     if VERSION not in subprocess.check_output([verus, "--version"], text=True):
         raise ValueError("Unexpected Verus version")
     text = (compiler / TYPING).read_text(encoding="utf-8")
-    verify_case(verus, out, "inference_cache", generate(text))
+    controls, audits = check_projection(verus, text, out)
+    check_kernel_and_ground(compiler, out, lean, controls, audits)
+
+
+def check_projection(verus, text, out):
+    program = generate(text)
+    verify_case(verus, out, "inference_cache", program)
+    # Retain the entire path history and the reported count, but discard the
+    # physical lookup map on return. The former path-only contract allows it.
+    verify_case(
+        verus,
+        out,
+        "lost_physical_edges",
+        replace(program, "assert(!keeps_edges(before,lost))", "assert(keeps_edges(before,lost))"),
+        "assertion failed",
+        function="lost_mapping_changes_snapshot",
+    )
     controls = [
         (
             "wrong_initial_depth",
@@ -313,6 +340,7 @@ def check(verus, compiler, out, lean=None):
         ),
     ]
     diagnostics = {
+        "colliding_new_scope": "assertion failed",
         "same_depth_siblings": "invariant not satisfied at end of loop body",
         "include_initial_binders": "assertion failed",
         "remember_wrong_binding": "assertion failed",
@@ -327,6 +355,12 @@ def check(verus, compiler, out, lean=None):
             diagnostics.get(label, "postcondition not satisfied"),
         )
     audits = [
+        (
+            "erase_edges_between_loops",
+            "self.active_bindings.truncate(common);",
+            "self.scopes.clear();\n            self.active_bindings.truncate(common);",
+            "Unreviewed scope driver",
+        ),
         (
             "share_cache_across_ordinary_queries",
             "&mut InferredTypes::under(context),",
@@ -367,6 +401,10 @@ def check(verus, compiler, out, lean=None):
             (out / (label + ".log")).write_text(str(err), encoding="utf-8")
         else:
             raise RuntimeError(f"Source audit accepted {label}")
+    return 1 + len(controls), len(audits)
+
+
+def check_kernel_and_ground(compiler, out, lean, controls, audits):
     cases = [
         (
             ["--test", "certificate_strict"],
@@ -446,7 +484,7 @@ def check(verus, compiler, out, lean=None):
         ):
             raise ValueError(f"Unexpected dependencies for {theorem}: {report}")
     print(
-        f"Inference cache passed Verus, {len(controls)} proof controls, {len(audits)} source audit controls, {len(cases)} kernel tests and Lean ground weakening. Evidence: {out}",
+        f"Inference cache passed Verus, {controls} proof controls, {audits} source audit controls, {len(cases)} kernel tests and Lean ground weakening. Evidence: {out}",
         flush=True,
     )
 

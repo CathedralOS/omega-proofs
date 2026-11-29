@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from soundness.arena_tree import scope_observer
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
     application_map,
@@ -449,6 +450,10 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(run, agreement, "ReturnInitialCache",
         "memoized read ids pre ops cache depth hs h st = some (k,last)",
         "memoized read ids pre ops cache depth hs h st = some (k,last.1,last.2.1,st.2.2)", "replay_agrees")
+    check_module(run, "ScopedInference", {recursive + name: exact for name in ("scoped_all", "scoped_agrees")}, CACHE)
+    check_module(run, "FiniteScopeReplay", {
+        recursive + "open_hit_replay": exact, recursive + "scoped_finite": exact,
+        recursive + "memoized_finite": usual}, CACHE)
     check_module(run, "HeadHistory", {ns + "HeadMachine." + name: exact for name in
         ("evaluate_preserves", "normalizeFinite_preserves")}, CACHE)
     check_module(run, "ApplicationHistory", {recursive + "application_history": exact}, CACHE)
@@ -456,6 +461,14 @@ def check(lean, compiler, out, modules):
     scope = ns + "ScopeHistory."
     check_module(run, "ScopeHistory", {scope + name: usual for name in
         ("closed_flag", "opened", "opened_from_scope", "recorded")}, CACHE)
+    session = ns + "ScopeSession."
+    scopes = check_module(run, "ScopeSession", {
+        **{session + name: usual for name in ("final_path", "final_lookup", "restored_siblings", "physical_siblings")},
+        session + "wrong_parent_refused": exact}, CACHE)
+    reject_in_theorem(run, scopes, "ReparentSiblingScope",
+        "⟨siblingEdges,[(firstBinder,1),(nextBinder,2)],2⟩",
+        "⟨[(0,firstBinder),(1,nextBinder)],[(firstBinder,1),(nextBinder,2)],2⟩", "wrong_parent_refused")
+    reject_in_theorem(run, scopes, "ReturnRootScope", "s.edges ev.scope = some ctx", "s.edges 0 = some ctx", "final_lookup")
     check_module(run, "ScopeHistoryExample", {
         scope + "Example.missing_summary_scoped": usual, scope + "Example.restored_request_recorded": usual,
         scope + "Example.cannot_promote_variable": exact}, CACHE)
@@ -466,22 +479,27 @@ def check(lean, compiler, out, modules):
         recursive + "comparison_writes": exact, recursive + "writes_from_run": ("propext",),
         recursive + "comparison_history": exact}, CACHE)
     history = check_module(run, "RecursiveHistory", {recursive + name: usual for name in
-        ("memoized_writes", "memoized_history", "stored_typing", "from_empty")}, CACHE)
+        ("memoized_writes", "memoized_history", "from_empty", "scoped_writes", "scoped_from_empty")}, CACHE)
     reject_in_theorem(run, history, "AcceptUnwrittenInitialEntry",
         "(budget,s,fun _ => none)", "(budget,s,fun _ => some h)", "from_empty")
     reject_in_theorem(run, history, "ForgetIncomingTable",
         "∧ WritesFrom read v ds limit scopes st.2.2 last.2.2",
         "∧ WritesFrom read v ds limit scopes (fun _ => none) last.2.2", "memoized_writes")
+    check_module(run, "SessionInference", {ns + "SessionInference." + name: usual for name in ("evidence", "inferred", "stored_typing")}, CACHE)
+    compare = check_module(run, "RecursiveComparison", {recursive + "recursive_comparison_writes": usual}, CACHE)
+    reject_in_theorem(run, compare, "ForgetComparisonInputHistory",
+        "st.2.2 last.2.2 := by", "(fun _ => none) last.2.2 := by", "recursive_comparison_writes")
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
-    example = fixture(output)
+    example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
     for theorem in ("RecursiveCacheExample.shared_lambda_from_empty", "ScopedCacheExample.shifted_hit",
-                    "ScopedCacheExample.dynamic_parent_and_hit", "InferenceTree.CarrierCache.public_carrier_history"):
+                    "ScopedCacheExample.dynamic_parent_and_hit", "ScopedCacheExample.observed_public_parent",
+                    "InferenceTree.CarrierCache.public_carrier_history"):
         expected = f"'{ns}Example.{theorem}' depends on axioms: [{', '.join(usual)}]"
         if expected not in " ".join(log.split()):
             raise RuntimeError(f"Missing axiom report for {theorem}:\\n{log}")

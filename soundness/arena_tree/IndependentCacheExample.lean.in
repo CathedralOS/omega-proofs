@@ -32,8 +32,8 @@ private theorem tracked_required {h i s} (ranked : rank leafIds h = some i) :
   have tracked : h ∈ leafIds := rank_sound ranked ▸ List.getElem_mem i.isLt
   simp [arenaCache,tracked]
 
-private theorem arenaEffects : RecursiveInference.CacheEffects leafRead leafView []
-    4294967295 (fun _ => none) ops arenaCache where
+private theorem arenaEffects {scopes : Nat → Option CacheScope.Session.Locals} : RecursiveInference.CacheEffects leafRead leafView []
+    4294967295 scopes ops arenaCache where
   covered := arena_covers
   row := fun found => found
   closed := by
@@ -57,7 +57,7 @@ private theorem arenaEffects : RecursiveInference.CacheEffects leafRead leafView
   shift := by intro h d s k after ok; cases ok
   instantiate := by intro h s k after ok; cases ok
   substitute := by intro b a s k after ok; cases ok
-  comparison := by intro hs s x d c after ok; cases ok
+  comparison := by intro hs s x d c after _ ok; cases ok
 
 private theorem independent_run :
     RecursiveInference.memoized leafRead leafIds [] ops arenaCache 2 [] input (0,0,empty) =

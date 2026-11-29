@@ -1,6 +1,6 @@
 import RuntimePiComparison
 import SignatureEntries
-import RecursiveHistory
+import SessionInference
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -68,7 +68,7 @@ def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin
     match read z.request.term with
     | some (.variable _) | some (.sort _) | some (.constant _) => Nonempty (LeafCache.Miss read v pre ds z)
     | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
-      Nonempty (RecursiveInference.StoredRun read v pre ds limit scopes z)
+      Nonempty (SessionInference.StoredRun read v pre ds limit scopes z)
     | none => False
 
 private theorem recorded_write (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
@@ -87,7 +87,7 @@ private theorem recorded_write (live : reindex read ids = some v) (packed : proj
       obtain ⟨mem,tree⟩ := LeafCache.miss_observed packed submitted miss
       exact ⟨mem,OrdinaryInference.typed live packed tree miss.context⟩
     | obtain ⟨run⟩ := event
-      exact RecursiveInference.stored_typing live packed run
+      exact SessionInference.stored_typing live packed run
     | contradiction
 
 -- Public compound inference clones the empty context, starts a fresh cache
@@ -98,8 +98,10 @@ structure InferenceCall (read : Reader) (v : View ids) (pre : List DeclarationEn
   cache : LeafCache.Primitives (Nat × σ)
   effects : RecursiveInference.Effects read v pre ds ops
   limit : Nat
-  scopes : Nat → Option Locals
-  primitives : RecursiveInference.CacheEffects read v ds limit scopes ops cache
+  session : ScopeSession.State
+  events : List ScopeSession.Event
+  trace : ScopeSession.Run [] session events
+  primitives : RecursiveInference.CacheChanges read v ds limit (ScopeHistory.registry v ds [] session.edges) ops cache
   depth : Nat
   budget : Nat
   heap : σ
@@ -107,7 +109,7 @@ structure InferenceCall (read : Reader) (v : View ids) (pre : List DeclarationEn
   remaining : Nat
   afterHeap : σ
   table : Table Key
-  ran : RecursiveInference.memoized read ids pre ops cache depth [] subject (budget,heap,fun _ => none) =
+  ran : RecursiveInference.scopeReplay read ids pre ops cache (SessionInference.occurred events) depth [] subject (budget,heap,fun _ => none) =
     some (out,remaining,afterHeap,table)
   returned : finish = some (remaining,afterHeap)
 
@@ -115,7 +117,7 @@ theorem inferred_type (live : reindex read ids = some v) (packed : projectDeclar
     (invoked : Nonempty (InferenceCall read v pre ds h out start finish)) :
     PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
   obtain ⟨call⟩ := invoked
-  exact (RecursiveInference.from_empty live packed call.effects call.primitives (hs:=[]) rfl call.ran).1
+  exact (SessionInference.inferred live packed call.trace call.effects call.primitives (hs:=[]) rfl call.ran).2.1
 
 def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (ops : HeadMachine.Operations σ) (B : Type) (w goal : Key) : Prop :=

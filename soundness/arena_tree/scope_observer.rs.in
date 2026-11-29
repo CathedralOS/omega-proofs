@@ -1,0 +1,29 @@
+        fn observe_scope(context: &Context, lookup: Option<(&Self, TermHandle, InferenceScope)>) {
+            use std::fmt::Write;
+            let mut line = match lookup {
+                None => String::from("observed-scope start"),
+                Some((_, term, id)) => format!(
+                    "observed-scope lookup {} {} {}",
+                    term.arena_index(), term.generation(), id.0
+                ),
+            };
+            for &binding in &context.bindings {
+                write!(line, " {} {}", binding.arena_index(), binding.generation()).unwrap();
+            }
+            if let Some((cache, _, _)) = lookup {
+                // HashMap iteration order is arbitrary. Preserve its actual IDs,
+                // which Lean uses to index the observed edges from one.
+                let mut edges: Vec<_> = cache.scopes.iter().collect();
+                edges.sort_unstable_by_key(|(_, number)| number.0);
+                line.push_str(" edges");
+                for (&(parent, binding), number) in edges {
+                    write!(line, " {} {} {} {}", number.0, parent.0,
+                        binding.arena_index(), binding.generation()).unwrap();
+                }
+                line.push_str(" active");
+                for &(binding, number) in &cache.active_bindings {
+                    write!(line, " {} {} {}", binding.arena_index(), binding.generation(), number.0).unwrap();
+                }
+            }
+            println!("{line}");
+        }
