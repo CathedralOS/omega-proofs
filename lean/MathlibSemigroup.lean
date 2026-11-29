@@ -1,0 +1,15 @@
+import Mathlib.Algebra.Group.Basic
+
+-- https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Semigroup.lean#L166-L167
+theorem OmegaProofs.mathlibMulAssoc {G : Type u} [Semigroup G] (a b c : G) :
+    a * b * c = a * (b * c) := mul_assoc a b c
+
+-- https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Basic.lean#L117-L118
+theorem OmegaProofs.mathlibMulLeftComm {G : Type u} [CommSemigroup G] (a b c : G) :
+    a * (b * c) = b * (a * c) := mul_left_comm a b c
+
+example : 2 * 3 * 5 ≠ 2 * (2 * 5) := by decide
+example : 2 * (3 * 5) ≠ 3 * (3 * 5) := by decide
+
+#print axioms OmegaProofs.mathlibMulAssoc
+#print axioms OmegaProofs.mathlibMulLeftComm

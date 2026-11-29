@@ -1,4 +1,5 @@
-"""Verify the Lean declarations and their Omega ports from the two pinned revisions."""
+"""Verify the Lean declarations and their Omega ports against the pinned compilers and upstream libraries."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ class Port:
     axiom_dependencies: tuple[str, ...] = ()
     replay: bool = True
     source_directory: str = ""
+    mathlib_module: str = ""
 
 
 PORTS = (
@@ -88,6 +90,59 @@ PORTS = (
         replay=False,
     ),
     Port(
+        "mul_assoc", "MathlibSemigroup", "mathlibMulAssoc",
+        [
+            NegativeControl("S::mul(a, S::mul(b, c))", "S::mul(a, S::mul(a, c))", (
+                "cannot prove ensures contract for exit from mul_assoc", "no available equality",
+            )),
+            NegativeControl("mul(a, mul(b, c)));", "mul(mul(a, b), c));", (
+                "cannot prove ensures contract for exit from mul_assoc", "no available equality",
+            )),
+        ],
+        source_directory="Mathlib.mul_assoc", mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+    ),
+    Port(
+        "mul_left_comm", "MathlibSemigroup", "mathlibMulLeftComm",
+        [
+            NegativeControl("Ops::mul($b, Ops::mul($a, $c))", "Ops::mul($b, Ops::mul($b, $c))", (
+                "cannot prove ensures contract for exit from mul_left_comm", "no available equality",
+            )),
+            NegativeControl("Ops::mul_assoc(a, b, c);", "", (
+                "cannot prove ensures contract for exit from mul_left_comm", "no available equality",
+            )),
+            NegativeControl("Ops::mul_comm(a, b);", "", (
+                "cannot prove ensures contract for exit from mul_left_comm", "no available equality",
+            )),
+            NegativeControl("Ops::mul_assoc(b, a, c);", "", (
+                "cannot prove ensures contract for exit from mul_left_comm", "no available equality",
+            )),
+        ],
+        source_directory="Mathlib.mul_left_comm", mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+    ),
+    Port(
+        "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
+        [
+            NegativeControl(
+                "append::<T>(replicate::<T>(m, value), replicate::<T>(n, value))",
+                "append::<T>(replicate::<T>(m, value), replicate::<T>(m, value))",
+                ("cannot prove ensures contract for `replicate_add` in the case", "::Zero`"),
+            ),
+            NegativeControl("zero_add(n);", "", (
+                "cannot prove ensures contract for `replicate_add` in the case", "::Zero`",
+            )),
+            NegativeControl("succ_add(prev, n);", "", (
+                "cannot prove ensures contract for `replicate_add` in the case", "::Succ`",
+            )),
+            NegativeControl("replicate_add::<T>(prev, n, value);", "", (
+                "cannot prove ensures contract for `replicate_add` in the case", "::Succ`",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        source_directory="Mathlib.List.replicate_add",
+        mathlib_module="Mathlib.Data.List.Basic",
+        replay=False,
+    ),
+    Port(
         "List.length_append", "ListLengthAppend", "listLengthAppendType",
         [
             NegativeControl(
@@ -126,6 +181,96 @@ PORTS = (
             )),
         ],
         axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
+        "Nat.zero_add", "NatAddLaws", "natZeroAdd",
+        [
+            NegativeControl(
+                "add(Nat::Zero, b), b)", "add(Nat::Zero, b), Nat::Succ { prev: b })",
+                ("cannot prove ensures contract for `zero_add`", "no available equality"),
+            ),
+            NegativeControl(
+                "zero_add(prev);", "",
+                ("cannot prove ensures contract for `zero_add`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
+        replay=False,
+    ),
+    Port(
+        "Nat.succ_add", "NatAddLaws", "natSuccAdd",
+        [
+            NegativeControl(
+                "add(Nat::Succ { prev: a }, b), Nat::Succ { prev: add(a, b) })", "add(Nat::Succ { prev: a }, b), add(a, b))",
+                ("cannot prove ensures contract for `succ_add`", "no available equality"),
+            ),
+            NegativeControl(
+                "succ_add(a, prev);", "",
+                ("cannot prove ensures contract for `succ_add`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
+        replay=False,
+    ),
+    Port(
+        "Nat.add_assoc", "NatAddLaws", "natAddAssoc",
+        [
+            NegativeControl(
+                "add(add(a, b), c), add(a, add(b, c)))", "add(add(a, b), c), add(a, b))",
+                ("cannot prove ensures contract for `add_assoc`", "no available equality"),
+            ),
+            NegativeControl(
+                "add_assoc(a, b, prev);", "",
+                ("cannot prove ensures contract for `add_assoc`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
+        replay=False,
+    ),
+    Port(
+        "Nat.add_left_comm", "NatAddLaws", "natAddLeftComm",
+        [
+            NegativeControl(
+                "add(a, add(b, c)), add(b, add(a, c)))", "add(a, add(b, c)), add(b, c))",
+                ("cannot prove ensures contract for `add_left_comm`", "no available equality"),
+            ),
+            NegativeControl(
+                "add_comm(a, b);", "",
+                ("cannot prove ensures contract for `add_left_comm`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
+        replay=False,
+    ),
+    Port(
+        "Nat.add_right_comm", "NatAddLaws", "natAddRightComm",
+        [
+            NegativeControl(
+                "add(add(a, b), c), add(add(a, c), b))", "add(add(a, b), c), add(a, c))",
+                ("cannot prove ensures contract for `add_right_comm`", "no available equality"),
+            ),
+            NegativeControl(
+                "add_comm(b, c);", "",
+                ("cannot prove ensures contract for `add_right_comm`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
+        replay=False,
+    ),
+    Port(
+        "Nat.add_add_add_comm", "NatAddLaws", "natAddAddAddComm",
+        [
+            NegativeControl(
+                "add(add(a, b), add(c, d)), add(add(a, c), add(b, d)))", "add(add(a, b), add(c, d)), add(add(a, c), d))",
+                ("cannot prove ensures contract for `add_add_add_comm`", "no available equality"),
+            ),
+            NegativeControl(
+                "add_left_comm(b, c, d);", "",
+                ("cannot prove ensures contract for `add_add_add_comm`", "no available equality"),
+            ),
+        ],
+        source_directory="Nat.add_laws",
         replay=False,
     ),
     Port(
@@ -193,6 +338,84 @@ PORTS = (
                 "cannot prove ensures contract for `add_comm` in the case `Nat::Succ`",
             )),
         ],
+        replay=False,
+    ),
+    Port(
+        "Bool.not_and", "BoolAlgebra", "boolNotAnd",
+        [
+            NegativeControl("ensures !(x && y) == (!x || !y)", "ensures !(x && y) == x", (
+                "cannot prove ensures contract for exit from not_and",
+            )),
+            NegativeControl("transition !(x && y) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from not_and",
+            )),
+        ],
+        source_directory="Bool.algebra",
+        replay=False,
+    ),
+    Port(
+        "Bool.not_or", "BoolAlgebra", "boolNotOr",
+        [
+            NegativeControl("ensures !(x || y) == (!x && !y)", "ensures !(x || y) == x", (
+                "cannot prove ensures contract for exit from not_or",
+            )),
+            NegativeControl("transition !(x || y) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from not_or",
+            )),
+        ],
+        source_directory="Bool.algebra",
+        replay=False,
+    ),
+    Port(
+        "Bool.and_or_distrib_left", "BoolAlgebra", "boolAndOrDistribLeft",
+        [
+            NegativeControl("ensures (x && (y || z)) == ((x && y) || (x && z))", "ensures (x && (y || z)) == x", (
+                "cannot prove ensures contract for exit from and_or_distrib_left",
+            )),
+            NegativeControl("transition (x && (y || z)) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from and_or_distrib_left",
+            )),
+        ],
+        source_directory="Bool.algebra",
+        replay=False,
+    ),
+    Port(
+        "Bool.and_or_distrib_right", "BoolAlgebra", "boolAndOrDistribRight",
+        [
+            NegativeControl("ensures ((x || y) && z) == ((x && z) || (y && z))", "ensures ((x || y) && z) == z", (
+                "cannot prove ensures contract for exit from and_or_distrib_right",
+            )),
+            NegativeControl("transition ((x || y) && z) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from and_or_distrib_right",
+            )),
+        ],
+        source_directory="Bool.algebra",
+        replay=False,
+    ),
+    Port(
+        "Bool.or_and_distrib_left", "BoolAlgebra", "boolOrAndDistribLeft",
+        [
+            NegativeControl("ensures (x || (y && z)) == ((x || y) && (x || z))", "ensures (x || (y && z)) == x", (
+                "cannot prove ensures contract for exit from or_and_distrib_left",
+            )),
+            NegativeControl("transition (x || (y && z)) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from or_and_distrib_left",
+            )),
+        ],
+        source_directory="Bool.algebra",
+        replay=False,
+    ),
+    Port(
+        "Bool.or_and_distrib_right", "BoolAlgebra", "boolOrAndDistribRight",
+        [
+            NegativeControl("ensures ((x && y) || z) == ((x || z) && (y || z))", "ensures ((x && y) || z) == z", (
+                "cannot prove ensures contract for exit from or_and_distrib_right",
+            )),
+            NegativeControl("transition ((x && y) || z) { true -> yes(), false -> no() }", "", (
+                "cannot prove ensures contract for exit from or_and_distrib_right",
+            )),
+        ],
+        source_directory="Bool.algebra",
         replay=False,
     ),
     Port(
@@ -282,6 +505,77 @@ PORTS = (
         replay=False,
     ),
     Port(
+        "List.reverseAux_eq_append", "ListReverseLaws", "listReverseAuxEqAppend",
+        [
+            NegativeControl("aux_suffix::<T>(xs, List::Nil, ys);", "", (
+                "cannot prove ensures contract for `reverse_aux_eq_append`", "no available equality",
+            )),
+            NegativeControl("aux_suffix::<T>(tail, List::Cons { head: head, tail: acc }, suffix);", "", (
+                "cannot prove ensures contract for `aux_suffix` in the case", "::Cons`",
+            )),
+        ],
+        source_directory="List.reverse_laws", axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
+        "List.reverse_cons", "ListReverseLaws", "listReverseCons",
+        [
+            NegativeControl("append::<T>(reverse::<T>(xs), List::Cons { head: a, tail: List::Nil })",
+                            "List::Cons { head: a, tail: reverse::<T>(xs) }", (
+                "cannot prove ensures contract for `reverse_cons`", "no available equality",
+            )),
+            NegativeControl("reverse_aux_eq_append::<T>(xs, List::Cons { head: a, tail: List::Nil });", "", (
+                "cannot prove ensures contract for `reverse_cons`", "no available equality",
+            )),
+        ],
+        source_directory="List.reverse_laws", axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
+        "List.reverse_singleton", "ListReverseLaws", "listReverseSingleton",
+        [
+            NegativeControl("reverse::<T>(List::Cons { head: a, tail: List::Nil }), List::Cons { head: a, tail: List::Nil }",
+                            "reverse::<T>(List::Cons { head: a, tail: List::Nil }), List::Cons { head: a, tail: List::Cons { head: a, tail: List::Nil } }", (
+                "cannot prove ensures contract for `reverse_singleton`", "no available equality",
+            )),
+        ],
+        source_directory="List.reverse_laws", axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
+        "List.reverse_concat", "ListReverseLaws", "listReverseConcat",
+        [
+            NegativeControl("List::Cons { head: a, tail: reverse::<T>(xs) })",
+                            "List::Cons { head: a, tail: xs })", (
+                "cannot prove ensures contract for `reverse_concat`", "no available equality",
+            )),
+            NegativeControl("aux_inputs::<T>(xs, List::Cons { head: a, tail: List::Nil }, List::Nil);", "", (
+                "cannot prove ensures contract for `reverse_concat`", "no available equality",
+            )),
+        ],
+        source_directory="List.reverse_laws", axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
+        "List.reverseAux_reverseAux_nil", "ListReverseLaws", "listReverseAuxReverseAuxNil",
+        [
+            NegativeControl("reverse_aux::<T>(ys, xs))", "reverse_aux::<T>(xs, ys))", (
+                "cannot prove ensures contract for `aux_twice`", "no available equality",
+            )),
+            NegativeControl("aux_twice::<T>(tail, List::Cons { head: head, tail: ys });", "", (
+                "cannot prove ensures contract for `aux_twice` in the case", "::Cons`",
+            )),
+        ],
+        source_directory="List.reverse_reverse", axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
+        "List.reverse_nil", "ListReverseLaws", "listReverseNil",
+        [
+            NegativeControl(
+                "reverse_nil<T>()\nensures |proof|::Identity::<List<T>>(reverse::<T>(nil::<T>()), nil::<T>())",
+                "reverse_nil<T>(ys: List<T>)\nensures |proof|::Identity::<List<T>>(reverse::<T>(nil::<T>()), ys)",
+                ("cannot prove ensures contract for `reverse_nil`", "no available equality"),
+            ),
+        ],
+        source_directory="List.reverse_laws", replay=False,
+    ),
+    Port(
         "List.reverse_reverse", "ListReverseReverse", "listReverseReverseType",
         [
             NegativeControl("reverse::<T>(reverse::<T>(xs)), xs", "reverse::<T>(xs), xs", (
@@ -349,9 +643,10 @@ def run(args, *, cwd=ROOT, env=None, expected=(0,)):
 
 
 def lean_toolchain():
-    lean = os.environ.get("LEAN") or shutil.which("lean")
+    lean = shutil.which(os.environ.get("LEAN") or "lean")
     if not lean:
         raise RuntimeError("Install elan or set LEAN to the pinned lean executable.")
+    lean = os.path.abspath(lean)
     version = run([lean, "--version"])
     if LEAN_COMMIT not in version:
         raise RuntimeError(f"Expected Lean commit {LEAN_COMMIT}. Got {version.strip()}")
@@ -359,22 +654,46 @@ def lean_toolchain():
     return lean, version.strip()
 
 
-def prepare_compiler():
-    revision = (ROOT / "omega-revision").read_text().strip()
+def pinned_checkout(checkout, url, revision):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise RuntimeError("omega-revision must contain a full commit hash.")
-    if not COMPILER.exists():
-        run(["git", "init", COMPILER])
-        run(["git", "remote", "add", "origin", "https://github.com/CathedralOS/Omega.git"], cwd=COMPILER)
-    current = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=COMPILER,
-                             capture_output=True, text=True)
-    if current.stdout.strip() != revision:
-        if run(["git", "status", "--porcelain"], cwd=COMPILER).strip():
-            raise RuntimeError("The local .omega checkout has changes. Preserve them before updating the pin.")
-        run(["git", "fetch", "--depth=1", "origin", revision], cwd=COMPILER)
-        run(["git", "checkout", "--detach", revision], cwd=COMPILER)
-    if run(["git", "status", "--porcelain"], cwd=COMPILER).strip():
-        raise RuntimeError("The pinned Omega checkout must be clean for a reproducible build.")
+        raise RuntimeError(f"Expected a full Git commit hash for {checkout.name}.")
+    if not checkout.exists():
+        checkout.parent.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", checkout])
+        run(["git", "remote", "add", "origin", url], cwd=checkout)
+    root = Path(run(["git", "rev-parse", "--show-toplevel"], cwd=checkout).strip())
+    if root.resolve() != checkout.resolve():
+        raise RuntimeError(f"Expected a separate Git checkout at {checkout}.")
+    if run(["git", "status", "--porcelain"], cwd=checkout).strip():
+        raise RuntimeError(f"The checkout at {checkout} has local changes. Preserve them before verification.")
+    current = run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=checkout, expected=(0, 1))
+    if current.strip() != revision:
+        available = run(["git", "rev-parse", "--verify", "--quiet", revision + "^{commit}"],
+                        cwd=checkout, expected=(0, 1))
+        if available.strip() != revision:
+            run(["git", "fetch", "--depth=1", "origin", revision], cwd=checkout)
+        run(["git", "checkout", "--detach", revision], cwd=checkout)
+    return revision
+
+
+def prepare_mathlib(lean, modules):
+    checkout = ROOT / ".out" / "upstream" / "mathlib4"
+    revision = pinned_checkout(checkout, "https://github.com/leanprover-community/mathlib4.git",
+                               (ROOT / "mathlib-revision").read_text().strip())
+    if (checkout / "lean-toolchain").read_text().strip() != (ROOT / "lean-toolchain").read_text().strip():
+        raise RuntimeError("The mathlib checkout requires a different Lean toolchain.")
+    tools = Path(run([lean, "--print-prefix"]).strip()) / "bin"
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""))
+    lake = tools / ("lake.exe" if os.name == "nt" else "lake")
+    print(f"Preparing mathlib {revision}", flush=True)
+    run([lake, "exe", "cache", "get", *sorted(modules)], cwd=checkout, env=env)
+    return checkout, lake, env
+
+
+def prepare_compiler(revision=None):
+    if revision is None:
+        revision = (ROOT / "omega-revision").read_text().strip()
+    pinned_checkout(COMPILER, "https://github.com/CathedralOS/Omega.git", revision)
     print(f"Building Omega {revision}", flush=True)
     build = run(["mbx", "build", "-p", "omega", "--message-format=json"], cwd=COMPILER)
     for line in build.splitlines():
@@ -385,9 +704,16 @@ def prepare_compiler():
     raise RuntimeError(f"The build did not report an omega executable.\n{build[-3000:]}")
 
 
-def verify_port(port, lean, version, omega, out):
+def verify_port(port, lean, version, omega, out, mathlib=None):
     source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
-    lean_report = run([lean, ROOT / "lean" / f"{port.lean_file}.lean"])
+    wrapper = ROOT / "lean" / f"{port.lean_file}.lean"
+    if port.mathlib_module:
+        if mathlib is None:
+            raise RuntimeError(f"{port.name} requires the pinned mathlib checkout.")
+        checkout, lake, env = mathlib
+        lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
+    else:
+        lean_report = run([lean, wrapper])
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
     dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
                     if port.axiom_dependencies else "does not depend on any axioms")
@@ -425,16 +751,18 @@ def verify_port(port, lean, version, omega, out):
           f"and its negative controls. Evidence: {out}", flush=True)
 
 
-def verify():
+def verify(omega_revision=None):
     lean, version = lean_toolchain()
-    omega = prepare_compiler()
+    omega = prepare_compiler(omega_revision)
+    modules = {port.mathlib_module for port in PORTS if port.mathlib_module}
+    mathlib = prepare_mathlib(lean, modules) if modules else None
     output_base = ROOT / ".out"
     output_base.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="verification-", dir=output_base))
     for port in PORTS:
         directory = out / port.name
         directory.mkdir()
-        verify_port(port, lean, version, omega, directory)
+        verify_port(port, lean, version, omega, directory, mathlib)
 
     # These artifacts have the same three Boolean inputs. The supplied proof
     # must still match the theorem the receiver was asked to verify.
@@ -450,7 +778,11 @@ def verify():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--omega-revision", metavar="COMMIT",
+                        help="Check this full Omega commit hash instead of the repository pin")
+    args = parser.parse_args()
     try:
-        verify()
+        verify(args.omega_revision)
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))
