@@ -166,6 +166,25 @@ PORTS = (
         ],
     ),
     Port(
+        "Option.map_map", "OptionMap", "optionMapMap",
+        [
+            NegativeControl(
+                "map::<A, C>(compose::<A, B, C>(g, f), x));", "Option::None);",
+                ("cannot prove ensures contract for `map_map` in the case `Some`",
+                 "no available equality proves the stated Identity"),
+            ),
+            NegativeControl(
+                "        Option::None -> {},\n", "",
+                ("match over `Option` does not cover `Option::None`",),
+            ),
+            NegativeControl(
+                "        Option::Some { value } -> {}\n", "",
+                ("match over `Option` does not cover `Option::Some`",),
+            ),
+        ],
+        axiom_dependencies=("propext",), replay=False,
+    ),
+    Port(
         "List.append_nil", "ListAppendNil", "listAppendNilType",
         [
             NegativeControl("append::<T>(xs, List::Nil), xs", "append::<T>(xs, xs), xs", (

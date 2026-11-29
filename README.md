@@ -13,6 +13,7 @@ checker itself and records the remaining proof obligations. Run it with
 | --- | --- | --- |
 | [Eq.symm](lean/EqSymm.lean) | [Identity is symmetric for borrowed values of generic type T](proofs/Eq.symm/generic.omg) | Omega checks the generic source. A named citation could not resolve the generic callable type. |
 | [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
+| [Option.map_map](lean/OptionMap.lean) | [Mapping twice is mapping the composition, for arbitrary functions between types in three independent universes](proofs/Option.map_map/law.omg) | Omega checks both constructor cases during compilation |
 | [List.append_nil](lean/ListAppendNil.lean) | [Appending an empty list on the right preserves the list](proofs/List.append_nil/law.omg) | Omega checks the induction during compilation |
 | [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
 | [Semigroup associativity (mathlib)](lean/MathlibSemigroup.lean) | [Use the supplied associativity law for an arbitrary multiplication operation](proofs/Mathlib.mul_assoc/law.omg) | Omega checks the supplied law during compilation |
@@ -77,6 +78,15 @@ ports and checks the Lean wrappers in that project’s environment. The first
 run needs network access to mathlib, its locked dependencies and the build cache.
 
 ## What the tests distinguish
+
+**Composing optional maps.** Applying two functions successively to an optional
+value gives the same result as applying their composition once. The Omega
+source defines `map` on `None` and `Some`, then proves the equality for
+arbitrary functions by splitting on those two cases. The Lean wrapper also checks that moving the independent function
+arguments after the optional value preserves the theorem. Replacing the
+right-hand side with `None` fails in the `Some` case. Removing either
+constructor arm identifies the missing case.
+[Lean’s Option.map_map](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Option/Lemmas.lean#L336-L338)
 
 **Equality symmetry.** Omega checks the reversed equality on borrowed values
 of an arbitrary type. Removing the premise or negating the conclusion makes
