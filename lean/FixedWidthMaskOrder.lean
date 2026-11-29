@@ -23,6 +23,15 @@ local macro "check_word " c:ident : command =>
       mask_order $c / right_le_or : ∀ (x y : $c), y ≤ x ||| y
       mask_order $c / lt_add_one : ∀ (x : $c), x ≠ -1 → x < x + 1
       mask_order $c / and_lt_add_one : ∀ (x y : $c), y ≠ -1 → x &&& y < y + 1
+
+      -- Zero operands refute strict AND and OR bounds. The same AND input
+      -- refutes the altered successor bound even with its premise.
+      example : (0 : $c) ≠ -1 ∧ ¬ ((0 : $c) &&& 0 < 0) := by decide
+      example : ¬ ((0 : $c) < 0 ||| 0) := by decide
+      example : (0 : $c) ≠ -1 ∧ ¬ ((0 : $c) + 1 < 0) := by decide
+      -- At the maximum the successor wraps to zero and both strict bounds fail.
+      example : ¬ ((-1 : $c) < -1 + 1) := by decide
+      example : ¬ ((0 : $c) &&& -1 < (-1 : $c) + 1) := by decide
     end)
 
 check_word UInt8
