@@ -236,10 +236,10 @@ theorem restrict_formed (wf : GoodSig s) (hs : Closed s K) : GoodSig (restrict s
 def roots (Γ : Ctx n) (t A : Tm n) := ctxRefs Γ ++ refs t ++ refs A
 abbrev Needed (s : Sig) (Γ : Ctx n) (t A : Tm n) := Omega.Closure.Reach (deps s) (roots Γ t A)
 
-private theorem neededClosed (s : Sig) (Γ : Ctx n) (t A : Tm n) : Closed s (Needed s Γ t A) :=
+theorem neededClosed (s : Sig) (Γ : Ctx n) (t A : Tm n) : Closed s (Needed s Γ t A) :=
   fun _ h _ e => .step h e
 
-private theorem neededRoots (s : Sig) (Γ : Ctx n) (t A : Tm n) :
+theorem neededRoots (s : Sig) (Γ : Ctx n) (t A : Tm n) :
     CtxSet (Needed s Γ t A) Γ ∧ InSet (Needed s Γ t A) t ∧ InSet (Needed s Γ t A) A := by
   exact ⟨fun _ h => .root (by simp [roots,h]),fun _ h => .root (by simp [roots,h]),
     fun _ h => .root (by simp [roots,h])⟩

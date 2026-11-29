@@ -286,6 +286,30 @@ def authorized (raw : Raw) (fuel : Nat) (grants : List Nat) : Option (Reconstruc
   let found ← grantsUsed r fuel
   if found.all grants.contains then some (r,found) else none
 
+theorem authorized_parts {r : Reconstructed} (ok : authorized raw fuel grants = some (r,found)) :
+    reconstruct raw = some r ∧ grantsUsed r fuel = some found ∧ found.all grants.contains = true := by
+  unfold authorized at ok
+  obtain ⟨result,decoded,middle⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨reported,done,finalEq⟩ := Option.bind_eq_some_iff.mp middle
+  split at finalEq
+  next allowed => cases finalEq; exact ⟨decoded,done,allowed⟩
+  next => contradiction
+
+theorem original_opaque {r : Reconstructed} (decoded : reconstruct raw = some r)
+    (row : signature r.graph i = some d) (bodyless : d.body = none) :
+    ∃ physical, raw.declarations[i]? = some physical ∧ physical.body = none := by
+  have same := signature_agrees r.allRows i
+  cases stored : rows r.graph i with
+  | none => simp [stored,row] at same
+  | some p =>
+    cases body : p.body with
+    | some b => simp [stored,row,body,bodyless] at same
+    | none =>
+      refine ⟨eraseDecl p,?_,by simp [eraseDecl,body]⟩
+      rw [← (reconstruct_source decoded).2.1,List.getElem?_map]
+      change Option.map eraseDecl (rows r.graph i) = some (eraseDecl p)
+      simp [stored]
+
 -- A successful read and policy check supplies the same ordinal in the raw
 -- declaration array, the completed walk, and the caller's grants.
 theorem reconstructed_convertible_needs_grant {raw : Raw} {r : Reconstructed} {grants found : List Nat}
@@ -296,26 +320,10 @@ theorem reconstructed_convertible_needs_grant {raw : Raw} {r : Reconstructed} {g
     ∃ i d physical, Needed (signature r.graph) .empty r.witness r.expected i ∧
       signature r.graph i = some d ∧ d.body = none ∧
       raw.declarations[i]? = some physical ∧ physical.body = none ∧ i ∈ found ∧ i ∈ grants := by
-  unfold authorized at ok
-  obtain ⟨result,decoded,middle⟩ := Option.bind_eq_some_iff.mp ok
-  obtain ⟨reported,done,finalEq⟩ := Option.bind_eq_some_iff.mp middle
-  split at finalEq
-  next policy =>
-    cases finalEq
-    obtain ⟨i,d,needed,row,bodyless,used,permitted⟩ := convertible_from_walk wf checked formed goal done policy
-    have same := signature_agrees r.allRows i
-    cases stored : rows r.graph i with
-    | none => simp [stored,row] at same
-    | some p =>
-      cases body : p.body with
-      | some b => simp [stored,row,body,bodyless] at same
-      | none =>
-        have original := (reconstruct_source decoded).2.1
-        refine ⟨i,d,eraseDecl p,needed,row,bodyless,?_,by simp [eraseDecl,body],used,permitted⟩
-        rw [← original,List.getElem?_map]
-        change Option.map eraseDecl (rows r.graph i) = some (eraseDecl p)
-        simp [stored]
-  next => contradiction
+  obtain ⟨decoded,done,policy⟩ := authorized_parts ok
+  obtain ⟨i,d,needed,row,bodyless,used,permitted⟩ := convertible_from_walk wf checked formed goal done policy
+  obtain ⟨physical,original,empty⟩ := original_opaque decoded row bodyless
+  exact ⟨i,d,physical,needed,row,bodyless,original,empty,used,permitted⟩
 
 theorem reconstructed_bottom_needs_grant {raw : Raw} {r : Reconstructed} {grants found : List Nat}
     (ok : authorized raw fuel grants = some (r,found)) (wf : GoodSig (signature r.graph))
