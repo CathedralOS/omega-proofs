@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 ROOT = Path(__file__).resolve().parent
@@ -278,6 +278,38 @@ def sum_getter_ports():
             yield Port(f"Sum.get{side.title()}?_{case}", "SumGetters", f"SumGetters.{side}{case.title()}", controls,
                        source_directory="Sum", source_name="get_laws.omg",
                        source_dependencies=("observations.omg", "operations.omg"), replay=False)
+
+
+def mathlib_product_map_ports():
+    module = "Mathlib.Data.Prod.Basic"
+    # LeftInverse and RightInverse here both unfold to swap (swap p) = p for every p.
+    double_swap = next(port for port in product_ports() if port.name == "Prod.swap_swap")
+    for name, wrapper in [("swap_leftInverse", "swapLeftInverse"), ("swap_rightInverse", "swapRightInverse")]:
+        yield replace(double_swap, name=f"Prod.{name}", lean_file="MathlibProductMaps",
+                      lean_theorem=f"MathlibProductMaps.{wrapper}", mathlib_module=module)
+
+    for name, machine, wrapper, args, binders, lhs, rhs, changes, axioms in [
+        ("Prod.map_apply'", "map_apply_pair", "mapApplyPair", "A, B, C, D", "(f: A -> C) -> (g: B -> D) -> ",
+         "|prod|::map::<A, B, C, D>(f, g, p)", "|prod|::make::<C, D>(f(|prod|::first::<A, B>(p)), g(|prod|::second::<A, B>(p)))",
+         [("A -> C", "(f(", "(other("), ("B -> D", ", g(", ", other(")], ()),
+        ("Function.Semiconj.swap_map", "swap_map", "swapMap", "A, B", "(f: A -> A) -> (g: B -> B) -> ",
+         "|prod|::swap::<A, B>(|prod|::map::<A, B, A, B>(f, g, p))",
+         "|prod|::map::<B, A, B, A>(g, f, |prod|::swap::<A, B>(p))",
+         [("A -> A", ", f,", ", other,"), ("B -> B", "(g,", "(other,")], ("Quot.sound",)),
+    ]:
+        result = "C, D" if machine == "map_apply_pair" else "B, A"
+        equality = binders + f"|proof|::Identity::<|prod|::Pair<{result}>>(\n        {lhs},\n        "
+        original = equality + rhs + ");"
+        reason = "no available equality proves the stated Identity"
+        branch_error = (f"cannot prove ensures contract for `{machine}` in the case `Mk`", reason)
+        controls = [NegativeControl(original, f"(other: {domain}) -> " + equality + rhs.replace(old, new) + ");",
+                                    branch_error) for domain, old, new in changes]
+        header = f"ensures {machine}_statement::<{args}>(p)\n{{\n"
+        controls.append(NegativeControl(header + "    transition p { |prod|::Pair::Mk { first, second } -> {} }",
+                                        header, (f"cannot prove ensures contract for `{machine}`:", reason)))
+        yield Port(name, "MathlibProductMaps", f"MathlibProductMaps.{wrapper}", controls, source_directory="Prod",
+                   source_name="mathlib_map.omg", source_dependencies=("operations.omg",), mathlib_module=module,
+                   axiom_dependencies=axioms, replay=False)
 
 
 def boolean_parameters(arity):
@@ -762,6 +794,7 @@ PORTS = (
     *option_consumer_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *mathlib_product_map_ports(),
     *product_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
