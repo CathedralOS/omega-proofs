@@ -937,6 +937,48 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def integer_sqrt_ports():
+    zero = "|nat|::Nat::Zero"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def eq(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def port(name, wrapper, controls, axioms=()):
+        return Port("Int." + name, "MathlibIntegerSqrt", "IntegerSqrt." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="integer_sqrt.omg",
+                    source_dependencies=("law.omg", "subtraction.omg"), mathlib_module="Mathlib.Data.Int.Sqrt",
+                    axiom_dependencies=axioms, replay=False)
+    algebra = ("propext", "Classical.choice", "Quot.sound")
+    result = eq("isqrt(s, n)", "root(pos(s, n))")
+    yield port("sqrt.eq_1", "definition", [
+        control("definition", result, eq("isqrt(s, n)", "root(n)")),
+    ])
+    result = eq(f"isqrt({zero}, square_value(s, k))", "k")
+    yield port("sqrt_eq", "square", [
+        control("sqrt_square", result, eq(f"isqrt({zero}, square_value(s, k))", "next(k)")),
+        control("sqrt_square", "    root_of_product(k);\n}", "}"),
+    ], algebra)
+    signed = f"neg({zero}, isqrt(s, n))"
+    yield port("sqrt_nonneg", "nonnegative", [
+        control("nonnegative", eq(signed, zero), eq("neg(one(), isqrt(s, n))", zero)),
+    ])
+    for name, wrapper in [("sqrt_natCast", "natCast"), ("sqrt_ofNat", "ofNat")]:
+        actual = f"isqrt({zero}, n)"
+        yield port(name, wrapper, [control("nat_cast", eq(actual, "root(n)"), eq(actual, "next(root(n))"))])
+
+    positive, negative = "pos(s, n)", eq("neg(s, n)", zero)
+    witness, canonical = eq("square_value(t, k)", positive), eq("|nat|::mul(isqrt(s, n), isqrt(s, n))", positive)
+    forward, reverse = f"requires {witness},\n        {negative}", f"requires {canonical},\n        {negative}"
+    yield port("exists_mul_self", "existsSquare", [
+        control("canonical_root", forward, "requires " + negative, "a cited law's premise is not established"),
+        control("canonical_root", forward, "requires " + witness),
+        control("square_witness", reverse, "requires " + negative),
+        control("square_witness", reverse, "requires " + canonical),
+        control("square_witness", eq("square_value(" + zero + ", isqrt(s, n))", positive),
+                eq("square_value(" + zero + ", next(isqrt(s, n)))", positive)),
+    ], algebra)
+
+
 def positive_interval_ports():
     natural, sequence = "|list|::Nat", "|list|::NatList"
     zero = natural + "::Zero"
@@ -2348,6 +2390,7 @@ PORTS = (
     *positive_coercion_ports(),
     *positive_nonzero_ports(),
     *positive_interval_ports(),
+    *integer_sqrt_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),
