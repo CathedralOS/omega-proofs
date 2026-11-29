@@ -69,7 +69,7 @@ terminates by n
     }
 }
 
-machine take_left<T>(xs: List<T>, ys: List<T>)
+public machine take_left<T>(xs: List<T>, ys: List<T>)
 terminates by xs
 ensures |proof|::Identity::<List<T>>(take::<T>(length::<T>(xs), append::<T>(xs, ys)), xs)
 {
@@ -86,3 +86,88 @@ ensures |proof|::Identity::<List<T>>(
     take_d_left::<T>(prefix, suffix, pad);
     take_left::<T>(prefix, suffix);
 }
+
+// Dropping an element from the empty list leaves the empty list.
+machine drop_count<T>(n: Nat, xs: List<T>) -> List<T>
+terminates by n
+{
+    transition n {
+        Nat::Zero -> (xs),
+        Nat::Succ { prev } -> (drop_count::<T>(prev, tail_of::<T>(xs)))
+    }
+}
+
+machine plus(m: Nat, n: Nat) -> Nat
+terminates by m
+{
+    transition m { Nat::Zero -> (n), Nat::Succ { prev } -> Nat::Succ { prev: plus(prev, n) } }
+}
+
+public machine drop_drop<T>(i: Nat, j: Nat, xs: List<T>)
+terminates by j
+ensures |proof|::Identity::<List<T>>(drop_count::<T>(i, drop_count::<T>(j, xs)), drop_count::<T>(plus(j, i), xs))
+{
+    transition j { Nat::Zero -> {}, Nat::Succ { prev } -> step(i, prev, xs) }
+    machine step(i: Nat, prev: Nat, xs: List<T>) { drop_drop::<T>(i, prev, tail_of::<T>(xs)); }
+}
+
+machine empty_list<T>() -> List<T> { transition { _ -> List::Nil } }
+
+machine drop_nil<T>(i: Nat)
+terminates by i
+ensures |proof|::Identity::<List<T>>(drop_count::<T>(i, empty_list::<T>()), empty_list::<T>())
+{
+    transition i { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev) }
+    machine step(prev: Nat) { drop_nil::<T>(prev); }
+}
+
+public machine take_append_drop<T>(n: Nat, xs: List<T>)
+terminates by n
+ensures |proof|::Identity::<List<T>>(append::<T>(take::<T>(n, xs), drop_count::<T>(n, xs)), xs)
+{
+    transition n {
+        Nat::Zero -> {},
+        Nat::Succ { prev } -> step(prev, xs)
+    }
+    machine step(prev: Nat, xs: List<T>) {
+        transition xs { List::Nil -> empty(prev), List::Cons { head, tail } -> rest(prev, tail) }
+        machine empty(prev: Nat) { drop_nil::<T>(prev); }
+        machine rest(prev: Nat, tail: List<T>) { take_append_drop::<T>(prev, tail); }
+    }
+}
+
+public machine drop_take_append_drop<T>(xs: List<T>, m: Nat, n: Nat)
+ensures |proof|::Identity::<List<T>>(
+    append::<T>(take::<T>(n, drop_count::<T>(m, xs)), drop_count::<T>(plus(m, n), xs)), drop_count::<T>(m, xs))
+{
+    drop_drop::<T>(n, m, xs);
+    take_append_drop::<T>(n, drop_count::<T>(m, xs));
+}
+
+public machine tail_drop_comm<T>(xs: List<T>, n: Nat)
+terminates by n
+ensures |proof|::Identity::<List<T>>(tail_of::<T>(drop_count::<T>(n, xs)), drop_count::<T>(n, tail_of::<T>(xs)))
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, xs) }
+    machine step(prev: Nat, xs: List<T>) { tail_drop_comm::<T>(tail_of::<T>(xs), prev); }
+}
+
+public machine drop_append_length<T>(xs: List<T>, ys: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(drop_count::<T>(length::<T>(xs), append::<T>(xs, ys)), ys)
+{
+    transition xs { List::Nil -> {}, List::Cons { head, tail } -> suffix(tail, ys) }
+    machine suffix(tail: List<T>, ys: List<T>) { drop_append_length::<T>(tail, ys); }
+}
+
+public machine drop_length_add_append<T>(xs: List<T>, ys: List<T>, i: Nat)
+ensures |proof|::Identity::<List<T>>(
+    drop_count::<T>(plus(length::<T>(xs), i), append::<T>(xs, ys)), drop_count::<T>(i, ys))
+{
+    drop_drop::<T>(i, length::<T>(xs), append::<T>(xs, ys));
+    drop_append_length::<T>(xs, ys);
+}
+
+public machine tail_drop<T>(xs: List<T>, n: Nat)
+ensures |proof|::Identity::<List<T>>(tail_of::<T>(drop_count::<T>(n, xs)), drop_count::<T>(Nat::Succ { prev: n }, xs))
+{ tail_drop_comm::<T>(xs, n); }

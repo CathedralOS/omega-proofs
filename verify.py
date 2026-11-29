@@ -227,18 +227,21 @@ def interval_control(machine, original, replacement, reason="no available equali
     return NegativeControl(original, replacement, (f"cannot prove ensures contract for `ico_{machine}`", reason))
 
 
-def padded_prefix_ports():
-    def port(name, wrapper, machine, changes, axioms):
-        controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{machine}`",))
-                    for before, after in changes]
-        return Port(f"List.{name}", "MathlibListTakeD", wrapper, controls, source_directory="Mathlib.List.takeD",
-                    mathlib_module="Mathlib.Data.List.TakeDrop", axiom_dependencies=axioms, replay=False)
+def list_prefix_port(source, name, wrapper, machine, changes, axioms):
+    lean_file, module = source
+    controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{machine}`",))
+                for before, after in changes]
+    return Port(f"List.{name}", lean_file, wrapper, controls, source_directory="Mathlib.List.takeD",
+                mathlib_module=module, axiom_dependencies=axioms, replay=False)
 
-    yield port("takeD_length", "paddedLength", "take_d_length", [
+
+def padded_prefix_ports():
+    source = ("MathlibListTakeD", "Mathlib.Data.List.TakeDrop")
+    yield list_prefix_port(source, "takeD_length", "paddedLength", "take_d_length", [
         ("length::<T>(take_d::<T>(n, xs, pad)), n)", "length::<T>(take_d::<T>(n, xs, pad)), length::<T>(xs))"),
         ("take_d_length::<T>(prev, tail_of::<T>(xs), pad);", ""),
     ], ())
-    yield port("takeD_left", "paddedLeft", "take_d_left", [
+    yield list_prefix_port(source, "takeD_left", "paddedLeft", "take_d_left", [
         ("take_d::<T>(length::<T>(xs), append::<T>(xs, ys), pad), xs)",
          "take_d::<T>(length::<T>(xs), append::<T>(xs, ys), pad), ys)"),
         ("take_d_left::<T>(tail, ys, pad);", ""),
@@ -248,12 +251,57 @@ def padded_prefix_ports():
                  "    take_d::<T>(length::<T>(prefix), append::<T>(prefix, suffix), pad),\n"
                  "    take::<T>(length::<T>(prefix), append::<T>(prefix, suffix)))")
     unconstrained = statement.replace("pad: T)", "pad: T, n: Nat)").replace("length::<T>(prefix)", "n")
-    yield port("takeD_eq_take", "paddedEqTake", "take_d_eq_take", [
+    yield list_prefix_port(source, "takeD_eq_take", "paddedEqTake", "take_d_eq_take", [
         (statement, statement.replace("take::<T>(length::<T>(prefix)", "take::<T>(length::<T>(suffix)")),
         (statement, unconstrained),
         ("    take_d_left::<T>(prefix, suffix, pad);\n", ""),
         ("    take_left::<T>(prefix, suffix);\n", ""),
     ], ())
+
+
+def list_slice_ports():
+    core = ("ListSlices", "")
+    mathlib = ("MathlibListSlices", "Mathlib.Data.List.TakeDrop")
+    yield list_prefix_port(core, "drop_drop", "dropDrop", "drop_drop", [
+        ("drop_count::<T>(j, xs)), drop_count::<T>(plus(j, i), xs)",
+         "drop_count::<T>(j, xs)), drop_count::<T>(j, xs)"),
+        ("drop_drop::<T>(i, prev, tail_of::<T>(xs));", ""),
+    ], ("propext",))
+    yield list_prefix_port(core, "take_append_drop", "takeAppendDrop", "take_append_drop", [
+        ("take::<T>(n, xs), drop_count::<T>(n, xs)), xs)",
+         "take::<T>(n, xs), drop_count::<T>(n, xs)), drop_count::<T>(n, xs))"),
+        ("take_append_drop::<T>(prev, tail);", ""),
+    ], ())
+    yield list_prefix_port(core, "take_append_length", "takeAppendLength", "take_left", [
+        ("take::<T>(length::<T>(xs), append::<T>(xs, ys)), xs)",
+         "take::<T>(length::<T>(xs), append::<T>(xs, ys)), ys)"),
+        ("take_left::<T>(tail, ys);", ""),
+    ], ("propext",))
+    yield list_prefix_port(core, "drop_append_length", "dropAppendLength", "drop_append_length", [
+        ("drop_count::<T>(length::<T>(xs), append::<T>(xs, ys)), ys)",
+         "drop_count::<T>(length::<T>(xs), append::<T>(xs, ys)), xs)"),
+        ("drop_append_length::<T>(tail, ys);", ""),
+    ], ("propext", "Quot.sound"))
+    yield list_prefix_port(core, "drop_length_add_append", "dropLengthAddAppend", "drop_length_add_append", [
+        ("plus(length::<T>(xs), i), append::<T>(xs, ys)), drop_count::<T>(i, ys)",
+         "plus(length::<T>(xs), i), append::<T>(xs, ys)), ys"),
+        ("    drop_drop::<T>(i, length::<T>(xs), append::<T>(xs, ys));\n", ""),
+        ("    drop_append_length::<T>(xs, ys);\n", ""),
+    ], ("propext", "Quot.sound"))
+    yield list_prefix_port(core, "tail_drop", "tailDrop", "tail_drop", [
+        ("drop_count::<T>(Nat::Succ { prev: n }, xs))", "drop_count::<T>(n, xs))"),
+        ("tail_drop_comm::<T>(xs, n);", ""),
+    ], ("propext",))
+    yield list_prefix_port(mathlib, "drop_take_append_drop", "dropTakeAppendDrop", "drop_take_append_drop", [
+        ("drop_count::<T>(plus(m, n), xs)), drop_count::<T>(m, xs)", "drop_count::<T>(plus(m, n), xs)), xs"),
+        ("    drop_drop::<T>(n, m, xs);\n", ""),
+        ("    take_append_drop::<T>(n, drop_count::<T>(m, xs));\n", ""),
+    ], ("propext",))
+    yield list_prefix_port(mathlib, "tail_drop_eq_drop_tail", "tailDropComm", "tail_drop_comm", [
+        ("tail_of::<T>(drop_count::<T>(n, xs)), drop_count::<T>(n, tail_of::<T>(xs))",
+         "tail_of::<T>(drop_count::<T>(n, xs)), drop_count::<T>(n, xs)"),
+        ("tail_drop_comm::<T>(tail_of::<T>(xs), prev);", ""),
+    ], ("propext", "Classical.choice", "Quot.sound"))
 
 
 def list_interval_port(name, wrapper, controls, axioms=("propext",)):
@@ -595,6 +643,7 @@ PORTS = (
     ]),
     *interval_ports(),
     *padded_prefix_ports(),
+    *list_slice_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
