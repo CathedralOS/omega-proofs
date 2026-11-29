@@ -55,3 +55,29 @@ ensures x <= y || y <= x
 {
     transition { x <= y -> {}, _ -> {} }
 }
+
+public machine lt_or_lt_of_ne(x: u8, y: u8)
+requires x != y
+ensures x < y || y < x
+{
+    transition { x < y -> {}, _ -> {} }
+}
+
+public machine lt_or_le(x: u8, y: u8)
+ensures x < y || y <= x
+{
+    transition { x < y -> {}, _ -> {} }
+}
+
+public machine le_or_lt(x: u8, y: u8)
+ensures x <= y || y < x
+{
+    transition { y < x -> {}, _ -> {} }
+}
+
+public machine lt_or_eq_of_le(x: u8, y: u8)
+requires x <= y
+ensures x < y || x == y
+{
+    transition { x < y -> {}, _ -> {} }
+}
