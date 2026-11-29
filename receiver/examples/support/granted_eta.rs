@@ -50,7 +50,62 @@ fn signature(arena: &mut TermArena, t: &Types, function: u32, reverse: bool) -> 
     ]
 }
 
+// h consumes F(λx. f x) and returns F(f). Both application sites in
+// h(h(p)) need eta comparison before the final requested type is checked.
+fn nested_signature(arena: &mut TermArena, t: &Types) -> Vec<Declaration> {
+    let mut rows = signature(arena, t, 1, false);
+    let family = name(arena, 3);
+    let g = name(arena, 2);
+    let different = arena.insert(Term::Apply {
+        function: family,
+        argument: g,
+    });
+    let expanded = name(arena, 5);
+    let direct = rows[4].ty;
+    let consumer = arena.insert(Term::Pi {
+        domain: expanded,
+        codomain: direct,
+    });
+    rows.push(Declaration::assumption(0, different));
+    rows.push(Declaration::assumption(0, consumer));
+    rows.push(Declaration::definition(0, t.sort, direct));
+    rows
+}
+
+fn nested_applications() {
+    for (witness, grants) in [(4, &[0, 1, 3, 4, 7][..]), (6, &[0, 1, 2, 3, 6, 7][..])] {
+        let proof = Submission::build(
+            0,
+            nested_signature,
+            |arena, _| {
+                let function = name(arena, 7);
+                let argument = name(arena, witness);
+                let inner = arena.insert(Term::Apply { function, argument });
+                arena.insert(Term::Apply {
+                    function,
+                    argument: inner,
+                })
+            },
+            Goal::Declaration(8),
+            grants,
+        );
+        let result = proof.verify(grants);
+        if witness == 4 {
+            result.unwrap();
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
+            ));
+        }
+    }
+    println!(
+        "Nested applications: both eta conversions passed and the distinct function failed at its argument."
+    );
+}
+
 pub(super) fn check() {
+    nested_applications();
     for reverse in [false, true] {
         let good = Submission::build(
             0,

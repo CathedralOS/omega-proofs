@@ -78,6 +78,7 @@ def check_proof(lean, out, module_dirs):
             "Framing",
             "OrdinaryWire",
             "GrantComparison",
+            "ArgumentSynthesis",
         )
         artifact = ["-o", name + ".olean"] if name in compiled else []
         result = subprocess.run(
@@ -169,6 +170,28 @@ def check_proof(lean, out, module_dirs):
             "Omega.Strengthening.GrantExample.ordinary_check_refuses_eta": ("propext",),
         },
     )
+    namespace = "Omega.Strengthening.ArgumentSynthesis."
+    synthesis = check_module(
+        run, "ArgumentSynthesis",
+        {namespace + name: usual for name in ("replay", "source_application", "wire_synthesis")},
+    )
+    reject_in_theorem(
+        run, synthesis, "AcceptFalseArgument", "= some (true,last)", "= some (false,last)",
+        "source_application",
+    )
+    reject_in_theorem(
+        run, synthesis, "SubstituteFunctionForArgument", "Strengthening.plug arg B",
+        "Strengthening.plug fn B", "source_application",
+    )
+    check_module(
+        run, "ArgumentSynthesisExample",
+        {
+            namespace + "Example.nested_typed": usual,
+            namespace + "Example.different_function_refused": usual,
+            namespace + "Example.ordinary_inference_stops": ("propext",),
+            namespace + "Example.no_ordinary_synthesis": ("propext",),
+        },
+    )
     return run
 
 
@@ -183,6 +206,7 @@ def check(lean, compiler, out, module_dirs):
     expected = {
         "Universal grants: both literal levels matched all receiver decisions.",
         "Granted type families: both eta directions and both controls matched.",
+        "Nested applications: both eta conversions passed and the distinct function failed at its argument.",
     }
     if not expected.issubset(report.splitlines()):
         raise RuntimeError(report)
