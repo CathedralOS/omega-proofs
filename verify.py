@@ -694,6 +694,46 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def natural_distance_ports():
+    zero = "|nat|::Nat::Zero"
+    nm = "|difference|::sub(n, m)"
+    mn = "|difference|::sub(m, n)"
+    proof = "|proof|::Identity::<|nat|::Nat>"
+    classical = ("propext", "Classical.choice", "Quot.sound")
+    for name, wrapper, lhs, rhs, premise, citations, axioms in [
+        ("dist_comm", "distComm", "dist(n, m)", "dist(m, n)", None,
+         [f"|nat|::add_comm({nm}, {mn});"], ("propext",)),
+        ("dist_self", "distSelf", "dist(n, n)", zero, None,
+         ["|difference|::sub_self(n);"], ("propext",)),
+        ("dist_eq_zero", "distEqZero", "dist(n, m)", zero, "n, m", ["dist_self(n);"], classical),
+        ("dist_eq_sub_of_le", "distEqSubOfLe", "dist(n, m)", mn, f"{nm}, {zero}",
+         [f"|nat|::zero_add({mn});"], classical),
+        ("dist_eq_sub_of_le_right", "distEqSubOfLeRight", "dist(n, m)", nm, f"{mn}, {zero}", [], classical),
+        ("dist_zero_right", "distZeroRight", f"dist(n, {zero})", "n", None, ["|difference|::zero_sub(n);"], classical),
+        ("dist_zero_left", "distZeroLeft", f"dist({zero}, n)", "n", None,
+         [f"dist_comm({zero}, n);", "dist_zero_right(n);"], classical),
+        ("dist_add_add_right", "distAddAddRight", "dist(|nat|::add(n, k), |nat|::add(m, k))", "dist(n, m)", None,
+         ["sub_add_right(n, m, k);", "sub_add_right(m, n, k);"], classical),
+        ("dist_add_add_left", "distAddAddLeft", "dist(|nat|::add(k, n), |nat|::add(k, m))", "dist(n, m)", None,
+         ["|nat|::add_comm(k, n);", "|nat|::add_comm(k, m);", "dist_add_add_right(n, k, m);"], classical),
+        ("dist_eq_intro", "distEqIntro", "dist(n, k)", "dist(l, m)", "|nat|::add(n, m), |nat|::add(k, l)",
+         ["dist_add_add_right(n, m, k);", "dist_add_add_left(k, l, m);"], classical),
+        ("dist_succ_succ", "distSuccSucc", "dist(|nat|::Nat::Succ { prev: i }, |nat|::Nat::Succ { prev: j })",
+         "dist(i, j)", None, ["|difference|::succ_sub_succ(i, j);", "|difference|::succ_sub_succ(j, i);"], classical),
+    ]:
+        diagnostic = (f"cannot prove ensures contract for `{name}`", "no available equality proves the stated Identity")
+        start = f"ensures {proof}({lhs}, "
+        goal = start + rhs + ")"
+        controls = [NegativeControl(goal, start + f"|nat|::Nat::Succ {{ prev: {rhs} }})", diagnostic)]
+        if premise:
+            controls.append(NegativeControl(f"requires {proof}({premise})\n", "", diagnostic))
+        controls.extend(NegativeControl(f"    {call}\n", "", diagnostic) for call in citations)
+        yield Port(f"Nat.{name}", "MathlibNatDistance", f"MathlibNatDistance.{wrapper}", controls,
+                   source_name="distance.omg", source_directory="Nat.multiplication",
+                   source_dependencies=("law.omg", "subtraction.omg"), mathlib_module="Mathlib.Data.Nat.Dist",
+                   axiom_dependencies=axioms, replay=False)
+
+
 def natural_subtraction_port(name, wrapper, left, right, citation=None, axioms=()):
     machine = name.replace("'", "_prime")
     diagnostic = (f"cannot prove ensures contract for `{machine}`",)
@@ -1363,6 +1403,7 @@ PORTS = (
         ("pow(mul(x, y), n)", "mul(pow(x, n), pow(y, n))"), "mul_pow(x, y, prev);", axioms=("propext",),
     ),
     *natural_add_cancellation_ports(),
+    *natural_distance_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),

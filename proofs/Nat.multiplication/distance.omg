@@ -1,0 +1,94 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+
+machine dist(n: |nat|::Nat, m: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (|nat|::add(|difference|::sub(n, m), |difference|::sub(m, n))) }
+}
+
+public machine dist_comm(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, m), dist(m, n))
+{
+    |nat|::add_comm(|difference|::sub(n, m), |difference|::sub(m, n));
+}
+
+public machine dist_self(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, n), |nat|::Nat::Zero)
+{
+    |difference|::sub_self(n);
+}
+
+public machine dist_eq_zero(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, m)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, m), |nat|::Nat::Zero)
+{
+    dist_self(n);
+}
+
+// For natural numbers, n <= m exactly when n - m = 0.
+public machine dist_eq_sub_of_le(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(n, m), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, m), |difference|::sub(m, n))
+{
+    |nat|::zero_add(|difference|::sub(m, n));
+}
+
+public machine dist_eq_sub_of_le_right(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(m, n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, m), |difference|::sub(n, m))
+{}
+
+public machine dist_zero_right(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, |nat|::Nat::Zero), n)
+{
+    |difference|::zero_sub(n);
+}
+
+public machine dist_zero_left(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(|nat|::Nat::Zero, n), n)
+{
+    dist_comm(|nat|::Nat::Zero, n);
+    dist_zero_right(n);
+}
+
+machine sub_add_right(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat)
+terminates by k
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(|nat|::add(n, k), |nat|::add(m, k)), |difference|::sub(n, m))
+{
+    transition k { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(n, m, prev) }
+    machine step(n: |nat|::Nat, m: |nat|::Nat, prev: |nat|::Nat) {
+        |difference|::succ_sub_succ(|nat|::add(n, prev), |nat|::add(m, prev));
+        sub_add_right(n, m, prev);
+    }
+}
+
+public machine dist_add_add_right(n: |nat|::Nat, k: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(|nat|::add(n, k), |nat|::add(m, k)), dist(n, m))
+{
+    sub_add_right(n, m, k);
+    sub_add_right(m, n, k);
+}
+
+public machine dist_add_add_left(k: |nat|::Nat, n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(|nat|::add(k, n), |nat|::add(k, m)), dist(n, m))
+{
+    |nat|::add_comm(k, n);
+    |nat|::add_comm(k, m);
+    dist_add_add_right(n, k, m);
+}
+
+public machine dist_eq_intro(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat, l: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(n, m), |nat|::add(k, l))
+ensures |proof|::Identity::<|nat|::Nat>(dist(n, k), dist(l, m))
+{
+    dist_add_add_right(n, m, k);
+    dist_add_add_left(k, l, m);
+}
+
+public machine dist_succ_succ(i: |nat|::Nat, j: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(dist(|nat|::Nat::Succ { prev: i }, |nat|::Nat::Succ { prev: j }), dist(i, j))
+{
+    |difference|::succ_sub_succ(i, j);
+    |difference|::succ_sub_succ(j, i);
+}
