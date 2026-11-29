@@ -1,0 +1,16 @@
+use law.omg as law;
+data Transitivity = machine(x: i16, y: i16, z: i16)
+    requires x <= y
+    requires y <= z
+    ensures x <= z;
+
+machine use_law<Law: Transitivity>(x: i16, y: i16, z: i16)
+requires x <= y
+requires y <= z
+ensures x <= z
+{
+    Law(x, y, z);
+}
+machine main() {
+    use_law::<|law|::le_trans>(-1i16, 0i16, 1i16);
+}

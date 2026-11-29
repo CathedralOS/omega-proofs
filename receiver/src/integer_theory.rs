@@ -3,8 +3,17 @@ use mathematical_kernel::{
     Budget, Declaration, MathematicalCertificate, Term, TermArena, certificate_assumption_closure,
 };
 use proof_admission::verify_bounded_theorem;
+use semantic_vocabulary::{IntegerSign, IntegerType};
 use terminal_codec::{DecodedMathematicalCertificate, encode_mathematical_certificate};
 use terminal_psi::{ProofNode, ProofRule};
+
+// The signed minimum also uses doubling and negation to build -2^(width-1).
+pub(crate) fn assumption_count(ty: IntegerType) -> usize {
+    match ty.sign() {
+        IntegerSign::Unsigned => 5,
+        IntegerSign::Signed => 7,
+    }
+}
 
 // Reconstruct the integer theory for precisely this statement. Checking the
 // declaration bytes prevents a different assumption at the same index from
@@ -12,6 +21,7 @@ use terminal_psi::{ProofNode, ProofRule};
 pub(crate) fn verify_order_signature(
     proof: &mut DecodedMathematicalCertificate,
     contract: &Contract,
+    ty: IntegerType,
 ) -> Result<()> {
     let [first, second] = contract.premises.as_slice() else {
         return Err("integer transitivity needs two bounds".into());
@@ -50,9 +60,10 @@ pub(crate) fn verify_order_signature(
     }
     let expected = certificate_assumption_closure(&reference.arena, &reference.certificate);
     let actual = certificate_assumption_closure(&proof.arena, &proof.certificate);
-    if actual != expected || expected.len() != 5 {
+    let count = assumption_count(ty);
+    if actual != expected || expected.len() != count {
         return Err(format!(
-            "integer assumption closure mismatch: expected {expected:?}, received {actual:?}"
+            "integer assumption closure mismatch: expected {count} assumptions {expected:?}, received {actual:?}"
         )
         .into());
     }

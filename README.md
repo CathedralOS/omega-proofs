@@ -2,8 +2,8 @@
 
 This repository checks ports from pinned Lean and mathlib releases with a
 pinned Omega compiler. Each port pairs a valid theorem with a small source
-change that Omega must refuse. For five ports, a separate receiver also checks the proof saved in
-Psi, Omega's portable program format.
+change that Omega must refuse. A separate receiver also checks proofs saved in
+Psi, Omega's portable program format, for four Boolean laws and eight integer order laws.
 
 The [kernel soundness work](soundness/README.md) checks properties of the
 checker itself and records the remaining proof obligations. Run it with
@@ -27,6 +27,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
+| [UInt8, UInt16, UInt32, Int8, Int16, Int32 and Int64 transitivity](lean/FixedWidthLeTrans.lean) | If x ≤ y and y ≤ z, then x ≤ z at each width, for [unsigned](proofs/UInt8.le_trans/law.omg) and [signed](proofs/Int8.le_trans/law.omg) integers | Receiver checks each saved proof against its declared integer type and both premises |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
 | [Exclusive OR on Booleans](lean/BoolConnectives.lean) | [16 equations for Boolean inequality, Lean’s definition of exclusive OR](proofs/Bool.connectives/xor.omg) | Omega checks each equation and refuses its negation |
 | [Boolean equations from compiled Lean declarations](lean/BoolConnectives.lean) | [27 equalities for AND, OR, NOT and the Boolean constants](proofs/Bool.connectives/law.omg) | Omega checks each source and refuses its negation |
@@ -131,16 +132,23 @@ itself still checks. Changing the distributive law to the false claim
 `a * (b + c) = a * b + c` makes Omega reject both the changed theorem and
 the proof that depends on it. [Lean multiplication proofs](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Nat/Basic.lean#L224-L242)
 
-**Integer order.** Removing either premise, reversing the conclusion or
-changing it to a strict inequality makes Omega refuse the theorem. The
-receiver reconstructs the expected transitivity rule and integer theory,
-checks which assumptions the saved proof uses, and asks the kernel to check
-that same proof at the reversed conclusion. The kernel rejects it. Four
-of Omega's assumptions introduce the integer type, its order, zero and
-the operation `n ↦ 2n + 1` used to build the upper bound. The fifth grants
-transitivity of integer order. This port checks that Omega applies that rule
-to the right values and premises. Lean reports `propext` for its
-upstream theorem. [Lean unsigned integer order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87)
+**Integer order.** The eight signed and unsigned transitivity theorems cover
+8, 16, 32 and 64 bits. Removing either premise, reversing the conclusion or
+changing it to a strict inequality makes Omega refuse each theorem. Each
+signed caller applies the theorem across zero. The verifier runs every saved
+caller and checks that Psi exits successfully.
+
+For every width and sign, the receiver checks the saved proof against both
+premises and the exact integer type. It refuses the same proof at the reversed
+conclusion. Supplying an artifact for a different width or the opposite sign
+also fails. The receiver reconstructs the expected integer theory and compares
+its declarations and the assumptions the proof uses. For unsigned integers
+these are the integer type, its order, zero, the operation `n ↦ 2n + 1` used
+to build the upper bound, and transitivity of integer order. Signed integers
+use two more assumptions to express their minimum, doubling and negation. Lean reports
+`propext` for all eight upstream declarations.
+[Lean unsigned order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87)
+and [Lean signed order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/SInt/Lemmas.lean#L3242-L3249).
 
 **Addition of natural numbers.** The Omega port defines zero, successor and
 addition on unbounded natural numbers. It follows Lean's induction on the
