@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from soundness.ground.driver import function_receiver
+from soundness.ground.driver import change_in_module, function_receiver
 from soundness.importing import physical_receiver
 from soundness.levels.check_rust import replace_once
 from soundness.verus_run import verify_case
@@ -45,3 +45,19 @@ def check(verus, compiler, out, receiver):
         verus, out, "read_witness_as_function_type", switched,
         "precondition not satisfied", function="read_function_request",
     )
+    universal_controls(verus, out, code)
+
+
+def universal_controls(verus, out, code):
+    accepted_variable = change_in_module(
+        code, "checked_abstraction",
+        "if !equal{return Err(());}",
+        "if !equal && !matches!(expected.row,Row::Complex(Extra::Variable(..))){return Err(());}",
+    )
+    verify_case(verus, out, "accept_body_at_bound_type", accepted_variable,
+                "proves_row(term.row,expected.row)", module="checked_abstraction", function="check_scalar")
+    literal_only = replace_once(code, "if observes_direct_target(p.shape) {",
+                               "if !p.shape.sigma && matches!(p.shape.fiber,Fiber::Literal(_)) {")
+    verify_case(verus, out, "skip_dependent_lambda_goal", literal_only,
+                "!direct_target(product_shape(tree_at(&arena.terms,expected)).unwrap())",
+                function="selected_context")

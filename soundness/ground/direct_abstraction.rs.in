@@ -21,10 +21,17 @@ fn observe_bare(a:&TermArena,h:H)->(r:Option<BareLambda>)
     let domain=observe(a,d)?;let body=observe_fiber(a,b)?;
     Some(BareLambda{root:h,domain:d,body:b,syntax:Abstraction{domain,body}})
 }
-spec fn direct_target(p:ProductShape)->bool {!p.sigma && p.fiber is Literal}
+spec fn universal_target(p:ProductShape)->bool {
+    !p.sigma && (p.domain matches Atom::Universe(false,_)) && p.fiber==Fiber::Variable(0)
+}
+spec fn direct_target(p:ProductShape)->bool {(!p.sigma && p.fiber is Literal) || universal_target(p)}
+fn observes_direct_target(p:ProductShape)->(r:bool) ensures r==direct_target(p) {
+    !p.sigma && (matches!(p.fiber,Fiber::Literal(_)) ||
+        (matches!(p.domain,Atom::Universe(false,_)) && matches!(p.fiber,Fiber::Variable(0))))
+}
 spec fn direct_rule(l:Abstraction,p:ProductShape)->bool {
     direct_target(p) && (exists|s:Atom|s is Universe && #[trigger] product_rule(p,s)) &&
-    l.domain==p.domain && lambda_body_type(l,p.fiber->Literal_0)
+    l.domain==p.domain && (p.fiber matches Fiber::Literal(t) && lambda_body_type(l,t))
 }
 fn verify_direct_lambda(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
         grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)

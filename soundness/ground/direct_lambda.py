@@ -2,22 +2,46 @@
 
 import re
 
-from soundness.application.check import arm, change
+from soundness.application.check import arm, change, one
 from soundness.ground.application_driver import text
 from soundness.ground.application_frames import audit_pi_head
 from soundness.ground.declarations import KERNEL
-from soundness.ground.driver import matching
-from soundness.ground.product_frames import exact
+from soundness.ground.driver import matching, restrict_match
+from soundness.ground.product_frames import exact, function_block
 from soundness.receiver.example import run_example
 from soundness.structural import shifted
 from soundness.verus_run import verify_case
+
+
+def audit_literal_variable(typing, term):
+    # The mixed pair reaches the final arm of both Rust matches. Fail on a
+    # new pattern we cannot classify, including a guard on a reachable pair.
+    scalar = {"Sort", "Two", "TwoZero", "TwoOne", "Empty"}
+    side = r"(?:Term::(\w+)(?:\s*\{[^{}]*\}|\([^()]*\))?|\w+)"
+    pair = re.compile(r"\(\s*" + side + r"\s*,\s*" + side + r"\s*,?\s*\)")
+
+    def mixed_default(pattern):
+        if pattern == "_":
+            return True
+        for alternative in pattern.partition(" if ")[0].split("|"):
+            m = pair.fullmatch(alternative.strip())
+            if m is None or (m[1] in scalar | {None} and m[2] in {"Variable", None}):
+                raise ValueError("Review literal/variable comparison arm: " + pattern)
+        return False
+
+    restrict_match(typing, "Ok(match (arena.get(left), arena.get(right)) {", mixed_default)
+    payload = function_block(term, "fn payloads_equal(&self, other: &Term) -> bool {")
+    # Macro-generated compound cases match the same constructor on both sides.
+    payload = change(payload, "$((Term::$variant { .. }, Term::$variant { .. }) => true,)+", "")
+    restrict_match(payload, "match (self, other) {", mixed_default)
 
 
 def attach(code, compiler, mutation=None):
     typing = (compiler / KERNEL / "typing.rs").read_text(encoding="utf8")
     if mutation:
         typing = change(typing, *mutation)
-    audit_pi_head((compiler / KERNEL / "conversion.rs").read_text(encoding="utf8"))
+    audit_literal_variable(typing, (compiler / KERNEL / "term.rs").read_text(encoding="utf8"))
+    audit_pi_head((compiler / KERNEL / "conversion.rs").read_text(encoding="utf8"), ("Pi", "Variable"))
     start = code.index("mod product_driver {")
     end = matching(code, code.index("{", start))
     m = code[start:end].replace("mod product_driver", "mod checked_abstraction")
@@ -27,15 +51,18 @@ def attach(code, compiler, mutation=None):
         "product:super::ProductInput, checked_bounds:bool }",
         "product:super::ProductInput, checked_bounds:bool,bare:super::BareLambda }",
     )
+    # Formation reads the codomain under the target domain first. A body
+    # variable can use that same literal type only after both annotations
+    # compare equal, even when their arena handles differ.
     m = change(
         m,
         "h==o.product.codomain && o.product.shape.fiber is Variable",
-        "h==o.bare.body && o.bare.syntax.body is Variable",
+        "(h==o.product.codomain && o.product.shape.fiber is Variable) || (h==o.bare.body && o.bare.syntax.body is Variable)",
     )
     m = change(
         m,
         "o.product.shape.fiber->Variable_0,o.product.shape.domain",
-        "o.bare.syntax.body->Variable_0,o.bare.syntax.domain",
+        "if h==o.product.codomain && o.product.shape.fiber is Variable {o.product.shape.fiber->Variable_0} else {o.bare.syntax.body->Variable_0},o.product.shape.domain",
     )
     m = change(
         m,
@@ -71,8 +98,14 @@ proof fn literal_backed(""",
     m = change(
         m,
         "fn normal(term:Handle)->(r:Result<Handle,()>) requires !(term.row is Complex),",
-        "fn normal(term:Handle)->(r:Result<Handle,()>) requires !(term.row is Complex) || (term.row matches Row::Complex(Extra::Product(_))),",
+        "fn normal(term:Handle)->(r:Result<Handle,()>)",
     )
+    # Both comparison operands are leaves. Inference on the left always
+    # produces a literal. The right operand may also be the bound variable.
+    m = change(m, "!(left.row is Complex),!(right.row is Complex),",
+               "!(left.row is Complex),!(right.row matches Row::Complex(Extra::Product(_))),")
+    m = change(m, "&& !(q.terms.right.row is Complex)",
+               "&& !(q.terms.right.row matches Row::Complex(Extra::Product(_)))")
     m = change(
         m,
         "enum Pending {",
@@ -83,6 +116,9 @@ proof fn literal_backed(""",
     ComparedAnnotation{domain:Handle,body:Handle,expected_domain:Handle,codomain:Handle},""",
     )
     direct = text("direct_check.rs.in")
+    body_operand = one(typing, r"comparison::Query::ordinary\(inferred, (expected|inferred), shared_type\)")
+    direct = change(direct, "Query::ordinary(inferred,expected,shared_type)",
+                    f"Query::ordinary(inferred,{body_operand},shared_type)")
     argument = re.search(
         r"let query\s*=\s*comparison::Query::ordinary\(domain, (domain|expected_domain), shared_domain\);",
         typing,
@@ -112,6 +148,10 @@ proof fn literal_backed(""",
         + ",",
     )
     projection = [
+        f"let query=comparison::Query::ordinary(inferred,{body_operand},shared_type);"
+        "pending.push(Pending::Compared(Compared::Check{expected,actual:inferred,}));current=Operation::Convert(query);break;",
+        "Compared::Check{expected,actual}=>{if !equal{return Err(CoreError::TypeMismatch{expected,actual});}"
+        "value=JudgmentValue::Checked;continue;}",
         "pending.push(Pending::CheckLambdaDomain{domain,body,expected_domain,codomain,});current=Operation::Infer(expected_domain);continue;",
         "let domain_sort=inferred_sort(arena,&context,expected_domain,inferred,budget,)?;let shared_domain=arena.insert(Term::Sort(domain_sort));pending.push(Pending::CheckLambdaAnnotation{domain,body,expected_domain,codomain,shared_domain,});",
         "if arena.structurally_equal(domain,expected_domain){value=JudgmentValue::Checked;continue;}current=Operation::Check{term:domain,expected:shared_domain,};break;",
@@ -141,7 +181,7 @@ proof fn literal_backed(""",
         head,
         """    if bindings.is_empty() {
         if let (Some(l),Some(p))=(observe_bare(arena,term),observe_product(arena,expected)) {
-            if !p.shape.sigma && matches!(p.shape.fiber,Fiber::Literal(_)) {
+            if observes_direct_target(p.shape) {
                 checked_abstraction::check(arena,l,expected,p)?;return Ok(());
             }
         }
@@ -165,6 +205,19 @@ proof fn literal_backed(""",
 
 def source_controls(verus, compiler, base, out):
     typing = (compiler / KERNEL / "typing.rs").read_text(encoding="utf8")
+    term = (compiler / KERNEL / "term.rs").read_text(encoding="utf8")
+    for name, source, header, result in (
+        ("head", typing, "Ok(match (arena.get(left), arena.get(right)) {", "Step::Complete(true)"),
+        ("payload", term, "fn payloads_equal(&self, other: &Term) -> bool {\n            match (self, other) {", "true"),
+    ):
+        changed = change(source, header, header + "\n (Term::Two, Term::Variable(_)) => " + result + ",")
+        try:
+            audit_literal_variable(changed if name == "head" else typing, changed if name == "payload" else term)
+        except ValueError as error:
+            if "Review literal/variable comparison arm" not in str(error):
+                raise
+        else:
+            raise AssertionError(f"The projection erased a reachable {name} comparison")
     checked = arm(
         typing,
         r"Compared::Annotation \{\s*domain,\s*body,\s*expected_domain,\s*codomain,\s*\}",
@@ -203,6 +256,14 @@ def source_controls(verus, compiler, base, out):
             function="check",
         )
     program = attach(base, compiler)
+    verify_case(
+        verus, out, "compare_body_type_to_itself",
+        attach(base, compiler, (
+            "comparison::Query::ordinary(inferred, expected, shared_type)",
+            "comparison::Query::ordinary(inferred, inferred, shared_type)",
+        )),
+        "proves_row(term.row,expected.row)", module="checked_abstraction", function="check_scalar",
+    )
     before = "if let (Some(l),Some(p))=(observe_bare(arena,term),observe_product(arena,expected)) {"
     after = "if let (Some(l),Some(p))=(None::<BareLambda>,observe_product(arena,expected)) {"
     verify_case(
@@ -218,6 +279,8 @@ def source_controls(verus, compiler, base, out):
 def controls(verus, compiler, base, out):
     source_controls(verus, compiler, base, out)
     observed = run_example(compiler, out, "nested_lambdas")
+    if "Universal lambda goals: 17 public receiver refusals matched." not in observed.splitlines():
+        raise ValueError(observed)
     if (
         "Direct and nested lambda applications: 38 public receiver decisions matched."
         not in observed.splitlines()
