@@ -434,7 +434,7 @@ REPORTS = {
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height",
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
@@ -442,11 +442,11 @@ REPORTS = {
     ),
     "TraceAnalysis": (
         "RecursiveDecision.",
-        "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound",
+        "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound +strictApplication +Trace.direct_sound *run_sound_through_two",
     ),
     "ContextApplication": ("RecursiveDecision.", "*contextualApplication"),
     "TraceReplay": ("RecursiveDecision.", "*replayApplications"),
-    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal"),
+    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -672,6 +672,13 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "RecursiveDecision.Trace.typed_or_transport",
     )
     run(
+        "ExtendDepthWithoutATransportProof",
+        replace(
+            generated["TraceAnalysis"], "(limit : depth ≤ 2)", "(limit : depth ≤ 3)"
+        ),
+        "RecursiveDecision.run_sound_through_two",
+    )
+    run(
         "SpecializeAtLeftTypeAlone",
         replace(
             generated["TraceReplay"],
@@ -745,7 +752,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nineteen targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Twenty targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
         flush=True,
     )
 

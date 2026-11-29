@@ -130,6 +130,99 @@ theorem run_sound (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u
     (functions : ¬ (run_trace formed ok).typedEqualityInFunctions) : Same u Γ a b T :=
   (run_trace formed ok).sound formed ta tb (fun h => functions ((run_trace formed ok).transport_uses_typed_equality h).1)
 
+-- A strict function has a strict result at every well-typed application.
+-- Compare the complete applications at that result, then transport back to
+-- the public type. The arguments can have different native domains.
+theorem strictApplication (formed : Formed u Γ) (fn : Derives u Γ f F)
+    (strict : Derives u Γ F (.univ .strict l))
+    (expose : Head.run fuel F [] = some (.pi A B,rest))
+    (left : Derives u Γ (.app f x) T) (right : Derives u Γ (.app g y) T) :
+    Same u Γ (.app f x) (.app g y) T := by
+  have piSort := head_preserves formed strict expose
+  obtain ⟨⟨_,_,dom⟩,⟨k,_,cod⟩⟩ := pi_parts piSort
+  have kind := (PiEquality.univ_injective (type_unique (Derives.pi dom cod) piSort)).1
+  subst k
+  obtain ⟨arg,result⟩ := application_parts formed left (at_exposed_type formed fn expose)
+  have target := applied_family cod arg
+  obtain ⟨_,_,sort⟩ := regularity formed left
+  exact .atType (.strict target (.base (.convert left result.symm target))
+    (.base (.convert right result.symm target))) result sort
+
+-- A terminal comparison uses only strictness or equality of the reduced
+-- heads. Its non-strict branch recovers both terms' native types.
+private theorem terminal_evidence (t : Trace u Γ a b T) (flat : t.terminal = true) :
+    (∃ l, Derives u Γ T (.univ .strict l)) ∨ (Equal a b ∧ Agree u Γ a b) := by
+  induction t with
+  | strict s => exact .inl ⟨_,s⟩
+  | identical e => exact .inr ⟨e ▸ .beta .refl,agree_same e⟩
+  | «variable» e => cases e; exact .inr ⟨.beta .refl,agree_same rfl⟩
+  | heads l r _ ih =>
+    obtain strict | ⟨eq,h⟩ := ih flat
+    · exact .inl strict
+    · exact .inr ⟨(.beta (ParamAgreement.run_compatible l) : Equal _ _).trans
+        (eq.trans (.beta (ParamAgreement.run_compatible r).symm)),agree_heads l r h⟩
+  | application | etaLeft | etaRight | bothLambda => contradiction
+
+theorem Trace.direct_sound (t : Trace u Γ a b T) (covered : t.direct = true)
+    (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T) : Same u Γ a b T := by
+  induction t with
+  | strict s => exact .strict s (.base ta) (.base tb)
+  | identical e => exact .known (.core ta tb (e ▸ .beta .refl))
+  | «variable» e => cases e; exact .known (.core ta tb (.beta .refl))
+  | heads l r _ ih =>
+    have hl := head_preserves formed ta l
+    have hr := head_preserves formed tb r
+    exact .trans (.known (.core ta hl (.beta (ParamAgreement.run_compatible l))))
+      (.trans (ih covered formed hl hr) (.known (.core hr tb (.beta (ParamAgreement.run_compatible r).symm))))
+  | etaLeft expose _ _ ih =>
+    exact (underBinder .body .applyFresh formed ta tb expose (fun c l r => .inl (ih covered c l r))).elim id False.elim
+  | etaRight expose _ _ ih =>
+    exact .symm ((underBinder .body .applyFresh formed tb ta expose (fun c l r => .inl (ih covered c l r))).elim id False.elim)
+  | bothLambda expose _ _ ih =>
+    exact (underBinder .body .body formed ta tb expose (fun c l r => .inl (ih covered c l r))).elim id False.elim
+  | @application _ Γ f F fuel left A B x y g T fn expose args fns ih _ =>
+    obtain ⟨terminal,sub⟩ := Bool.and_eq_true_iff.mp covered
+    obtain ⟨l,s⟩ | ⟨equal,agree⟩ := terminal_evidence fns terminal
+    · exact strictApplication formed fn s expose ta tb
+    · have rightFn := agree.right_type formed fn (app_function_typable tb)
+      have fp := at_exposed_type formed fn expose
+      have gp := at_exposed_type formed rightFn expose
+      obtain ⟨xa,result⟩ := application_parts formed ta fp
+      have ya := (application_parts formed tb gp).1
+      obtain ⟨_,_,piSort⟩ := regularity formed fp
+      obtain ⟨_,_,cod⟩ := (pi_parts piSort).2
+      have resultSort := applied_family cod xa
+      obtain ⟨_,_,goal⟩ := regularity formed ta
+      exact .atType (.app (.known (.core fp gp equal)) (ih sub formed xa ya)
+        (.base (.convert ta result.symm resultSort)) (.base (.convert tb result.symm resultSort))) result goal
+
+private theorem terminal_at_zero (t : Trace u Γ a b T) (h : t.height = 0) : t.terminal = true := by
+  induction t with
+  | strict | identical | «variable» => rfl
+  | heads _ _ _ ih => exact ih h
+  | application | bothLambda | etaLeft | etaRight => simp [Trace.height] at h
+
+theorem Trace.direct_through_one (t : Trace u Γ a b T) (h : t.height ≤ 1) : t.direct = true := by
+  induction t with
+  | strict | identical | «variable» => rfl
+  | heads _ _ _ ih => exact ih h
+  | bothLambda _ _ _ ih | etaLeft _ _ _ ih | etaRight _ _ _ ih =>
+    simp only [Trace.height] at h
+    exact ih (by omega)
+  | application _ _ args fns ih _ =>
+    simp only [Trace.height] at h
+    have hf := Nat.le_max_right args.height fns.height
+    have ha := Nat.le_max_left args.height fns.height
+    exact Bool.and_eq_true_iff.mpr ⟨terminal_at_zero fns (by omega),ih (by omega)⟩
+
+-- Every completed public comparison at these observation depths has a
+-- derivation, even if one of its internal comparisons uses strictness.
+theorem run_sound_through_two (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) (limit : depth ≤ 2) :
+    Same u Γ a b T :=
+  let t := run_trace formed ok
+  t.direct_sound (t.direct_through_one (by dsimp [t]; have h := run_height formed ok; omega)) formed ta tb
+
 -- Compute which comparisons already carry all their typing evidence. This
 -- traversal consumes the recorded execution. It never asks the comparator
 -- for another decision, or checks a function again at its sibling's type.
@@ -180,4 +273,7 @@ def Trace.analyze (t : Trace u Γ a b T) : Analysis t :=
 #print axioms Trace.typed_or_transport
 #print axioms Trace.sound
 #print axioms run_sound
+#print axioms strictApplication
+#print axioms Trace.direct_sound
+#print axioms run_sound_through_two
 end Omega.FormationTyping.RecursiveDecision

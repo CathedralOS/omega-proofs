@@ -20,47 +20,80 @@ inductive Trace (u : Nat) : {n : Nat} → Ctx n → Tm n → Tm n → Tm n → T
   | etaRight : Head.run fuel T [] = some (.pi A B,left) → Sorted u Γ T → Trace u (.ext Γ A) w (FunctionEta.freshApp f) B →
       Trace u Γ f (.lam E w) T
 
-private structure Answer (u : Nat) (Γ : Ctx n) (a b T : Tm n) where
+-- A head reduction changes neither the public comparison nor its recursive
+-- call depth. Only application and binder comparisons issue child requests.
+def Trace.terminal : Trace u Γ a b T → Bool
+  | .strict _ | .identical _ | .variable _ => true
+  | .heads _ _ child => child.terminal
+  | .application .. | .bothLambda .. | .etaLeft .. | .etaRight .. => false
+
+def Trace.direct : Trace u Γ a b T → Bool
+  | .strict _ | .identical _ | .variable _ => true
+  | .heads _ _ child | .etaLeft _ _ child | .etaRight _ _ child | .bothLambda _ _ child => child.direct
+  | .application _ _ args fns => fns.terminal && args.direct
+
+def Trace.height : Trace u Γ a b T → Nat
+  | .strict _ | .identical _ | .variable _ => 0
+  | .heads _ _ child => child.height
+  | .etaLeft _ _ child | .etaRight _ _ child | .bothLambda _ _ child => child.height + 1
+  | .application _ _ args fns => max args.height fns.height + 1
+
+private structure Answer (u : Nat) (Γ : Ctx n) (a b T : Tm n) (depth : Nat) where
   equal : Bool
   left : Nat
   trace : Formed u Γ → equal = true → Trace u Γ a b T
+  bound : ∀ ctx ok, (trace ctx ok).height < depth
 
-private def accept (left : Nat) (trace : Formed u Γ → Trace u Γ a b T) : Answer u Γ a b T :=
-  ⟨true,left,fun ctx _ => trace ctx⟩
+private def accept (left : Nat) (trace : Formed u Γ → Trace u Γ a b T)
+    (bound : ∀ ctx, (trace ctx).height < depth) : Answer u Γ a b T depth :=
+  ⟨true,left,fun ctx _ => trace ctx,fun ctx _ => bound ctx⟩
 
-private def reject (left : Nat) : Answer u Γ a b T :=
-  ⟨false,left,fun _ e => Bool.noConfusion e⟩
+private def reject (left : Nat) : Answer u Γ a b T depth :=
+  ⟨false,left,fun _ e => Bool.noConfusion e,fun _ e => Bool.noConfusion e⟩
 
-private abbrev Recurse (u : Nat) := {n : Nat} → (Γ : Ctx n) → (a b T : Tm n) →
-  Nat → Option (Answer u Γ a b T)
+private abbrev Recurse (u depth : Nat) := {n : Nat} → (Γ : Ctx n) → (a b T : Tm n) →
+  Nat → Option (Answer u Γ a b T depth)
 
-private def atSourcePi (rec : Recurse u) (Γ : Ctx n) (outcome : Tm n) (fuel : Nat)
+private def Trace.bothLambdaAt (e : Head.run fuel T [] = some (.pi A B,left)) (s : Sorted u Γ T)
+    (child : Trace u (.ext Γ A) v w B) :
+    {t : Trace u Γ (.lam D v) (.lam E w) T // t.height = child.height+1} :=
+  ⟨.bothLambda e s child,rfl⟩
+
+private def Trace.etaLeftAt (e : Head.run fuel T [] = some (.pi A B,left)) (s : Sorted u Γ T)
+    (child : Trace u (.ext Γ A) v (FunctionEta.freshApp g) B) :
+    {t : Trace u Γ (.lam D v) g T // t.height = child.height+1} :=
+  ⟨.etaLeft e s child,rfl⟩
+
+private def Trace.etaRightAt (e : Head.run fuel T [] = some (.pi A B,left)) (s : Sorted u Γ T)
+    (child : Trace u (.ext Γ A) w (FunctionEta.freshApp f) B) :
+    {t : Trace u Γ f (.lam E w) T // t.height = child.height+1} :=
+  ⟨.etaRight e s child,rfl⟩
+
+private def atSourcePi (rec : Recurse u depth) (Γ : Ctx n) (outcome : Tm n) (fuel : Nat)
     (sorted : Formed u Γ → Sorted u Γ outcome) (v w : Tm (n+1))
     (finish : ∀ {A B left}, Head.run fuel outcome [] = some (.pi A B,left) → Sorted u Γ outcome →
-      Trace u (.ext Γ A) v w B → Trace u Γ a b T) : Option (Answer u Γ a b T) := do
+      (child : Trace u (.ext Γ A) v w B) → {t : Trace u Γ a b T // t.height = child.height+1}) :
+    Option (Answer u Γ a b T (depth+1)) := do
   match norm : Head.run fuel outcome [] with
   | some (.pi A B,afterPi) => do
     let child ← rec (.ext Γ A) v w B afterPi
-    return ⟨child.equal,child.left,fun formed ok => by
-      have piType : Sorted u Γ (.pi A B) := by
-        obtain ⟨k,l,state⟩ := sorted formed
-        exact ⟨k,l,head_preserves formed state norm⟩
-      have next : Formed u (.ext Γ A) := by
-        obtain ⟨_,_,state⟩ := piType
-        obtain ⟨_,_,base⟩ := (pi_parts state).1
-        exact .ext formed base
-      exact finish norm (sorted formed) (child.trace next ok)⟩
+    let next (formed : Formed u Γ) : Formed u (.ext Γ A) := by
+      obtain ⟨_,_,state⟩ := sorted formed
+      obtain ⟨_,_,base⟩ := (pi_parts (head_preserves formed state norm)).1
+      exact .ext formed base
+    return ⟨child.equal,child.left,fun formed ok => (finish norm (sorted formed) (child.trace (next formed) ok)).val,
+      fun formed ok => by rw [(finish ..).property]; exact Nat.succ_lt_succ (child.bound _ ok)⟩
   | some (_,left) => some (reject left)
   | none => none
 
-private def enter (u steps inferDepth : Nat) (rec : Recurse u)
+private def enter (u steps inferDepth : Nat) (rec : Recurse u depth)
     (Γ : Ctx n) (a b T : Tm n) (fuel : Nat)
-    (sorted : Formed u Γ → Sorted u Γ T) : Option (Answer u Γ a b T) :=
+    (sorted : Formed u Γ → Sorted u Γ T) : Option (Answer u Γ a b T (depth+1)) :=
   match a,b with
   | .lam _ lb,.lam _ rb =>
-    atSourcePi @rec Γ @@BOTH_TARGET@@ fuel sorted @@BOTH_FIRST@@ @@BOTH_SECOND@@ Trace.bothLambda
+    atSourcePi @rec Γ @@BOTH_TARGET@@ fuel sorted @@BOTH_FIRST@@ @@BOTH_SECOND@@ Trace.bothLambdaAt
   | .var i,.var j =>
-    if same : @@VAR_LEFT@@ = @@VAR_RIGHT@@ then some (accept fuel fun _ => .variable same)
+    if same : @@VAR_LEFT@@ = @@VAR_RIGHT@@ then some (accept fuel (fun _ => .variable same) (fun _ => Nat.zero_lt_succ _))
     else some (reject fuel)
   | .app f x,.app g y => do
     match inf : Ordinary.engine u (ConversionDecision.decision steps) inferDepth Γ @@FUNCTION@@ fuel with
@@ -73,30 +106,32 @@ private def enter (u steps inferDepth : Nat) (rec : Recurse u)
           let fns ← rec Γ @@NEXT_LEFT@@ @@NEXT_RIGHT@@ @@NEXT_TYPE@@ args.left
           return ⟨fns.equal,fns.left,fun ctx ok =>
             .application ((ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx inf).1)
-              norm (args.trace ctx verdict) (fns.trace ctx ok)⟩
+              norm (args.trace ctx verdict) (fns.trace ctx ok),fun ctx ok => by
+                exact Nat.succ_lt_succ (Nat.max_lt.mpr ⟨args.bound ctx verdict,fns.bound ctx ok⟩)⟩
         else some (reject args.left)
       | some (_,left) => some (@@NON_PI@@ left)
       | none => none
   | _witness@(.lam _ lb),g =>
-    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@L_FIRST@@ @@L_SECOND@@ Trace.etaLeft
+    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@L_FIRST@@ @@L_SECOND@@ Trace.etaLeftAt
   | f,_witness@(.lam _ rb) =>
-    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@R_FIRST@@ @@R_SECOND@@ Trace.etaRight
+    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@R_FIRST@@ @@R_SECOND@@ Trace.etaRightAt
   | _,_ => none
 
 private instance : DecidableEq Kind := fun a b => by
   cases a <;> cases b <;> first | exact isTrue rfl | exact isFalse (by intro h; cases h)
 
-private def shared (u steps inferDepth : Nat) (rec : Recurse u)
-    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Answer u Γ a b T) := do
+private def shared (u steps inferDepth : Nat) (rec : Recurse u depth)
+    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Answer u Γ a b T (depth+1)) := do
   match sort : asSort (Ordinary.engine u (ConversionDecision.decision steps) inferDepth Γ @@INFER@@ fuel) with
   | none => none
   | some (k,l,afterSort) =>
     if strict : k = @@STRICT@@ then
-      return accept afterSort fun ctx => by
+      return accept afterSort (fun ctx => by
         subst k
-        exact .strict (sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx) sort).1
+        exact .strict (sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx) sort).1)
+        (by subst k; intro; exact Nat.zero_lt_succ _)
     else if eq : SpineInference.sameTerm @@FAST_LEFT@@ @@FAST_RIGHT@@ then
-      return accept afterSort fun _ => .identical ((SpineInference.term_equal _ _).mp eq)
+      return accept afterSort (fun _ => .identical ((SpineInference.term_equal _ _).mp eq)) (fun _ => Nat.zero_lt_succ _)
     else
       match lh : Head.run afterSort @@HEAD_LEFT@@ [] with
       | none => none
@@ -105,13 +140,13 @@ private def shared (u steps inferDepth : Nat) (rec : Recurse u)
         | none => none
         | some (j,afterHeads) =>
           if eq : SpineInference.sameTerm @@EQUAL_LEFT@@ @@EQUAL_RIGHT@@ then
-            return accept afterHeads fun _ => .heads lh rh (.identical ((SpineInference.term_equal _ _).mp eq))
+            return accept afterHeads (fun _ => .heads lh rh (.identical ((SpineInference.term_equal _ _).mp eq))) (fun _ => Nat.zero_lt_succ _)
           else do
             let sub ← enter u steps inferDepth @rec Γ @@ENTER_LEFT@@ @@ENTER_RIGHT@@ T afterHeads
               (fun ctx => ⟨k,l,(sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx) sort).1⟩)
-            return ⟨sub.equal,sub.left,fun ctx ok => .heads lh rh (sub.trace ctx ok)⟩
+            return ⟨sub.equal,sub.left,fun ctx ok => .heads lh rh (sub.trace ctx ok),sub.bound⟩
 
-private def decideAt (u steps inferDepth : Nat) : Nat → Recurse u
+private def decideAt (u steps inferDepth : Nat) : (depth : Nat) → Recurse u depth
   | 0 => fun _ _ _ _ _ => none
   | d+1 => fun Γ a b T fuel => shared u steps inferDepth (@decideAt u steps inferDepth d) Γ a b T fuel
 
@@ -174,10 +209,24 @@ theorem accepted_generated (formed : Formed u Γ)
   rw [same]
   exact h
 
+theorem run_height (formed : Formed u Γ)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) :
+    (run_trace formed ok).height < depth := by
+  have selected := accepted_generated formed ok
+  cases probe : decideAt u steps inferDepth depth Γ a b T fuel with
+  | none => simp [acceptedTrace,observe,probe] at selected
+  | some row =>
+    by_cases accepted : row.equal = true
+    · obtain ⟨_,same⟩ := (by simpa [acceptedTrace,observe,probe,accepted] using selected :
+          row.left = left ∧ row.trace formed accepted = run_trace formed ok)
+      rw [← same]; exact row.bound formed accepted
+    · simp [acceptedTrace,observe,probe,accepted] at selected
+
 #print axioms run_trace
 #print axioms accepted_iff
 #print axioms accepted_generated
 #print axioms declined_iff
 #print axioms observed_false
 #print axioms observed_accepted
+#print axioms run_height
 end Omega.FormationTyping.RecursiveDecision
