@@ -1,0 +1,126 @@
+// The writer builds its term table in a nested buffer before appending it
+// after the certificate header. A row keeps its interpretation when its bytes
+// move together, including the inline bytes of sorts and named constants.
+proof fn move_range(b:Seq<u8>,p:int,e:int,c:Seq<u8>,q:int,l:int,r:int)
+    requires 0<=p<=l<=r<=e<=b.len(),0<=q && q+e-p<=c.len(),
+        b.subrange(p,e)==c.subrange(q,q+e-p),
+    ensures b.subrange(l,r)==c.subrange(q+l-p,q+r-p),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(b.subrange(l,r) =~= c.subrange(q+l-p,q+r-p)) by {
+        assert forall|i:int| 0<=i<r-l implies #[trigger] b.subrange(l,r)[i]==c.subrange(q+l-p,q+r-p)[i] by {
+            let k=l-p+i;
+            assert(b.subrange(p,e)[k]==b[p+k]);
+            assert(c.subrange(q,q+e-p)[k]==c[q+k]);
+            assert(b.subrange(l,r)[i]==b[l+i]);
+            assert(c.subrange(q+l-p,q+r-p)[i]==c[q+l-p+i]);
+        }
+    }
+}
+proof fn move_word(b:Seq<u8>,p:int,e:int,c:Seq<u8>,q:int,j:int)
+    requires 0<=p<=e<=b.len(),0<=q && q+e-p<=c.len(),0<=j && j+4<=e-p,
+        b.subrange(p,e)==c.subrange(q,q+e-p),
+    ensures wire_word(b,p+j)==wire_word(c,q+j),
+{
+    move_range(b,p,e,c,q,p+j,p+j+4);
+}
+proof fn move_suffix(b:Seq<u8>,p:int,e:int,c:Seq<u8>,q:int,x:Seq<u8>)
+    requires 0<=p<=e<=b.len(),0<=q && q+e-p<=c.len(),
+        b.take(e)==b.take(p)+x,b.subrange(p,e)==c.subrange(q,q+e-p),
+    ensures c.take(q+e-p)==c.take(q)+x,
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(b.take(e).len()==e);
+    assert(b.take(p).len()==p);
+    assert((b.take(p)+x).len()==b.take(p).len()+x.len());
+    assert(e-p==x.len());
+    assert(b.subrange(p,e) =~= x) by {
+        assert forall|i:int| 0<=i<e-p implies #[trigger] b.subrange(p,e)[i]==x[i] by {
+            assert((b.take(p)+x)[p+i]==x[i]);
+        }
+    }
+    assert(c.take(q+e-p) =~= c.take(q)+x);
+}
+proof fn move_row(t:Term,b:Seq<u8>,p:int,e:int,c:Seq<u8>,q:int,hs:Seq<Handle>)
+    requires row_bytes(t,b,p,e,hs),0<=q && q+e-p<=c.len(),
+        b.subrange(p,e)==c.subrange(q,q+e-p),
+    ensures row_bytes(t,c,q,q+e-p,hs),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(b.subrange(p,e)[0]==b[p]); assert(c.subrange(q,q+e-p)[0]==c[q]); assert(b[p]==c[q]);
+    match t {
+        Term::Sort(s)=>{
+            move_range(b,p,e,c,q,p+1,e);
+            move_suffix(b,p+1,e,c,q+1,sort_wire(s));
+        },
+        Term::Constant{declaration,levels}=>{
+            move_word(b,p,e,c,q,1);
+            move_range(b,p,e,c,q,p+5,e);
+            let x=vstd::bytes::spec_u32_to_le_bytes(levels.len() as u32)+level_list_bytes(levels@);
+            assert(b.take(e) =~= b.take(p+5)+x);
+            move_suffix(b,p+5,e,c,q+5,x);
+            assert(c.take(q+e-p) =~= c.take(q+5)+vstd::bytes::spec_u32_to_le_bytes(levels.len() as u32)+level_list_bytes(levels@));
+        },
+        Term::Dummy=>{},
+        @@RELOCATE@@
+    }
+}
+proof fn row_bound_between(a:&Arena,hs:Seq<Handle>,ps:Seq<int>,b:Seq<u8>,start:int,end:int,i:int,j:int)
+    requires table_bytes(a,hs,ps,b,start,end),0<=i<=j<=hs.len(),
+    ensures ps[i]<=ps[j],
+    decreases j-i,
+{
+    if i<j {
+        assert(row_at(a,hs,ps,b,j-1));
+        row_bound_between(a,hs,ps,b,start,end,i,j-1);
+    }
+}
+proof fn move_table(a:&Arena,hs:Seq<Handle>,ps:Seq<int>,b:Seq<u8>,start:int,end:int,c:Seq<u8>,q:int)
+    requires table_bytes(a,hs,ps,b,start,end),0<=start<=end<=b.len(),0<=q && q+end-start<=c.len(),
+        b.subrange(start,end)==c.subrange(q,q+end-start),
+    ensures table_bytes(a,hs,ps.map_values(|i:int|i+q-start),c,q,q+end-start),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let qs=ps.map_values(|i:int|i+q-start);
+    assert forall|j:int| 0<=j<hs.len() implies #[trigger] row_at(a,hs,qs,c,j) by {
+        assert(row_at(a,hs,ps,b,j));
+        row_bound_between(a,hs,ps,b,start,end,0,j);
+        row_bound_between(a,hs,ps,b,start,end,j+1,hs.len() as int);
+        let p=ps[j];let e=ps[j+1];let at=p+q-start;
+        move_range(b,start,end,c,q,p,e);
+        move_row(read(a,hs[j]).unwrap(),b,p,e,c,at,hs.take(j));
+    }
+}
+
+pub assume_specification [u32::to_le_bytes](value:u32)->(out:[u8;4])
+    ensures out@==vstd::bytes::spec_u32_to_le_bytes(value);
+
+// A successfully emitted nested table must remain readable when the writer
+// places the version, universe parameter count and row count before it.
+fn write_table_header(nodes:&Vec<u8>,arity:u32,count:u32,
+    Ghost(a):Ghost<Arena>,Ghost(hs):Ghost<Seq<Handle>>,Ghost(ps):Ghost<Seq<int>>)->(b:Vec<u8>)
+    requires hs.len()==count,table_bytes(&a,hs,ps,nodes@,0,nodes.len() as int),
+        nodes.len()<=usize::MAX-18,
+    ensures b.len()==18+nodes.len(),b@.take(10)==seq![80u8,83,73,67,79,82,69,0,5,0],
+        wire_word(b@,10)==arity,wire_word(b@,14)==count,
+        table_bytes(&a,hs,ps.map_values(|i:int| i+18),b@,18,b.len() as int),
+{
+    let mut bytes=vec![80u8,83,73,67,79,82,69,0,5,0];
+    let arity_bytes=arity.to_le_bytes();
+    let count_bytes=count.to_le_bytes();
+    bytes.extend_from_slice(&arity_bytes);
+    bytes.extend_from_slice(&count_bytes);
+    bytes.extend_from_slice(nodes.as_slice());
+    proof {
+        broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+        vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+        assert(bytes@.take(10) =~= seq![80u8,83,73,67,79,82,69,0,5,0]);
+        assert(bytes@.subrange(10,14) =~= arity_bytes@);
+        assert(bytes@.subrange(14,18) =~= count_bytes@);
+        assert(nodes@.subrange(0,nodes.len() as int) =~= bytes@.subrange(18,bytes.len() as int));
+        move_table(&a,hs,ps,nodes@,0,nodes.len() as int,bytes@,18);
+        assert(ps.map_values(|i:int| i+18-0) =~= ps.map_values(|i:int| i+18));
+        assert(bytes.len()==18+nodes.len());
+    }
+    bytes
+}
