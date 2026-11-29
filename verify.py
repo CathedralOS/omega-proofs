@@ -851,6 +851,49 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def natural_equivalence_ports():
+    zero, one = "|nat|::Nat::Zero", "one()"
+    twice = "|nat|::mul(two(), n)"
+    def succ(value):
+        return f"|nat|::Nat::Succ {{ prev: {value} }}"
+    def wrong(machine, left, right, changed):
+        equation = f"|proof|::Identity::<|nat|::Nat>({left}, {right})"
+        return NegativeControl(equation, f"|proof|::Identity::<|nat|::Nat>({left}, {changed})",
+                               (f"cannot prove ensures contract for `{machine}`", "no available equality proves"))
+    def port(name, wrapper, controls):
+        return Port("Equiv." + name, "MathlibNaturalEquivalences", "NaturalEquivalences." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="natural_equivalences.omg",
+                    source_dependencies=("law.omg",), mathlib_module="Mathlib.Logic.Equiv.Nat",
+                    axiom_dependencies=("propext", "Quot.sound"), replay=False)
+
+    pair, summed = "boolProdNatEquivNat", "natSumNatEquivNat"
+    pair_forward, sum_forward, recovered = [], [], []
+    for case, tag, opposite, value, changed in [
+        ("even", zero, one, twice, succ(twice)), ("odd", one, zero, succ(twice), twice),
+    ]:
+        encoded = f"encode({tag}, n)"
+        pair_forward.append(wrong(f"encode_{case}", encoded, value, changed))
+        sum_forward.append(wrong(f"encode_sum_{case}", f"encode_sum({tag}, n)", value, changed))
+        recovered.extend([wrong(f"decode_{case}", f"parity({encoded})", tag, opposite),
+                          wrong(f"decode_{case}", f"half({encoded})", "n", succ("n"))])
+    yield port(pair + "_apply", "pairApply", pair_forward)
+    yield port(summed + "_apply", "sumApply", sum_forward)
+    yield port(pair + "._proof_1", "pairLeft", recovered)
+    yield port(pair + "._proof_3", "pairLeftCurried", recovered)
+    yield port(pair + "._proof_4", "pairRight", [
+        wrong("round_trip", "encode(parity(n), half(n))", "n", succ("n")),
+        NegativeControl("next_encoding(parity(prev), half(prev)); ", "",
+                        ("cannot prove ensures contract for `round_trip`", "no available equality proves")),
+    ])
+    for name, wrapper, prefix in [(pair, "pairSymm", "pair"), (summed, "sumSymm", "sum")]:
+        tag = wrong(prefix + "_coordinates", f"{prefix}_tag(n)", "parity(n)", "toggle(parity(n))")
+        if prefix == "sum":
+            # The tag lemma and the registered conjunction share one equation.
+            tag = replace(tag, original=tag.original + ",", replacement=tag.replacement + ",")
+        payload = wrong(prefix + "_coordinates", f"{prefix}_payload(n)", "half(n)", succ("half(n)"))
+        yield port(name + "_symm_apply", wrapper, [tag, payload])
+
+
 def integer_nat_abs_ports():
     module = "Mathlib.Data.Int.NatAbs"
     zero = "|nat|::Nat::Zero"
@@ -1906,6 +1949,7 @@ PORTS = (
     *superfactorial_ports(),
     *natural_unit_ports(),
     *integer_nat_abs_ports(),
+    *natural_equivalence_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",

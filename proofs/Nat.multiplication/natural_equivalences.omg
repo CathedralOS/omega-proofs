@@ -1,0 +1,243 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+// False and the left summand use tag zero. True and the right summand use tag one.
+machine one() -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: |nat|::Nat::Zero }) }
+}
+
+machine two() -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: one() }) }
+}
+
+machine double(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: double(prev) } }
+    }
+}
+
+machine toggle(tag: |nat|::Nat) -> |nat|::Nat
+{
+    transition tag {
+        |nat|::Nat::Zero -> (one()),
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Zero
+    }
+}
+
+machine append_bit(tag: |nat|::Nat, d: |nat|::Nat) -> |nat|::Nat
+{
+    transition tag {
+        |nat|::Nat::Zero -> (d),
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: d }
+    }
+}
+
+machine parity(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (toggle(parity(prev)))
+    }
+}
+
+machine half(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (append_bit(parity(prev), half(prev)))
+    }
+}
+
+machine encode(tag: |nat|::Nat, h: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (append_bit(tag, double(h))) }
+}
+
+machine pair_tag(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (parity(n)) }
+}
+
+machine pair_payload(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (half(n)) }
+}
+
+machine sum_tag(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (append_bit(pair_tag(n), |nat|::Nat::Zero)) }
+}
+
+machine sum_payload(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (pair_payload(n)) }
+}
+
+machine encode_sum(tag: |nat|::Nat, h: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (encode(tag, h)) }
+}
+
+machine toggle_three(tag: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(toggle(toggle(toggle(tag))), toggle(tag))
+{
+    transition tag {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine parity_after_two(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(parity(|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: n } }), parity(n))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { toggle_three(parity(prev)); }
+}
+
+machine carry_twice(tag: |nat|::Nat, h: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(append_bit(toggle(tag), append_bit(tag, h)), |nat|::Nat::Succ { prev: h })
+{
+    transition tag {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine half_after_two(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(half(|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: n } }), |nat|::Nat::Succ { prev: half(n) })
+{
+    carry_twice(parity(n), half(n));
+}
+
+machine double_is_twice(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(double(n), |nat|::mul(two(), n))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { double_is_twice(prev); }
+}
+
+machine parity_double(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(parity(double(n)), |nat|::Nat::Zero)
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { parity_after_two(double(prev)); parity_double(prev); }
+}
+
+machine half_double(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(half(double(n)), n)
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { half_after_two(double(prev)); half_double(prev); }
+}
+
+machine next_encoding(tag: |nat|::Nat, h: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(encode(toggle(tag), append_bit(tag, h)), |nat|::Nat::Succ { prev: encode(tag, h) })
+{
+    transition tag {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine round_trip(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(encode(parity(n), half(n)), n)
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { next_encoding(parity(prev), half(prev)); round_trip(prev); }
+}
+
+machine tag_after_toggle(tag: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(append_bit(toggle(tag), |nat|::Nat::Zero), toggle(tag))
+{
+    transition tag {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine sum_tag_is_parity(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sum_tag(n), parity(n))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(prev: |nat|::Nat) { tag_after_toggle(parity(prev)); }
+}
+
+// Decode both coordinates of each constructor, for every unbounded payload.
+public machine decode_even(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(parity(encode(|nat|::Nat::Zero, n)), |nat|::Nat::Zero),
+        |proof|::Identity::<|nat|::Nat>(half(encode(|nat|::Nat::Zero, n)), n)
+{
+    parity_double(n); half_double(n);
+}
+
+public machine encode_even(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(encode(|nat|::Nat::Zero, n), |nat|::mul(two(), n))
+{
+    double_is_twice(n);
+}
+
+public machine encode_sum_even(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(encode_sum(|nat|::Nat::Zero, n), |nat|::mul(two(), n))
+{
+    encode_even(n);
+}
+
+public machine decode_odd(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(parity(encode(one(), n)), one()),
+        |proof|::Identity::<|nat|::Nat>(half(encode(one(), n)), n)
+{
+    parity_double(n); half_double(n);
+}
+
+public machine encode_odd(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(encode(one(), n), |nat|::Nat::Succ { prev: |nat|::mul(two(), n) })
+{
+    double_is_twice(n);
+}
+
+public machine encode_sum_odd(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(encode_sum(one(), n), |nat|::Nat::Succ { prev: |nat|::mul(two(), n) })
+{
+    encode_odd(n);
+}
+
+public machine pair_coordinates(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(pair_tag(n), parity(n)),
+        |proof|::Identity::<|nat|::Nat>(pair_payload(n), half(n))
+{}
+
+public machine sum_coordinates(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sum_tag(n), parity(n)),
+        |proof|::Identity::<|nat|::Nat>(sum_payload(n), half(n))
+{
+    sum_tag_is_parity(n);
+}
