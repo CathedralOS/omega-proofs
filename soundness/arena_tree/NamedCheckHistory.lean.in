@@ -2,116 +2,38 @@ namespace Omega.Strengthening.Runtime.Example.NamedCheckHistory
 open ArenaGrants StoredGraph RecursiveInference ArenaSummary ArenaAllocationLog
 open NamedCheckHeap NamedCheckLogged
 
--- New allocations can only affect their own slot. This also rules out a
--- hit through another generation of a slot that has not yet been allocated.
-private theorem absent_fold (ws : List Insertion) (p : Snapshot) (empty : Vacant p slot)
-    (unused : slot ∉ ws.map (fun w => w.key.slot)) :
-    Vacant (ws.foldl (ArenaSummary.insert limit) p) slot := by
-  induction ws generalizing p with
-  | nil => exact empty
-  | cons w later ih =>
-    simp only [List.map_cons,List.mem_cons,not_or] at unused
-    apply ih _ _ unused.2
-    intro k same
-    have distinct : k.slot ≠ w.key.slot := same ▸ unused.1
-    simp [ArenaSummary.insert,distinct,empty k same]
+-- The constructor requests, returned rows and final public dump come from
+-- separate observations of the same arena. The source computes each flag
+-- from the children already present when the constructor was requested.
+def flags (s : Pos) (r : TermRow Key) := OrdinaryAllocation.flagAt log limit s.val r
 
-def flags (s : Pos) (_ : TermRow Key) := (log.writes[s.val]?).bind Insertion.hasLevelParams
-
-theorem physical : AllocatorRun.Law arena limit flags := by
-  intro r s k t actual
-  obtain ⟨i,rfl,rfl,rfl,rfl⟩ := RecordedInsert.exact_call.mp actual
-  let w := log.writes[i]
-  have fl : flags i.castSucc w.row = w.hasLevelParams := by simp [flags,w,i.isLt]
-  rw [fl]
-  change AllocationContract.Returned arena limit i.castSucc i.succ w
-  let prior := log.atHeap limit i.val
-  have unused : ∀ j : Fin log.writes.length, log.writes[j].key.slot ∉
-      (log.writes.take j.val).map (fun u => u.key.slot) := by decide
-  have vac : Vacant prior w.key.slot :=
-    absent_fold _ _ (fun _ _ => rfl) (unused i)
-  have next : log.atHeap limit (i.val+1) = ArenaSummary.insert limit prior w := by
-    have lt : i.val < log.writes.length := i.isLt
-    simp [prior,w,Log.atHeap,List.take_succ_eq_append_getElem lt,-List.take_append_getElem,List.foldl_append]
-  apply AllocationContract.returned_iff.mpr
-  constructor
-  · exact vac
-  · change (log.atHeap limit (i.val+1)).read w.key = _
-    rw [next]
-    simp [ArenaSummary.insert]
-  · change (log.atHeap limit (i.val+1)).required w.key = AllocationExecution.gated prior.required limit w
-    rw [next]
-    cases b : CacheScope.rowBound prior.required limit w.row <;> cases f : w.hasLevelParams <;>
-      simp [AllocationExecution.gated,Snapshot.required,ScopeHistory.required,ArenaSummary.insert] at b ⊢ <;>
-      simp [b,f] <;> rfl
-  · intro h ne
-    change (log.atHeap limit (i.val+1)).read h = prior.read h
-    rw [next]
-    by_cases eq : h.slot = w.key.slot
-    · simp [ArenaSummary.insert,eq,ne,vac h eq]
-    · simp [ArenaSummary.insert,eq]
-  · intro h ne
-    change (log.atHeap limit (i.val+1)).required h = prior.required h
-    rw [next]
-    by_cases eq : h.slot = w.key.slot
-    · simp [Snapshot.required,ScopeHistory.required,ArenaSummary.insert,eq,ne,vac h eq]
-    · simp [Snapshot.required,ScopeHistory.required,ArenaSummary.insert,eq]
-
--- Replay the 24 requests captured before Rust stored each constructor.
-def batch : AllocatorRun.Inputs invocation.ops.arena where
-  initial := (0 : Pos).succ
+private def capture : RecordedHistory.Capture log limit where
+  raw := invocation.raw
   requests := requests
-  levelParams s r := flags (invocation.toWindow.heap s) r
-  completed := by decide
+  flag := flags
+  distinct := by decide
+  rows := rfl
+  flags := NamedCheckHeap.sameFlags
+  reads := rfl
+  required := rfl
+  allocates := rfl
 
-def position (s : invocation.toWindow.Index) : Fin (batch.writes.length+1) :=
-  ⟨(invocation.toWindow.heap s).val, by change (invocation.toWindow.heap s).val < log.writes.length+1; exact Fin.isLt _⟩
+theorem physical : AllocatorRun.Law arena limit flags := capture.raw_law
 
-private theorem state_positions : ∀ s : invocation.toWindow.Index,
-    invocation.toWindow.heap (batch.state (position s)) = invocation.toWindow.heap s := by decide
+abbrev batch := capture.inputs
 
-private abbrev finalReader : Reader := (log.atHeap limit log.writes.length).read
+private theorem checkedRows :
+    RecordedHistory.Capture.matchesDump log limit final.cells Cell.key Cell.row = true := by decide
 
-private def fromCalls : AllocatorRun.History invocation.ops.arena limit finalReader ids where
-  inputs := batch
-  imported := []
-  physical := invocation.allocator_law physical
-  importedDistinct := .nil
-  listed := by decide
-  position := position
-  stateRead h s := by
-    change arena.read h (invocation.toWindow.heap s) = arena.read h (invocation.toWindow.heap (batch.state (position s)))
-    rw [state_positions]
-  stateRequired h s := by
-    change arena.required h (invocation.toWindow.heap s) = arena.required h (invocation.toWindow.heap (batch.state (position s)))
-    rw [state_positions]
-  initialRead _ := rfl
-  initialRequired _ := rfl
-  finalRead _ := rfl
-
--- Compare every listed row against the final public dump. Both readers
--- must also miss on keys outside the dump, including stale generations.
-private theorem final_read : finalReader = rd := by
-  have checked : ids.all (fun h => decide (finalReader h = rd h)) = true := by decide
-  funext h
-  by_cases live : h ∈ ids
-  · exact of_decide_eq_true ((List.all_eq_true.mp checked) _ live)
-  · cases left : finalReader h with
-    | some r => exact False.elim (live (fromCalls.receipt.covered left))
-    | none =>
-      cases found : final.cells.find? (fun c => c.key == h) with
-      | none => simp [rd,found]
-      | some c =>
-        have member := List.mem_of_find?_eq_some found
-        have same := List.find?_some found
-        have eq : c.key = h := by simpa using same
-        exact False.elim (live (eq ▸ List.mem_map_of_mem (f:=Cell.key) member))
-
-def history : AllocatorRun.History invocation.ops.arena limit rd ids := final_read ▸ fromCalls
+def history : AllocatorRun.History invocation.ops.arena limit rd ids :=
+  capture.history final.cells Cell.key Cell.row checkedRows
 
 theorem all_insertions : batch.writes = log.writes ∧ batch.final = exitPos.succ ∧
-    ∀ h, invocation.ops.arena.read h batch.final = rd h :=
-  ⟨rfl,rfl,fun h => congrFun final_read h⟩
+    ∀ h, invocation.ops.arena.read h batch.final = rd h := by
+  refine ⟨capture.writes,capture.final_state,?_⟩
+  intro h
+  rw [capture.final_state]
+  exact congrFun (capture.final_read final.cells Cell.key Cell.row checkedRows) h
 
 abbrev localArena := invocation.ops.arena
 abbrev Ix := invocation.toWindow.Index

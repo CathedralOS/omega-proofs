@@ -32,7 +32,15 @@ structure Callback where
 
 -- Each inserted row was read independently through the public arena handle.
 -- The constructor list below was reported before allocating its handle.
-def log : Log := ⟨[],[@@WRITES@@]⟩
+def inputRows : List OrdinaryAllocation.Origin := [@@ORIGINS@@]
+def log : Log := OrdinaryAllocation.build [] inputRows limit
+
+-- The children determine the parameter flag before this allocation.
+theorem sameFlags (i : Fin log.writes.length) :
+    OrdinaryAllocation.flagAt log limit i.val log.writes[i].row = log.writes[i].hasLevelParams :=
+  OrdinaryAllocation.flags_exact _ _ limit i
+
+def observedFlags : List (Option Bool) := [@@OBSERVED_FLAGS@@]
 def requests : List (TermRow Key) := [@@REQUESTS@@]
 def reads : List Lookup := [@@READS@@]
 def initial : Endpoint := @@INITIAL@@
@@ -74,7 +82,10 @@ private def matchesCell (p : Snapshot) (cell : Cell) : Bool :=
 private def matchesEndpoint (e : Endpoint) : Bool :=
   e.cells.length == e.cursor && e.cells.map Cell.key == ((log.writes.take e.cursor).map Insertion.key) &&
     e.cells.all (matchesCell (log.atHeap limit e.cursor)) &&
-    e.cells.map Cell.levelFlag == ((log.writes.take e.cursor).map Insertion.hasLevelParams)
+    e.cells.all (fun cell => cell.levelFlag == ((log.atHeap limit e.cursor).required cell.key).map (fun _ => false))
+
+theorem flags_from_rows : log.writes.map Insertion.hasLevelParams = observedFlags := by
+  exact rfl
 
 theorem captured_heaps :
     requests = log.writes.map Insertion.row ∧ log.valid = true ∧
@@ -110,6 +121,8 @@ theorem wrong_carrier_heap_refused :
   repeat' constructor
 
 #print axioms all_cache_steps
+#print axioms sameFlags
+#print axioms flags_from_rows
 #print axioms captured_heaps
 #print axioms same_callbacks
 #print axioms public_return

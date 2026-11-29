@@ -589,6 +589,22 @@ def check(lean, compiler, out, modules):
         ns + "ObservedLeafReturn.fresh_observed": usual, ns + "ObservedLeafReturn.child": usual}, CACHE)
     check_module(run, "InferenceAlignmentReplay", {ns + "InferenceAlignmentReplay." + name: exact
         for name in ("tree_sound", "call", "call_ordered")}, CACHE)
+    allocation = ns + "RecursiveInference.RecordedAllocation."
+    check_module(run, "RecordedAllocation", {
+        **{allocation + n: exact for n in ("law", "vacant", "changed_generation_refused")},
+        allocation + "unknown_summary": (),
+    }, CACHE)
+    ordinary = ns + "RecursiveInference.OrdinaryAllocation."
+    check_module(run, "OrdinaryAllocation", {
+        **{ordinary + n: exact for n in ("rebuild_iff", "advance_preserves", "flags_exact")},
+        ordinary + "origins": (),
+    }, CACHE)
+    recorded = ns + "RecursiveInference.RecordedHistory."
+    check_module(run, "RecordedHistory", {
+        **{recorded + "Capture." + name: exact for name in ("raw_law", "writes", "state_at", "final_state")},
+        **{recorded + "Capture." + name: usual for name in ("final_read", "history")},
+        recorded + "Example.generation_and_coverage": ("propext",),
+    }, CACHE)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
@@ -624,8 +640,8 @@ def check(lean, compiler, out, modules):
         "NamedCheckLogged.observed_literal_heap": exact,
         "NamedCheckLogged.observed_name_return": exact,
         "NamedCheckLogged.observed_variable_return": usual,
-        "NamedCheckHistory.all_insertions": usual,
-        "NamedCheckHistory.physical": usual,
+        **{"NamedCheckHistory." + name: usual for name in ("evidence", "history", "all_insertions")},
+        "NamedCheckHistory.physical": exact,
         **{"NamedCheckDriver." + name: usual for name in ("compiled_check", "physical_check", "cache_stamps",
             "wrong_check_refused", "changed_verdict_refused", "changed_store_refused")},
         "NamedCheckDriver.public_question": exact,
@@ -646,6 +662,10 @@ def check(lean, compiler, out, modules):
         **{"NamedCheckGrant." + name: exact for name in ("projected_signature", "formed", "closure")},
         **{"NamedCheckGrant." + name: usual for name in ("checked", "allowed")},
         "NamedCheckHeap.captured_heaps": usual,
+        "NamedCheckHeap.sameFlags": exact,
+        "AllocationEdges.measured": exact,
+        "AllocationEdges.missing_and_false": ("propext",),
+        "NamedCheckHeap.flags_from_rows": (),
         **{"NamedCheckHeap." + name: () for name in ("same_callbacks", "all_cache_steps", "public_return", "wrong_carrier_heap_refused")},
         "SummaryTrace.physical_summary_trace": usual,
         "SummaryTrace.incorrect_summary_refused": (),

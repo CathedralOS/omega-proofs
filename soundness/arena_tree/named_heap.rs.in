@@ -12,3 +12,24 @@ fn observe_check_heap(
         row(h, &arena.get(h));
     }
 }
+
+fn observe_allocation_edges() {
+    let mut arena = TermArena::new();
+    println!("allocation-edge begin");
+    TermArena::observe_summary_fixture(true);
+    let overflow = arena.insert(Term::Variable(u32::MAX));
+    let child = arena.insert(Term::Variable(2));
+    let stale = TermHandle::from_parts(child.arena_index(), child.generation() + 1);
+    let broken = arena.insert(Term::Apply { function: child, argument: stale });
+    let good = arena.insert(Term::Apply { function: child, argument: child });
+    TermArena::observe_summary_fixture(false);
+    for h in [overflow, child, broken, good, stale] {
+        let bound = arena.observe_summary_query(h).map(|n| n.to_string());
+        let flag = arena.observe_named_level_flag(h).map(|p| u32::from(p).to_string());
+        let live = arena.observe_named_live(h);
+        println!("allocation-edge cell {} {} {} {}", key(h), u32::from(live),
+            bound.as_deref().unwrap_or("-"), flag.as_deref().unwrap_or("-"));
+        if live { row(h, &arena.get(h)); }
+    }
+    println!("allocation-edge end");
+}

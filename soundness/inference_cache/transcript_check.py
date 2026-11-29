@@ -89,9 +89,12 @@ def check(run, compiler, out):
         summary + "stale_or_missing": (), summary + "insertion_examples": (),
     }, HERE)
     allocation = RUNTIME + "RecursiveInference.ArenaAllocationLog."
-    check_module(run, "ArenaAllocationLog", {allocation + name: USUAL for name in
-        ("Receipt.chains", "Receipt.summary", "Receipt.covered", "Receipt.retained", "Receipt.row",
-         "Receipt.allocated_at", "Receipt.allocated_read", "allocation_prefix", "occupied_slot")}, HERE)
+    check_module(run, "ArenaAllocationLog", {
+        allocation + "Log.read_key": EXACT,
+        **{allocation + name: USUAL for name in
+        ("Log.distinct_slots", "Receipt.chains", "Receipt.summary", "Receipt.covered", "Receipt.retained", "Receipt.row",
+         "Receipt.allocated_at", "Receipt.allocated_read", "allocation_prefix", "occupied_slot")},
+    }, HERE)
     execution = RUNTIME + "RecursiveInference.AllocationExecution.Execution."
     check_module(run, "AllocationExecution", {
         execution + "agrees": EXACT, execution + "valid": USUAL, execution + "receipt": USUAL,
