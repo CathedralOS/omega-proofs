@@ -1,0 +1,56 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/option.omg as opt;
+use operations.omg as sum;
+use observations.omg as obs;
+
+let get_left_inl_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Optional<A>>(|obs|::get_left::<A, B>(|sum|::inl::<A, B>(a)), |obs|::some::<A>(a));
+
+public machine get_left_inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures get_left_inl_statement::<A, B>(a)
+{}
+
+let get_left_inr_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b: B): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Optional<A>>(|obs|::get_left::<A, B>(|sum|::inr::<A, B>(b)), |obs|::none::<A>());
+
+public machine get_left_inr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b [erased]: B)
+ensures get_left_inr_statement::<A, B>(b)
+{}
+
+let get_left_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |proof|::Type<v> =
+    |proof|::Identity::<|opt|::Optional<B>>(|obs|::get_left::<B, A>(|sum|::swap::<A, B>(s)), |obs|::get_right::<A, B>(s));
+
+public machine get_left_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s [erased]: |sum|::Sum<A, B>)
+ensures get_left_swap_statement::<A, B>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}
+
+let get_right_inl_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<v> =
+    |proof|::Identity::<|opt|::Optional<B>>(|obs|::get_right::<A, B>(|sum|::inl::<A, B>(a)), |obs|::none::<B>());
+
+public machine get_right_inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures get_right_inl_statement::<A, B>(a)
+{}
+
+let get_right_inr_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b: B): |proof|::Type<v> =
+    |proof|::Identity::<|opt|::Optional<B>>(|obs|::get_right::<A, B>(|sum|::inr::<A, B>(b)), |obs|::some::<B>(b));
+
+public machine get_right_inr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b [erased]: B)
+ensures get_right_inr_statement::<A, B>(b)
+{}
+
+let get_right_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Optional<A>>(|obs|::get_right::<B, A>(|sum|::swap::<A, B>(s)), |obs|::get_left::<A, B>(s));
+
+public machine get_right_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s [erased]: |sum|::Sum<A, B>)
+ensures get_right_swap_statement::<A, B>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}

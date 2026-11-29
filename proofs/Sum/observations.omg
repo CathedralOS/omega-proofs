@@ -1,0 +1,19 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/option.omg as opt;
+use operations.omg as sum;
+
+public let get_left<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |opt|::Optional<A> =
+    match s {
+        |sum|::Sum::Inl { value } -> |opt|::Optional::Some { value: value },
+        |sum|::Sum::Inr { value } -> |opt|::Optional::None
+    };
+
+public let get_right<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |opt|::Optional<B> =
+    match s {
+        |sum|::Sum::Inl { value } -> |opt|::Optional::None,
+        |sum|::Sum::Inr { value } -> |opt|::Optional::Some { value: value }
+    };
+
+public let some<u: |proof|::Level, A: |proof|::Type<u>>(a: A): |opt|::Optional<A> = |opt|::Optional::Some { value: a };
+
+public let none<u: |proof|::Level, A: |proof|::Type<u>>(): |opt|::Optional<A> = |opt|::Optional::None;
