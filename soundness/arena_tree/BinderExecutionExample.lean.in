@@ -1,0 +1,74 @@
+section
+open BinderProgram OrdinaryInference
+
+private abbrev active := [binderIndex @@BINDER_OUTER@@ (by decide),binderIndex @@BINDER_ANNOTATION@@ (by decide)]
+private abbrev Budget := Option (Nat × Unit)
+private inductive Failure | child | head | notSort (subject head : Key)
+private def allocation (row : TermRow Key) (st : Budget) : Key × Budget :=
+  match row with
+  | .sort n => (if n = 3 then @@BINDER_FORMATION@@ else ⟨0,0⟩,st)
+  | .pi a b => (if a = @@BINDER_SMALL@@ ∧ b = @@BINDER_BODY_TYPE@@ then @@BINDER_LAMBDA_TYPE@@ else ⟨0,0⟩,st)
+  | _ => (⟨0,0⟩,st)
+
+private def childCall (hs : List (Fin binderIds.length)) (h : Key) (st : Budget) : EStateM.Result Failure Budget Key :=
+  if h = @@BINDER_SMALL@@ then .ok @@BINDER_X@@ st
+  else if h = @@BINDER_LARGE@@ then .ok @@BINDER_Y@@ st
+  else if h = @@BINDER_BODY@@ ∧ hs = active ++ [littleIndex] then .ok @@BINDER_BODY_TYPE@@ st
+  else if h = @@BINDER_ANNOTATION@@ ∧ hs = [littleIndex] then .ok @@BINDER_SMALL@@ st
+  else .error .child st
+
+private abbrev calls : Operations binderIds.length Budget Failure :=
+  ⟨childCall,BinderExecution.expose binderIds binderRead binderDeclarations binderOps .head .notSort,allocation⟩
+
+private theorem children {hs h st k last} (ok : childCall hs h st = .ok k last) :
+    Observation binderRead binderView binderDeclarations binderRows hs h k := by
+  unfold childCall at ok
+  split at ok
+  · obtain ⟨rfl,rfl⟩ := EStateM.Result.ok.inj ok
+    subst h
+    exact .name (e:=binderDeclarations[1]) rfl rfl
+  split at ok
+  · obtain ⟨rfl,rfl⟩ := EStateM.Result.ok.inj ok
+    subst h
+    exact .name (e:=binderDeclarations[3]) rfl rfl
+  split at ok
+  · rename_i hit
+    obtain ⟨rfl,rfl⟩ := EStateM.Result.ok.inj ok
+    obtain ⟨rfl,rfl⟩ := hit
+    apply Observation.var (binderIndex @@BINDER_BODY@@ (by decide)) (binderIndex @@BINDER_BODY_TYPE@@ (by decide))
+      (n:=1) (stored:=@@BINDER_ANNOTATION@@) rfl (by decide) rfl
+    exact ⟨binderRead,binderRead,.var 0,fun _ _ eq => eq,fun _ _ eq => eq,by decide⟩
+  split at ok
+  · rename_i hit
+    obtain ⟨rfl,rfl⟩ := EStateM.Result.ok.inj ok
+    obtain ⟨rfl,rfl⟩ := hit
+    apply Observation.var (binderIndex @@BINDER_ANNOTATION@@ (by decide)) littleIndex
+      (n:=0) (stored:=@@BINDER_SMALL@@) rfl (by decide) rfl
+    exact ⟨binderRead,binderRead,.const 1,fun _ _ eq => eq,fun _ _ eq => eq,by decide⟩
+  cases ok
+
+private theorem facts {k st} (selected : k = @@BINDER_FORMATION@@ ∨ k = @@BINDER_LAMBDA_TYPE@@) :
+    BinderExecution.Agrees binderRead binderView binderDeclarations binderRows calls k st := by
+  constructor
+  · exact children
+  · intro hs h x s i next ok
+    exact BinderExecution.head_agrees (hs:=hs) binderPrimitive ok
+  · intro row s inserted
+    have key := congrArg Prod.fst inserted
+    change (allocation row s).1 = k at key
+    rcases selected with rfl | rfl <;> cases row <;> simp [allocation] at key
+    all_goals first | (obtain ⟨rfl,rfl⟩ := key; rfl) | (subst_vars; rfl) | (split at key <;> contradiction)
+
+-- Compare both the result and the budget with the public Rust calls. A failed
+-- codomain check keeps the extra binder in the private frame that Rust drops.
+example : Observation binderRead binderView binderDeclarations binderRows [] @@BINDER_PI@@ @@BINDER_FORMATION@@ :=
+  (BinderExecution.observed (facts (Or.inl rfl)) (s:=some (2,())) (final:=⟨[],some (0,())⟩) (by rfl)).1
+
+example : Observation binderRead binderView binderDeclarations binderRows active @@BINDER_LAMBDA@@ @@BINDER_LAMBDA_TYPE@@ :=
+  (BinderExecution.observed (facts (Or.inr rfl)) (s:=some (1,())) (final:=⟨active,some (0,())⟩) (by rfl)).1
+
+example : BinderProgram.run binderIds binderRead calls @@BINDER_PI@@ ⟨[],some (1,())⟩ =
+    some (.error .head ⟨[littleIndex],none⟩) := by rfl
+example : BinderProgram.run binderIds binderRead calls @@BINDER_BAD_PI@@ ⟨[],some (1,())⟩ =
+    some (.error (.notSort @@BINDER_ANNOTATION@@ @@BINDER_SMALL@@) ⟨[littleIndex],some (0,())⟩) := by rfl
+end

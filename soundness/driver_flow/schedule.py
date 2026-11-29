@@ -244,7 +244,7 @@ class Schedule:
                 events.append(("substitute", self.field(m[1]), self.field(m[2])))
         return tuple(events)
 
-    def segments(self, start, choices, before_dispatch=False):
+    def segments(self, start, choices, before_dispatch=False, include_errors=False):
         """A finite path summary between loop heads, with every other branch open."""
         work = [(start, (), True)]
         seen = set()
@@ -264,6 +264,8 @@ class Schedule:
                 continue
             result = self.g.result_class(pc)
             if result == "error":
+                if include_errors:
+                    done.add(trace + (("refuse",),))
                 continue
             if result == "ok":
                 done.add(trace + (("ok",),))

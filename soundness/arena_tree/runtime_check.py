@@ -7,6 +7,7 @@ from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
     application_map,
     beta_readback,
+    binder_program,
     variable_write,
     public_entries,
     signature_check,
@@ -25,7 +26,7 @@ CASES = {
     "inferenceTree": tuple("TREE_" + field for field in ("U0", "U1", "S", "A", "F", "PI", "VAR", "APP", "LAMBDA", "RESULT", "WRONG", "CARRIER", "CARRIER_TYPE", "PI_RESULT")),
     "leafcache": ("LEAF_SORT","SECOND_SORT","LEAF_SUCCESSOR","SEPARATE_SUCCESSOR","LEAF_ALIAS","LEAF_BODY"),
     "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
-    "binders": tuple("BINDER_" + name for name in ("OUTER", "ANNOTATION", "SMALL", "LARGE", "X", "Y", "SMALL_HEAD", "LARGE_HEAD", "PI", "FORMATION", "BODY", "LAMBDA", "LAMBDA_TYPE", "BODY_TYPE")),
+    "binders": tuple("BINDER_" + name for name in ("OUTER", "ANNOTATION", "SMALL", "LARGE", "X", "Y", "SMALL_HEAD", "LARGE_HEAD", "PI", "FORMATION", "BODY", "LAMBDA", "LAMBDA_TYPE", "BODY_TYPE", "BAD_PI")),
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
@@ -126,6 +127,7 @@ def fixture(output):
         (HERE / "RuntimeExample.lean.in")
         .read_text(encoding="utf8")
         .replace("@@BINDER_PROOF@@", (HERE / "BinderWriteExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@BINDER_EXECUTION@@", (HERE / "BinderExecutionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
@@ -422,6 +424,7 @@ def check(lean, compiler, out, modules):
         ns + "OrdinaryInference.Application.observed": ("propext", "Quot.sound"),
         ns + "OrdinaryInference.Application.typed_result": usual,
     }, CACHE)
+    binder_program.check(run, compiler, CACHE, mir)
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():

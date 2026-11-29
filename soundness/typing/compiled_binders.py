@@ -168,6 +168,8 @@ def compiled_results(s, typing, term):
             "Pi did not deliver the allocated codomain-modality maximum",
         )
 
+    return s, tests
+
 
 def check(mir, typing, term, schedule):
     compiled_results(schedule, typing, term)
