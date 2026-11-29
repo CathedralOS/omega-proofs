@@ -937,6 +937,24 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def first_prime_ports():
+    words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"]
+    def numeral(i):
+        return words[i] + "()" if i else "|nat|::Nat::Zero"
+    for rank, (prime, composite) in enumerate([(2, 1), (3, 4), (5, 4), (7, 6), (11, 10)]):
+        number, index = numeral(prime), numeral(rank)
+        statement = (f"is_prime({number}), one()),\n"
+                     f"        |proof|::Identity::<|nat|::Nat>(prime_count({number}), {index})")
+        refused = (f"cannot prove ensures contract for `rank_{words[rank]}`", "no available equality proves")
+        yield Port(f"Nat.nth_prime_{words[rank]}_eq_{words[prime]}", "MathlibFirstPrimes",
+                   f"FirstPrimes.rank{words[rank].title()}", [
+                       NegativeControl(statement, statement.replace(number, numeral(composite)), refused),
+                       NegativeControl(statement, statement.removesuffix(index + ")") + numeral(rank+1) + ")", refused),
+                   ], source_directory="Nat.multiplication", source_name="prime_ranks.omg",
+                   source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.Nat.Prime.Nth",
+                   axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+
+
 def integer_nat_abs_ports():
     module = "Mathlib.Data.Int.NatAbs"
     zero = "|nat|::Nat::Zero"
@@ -2080,6 +2098,7 @@ PORTS = (
     *superfactorial_ports(),
     *natural_unit_ports(),
     *integer_nat_abs_ports(),
+    *first_prime_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),
