@@ -1,0 +1,83 @@
+fn compare_payload(l:&Term,r:&Term,depth:u32,amount:u32)->(same:bool)
+    ensures same==payload(l,r,depth,amount),
+        same ==> edges(l).len()==edges(r).len(),
+        same ==> edges(l).map_values(|e:Edge|e.1)==edges(r).map_values(|e:Edge|e.1)
+{
+    let same=match (l,r) {
+        (Term::Variable(left),Term::Variable(right)) if *left@@BOUNDARY@@depth=>{
+            match left.checked_add(@@AMOUNT@@) {Some(i)=>i==*right,None=>false}
+        },
+        _=>same_payload(l,r),
+    };
+    proof {reveal(edges);}
+    same
+}
+spec fn fits(a:&Arena,p:Pair,n:u32,end:int)->bool {
+    forall|j:int|0<=j<end ==> next_depth(p.2,#[trigger] edges(&read(a,p.0).unwrap())[j].1,n)<=u32::MAX
+}
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+#[verifier::rlimit(60)]
+pub(super) fn structurally_equal_shifted(s:&TermArena,source:Handle,shifted:Handle,amount:u32)->(answer:bool)
+    requires known(&s.terms,source),known(&s.terms,shifted)
+    ensures answer ==> rewrite(witness(&s.terms,source).0,Rewrite::Lift(amount as nat),0)==witness(&s.terms,shifted).0
+{
+    broadcast use {vstd::std_specs::hash::group_hash_axioms,vstd::seq::group_seq_axioms,vstd::set::group_set_lemmas};
+    let a=&s.terms;let root=(source,shifted,0u32);let ghost goal=agrees(a,root,amount);
+    let mut pending=vec![(false,root)];
+    let mut active=std::collections::HashSet::<u128>::new();let mut complete=std::collections::HashSet::<u128>::new();
+    proof {let p:Seq<Task>=seq![];frame(a,p,root,false,amount,goal);assert(pending@ =~= p.push((false,root)));}
+    loop
+        invariant vstd::std_specs::hash::hash_set_inv(&active),vstd::std_specs::hash::hash_set_inv(&complete),
+            forall|i:int|0<=i<pending.len() ==> live(a,(#[trigger] pending@[i]).1),
+            active@==active_pairs(pending@),distinct(pending@),pending_implies(a,pending@,amount,goal),
+            forall|k:Pair| live(a,k) && #[trigger] complete@.contains(scoped_key(k)) ==> agrees(a,k,amount),
+    {
+        let ghost before=pending@;
+        let Some((finish,pair))=pending.pop() else {return true;};
+        proof {assert(before==pending@.push((finish,pair)));frame(a,pending@,pair,finish,amount,goal);}
+        let open_key=key((pair.0,pair.1,0));let done_key=key(pair);
+        if finish {
+            let ghost old=active@;
+            active.remove(&@@REMOVE@@);
+            proof {assert(old.remove(open_key) =~= active_pairs(pending@));}
+            complete.insert(done_key);
+            proof {assert forall|k:Pair| live(a,k) && #[trigger] complete@.contains(scoped_key(k)) implies agrees(a,k,amount) by {
+                if scoped_key(k)==done_key {key_unique(a,k,pair);}
+            }}
+            continue;
+        }
+        if complete.contains(&@@CACHE_KEY@@) {continue;}
+        if !active.insert(open_key) {return false;}
+        let left=s.represented_row(pair.0);let right=s.represented_row(pair.1);
+        if !compare_payload(left,right,pair.2,amount){return false;}
+        let ghost tail=pending@;
+        pending.push((true,pair));
+        proof {frame(a,tail,pair,true,amount,goal);root_equation(a,pair.0);root_equation(a,pair.1);}
+        let ls=left.ordered_edges();let rs=right.ordered_edges();let mut i=ls.len();
+        proof {if fits(a,pair,amount,i as int) && subset_ok(a,pair,amount,i as int) {assembled(a,pair,amount);}}
+        while i>0
+            invariant i<=ls.len(),forall|j:int|0<=j<pending.len() ==> live(a,(#[trigger] pending@[j]).1),active@==active_pairs(pending@),distinct(pending@),
+                fits(a,pair,amount,i as int) && subset_ok(a,pair,amount,i as int) ==> pending_implies(a,pending@,amount,goal),
+            decreases i,
+        {
+            i-=1;let (l,b)=ls[i];let r=rs[@@RIGHT_SLOT@@].0;
+            let d=if amount==0 {0} else {
+                let Some(d)=pair.2.checked_add(@@BINDERS@@) else {return false;};d
+            };
+            let child=(l,r,d);let ghost rest=pending@;
+            proof {
+                assert(child==children(a,pair,amount,i as int));
+                assert(live(a,child));
+                if subset_ok(a,pair,amount,i as int) && agrees(a,child,amount) {assert(subset_ok(a,pair,amount,i+1));}
+                if fits(a,pair,amount,i as int) {assert(fits(a,pair,amount,i+1));}
+                frame(a,rest,child,false,amount,goal);
+            }
+            pending.push((false,child));
+        }
+    }
+}
+pub(super) fn structurally_equal(s:&TermArena,left:Handle,right:Handle)->(yes:bool)
+    requires known(&s.terms,left),known(&s.terms,right)
+    ensures yes ==> witness(&s.terms,left).0==witness(&s.terms,right).0
+{structurally_equal_shifted(s,left,right,0)}

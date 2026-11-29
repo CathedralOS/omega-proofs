@@ -1,0 +1,93 @@
+type Pair=(Handle,Handle,u32);
+type Task=(bool,Pair);
+spec fn live(a:&Arena,p:Pair)->bool {known(a,p.0) && known(a,p.1)}
+spec fn agrees(a:&Arena,p:Pair,n:u32)->bool {
+    rewrite(witness(a,p.0).0,Rewrite::Lift(n as nat),p.2 as nat)==witness(a,p.1).0
+}
+// The right trees in already finished comparisons are available immediately.
+// An enter frame may assume its comparison only when proving later frames.
+// A finish frame must already have received equal trees from all its children.
+spec fn pending_implies(a:&Arena,p:Seq<Task>,amount:u32,goal:bool)->bool
+    decreases p.len(),
+{
+    if p.len()==0 {goal} else {
+        let (finish,k)=p.last();let rest=pending_implies(a,p.drop_last(),amount,goal);
+        live(a,k) && if finish {agrees(a,k,amount) && rest} else {agrees(a,k,amount) ==> rest}
+    }
+}
+spec fn scoped_key(p:Pair)->u128 {
+    ((p.0.arena_index as u128)<<64)|((p.1.arena_index as u128)<<32)|(p.2 as u128)
+}
+fn key(p:Pair)->(r:u128) ensures r==scoped_key(p) {
+    ((p.0.arena_index as u128)<<64)|((p.1.arena_index as u128)<<32)|(p.2 as u128)
+}
+spec fn unscoped(p:Pair)->Pair {(p.0,p.1,0u32)}
+// Two live generations cannot occupy a slot simultaneously. This is the
+// reason the physical HashSet keys may pack just the two slots and depth.
+proof fn key_unique(a:&Arena,p:Pair,q:Pair)
+    requires live(a,p),live(a,q),scoped_key(p)==scoped_key(q)
+    ensures p==q
+{
+    let l=p.0.arena_index;let r=p.1.arena_index;let d=p.2;
+    let x=q.0.arena_index;let y=q.1.arena_index;let e=q.2;
+    assert(((((l as u128)<<64)|((r as u128)<<32)|(d as u128))==
+           (((x as u128)<<64)|((y as u128)<<32)|(e as u128))) ==> l==x && r==y && d==e) by(bit_vector);
+    known_is_live(a,p.0);known_is_live(a,p.1);known_is_live(a,q.0);known_is_live(a,q.1);
+}
+spec fn active_pairs(p:Seq<Task>)->Set<u128> decreases p.len() {
+    if p.len()==0 {Set::empty()} else {
+        let (finish,q)=p.last();let rest=active_pairs(p.drop_last());
+        if finish {rest.insert(scoped_key(unscoped(q)))} else {rest}
+    }
+}
+spec fn distinct(p:Seq<Task>)->bool decreases p.len() {
+    p.len()==0 || (distinct(p.drop_last()) && (!p.last().0 || !active_pairs(p.drop_last()).contains(scoped_key(unscoped(p.last().1)))))
+}
+proof fn frame(a:&Arena,p:Seq<Task>,k:Pair,finish:bool,n:u32,goal:bool)
+    ensures
+        pending_implies(a,p.push((finish,k)),n,goal)==(live(a,k) && (if finish {agrees(a,k,n) && pending_implies(a,p,n,goal)}
+                    else {agrees(a,k,n) ==> pending_implies(a,p,n,goal)})),
+        active_pairs(p.push((finish,k)))==(if finish {active_pairs(p).insert(scoped_key(unscoped(k)))} else {active_pairs(p)}),
+        distinct(p.push((finish,k)))==(distinct(p) && (!finish || !active_pairs(p).contains(scoped_key(unscoped(k)))))
+{assert(p.push((finish,k)).drop_last() =~= p);}
+
+spec fn next_depth(d:u32,b:u32,n:u32)->nat {if n==0 {0} else {(d as nat+b) as nat}}
+spec fn children(a:&Arena,p:Pair,n:u32,i:int)->Pair {
+    let l=edges(&read(a,p.0).unwrap())[i];let r=edges(&read(a,p.1).unwrap())[i];
+    (l.0,r.0,next_depth(p.2,l.1,n) as u32)
+}
+spec fn subset_ok(a:&Arena,p:Pair,n:u32,end:int)->bool {
+    forall|i:int|0<=i<end ==> agrees(a,#[trigger] children(a,p,n,i),n)
+}
+spec fn payload(l:&Term,r:&Term,d:u32,n:u32)->bool {
+    match (l,r) {
+        (Term::Variable(i),Term::Variable(j)) if *i>=d=>*i as int+n==*j as int,
+        _=>label(l)==label(r) && !(l is Dummy),
+    }
+}
+proof fn assembled(a:&Arena,p:Pair,n:u32)
+    requires live(a,p),payload(&read(a,p.0).unwrap(),&read(a,p.1).unwrap(),p.2,n),
+        edges(&read(a,p.0).unwrap()).len()==edges(&read(a,p.1).unwrap()).len(),
+        edges(&read(a,p.0).unwrap()).map_values(|e:Edge|e.1)==edges(&read(a,p.1).unwrap()).map_values(|e:Edge|e.1),
+        forall|j:int|0<=j<edges(&read(a,p.0).unwrap()).len() ==> next_depth(p.2,edges(&read(a,p.0).unwrap())[j].1,n)<=u32::MAX,
+        subset_ok(a,p,n,edges(&read(a,p.0).unwrap()).len() as int),
+    ensures agrees(a,p,n)
+{
+    root_equation(a,p.0);root_equation(a,p.1);
+    let left=witness(a,p.0).0;let right=witness(a,p.1).0;
+    let l=read(a,p.0).unwrap();let r=read(a,p.1).unwrap();let es=edges(&l);let rs=edges(&r);
+    let result=rewrite(left,Rewrite::Lift(n as nat),p.2 as nat);
+    if left->Node_label is Variable {
+        assert(l is Variable);assert(r is Variable);reveal(edges);
+        assert(left->Node_children =~= seq![]);assert(right->Node_children =~= seq![]);
+        assert(left->Node_binders =~= seq![]);assert(right->Node_binders =~= seq![]);
+    } else {
+        assert(result->Node_children =~= right->Node_children) by {
+            assert forall|j:int|0<=j<es.len() implies #[trigger] result->Node_children[j]==right->Node_children[j] by {
+                assert(agrees(a,children(a,p,n,j),n));
+                assert(left->Node_children[j]==witness(a,es[j].0).0);
+                assert(right->Node_children[j]==witness(a,rs[j].0).0);
+            }
+        }
+    }
+}

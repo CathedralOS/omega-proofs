@@ -435,6 +435,7 @@ def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
     from soundness.ground import application_driver, direct_lambda, lambda_driver, named, physical_substitution, products
     from soundness.key_binding import tiny_parse, tiny_writer
+    from soundness.structural import shifted
     from soundness.ground.declarations import check_controls as declaration_controls
     from soundness.ground import physical_functions
 
@@ -464,6 +465,8 @@ def check(verus, compiler, out, receiver=None):
     verify_case(verus, out, "atomic_receiver", with_keys)
     physical_substitution.controls(verus,compiler,with_substitution,out/"substitution")
     direct_lambda.controls(verus,compiler,with_substitution,out/"direct-lambdas")
+    shifted.controls(verus,compiler,with_keys,out/"shifted-equality")
+    shifted.compiled(compiler,out/"shifted-equality")
     lambda_driver.check_controls(verus, compiler, with_keys, out / "lambdas")
     application_driver.check_controls(verus, compiler, with_keys, out / "applications")
     products.check_controls(verus, compiler, with_keys, out / "products")

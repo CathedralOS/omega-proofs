@@ -9,6 +9,7 @@ from soundness.ground.declarations import KERNEL
 from soundness.ground.driver import matching
 from soundness.ground.product_frames import exact
 from soundness.receiver.example import run_example
+from soundness.structural import shifted
 from soundness.verus_run import verify_case
 
 
@@ -82,16 +83,6 @@ proof fn literal_backed(""",
     ComparedAnnotation{domain:Handle,body:Handle,expected_domain:Handle,codomain:Handle},""",
     )
     direct = text("direct_check.rs.in")
-    term = (compiler / KERNEL / "term.rs").read_text(encoding="utf8")
-    exact(term, "self.structurally_equal_shifted(left,right,0)")
-    exact(
-        term,
-        "_=>left.payloads_equal(right),};if !payloads_equal{return false;}pending.push((true,pair));",
-    )
-    exact(
-        term,
-        "for ((left,binders),(right,_)) in left.subterms().iter().zip(right.subterms().iter()).rev()",
-    )
     argument = re.search(
         r"let query\s*=\s*comparison::Query::ordinary\(domain, (domain|expected_domain), shared_domain\);",
         typing,
@@ -168,6 +159,7 @@ proof fn literal_backed(""",
         + m
         + direct
         + "\n}\n}\n"
+        + shifted.module(compiler)
     )
 
 
