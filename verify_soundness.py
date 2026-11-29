@@ -22,6 +22,7 @@ from soundness.binders.check_level import check as check_level_scope, check_summ
 from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
 from soundness.conversion.check import check as check_conversion
+from soundness.conversion_heads.check import check as check_conversion_heads
 from soundness.dependent.check import check as check_dependent
 from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.identity.check import check as check_identity
@@ -49,6 +50,7 @@ from soundness.receiver.check import check as check_receiver
 from soundness.remapping.check import check as check_remapping
 from soundness.remap_leaves.check import check as check_remap_leaves
 from soundness.term_shift.check import check as check_term_shift
+from soundness.term_levels.check import check as check_term_levels
 from soundness.term_substitution.check import check as check_term_substitution
 from soundness.signature.check import check as check_signature
 from soundness.structural.check import check as check_structural
@@ -133,6 +135,7 @@ def checks():
     check_telescope(lean, verus, verify.COMPILER, out / "telescope", out / "term-substitution")
     check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_conversion(verus, verify.COMPILER, out / "conversion")
+    check_conversion_heads(verus, verify.COMPILER, out / "conversion-heads")
     check_identity(lean, verify.COMPILER, out / "identity")
     check_ground(verus, verify.COMPILER, out / "ground")
     check_application(verus, verify.COMPILER, out / "application")
@@ -143,6 +146,7 @@ def checks():
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")
     check_level_substitution(verus, verify.COMPILER, out / "level-substitution-rust")
+    check_term_levels(verus, verify.COMPILER, out / "term-levels")
     check_certificate(verus, verify.COMPILER, out / "certificate-rust")
     check_signature(verus, out / "signature")
     check_batch(verus, out / "batch")

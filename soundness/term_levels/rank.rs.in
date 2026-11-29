@@ -1,0 +1,46 @@
+spec fn weight(e:&Expr)->nat decreases e {
+    match e {
+        Expr::Pair(l,r)=>1+weight(l)+weight(r),
+        Expr::Bind(_,c)=>1+weight(c),
+        _=>1,
+    }
+}
+spec fn costs()->Cost {|h:TermHandle| weight(&syntax(h))}
+proof fn prepaid(first:Edge,tail:Seq<Edge>)
+    ensures child_cost(seq![first]+tail,costs())==costs()(first.0)+child_cost(tail,costs()),
+    decreases tail.len(),
+{
+    reveal_with_fuel(child_cost,2);
+    if tail.len()>0 {
+        assert((seq![first]+tail).last()==tail.last());
+        prepaid(first,tail.drop_last());
+        assert((seq![first]+tail).drop_last() =~= seq![first]+tail.drop_last());
+    } else {assert((seq![first]+tail).last()==first);assert((seq![first]+tail).drop_last().len()==0);}
+}
+proof fn spine_weight(es:Seq<Edge>)
+    ensures weight(&spine(es,es.map_values(|e:Edge|meaning(e.0))))>child_cost(es,costs()),
+    decreases es.len(),
+{
+    if es.len()>0 {
+        spine_weight(es.skip(1));
+        prepaid(es[0],es.skip(1));
+        assert(seq![es[0]]+es.skip(1) =~= es);
+        let original=es.map_values(|e:Edge|meaning(e.0));
+        assert(original.skip(1) =~= es.skip(1).map_values(|e:Edge|meaning(e.0)));
+        reveal_with_fuel(weight,3);
+    }
+}
+proof fn ranked_syntax()
+    requires shape(),
+    ensures ranked(costs()),
+{
+    assert forall|h:TermHandle| #[trigger] costs()(h)>0 &&
+            (edges(h).len()>0 ==> costs()(h)>1+child_cost(edges(h),costs())) by {
+        if edges(h).len()>0 {
+            assert(syntax(h)==construct(h,original(h)).0);
+            reveal(construct);
+            spine_weight(edges(h));
+            reveal_with_fuel(weight,2);
+        }
+    }
+}

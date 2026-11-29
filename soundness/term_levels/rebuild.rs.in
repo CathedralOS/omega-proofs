@@ -1,0 +1,53 @@
+spec fn handles(es:Seq<Edge>)->Seq<TermHandle> {es.map_values(|e:Edge|e.0)}
+spec fn binders(es:Seq<Edge>)->Seq<u32> {es.map_values(|e:Edge|e.1)}
+impl Term {
+    fn with_children(&self,children:&[TermHandle])->(out:Term)
+        requires row(*self).len()==children.len(),children.len()>0,
+        ensures tag(out)==tag(*self),handles(row(out))==children@,binders(row(out))==binders(row(*self)),
+    {
+        proof {reveal(row);}
+        @@REBUILD_BODY@@
+    }
+}
+
+proof fn spine_slots(a:Seq<Edge>,b:Seq<Edge>,xs:Seq<V>)
+    requires a.len()==xs.len(),b.len()==xs.len(),forall|i:int| 0<=i<xs.len() ==> #[trigger] a[i].1==b[i].1,
+    ensures spine(a,xs)==spine(b,xs),
+    decreases xs.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(a.len()==b.len());
+    if xs.len()>0 {
+        assert(a[0].1==b[0].1);
+        assert forall|i:int| 0<=i<xs.skip(1).len() implies #[trigger] a.skip(1)[i].1==b.skip(1)[i].1 by {
+            assert(a[i+1].1==b[i+1].1);
+        }
+        spine_slots(a.skip(1),b.skip(1),xs.skip(1));
+    }
+}
+fn rebuild(term:TermHandle,children:&[TermHandle])->(r:TermHandle)
+    requires shape(),edges(term).len()>0, children.len()==edges(term).len(),
+    ensures meaning(r)==construct(term,meanings(children@)),
+{
+    let parent=node(term);
+    proof {reveal(edges);}
+    let rebuilt=parent.with_children(children);
+    let out=insert_row(rebuilt);
+    proof {
+        assert(handles(edges(out))==children@);
+        let xs=meanings(children@);
+        assert(original(out) =~= xs) by {
+            assert forall|i:int| 0<=i<xs.len() implies #[trigger] original(out)[i]==xs[i] by {
+                assert(handles(edges(out))[i]==children@[i]);
+            }
+        }
+        assert(syntax(out)==construct(out,original(out)).0);
+        reveal(construct);
+        assert forall|i:int| 0<=i<xs.len() implies #[trigger] edges(out)[i].1==edges(term)[i].1 by {
+            assert(binders(edges(out))[i]==binders(edges(term))[i]);
+        }
+        spine_slots(edges(out),edges(term),xs);
+        assert(good(xs));
+    }
+    out
+}

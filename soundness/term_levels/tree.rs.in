@@ -1,0 +1,135 @@
+uninterp spec fn raw(h:TermHandle)->Term;
+uninterp spec fn syntax(h:TermHandle)->Expr;
+#[verifier::opaque]
+spec fn row(t:Term)->Seq<Edge> {match t { @@EDGES@@ _=>seq![] }}
+#[verifier::opaque]
+spec fn edges(h:TermHandle)->Seq<Edge> {row(raw(h))}
+spec fn tag(t:Term)->nat {match t { @@TAGS@@ }}
+spec fn atom(t:Term)->Expr {
+    match t {
+        Term::Sort(Sort::Strict(l))=>Expr::Universe(true,l),
+        Term::Sort(Sort::Type(l))=>Expr::Universe(false,l),
+        Term::Constant{declaration,levels}=>Expr::Global(declaration,levels@),
+        Term::Variable(i)=>Expr::Var(i as nat),
+        Term::Two=>Expr::Two,
+        _=>Expr::Atom(tag(t)),
+    }
+}
+type V=(Expr,bool);
+spec fn meaning(h:TermHandle)->V {(syntax(h),true)}
+spec fn meanings(hs:Seq<TermHandle>)->Seq<V> {hs.map_values(|h:TermHandle|meaning(h))}
+spec fn original(h:TermHandle)->Seq<V> {edges(h).map_values(|e:Edge|meaning(e.0))}
+spec fn depth(_d:u32,_b:u32)->u32 {0}
+spec fn wanted(a:Seq<Level>,h:TermHandle,_d:u32)->V {
+    (subst(&syntax(h),a),can_instantiate(&syntax(h),a.len() as u32))
+}
+spec fn parts(a:Seq<Level>,h:TermHandle,_d:u32)->Seq<V> {
+    edges(h).map_values(|e:Edge|wanted(a,e.0,0))
+}
+// Represent each ordered field by its binder count, child syntax and the rest of the fields.
+spec fn spine(es:Seq<Edge>,xs:Seq<V>)->Expr decreases xs.len() {
+    if xs.len()==0 {Expr::Atom(0)} else {
+        Expr::Pair(Box::new(Expr::Bind(es.first().1 as nat,Box::new(xs.first().0))),Box::new(spine(es.skip(1),xs.skip(1))))
+    }
+}
+spec fn good(xs:Seq<V>)->bool {forall|i:int| 0<=i<xs.len() ==> #[trigger] xs[i].1}
+#[verifier::opaque]
+spec fn construct(h:TermHandle,xs:Seq<V>)->V {
+    (Expr::Pair(Box::new(Expr::Atom(tag(raw(h)))),Box::new(spine(edges(h),xs))), good(xs))
+}
+spec fn shape()->bool {
+    forall|h:TermHandle| #[trigger] syntax(h) == if edges(h).len()==0 {atom(raw(h))} else {construct(h,original(h)).0}
+}
+spec fn viewed(xs:Seq<V>,a:Seq<Level>)->Seq<V> {
+    xs.map_values(|v:V|(subst(&v.0,a),can_instantiate(&v.0,a.len() as u32)))
+}
+proof fn spines(es:Seq<Edge>,xs:Seq<V>,a:Seq<Level>)
+    requires xs.len()==es.len(),
+    ensures subst(&spine(es,xs),a)==spine(es,viewed(xs,a)),
+        can_instantiate(&spine(es,xs),a.len() as u32)==good(viewed(xs,a)),
+    decreases xs.len(),
+{
+    let ys=viewed(xs,a);
+    if xs.len()>0 {
+        assert(ys.skip(1) =~= viewed(xs.skip(1),a));
+        spines(es.skip(1),xs.skip(1),a);
+        assert(good(ys)==(ys[0].1 && good(ys.skip(1)))) by {
+            if good(ys) {assert forall|i:int| 0<=i<ys.skip(1).len() implies #[trigger] ys.skip(1)[i].1 by {assert(ys[i+1].1);}}
+            if ys[0].1 && good(ys.skip(1)) {
+                assert forall|i:int| 0<=i<ys.len() implies #[trigger] ys[i].1 by {if i>0 {assert(ys.skip(1)[i-1].1);}}
+            }
+        }
+        reveal_with_fuel(subst,3);reveal_with_fuel(can_instantiate,3);
+    }
+}
+proof fn branch(a:Seq<Level>,h:TermHandle,d:u32)
+    requires shape(),edges(h).len()>0,
+    ensures wanted(a,h,d)==construct(h,parts(a,h,d)),meaning(h)==construct(h,original(h)),
+{
+    reveal(construct);
+    assert(meaning(h).0==construct(h,original(h)).0);
+    spines(edges(h),original(h),a);
+    assert(parts(a,h,d) =~= viewed(original(h),a));
+    assert(good(original(h)));
+    reveal_with_fuel(subst,2);reveal_with_fuel(can_instantiate,2);
+}
+
+proof fn closed_level(l:&Level,args:Seq<Level>,arity:u32)
+    requires scoped(l,0),
+    ensures scoped(l,arity),level_subst(l,args)==*l,
+    decreases l,
+{
+    match l {
+        Level::Successor(k)=>closed_level(k,args,arity),
+        Level::Maximum(a,b)=>{closed_level(a,args,arity);closed_level(b,args,arity);}
+        _=>{},
+    }
+}
+proof fn closed_tree(e:&Expr,args:Seq<Level>)
+    requires can_instantiate(e,0),
+    ensures can_instantiate(e,args.len() as u32),subst(e,args)==*e,
+    decreases e,
+{
+    match e {
+        Expr::Pair(a,b)=>{closed_tree(a,args);closed_tree(b,args);}
+        Expr::Bind(_,c)=>closed_tree(c,args),
+        Expr::Universe(_,l)=>closed_level(l,args,args.len() as u32),
+        Expr::Global(_,ls)=>{
+            assert forall|j:int| 0<=j<ls.len() implies scoped(#[trigger] &ls[j],args.len() as u32) &&
+                level_subst(&ls[j],args)==ls[j] by {closed_level(&ls[j],args,args.len() as u32);}
+            assert(ls.map_values(|l:Level|level_subst(&l,args)) =~= *ls);
+        },
+        _=>{},
+    }
+}
+
+spec fn work_term(w:Work)->TermHandle {match w {Work::Enter{term,..}|Work::Finish{term,..}=>term}}
+spec fn allowed(a:Seq<Level>,root:TermHandle,w:Work)->bool {
+    wanted(a,root,0).1 ==> wanted(a,work_term(w),0).1
+}
+spec fn safe(a:Seq<Level>,root:TermHandle,stack:Seq<Work>)->bool {
+    forall|i:int| 0<=i<stack.len() ==> #[trigger] allowed(a,root,stack[i])
+}
+proof fn safe_push(a:Seq<Level>,root:TermHandle,p:Seq<Work>,w:Work)
+    requires safe(a,root,p),allowed(a,root,w),
+    ensures safe(a,root,p.push(w)),
+{
+    assert forall|i:int| 0<=i<p.push(w).len() implies #[trigger] allowed(a,root,p.push(w)[i]) by {
+        if i<p.len() {assert(allowed(a,root,p[i]));}
+    }
+}
+proof fn safe_pop(a:Seq<Level>,root:TermHandle,p:Seq<Work>,w:Work)
+    requires safe(a,root,p.push(w)),
+    ensures safe(a,root,p),allowed(a,root,w),
+{
+    assert(allowed(a,root,p.push(w).last()));
+    assert forall|i:int| 0<=i<p.len() implies #[trigger] allowed(a,root,p[i]) by {assert(allowed(a,root,p.push(w)[i]));}
+}
+proof fn allowed_child(a:Seq<Level>,root:TermHandle,h:TermHandle,d:u32,i:int)
+    requires shape(),allowed(a,root,Work::Enter{term:h,scope:d}),0<=i<edges(h).len(),
+    ensures allowed(a,root,Work::Enter{term:edges(h)[i].0,scope:0}),
+{
+    reveal(construct); branch(a,h,d);
+    let kids=parts(a,h,d);
+    if wanted(a,h,d).1 {assert(good(kids));assert(kids[i].1);}
+}

@@ -1,0 +1,69 @@
+type Flags=Map<TermHandle,bool>;
+uninterp spec fn flags()->Flags;
+spec fn sound_flags(m:Flags)->bool {
+    forall|h:TermHandle| m.contains_key(h) && !m[h] ==> can_instantiate(#[trigger] &syntax(h),0)
+}
+spec fn read_flag(m:Flags,h:TermHandle)->Option<bool>{
+    if m.contains_key(h) {Some(m[h])} else {None}
+}
+// Separate the generation-checked metadata store from its semantic property.
+#[verifier::external_body]
+fn summary(h:TermHandle)->(r:Option<bool>) ensures r==read_flag(flags(),h) {unimplemented!()}
+
+proof fn children_closed(h:TermHandle)
+    requires shape(),!(raw(h) is Sort),!(raw(h) is Constant),
+        forall|i:int| 0<=i<edges(h).len() ==> can_instantiate(#[trigger] &syntax(edges(h)[i].0),0),
+    ensures can_instantiate(&syntax(h),0),
+{
+    if edges(h).len()>0 {
+        branch(seq![],h,0);
+        let p=parts(seq![],h,0);
+        assert forall|i:int| 0<=i<p.len() implies #[trigger] p[i].1 by {
+            assert(can_instantiate(&syntax(edges(h)[i].0),0));
+        }
+        reveal(construct);
+    } else { assert(syntax(h)==atom(raw(h))); }
+}
+
+#[verifier::loop_isolation(false)]
+fn compute_flag(h:TermHandle)->(flag:Option<bool>)
+    requires shape(),sound_flags(flags()),
+    ensures flag==Some(false) ==> can_instantiate(&syntax(h),0),
+{
+    let term=node(h);
+    match &term {
+        Term::Sort(sort)=>{
+            proof {reveal(edges);reveal(row);assert(syntax(h)==atom(term));}
+            Some(@@SORT_FLAG@@)
+        },
+        Term::Constant{levels,..}=>{
+            proof {reveal(edges);reveal(row);assert(syntax(h)==atom(term));}
+            Some(!all_closed(levels))
+        },
+        _=>{
+            let children=slots(h);
+            let mut found=false;
+            for i in 0..children.len()
+                invariant !found ==> forall|j:int| 0<=j<i ==> can_instantiate(#[trigger] &syntax(children@[j].0),0),
+            {
+                let child=children[i].0;
+                found=found || summary(child)?;
+                proof {if !found {assert(can_instantiate(&syntax(child),0));}}
+            }
+            proof {if !found {children_closed(h);}}
+            Some(found)
+        }
+    }
+}
+
+proof fn empty_flags() ensures sound_flags(Map::empty()) {}
+// Unknown binding metadata suppresses the stored universe flag, just as an unknown flag does.
+proof fn store_flag(old:Flags,h:TermHandle,known_bindings:bool,flag:Option<bool>)
+    requires sound_flags(old),flag==Some(false) ==> can_instantiate(&syntax(h),0),
+    ensures sound_flags(if known_bindings && flag.is_some() {old.insert(h,flag.unwrap())} else {old.remove(h)}),
+{
+    let m=if known_bindings && flag.is_some() {old.insert(h,flag.unwrap())} else {old.remove(h)};
+    assert forall|k:TermHandle| m.contains_key(k) && !m[k] implies can_instantiate(#[trigger] &syntax(k),0) by {
+        if k!=h {assert(old.contains_key(k) && !old[k]);}
+    }
+}

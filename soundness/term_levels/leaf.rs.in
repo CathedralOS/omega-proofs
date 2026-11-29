@@ -1,0 +1,82 @@
+#[verifier::external_body]
+fn node(h:TermHandle)->(t:Term) ensures t==raw(h) {unimplemented!()}
+// A fresh handle resolves to the exact stored row; all earlier live handles retain their syntax.
+#[verifier::external_body]
+fn insert_row(t:Term)->(h:TermHandle) ensures raw(h)==t {unimplemented!()}
+fn insert_atom(t:Term)->(h:TermHandle)
+    requires shape(),t is Sort || t is Constant,
+    ensures raw(h)==t,syntax(h)==atom(t),
+{
+    let h=insert_row(t);
+    proof {reveal(edges);reveal(row);assert(edges(h).len()==0);assert(syntax(h)==atom(t));}
+    h
+}
+
+@@FLAGS@@
+
+fn preserves(args:&[Level],h:TermHandle,d:u32)->(yes:bool)
+    requires sound_flags(flags()),
+    ensures yes ==> meaning(h)==wanted(args@,h,d),
+{
+    let yes=@@SKIP@@;
+    proof {if yes {assert(can_instantiate(&syntax(h),0));closed_tree(&syntax(h),args@);}}
+    yes
+}
+fn child_scope(scope:u32,binders:u32)->(r:u32)
+    ensures r==depth(scope,binders),
+{ @@CHILD_SCOPE@@ }
+
+fn all_closed(levels:&Vec<Level>)->(yes:bool)
+    ensures yes==levels_scoped(levels@,0),
+{
+    for i in 0..levels.len()
+        invariant forall|j:int| 0<=j<i ==> scoped(#[trigger] &levels@[j],0),
+    {
+        if levels[i].parameter_arity(Ghost(0))!=0 {return false;}
+    }
+    true
+}
+#[verifier::loop_isolation(false)]
+fn instantiate_arguments(levels:&Vec<Level>,args:&[Level])->(r:Result<Vec<Level>,u32>)
+    requires args.len()<=u32::MAX,
+    ensures r.is_ok()==levels_scoped(levels@,args.len() as u32),
+        r matches Ok(out) ==> out@==levels@.map_values(|l:Level|level_subst(&l,args@)),
+        r matches Err(index) ==> index>=args.len(),
+{
+    let mut result=Vec::new();
+    for i in 0..levels.len()
+        invariant result.len()==i,forall|j:int| 0<=j<i ==> #[trigger] result@[j]==level_subst(&levels@[j],args@) &&
+            scoped(&levels@[j],args.len() as u32),
+    {
+        proof {substitution_agrees(&levels@[i as int],args@);error_index(&levels@[i as int],args@);}
+        let next=instantiate_level(&levels[i],args)?;
+        result.push(next);
+    }
+    assert forall|j:int| 0<=j<levels.len() implies scoped(#[trigger] &levels@[j],args.len() as u32) by {
+        assert(result@[j]==level_subst(&levels@[j],args@));}
+    assert(result@ =~= levels@.map_values(|l:Level|level_subst(&l,args@)));
+    Ok(result)
+}
+proof fn error_index(l:&Level,args:Seq<Level>)
+    ensures mapped(l,|i:u32| argument(args,i)) matches Err(index) ==> index>=args.len(),
+    decreases l,
+{
+    match l {
+        Level::Successor(k)=>error_index(k,args),
+        Level::Maximum(a,b)=>{error_index(a,args);error_index(b,args);}
+        _=>{},
+    }
+}
+#[verifier::loop_isolation(false)]
+fn leaf(args:&[Level],h:TermHandle,_d:u32)->(r:Result<TermHandle,u32>)
+    requires shape(),edges(h).len()==0,args.len()<=u32::MAX,
+    ensures r.is_ok()==can_instantiate(&syntax(h),args.len() as u32),
+        r matches Ok(out) ==> meaning(out)==wanted(args@,h,_d), r matches Err(index) ==> index>=args.len(),
+{
+    let t=node(h);
+    match &t {
+        @@SORT_ARM@@
+        @@CONSTANT_ARM@@
+        @@FALLBACK@@,
+    }
+}

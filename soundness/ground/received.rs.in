@@ -11,10 +11,22 @@ fn received_ground(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,gran
                 let wanted=carrier(value(*chosen));
                 &&& carrier(j)==wanted
                 &&& ground(j.term) && ground(wanted.expected) ==> ground_derivation(j.term,wanted.expected)
+                &&& forall|t:Atom,ty:Atom| (#[trigger] number(t))==j.term && (#[trigger] number(ty))==wanted.expected ==> proves_atom(t,ty)
             }
         }
     },
 {
-    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;
+    proof {
+        if let ProofTerm::Mathematical{certificate,..}=actual {
+            let j=structural_read(certificate@).unwrap();
+            let expected=carrier(value(*chosen)).expected;
+            assert forall|t:Atom,ty:Atom| (#[trigger] number(t))==j.term && (#[trigger] number(ty))==expected implies proves_atom(t,ty) by {
+                assert(ground(j.term) && ground(expected));
+                exact_atoms(t,ty);
+            }
+        }
+    }
+    Ok(())
 }
 }

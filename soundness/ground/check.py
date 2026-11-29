@@ -15,6 +15,7 @@ def projected(raw):
     s = " ".join(raw.split())
     for required in (
         "judgments::check(arena, context, term, expected, budget)",
+        "let inferred = infer_type(arena, context, term, budget)?; inferred_sort(arena, context, term, inferred, budget)",
         "drive(arena, context, Operation::Check { term, expected }, budget) .map(JudgmentValue::require_checked)",
         "node => infer_leaf_type(arena, &context, node)?",
         "let head = weak_head_normalize(arena, context.signature(), inferred, budget)?; match arena.get(head) { Term::Sort(sort) => Ok(sort)",
@@ -69,13 +70,48 @@ def program(compiler, raw):
     rules = (HERE / "rules.rs.in").read_text(encoding="utf-8")
     base = change(
         base,
+        "uninterp spec fn is_type(sig: Seq<DeclView>, arity: u32, prefix: Seq<int>, ty: int) -> bool;",
+        "",
+    )
+    base = change(
+        base,
         "uninterp spec fn derives(sig: Seq<DeclView>, arity: u32, ctx: Seq<int>, term: int, ty: int) -> bool;",
         rules,
     )
-    a = base.index("#[verifier::external_body]\nfn check_type(")
+    start = base.index("#[verifier::external_body]\nfn formation_infer_sort(")
+    end = base.index("#[verifier::external_body]\nfn check_inductive_block(", start)
+    base = (
+        base[:start]
+        + (HERE / "signature.rs.in").read_text(encoding="utf-8")
+        + "\n"
+        + base[end:]
+    )
+    base = change(
+        base,
+        "enum FormationError { InvalidInductiveDeclaration }",
+        "enum FormationError { InvalidInductiveDeclaration, Ordinary }",
+    )
+    base = change(
+        base,
+        "Ok(s) => Ok(s), Err(failure) => Err(failure.error)",
+        "Ok(s) => {assert(exists|w:Seq<nat>| forms(s.entries@,w)); Ok(s)}, Err(failure) => Err(failure.error)",
+    )
+    base = change(
+        base,
+        "let context = FormationContext::with_level_arity(declaration.level_arity)",
+        """
+                proof {
+                    interprets_formation(prefix,widths);
+                    assert(formed_signature(signature_meanings(prefix)));
+                }
+                let context = FormationContext::with_level_arity(declaration.level_arity)""",
+    )
+    a = base.index("#[verifier::external_body]\nfn infer_sort(")
     b = base.index("proof fn extend_formed", a)
     return (
         base[:a]
+        + (HERE / "formation.rs.in").read_text(encoding="utf-8")
+        + "\n"
         + projected(raw)
         + "\n"
         + base[b:]
@@ -89,6 +125,18 @@ def check(verus, compiler, out):
     base = program(compiler, raw)
     verify_case(verus, out, "received_ground", base)
     controls = [
+        (
+            "admit_boolean_value_as_type",
+            "if !matches!(inferred,Atom::Universe(_,_))",
+            "if false",
+            "assert(atom_type(x))",
+        ),
+        (
+            "discard_declaration_body",
+            "match check_type(a,&checking_context(c),t,ty,b)",
+            "match check_type(a,&checking_context(c),ty,ty,b)",
+            "has_type(c.sig.entries@,c.arity,t,ty)",
+        ),
         (
             "empty_in_wrong_universe",
             "Atom::Empty=>Ok(Atom::Universe(true,0))",
@@ -130,9 +178,9 @@ def check(verus, compiler, out):
         ],
         cwd=compiler,
     )
-    if (
-        "256 matching keys, 256 retargeted refusals, 8 accepted valid judgments"
-        not in result.splitlines()
-    ):
+    if not {
+        "256 matching keys, 256 retargeted refusals, 8 accepted valid judgments",
+        "4 ordinary declarations checked with the same final theorem",
+    } <= set(result.splitlines()):
         raise RuntimeError(result)
     (out / "compiled-ground.log").write_text(result, encoding="utf-8")

@@ -1,0 +1,17 @@
+#[verifier::external_body]
+fn other_infer_sort(c:&Context,t:H)->(r:Result<(),()>)
+    requires !ground(dest(t)), formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,c.bindings@),
+    ensures r.is_ok() ==> other_type(c.sig@,c.level_arity,c.bindings@,dest(t)),
+{unimplemented!()}
+
+fn infer_sort(_arena:&TermArena,c:&Context,t:H,_budget:&mut Budget)->(r:Result<(),()>)
+    requires formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,c.bindings@),
+    ensures r.is_ok() ==> is_type(c.sig@,c.level_arity,c.bindings@,dest(t)),
+{
+    let Some(x)=classify(t) else {return other_infer_sort(c,t);};
+    let inferred=infer_atom(x)?;
+    if !matches!(inferred,Atom::Universe(_,_)) {return Err(());}
+    assert(atom_type(x));
+    assert(ground_type(dest(t)));
+    Ok(())
+}

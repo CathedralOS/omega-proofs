@@ -1,8 +1,11 @@
-use mathematical_kernel::{Budget, Level, MathematicalCertificate, Sort, Term, TermArena};
+use mathematical_kernel::{
+    Budget, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+};
 use semantic_vocabulary::ProofTerm;
 use std::collections::BTreeSet;
 use terminal_codec::{
-    encode_mathematical_certificate, mathematical_carrier_key, verify_mathematical_proof_actual,
+    MathematicalProofActualError, encode_mathematical_certificate, mathematical_carrier_key,
+    verify_mathematical_proof_actual,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -44,7 +47,65 @@ impl Atom {
     }
 }
 
+fn check_declaration_formation() {
+    for (ty, body) in [
+        (Atom::Bool, None),
+        (Atom::Zero, None),
+        (Atom::Bool, Some(Atom::One)),
+        (Atom::Bool, Some(Atom::Empty)),
+    ] {
+        let build = |arena: &mut TermArena| {
+            let ty = arena.insert(ty.syntax());
+            let declaration = match body {
+                Some(b) => Declaration::definition(0, ty, arena.insert(b.syntax())),
+                None => Declaration::assumption(0, ty),
+            };
+            let proof = arena.insert(Term::TwoZero);
+            let expected = arena.insert(Term::Two);
+            MathematicalCertificate::with_signature(vec![declaration], vec![], proof, expected)
+        };
+        let mut caller = TermArena::new();
+        caller.insert(Term::TwoOne);
+        let request = build(&mut caller);
+        let key = mathematical_carrier_key(&caller, &request).unwrap();
+        let mut incoming = TermArena::new();
+        let certificate = build(&mut incoming);
+        let actual = ProofTerm::Mathematical {
+            type_identity: "ground".into(),
+            certificate: encode_mathematical_certificate(&incoming, &certificate).unwrap(),
+        };
+        let verdict = verify_mathematical_proof_actual(
+            &actual,
+            "ground",
+            &key,
+            &BTreeSet::new(),
+            &mut Budget::default(),
+        );
+        let expected = match (ty, body) {
+            (Atom::Zero, None) => matches!(
+                verdict,
+                Err(MathematicalProofActualError::Kernel(
+                    CoreError::NotASort { .. }
+                ))
+            ),
+            (Atom::Bool, Some(Atom::Empty)) => matches!(
+                verdict,
+                Err(MathematicalProofActualError::Kernel(
+                    CoreError::TypeMismatch { .. }
+                ))
+            ),
+            _ => verdict.is_ok(),
+        };
+        assert!(
+            expected,
+            "declaration {ty:?} with body {body:?}: {verdict:?}"
+        );
+    }
+    println!("4 ordinary declarations checked with the same final theorem");
+}
+
 fn main() {
+    check_declaration_formation();
     let mut atoms = vec![Atom::Bool, Atom::Zero, Atom::One, Atom::Empty];
     for n in [0, 1, 2, u32::MAX - 2, u32::MAX - 1, u32::MAX] {
         atoms.extend([Atom::Type(n), Atom::Strict(n)]);
@@ -80,16 +141,29 @@ fn main() {
                     &BTreeSet::new(),
                     &mut Budget::default(),
                 )
-                .is_ok()
             };
-            let result = check(&keys[i]);
+            let verdict = check(&keys[i]);
+            let result = verdict.is_ok();
             let derivable = term.declared_type() == Some(expected);
             assert!(!result || derivable, "accepted {term:?} at {expected:?}");
             if term.small() && expected.small() {
                 assert_eq!(result, derivable, "checking {term:?} at {expected:?}");
+            } else if derivable {
+                assert!(
+                    matches!(
+                        verdict,
+                        Err(MathematicalProofActualError::Kernel(
+                            CoreError::LevelOverflow
+                        ))
+                    ),
+                    "unexpected verdict for {term:?} at {expected:?}: {verdict:?}"
+                );
             }
             assert!(
-                !check(&keys[(i + 1) % keys.len()]),
+                matches!(
+                    check(&keys[(i + 1) % keys.len()]),
+                    Err(MathematicalProofActualError::KernelCarrierMismatch)
+                ),
                 "retargeted {term:?} at {expected:?}"
             );
             compared += 1;

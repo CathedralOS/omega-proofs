@@ -1,0 +1,153 @@
+@@SORT@@
+@@TERM@@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Kind { @@KINDS@@ }
+spec fn kind(t:&HeadTerm)->Kind {match t {@@KIND_MATCH@@}}
+fn read_kind(t:&HeadTerm)->(k:Kind) ensures k==kind(t) {match t {@@TAG@@}}
+
+spec fn bounded(l:&Level)->bool {denotation(l,zero())<=u64::MAX}
+spec fn vec_bounded(xs:Seq<Level>)->bool {forall|i:int| 0<=i<xs.len() ==> bounded(&#[trigger] xs[i])}
+spec fn sort_bounded(s:&HeadSort)->bool {
+    match s {HeadSort::Type(l)|HeadSort::Strict(l)=>bounded(l)}
+}
+spec fn sort_meaning(s:&HeadSort,p:Assignment)->Sort {
+    match s {HeadSort::Type(l)=>Sort::Type(Ghost(denotation(l,p) as int)),
+             HeadSort::Strict(l)=>Sort::Strict(Ghost(denotation(l,p) as int))}
+}
+spec fn vector(xs:Seq<Level>,p:Assignment)->Seq<nat> {Seq::new(xs.len(),|i:int|denotation(&xs[i],p))}
+spec fn bounded_head(t:&HeadTerm)->bool {
+    match t {HeadTerm::Sort(s)=>sort_bounded(s),HeadTerm::Constant{levels,..}=>vec_bounded(levels@),_=>true}
+}
+spec fn description(t:&HeadTerm,p:Assignment)->Expr {
+    match t {
+        HeadTerm::Sort(s)=>Expr::Sort(sort_meaning(s,p)),
+        HeadTerm::Variable(i)=>Expr::Variable(*i),
+        HeadTerm::Constant{declaration,levels}=>Expr::Constant(*declaration,vector(levels@,p)),
+        _=>Expr::Constructor(kind(t)),
+    }
+}
+spec fn atom(t:&HeadTerm)->bool {
+    t is Sort || t is Variable || t is Constant || t is Two || t is TwoZero || t is TwoOne || t is Empty
+}
+// Structural answers do not require an equation between arbitrary semantic
+// level values. The two level-dependent cases call the actual normalizer.
+enum Plan {Answer(bool),Levels,Defer}
+spec fn plan(l:&HeadTerm,r:&HeadTerm)->Plan {
+    match (l,r) {
+        (HeadTerm::Sort(a),HeadTerm::Sort(b))=>if (a is Strict)==(b is Strict) {Plan::Levels} else {Plan::Answer(false)},
+        (HeadTerm::Variable(a),HeadTerm::Variable(b))=>Plan::Answer(a==b),
+        (HeadTerm::Constant{declaration:i,levels:x},HeadTerm::Constant{declaration:j,levels:y})=>
+            if i!=j || x.len()!=y.len() {Plan::Answer(false)} else if x.len()==0 {Plan::Answer(true)} else {Plan::Levels},
+        _=>if l is Lambda || r is Lambda || l is Pair || r is Pair {Plan::Defer}
+            else if kind(l)!=kind(r) || l is Dummy {Plan::Answer(false)}
+            else if atom(l) {Plan::Answer(true)} else {Plan::Defer},
+    }
+}
+fn sorts_equal(left:&HeadSort,right:&HeadSort,Ghost(p):Ghost<Assignment>)->(yes:bool)
+    requires sort_bounded(left),sort_bounded(right),
+    ensures yes ==> sort_meaning(left,p)==sort_meaning(right,p),
+        (left is Strict)!=(right is Strict) ==> !yes,
+@@SORT_EQUAL@@
+fn instances(ll:&Vec<Level>,rl:&Vec<Level>,Ghost(p):Ghost<Assignment>)->(yes:bool)
+    requires ll.len()==rl.len(),vec_bounded(ll@),vec_bounded(rl@),
+    ensures yes ==> vector(ll@,p)==vector(rl@,p), ll.len()==0 ==> yes,
+{
+    broadcast use zip_postcondition;
+    let left_iter=ll.iter();
+    let right_iter=rl.iter();
+    let ghost ls=left_iter.remaining();
+    let ghost rs=right_iter.remaining();
+    assert(ls.unref() =~= ll@);
+    assert(rs.unref() =~= rl@);
+    let mut zipped=left_iter.zip(right_iter);
+    let ghost pairs=zipped.remaining();
+    let val=Ghost(p);
+    let same=|(left,right):(&Level,&Level)| -> (yes:bool)
+        requires bounded(left),bounded(right),
+        ensures yes ==> denotation(left,val@)==denotation(right,val@),
+    {@@EACH@@};
+    assert forall|j:int| 0<=j<pairs.len() implies same.requires((#[trigger] pairs[j],)) by {
+        assert(pairs[j]==(ls[j],rs[j]));
+        assert(*ls[j]==ll@[j] && *rs[j]==rl@[j]);
+    }
+    let yes=zipped.all(same);
+    if yes {assert(vector(ll@,p) =~= vector(rl@,p)) by {
+        assert forall|j:int| 0<=j<ll.len() implies #[trigger] vector(ll@,p)[j]==vector(rl@,p)[j] by {
+            assert(pairs[j]==(ls[j],rs[j]));
+            assert(same.ensures((pairs[j],),true));
+        }
+    }}
+    yes
+}
+fn direct(l:&HeadTerm,r:&HeadTerm,Ghost(p):Ghost<Assignment>)->(out:Option<bool>)
+    requires bounded_head(l),bounded_head(r),
+    ensures match plan(l,r) {
+        Plan::Answer(b)=>out==Some(b), Plan::Levels=>out is Some, Plan::Defer=>out is None,
+    }, out==Some(true) ==> atom(l) && atom(r) && description(l,p)==description(r,p),
+{
+    match (l,r) {@@ARMS@@}
+}
+
+// A valuation is fixed throughout a public check. The pointwise theorem
+// above takes any valuation as a ghost parameter.
+uninterp spec fn valuation()->Assignment;
+uninterp spec fn head_at(h:TermHandle)->HeadTerm;
+spec fn head_plan(q:Query)->Plan {plan(&head_at(q.terms.left),&head_at(q.terms.right))}
+spec fn required_kind(l:&HeadTerm,r:&HeadTerm)->Option<Kind> {
+    if l is Pair || r is Pair {Some(Kind::Sigma)}
+    else if l is Lambda || r is Lambda {Some(Kind::Pi)}
+    else if l is Refl && r is Refl {Some(Kind::Id)}
+    else if l is SquashIntro && r is SquashIntro {Some(Kind::Squash)}
+    else if l is BoxIntro && r is BoxIntro {Some(Kind::Box)}
+    else {None}
+}
+fn shared_guard(l:&HeadTerm,r:&HeadTerm)->(k:Option<Kind>)
+    ensures k==required_kind(l,r),
+{match (l,r) {@@GUARDS@@ _=>None}}
+spec fn witnessed_guard(context:&Context,q:Query,expected:Kind,matched:bool)->bool {
+    exists|h:TermHandle| #[trigger] reduced(context.scope,q.retained,q.shared_type,h) &&
+        ((kind(&head_at(h))==expected)==matched)
+}
+spec fn may_delegate(context:&Context,q:Query)->bool {
+    head_plan(q) is Defer && match required_kind(&head_at(q.terms.left),&head_at(q.terms.right)) {
+        Some(expected)=>witnessed_guard(context,q,expected,true),None=>true,
+    }
+}
+spec fn can_refuse(context:&Context,q:Query)->bool {
+    match head_plan(q) {Plan::Answer(b)=>!b,Plan::Levels=>true,
+        Plan::Defer=>match required_kind(&head_at(q.terms.left),&head_at(q.terms.right)) {
+            Some(expected)=>witnessed_guard(context,q,expected,false), None=>false,
+        },
+    }
+}
+spec fn refused(context:&Context,q:Query)->bool {
+    exists|next:Query| #[trigger] forwarded(context,q,next) && can_refuse(context,next)
+}
+#[verifier::external_body]
+fn read_head(_:&TermArena,h:TermHandle)->(out:HeadTerm)
+    ensures out==head_at(h),bounded_head(&out), atom(&out) ==> meaning(h)==description(&out,valuation()),
+{unimplemented!()}
+
+// The same opaque declaration at [u,v] and [v,u] can be distinguished by
+// the assignment u=0,v=1. The first coordinates already disagree.
+fn ordered_instance_example()->(answer:Option<bool>)
+    ensures answer==Some(false),
+{
+    let ll=vec![Level::Parameter(0),Level::Parameter(1)];
+    let rl=vec![Level::Parameter(1),Level::Parameter(0)];
+    let ghost p:Assignment=|i:u32|i as nat;
+    assert(vec_bounded(ll@)) by {
+        assert forall|k:int| 0<=k<ll.len() implies bounded(&#[trigger] ll@[k]) by {
+            if k==0 {} else {assert(k==1);}
+        }
+    }
+    assert(vec_bounded(rl@)) by {
+        assert forall|k:int| 0<=k<rl.len() implies bounded(&#[trigger] rl@[k]) by {
+            if k==0 {} else {assert(k==1);}
+        }
+    }
+    assert(vector(ll@,p)[0]!=vector(rl@,p)[0]);
+    let left=HeadTerm::Constant{declaration:7,levels:ll};
+    let right=HeadTerm::Constant{declaration:7,levels:rl};
+    direct(&left,&right,Ghost(p))
+}

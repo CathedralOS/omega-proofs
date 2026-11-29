@@ -19,6 +19,14 @@ spec fn proves_atom(t:Atom,ty:Atom)->bool {
 spec fn ground_derivation(t:int,ty:int)->bool {
     exists|x:Atom,y:Atom| number(x)==t && number(y)==ty && #[trigger] proves_atom(x,y)
 }
+spec fn atom_type(t:Atom)->bool {
+    match t {Atom::Two|Atom::Empty=>true,Atom::Universe(_,n)=>n<u32::MAX,_=>false}
+}
+spec fn ground_type(n:int)->bool {exists|x:Atom| #[trigger] number(x)==n && atom_type(x)}
+uninterp spec fn other_type(sig:Seq<DeclView>,arity:u32,ctx:Seq<int>,ty:int)->bool;
+spec fn is_type(sig:Seq<DeclView>,arity:u32,ctx:Seq<int>,ty:int)->bool {
+    if ground(ty) {ground_type(ty)} else {other_type(sig,arity,ctx,ty)}
+}
 proof fn number_injective(x:Atom,y:Atom)
     requires number(x)==number(y),
     ensures x==y,
