@@ -77,6 +77,8 @@ def module_runner(lean, out, module_dirs):
             "OrdinarySynthesis",
             "DecodedCache",
             "SessionCache",
+            "RuntimeTree",
+            "RuntimeArena",
             "Table",
             "Framing",
             "OrdinaryWire",

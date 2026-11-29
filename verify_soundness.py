@@ -28,6 +28,7 @@ from soundness.binder_semantics.check import check as check_binder_semantics
 from soundness.binder_cases.check import check as check_binder_cases
 from soundness.binder_entry.check import check as check_binder_entry
 from soundness.arena_tree.check import check as check_arena_tree
+from soundness.arena_tree.runtime_check import check as check_runtime_readback
 from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
 from soundness.driver_flow.check import check as check_driver_flow
@@ -222,6 +223,8 @@ def checks():
     check_recursive_conversion(lean, verify.COMPILER, out / "recursive-conversion", out / "term-substitution",
                                out / "index-typing", out / "formation-levels", out / "formation-typing")
     check_session_cache(lean, out / "session-cache", [out / "driver-flow", *formation_modules])
+    check_runtime_readback(lean, verify.COMPILER, out / "runtime-readback",
+                           [out / "session-cache", out / "driver-flow", *formation_modules])
     check_formation_lambda(lean, verify.COMPILER, out / "formation-lambda", out / "term-substitution",
                            out / "index-typing", out / "formation-typing")
     check_formation_receiver(verify.COMPILER, out / "formation-receiver")

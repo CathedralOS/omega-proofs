@@ -1,0 +1,25 @@
+import RuntimeArena
+namespace Omega.Strengthening.Runtime.Example
+open ArenaGrants StoredGraph
+set_option maxRecDepth 16000
+
+private abbrev Rows := List (Key × TermRow Key)
+
+private def readRoot (rows : Rows) (h : Key) (n : Nat) : Option Tree := do
+  let ids := rows.map Prod.fst
+  let v ← reindex (fun key => rows.lookup key) ids
+  let i ← handle ids.length (ids.idxOf h)
+  return erase (← readTerm (v.graph []) ids.length n i)
+
+@@ROWS@@
+
+private def identity : Tree := .lam (.univ 0) (.lam (.var 0) (.var 0))
+private def identityType : Tree := .pi (.univ 0) (.pi (.var 0) (.var 1))
+
+example : readRoot inference @@WITNESS@@ 0 = some identity := by decide
+example : readRoot inference @@RESULT@@ 0 = some identityType := by decide
+example : readRoot inference @@APPLY@@ 0 = some (.app (.const 7) identity) := by decide
+example : readRoot reused @@PARENT@@ 0 = some (.pi (.univ 3) (.var 0)) := by decide
+example : readRoot reused @@STALE@@ 0 = none := by decide
+example : (reindex (fun key => dangling.lookup key) (dangling.map Prod.fst)).isNone := by decide
+end Omega.Strengthening.Runtime.Example

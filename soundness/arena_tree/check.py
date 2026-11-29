@@ -99,7 +99,7 @@ def model(compiler):
     return code + "\n" + template.replace("pub enum", "enum")
 
 
-def public_case(compiler, out):
+def run_public(compiler, out, filename, companions=()):
     import shutil
 
     import verify
@@ -117,10 +117,11 @@ arena={{ path="{(base / "foundation/arena").as_posix()}" }}
 mathematical-kernel={{ path="{(base / "subsystems/compiler/psi/semantics/proofs/mathematical").as_posix()}" }}
 [[example]]
 name="trees"
-path="cases.rs"
+path="{filename}"
 """
     (sandbox / "Cargo.toml").write_text(manifest, encoding="utf-8")
-    shutil.copyfile(HERE / "cases.rs", sandbox / "cases.rs")
+    for file in (filename, *companions):
+        shutil.copyfile(HERE / file, sandbox / file)
     output = verify.run(
         [
             "mbx",
@@ -137,6 +138,11 @@ path="cases.rs"
         cwd=compiler,
     )
     (out / "public.log").write_text(output, encoding="utf-8")
+    return output
+
+
+def public_case(compiler, out):
+    output = run_public(compiler, out, "cases.rs")
     if "stale generation and Dummy have no tree" not in output:
         raise RuntimeError(output)
 
@@ -154,6 +160,9 @@ def check(verus, compiler, out):
         raise ValueError("Expected pinned Omega checkout")
     code = model(compiler)
     verify_case(verus, out, "trees", code)
+    from soundness.arena_tree.ordinary_readback import check_physical_readback
+
+    check_physical_readback(verus, out, code)
     controls = [
         (
             "reuse_wrong_generation",

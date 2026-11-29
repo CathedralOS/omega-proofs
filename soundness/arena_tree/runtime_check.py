@@ -1,0 +1,135 @@
+"""Prove ordinary physical readback and replay actual generational handles in Lean."""
+
+import argparse
+from pathlib import Path
+
+from soundness.arena_tree.check import run_public
+from soundness.strengthening.grant_consistency_check import (
+    check_module,
+    module_runner,
+    reject_in_theorem,
+)
+
+HERE = Path(__file__).resolve().parent
+CACHE = HERE.parent / "inference_cache"
+CASES = {
+    "inference": ("WITNESS", "RESULT", "APPLY"),
+    "reused": ("PARENT", "STALE"),
+    "dangling": ("DANGLING",),
+}
+
+
+def fixture(output):
+    rows = {}
+    roots = {}
+    current = None
+    for line in output.splitlines():
+        if not line.startswith("physical "):
+            continue
+        tag, *args = line.split()[1:]
+        if tag == "case":
+            (current,) = args
+            if current not in CASES or current in rows:
+                raise ValueError(line)
+            rows[current] = []
+            continue
+        if current is None or current in roots:
+            raise ValueError(line)
+
+        def numbers(fields):
+            values = [int(field) for field in fields]
+            if any(i < 0 or i >= 2**32 for i in values):
+                raise ValueError(fields)
+            return values
+
+        def key(fields):
+            slot, generation = numbers(fields)
+            return f"⟨{slot},{generation}⟩"
+
+        if tag == "roots" and len(args) == 2 * len(CASES[current]):
+            roots[current] = [key(args[i : i + 2]) for i in range(0, len(args), 2)]
+        elif tag == "row" and len(args) >= 4:
+            handle, op, payload = key(args[:2]), args[2], args[3:]
+            if op in {"var", "const", "univ"} and len(payload) == 1:
+                name = {"var": "variable", "const": "constant", "univ": "sort"}[op]
+                code = f".{name} {numbers(payload)[0]}"
+            elif op in {"pi", "lam", "app"} and len(payload) == 4:
+                name = {"pi": "pi", "lam": "lambda", "app": "apply"}[op]
+                code = f".{name} {key(payload[:2])} {key(payload[2:])}"
+            else:
+                raise ValueError(line)
+            rows[current].append(f"({handle},{code})")
+        else:
+            raise ValueError(line)
+    if roots.keys() != CASES.keys() or any(not values for values in rows.values()):
+        raise ValueError("Missing physical arena case or root")
+    declarations = [
+        f"private def {name} : Rows := [{','.join(values)}]"
+        for name, values in rows.items()
+    ]
+    src = (
+        (HERE / "RuntimeExample.lean.in")
+        .read_text(encoding="utf8")
+        .replace("@@ROWS@@", "\n".join(declarations))
+    )
+    for name, labels in CASES.items():
+        for label, value in zip(labels, roots[name], strict=True):
+            src = src.replace("@@" + label + "@@", value)
+    return src
+
+
+def check(lean, compiler, out, modules):
+    run = module_runner(lean, out, modules)
+    ns = "Omega.Strengthening.Runtime."
+    usual = ("propext", "Classical.choice", "Quot.sound")
+    check_module(
+        run,
+        "RuntimeTree",
+        {ns + "scope_exact": ("propext", "Quot.sound"), ns + "graph_readback": usual},
+        CACHE,
+    )
+    check_module(
+        run,
+        "RuntimeArena",
+        {ns + "ordered_readback": usual, ns + "physical_readback": usual},
+        CACHE,
+    )
+    judgment = check_module(
+        run,
+        "RuntimeJudgment",
+        dict.fromkeys(
+            (
+                ns + name
+                for name in (
+                    "physical_typing_iff",
+                    "physical_return",
+                    "physical_keys",
+                    "arena_handle_return",
+                )
+            ),
+            usual,
+        ),
+        CACHE,
+    )
+    reject_in_theorem(
+        run,
+        judgment,
+        "ReturnOriginalSubject",
+        "PhysicalTyping read s q.context q.term k :=",
+        "PhysicalTyping read s q.context q.term q.term :=",
+        "arena_handle_return",
+    )
+    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
+    status, log = run("RuntimeExample", fixture(output))
+    if status or "sorryAx" in log:
+        raise RuntimeError(log)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lean", required=True)
+    parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--modules", type=Path, nargs="+", required=True)
+    args = parser.parse_args()
+    check(args.lean, args.compiler, args.out, args.modules)

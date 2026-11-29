@@ -1,0 +1,95 @@
+verus! {
+@@ROW@@
+
+spec fn project(term: &Term) -> Option<PhysicalRow> {
+    @@MATCH@@
+}
+
+// Only the six ordinary shapes have an image in the scoped syntax.
+enum Raw {
+    Variable(u32), Constant(u32), Universe(u32),
+    Pi(Box<Raw>,Box<Raw>), Lambda(Box<Raw>,Box<Raw>), Apply(Box<Raw>,Box<Raw>),
+}
+spec fn leaf_tree(l:Label) -> Tree {
+    Tree::Node{label:l,binders:seq![],children:seq![]}
+}
+spec fn two_children(tag:nat,second:u32,left:Tree,right:Tree) -> Tree {
+    Tree::Node{label:Label::Compound(tag),binders:seq![0u32,second],children:seq![left,right]}
+}
+spec fn embed(x:Raw) -> Tree decreases x {
+    match x {
+        Raw::Variable(i)=>leaf_tree(Label::Variable(i)),
+        Raw::Constant(i)=>leaf_tree(Label::Global(i,seq![])),
+        Raw::Universe(l)=>leaf_tree(Label::Universe(Sort::Type(Level::Constant(l)))),
+        Raw::Pi(a,b)=>two_children(0,1,embed(*a),embed(*b)),
+        Raw::Lambda(a,b)=>two_children(1,1,embed(*a),embed(*b)),
+        Raw::Apply(a,b)=>two_children(2,0,embed(*a),embed(*b)),
+    }
+}
+spec fn follows(a:&Arena,h:Handle,x:Raw) -> bool decreases x {
+    if read(a,h).is_none() {false} else {
+        match (project(&read(a,h).unwrap()),x) {
+            (Some(PhysicalRow::Variable(i)), Raw::Variable(j))=>i==j,
+            (Some(PhysicalRow::Constant(i)), Raw::Constant(j))=>i==j,
+            (Some(PhysicalRow::Universe(i)), Raw::Universe(j))=>i==j,
+            (Some(PhysicalRow::Pi(u,v)), Raw::Pi(x,y)) |
+            (Some(PhysicalRow::Lambda(u,v)), Raw::Lambda(x,y)) |
+            (Some(PhysicalRow::Apply(u,v)), Raw::Apply(x,y)) =>
+                follows(a,u,*x) && follows(a,v,*y),
+            _=>false,
+        }
+    }
+}
+
+impl TermArena {
+    fn read_ordinary(&self,h:Handle) -> (r:Option<PhysicalRow>)
+        ensures r == if read(&self.terms,h).is_some() {project(&read(&self.terms,h).unwrap())} else {None},
+    {
+        ordinary_row(self.try_node(h)?)
+    }
+}
+
+proof fn raw_tree_exact(a:&Arena,h:Handle,x:Raw)
+    requires known(a,h),
+    ensures follows(a,h,x) == (witness(a,h).0 == embed(x)),
+    decreases x,
+{
+    root_equation(a,h);
+    let row=read(a,h).unwrap();
+    let w=witness(a,h).0;
+    reveal(edges);
+    reveal_with_fuel(follows,2);
+    reveal_with_fuel(embed,2);
+    match row {
+        Term::Pi{domain:u,codomain:v}|Term::Lambda{domain:u,body:v}|Term::Apply{function:u,argument:v}=>{
+            assert(edges(&row)[0].0==u && edges(&row)[1].0==v);
+            assert(known(a,u) && known(a,v));
+            assert(w->Node_children =~= seq![witness(a,u).0,witness(a,v).0]);
+            if row is Apply {assert(w->Node_binders =~= seq![0u32,0u32]);}
+            else {assert(w->Node_binders =~= seq![0u32,1u32]);}
+            match x {
+                Raw::Pi(l,r)|Raw::Lambda(l,r)|Raw::Apply(l,r)=>{
+                    raw_tree_exact(a,u,*l);
+                    raw_tree_exact(a,v,*r);
+                    if witness(a,u).0==embed(*l) && witness(a,v).0==embed(*r) {
+                        assert(w->Node_children =~= seq![embed(*l),embed(*r)]);
+                    }
+                    assert(follows(a,h,x) == (w == embed(x)));
+                },
+                _=>{assert(follows(a,h,x) == (w == embed(x)));},
+            }
+        },
+        _=>{ match x {
+            Raw::Variable(_)|Raw::Universe(_)|Raw::Constant(_)=>{
+                if edges(&row).len()==0 {
+                    assert(w->Node_children =~= Seq::<Tree>::empty());
+                    assert(w->Node_binders =~= Seq::<u32>::empty());
+                }
+                match row {Term::Constant{declaration,levels}=>{if levels.len()==0 {assert(levels@ =~= Seq::<Level>::empty());}},_=>{}}
+                assert(follows(a,h,x) == (w == embed(x)));
+            },
+            _=>{assert(follows(a,h,x) == (w == embed(x)));},
+        } },
+    }
+}
+}
