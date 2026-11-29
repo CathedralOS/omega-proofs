@@ -275,7 +275,10 @@ def check(lean, compiler, out):
         ):
             raise ValueError(log)
 
+    from soundness.iota_family_type import grants
+
     run("Family", src)
+    grants.check(lean, compiler, out, src)
     for name, left, right, failed in MUTANTS:
         start, end = once(src, left)
         run(name, start + right + end, failed)
