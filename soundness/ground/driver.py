@@ -35,6 +35,14 @@ def excludes_atoms(pattern):
     return all(set(re.findall(r"Term::(\w+)", arm)) - atoms for arm in alternatives)
 
 
+def change_in_module(code, module, before, after):
+    if module is None:
+        return change(code, before, after)
+    start = code.index("mod " + module + " {")
+    stop = matching(code, code.index("{", start))
+    return code[:start] + change(code[start:stop], before, after) + code[stop:]
+
+
 def restrict_match(text, header, keep, fallback="", *, check_terms=False):
     """Preserve the bodies and ordering of the arms inhabited by the specialized enums."""
     start = text.index(header) + len(header)
@@ -415,7 +423,7 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
 
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
-    from soundness.ground import application_driver, named, products
+    from soundness.ground import application_driver, lambda_driver, named, products
     from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
 
@@ -442,7 +450,9 @@ def check(verus, compiler, out, receiver=None):
     with_keys = tiny_parse.attach(tiny_writer.attach(with_names, compiler))
     with_keys = products.attach(with_keys, compiler)
     with_keys = application_driver.attach(with_keys, compiler)
+    with_keys = lambda_driver.attach(with_keys, compiler)
     verify_case(verus, out, "atomic_receiver", with_keys)
+    lambda_driver.check_controls(verus, compiler, with_keys, out / "lambdas")
     application_driver.check_controls(verus, compiler, with_keys, out / "applications")
     products.check_controls(verus, compiler, with_keys, out / "products")
     tiny_parse.check_controls(verus, with_keys, out / "wire")

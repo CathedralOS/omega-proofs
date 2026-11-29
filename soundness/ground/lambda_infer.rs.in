@@ -1,0 +1,96 @@
+// The declaration-free callee produces the actual handle later opened by ApplyFunction.
+fn insert_pi(s:&mut Storage,o:Ghost<Origin>,domain:Handle,body_type:Handle,t:super::Atom)->(r:Result<Handle,()>)
+    requires stable(old(s),o@),domain.identity==o@.input.domain,
+        super::atom_of(super::tree_at(&old(s).terms,body_type.identity))==Some(t)
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),
+        r matches Ok(p) ==> p.row==Row::Complex(Extra::Pi(domain.identity,body_type.identity,t)) && backed(world(final(s),o@),p)
+{
+    if !super::can_insert(&s.terms){return Err(());}
+    proof {saved(s,o@);}
+    let ghost prev=*s;
+    let pi=super::Term::Pi{domain:super::unpack(domain.identity),codomain:super::unpack(body_type.identity)};
+    proof {reveal(super::edges);}
+    let required=s.row_bound(&pi);let params=s.row_parameters(&pi);
+    let h=s.represented_insert(pi,required,params);
+    let k=super::pack(h);
+    proof {grow(&prev,s,o@);saved(s,o@);
+        super::old_witness(&prev.terms,&s.terms,super::physical(body_type.identity));
+        super::known_is_live(&prev.terms,super::physical(o@.input.root));
+        super::known_is_live(&prev.terms,super::physical(o@.input.function));
+        super::known_is_live(&prev.terms,super::physical(o@.input.body));
+        assert(super::atom_of(super::tree_at(&s.terms,k)).is_none());
+    }
+    Ok(Handle{identity:k,row:Row::Complex(Extra::Pi(domain.identity,body_type.identity,t))})
+}
+fn infer_function(s:&mut Storage,o:Ghost<Origin>,l:super::LambdaInput,h:Handle,cache:&mut Cache,pending:&mut Vec<Pending>,bindings:&mut Vec<super::H>)
+    ->(r:Result<Handle,()>)
+    requires stable(old(s),o@),l==o@.input,h.identity==l.function,h.row==Row::Complex(Extra::Function(l)),
+        old(bindings).len()==0,old(cache).valid(world(old(s),o@))
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r matches Ok(v) ==> final(pending)@==old(pending)@ && final(bindings)@==old(bindings)@ &&
+            proves_row(h.row,v.row) && backed(world(final(s),o@),v)
+{
+    let ghost before=world(s,o@);
+    proof {saved(s,o@);}
+    let scope=if s.required_bindings(super::unpack(h.identity))==Some(0) {0usize} else {cache.scope(bindings)};
+    if let Some(v)=cache.get((scope,h)) {
+        proof {let stored=cache.entries@[(scope,h.identity)].0;assert(stored.row==h.row);assert(proves_row(stored.row,v.row));}
+        return Ok(v);
+    }
+    pending.push(Pending::RememberInference{scope,term:h});
+    let domain=Handle{identity:l.domain,row:literal(l.shape.abstraction.domain)};
+    let body=Handle{identity:l.body,row:match l.shape.abstraction.body {super::Fiber::Variable(i)=>Row::Complex(Extra::Var(i,l.shape.abstraction.domain)),super::Fiber::Literal(a)=>literal(a)}};
+    proof {literal_backed(s,o@,l.domain,l.shape.abstraction.domain);
+        if let super::Fiber::Literal(t)=l.shape.abstraction.body {literal_backed(s,o@,l.body,t);}
+    }
+    let current;
+    @@ENTER@@
+    let inferred=child(s,o,current,bindings,cache,pending)?;
+    let Some(Pending::LambdaDomain{domain,body})=pending.pop() else {unreachable!()};
+    let current;
+    @@DOMAIN@@
+    proof {
+        let u=lower(sort).unwrap();
+        assert(u is Universe);assert(super::proves_atom(l.shape.abstraction.domain,u));
+    }
+    assert(bindings@ =~= seq![l.domain]);
+    let ghost after_domain=world(s,o@);
+    let result=child(s,o,current,bindings,cache,pending);
+    proof {transitive(before,after_domain,world(s,o@));}
+    let inferred=result?;
+    let Some(Pending::LambdaBody{domain,prefix})=pending.pop() else {unreachable!()};
+    let Some(t)=lower_exec(inferred.row) else {unreachable!()};
+    proof {literal_at(s,o@,inferred,t);assert(super::lambda_body_type(l.shape.abstraction,t));}
+    let ghost prev=world(s,o@);
+    @@BODY@@
+    proof {retain(prev,world(s,o@),Seq::empty(),cache);transitive(before,prev,world(s,o@));}
+    let v=result?;
+    let Some(Pending::RememberInference{scope:saved,term})=pending.pop() else {unreachable!()};
+    proof {assert(proves_row(term.row,v.row));}
+    cache.insert((saved,term),v);Ok(v)
+}
+fn substitute_literal(s:&Storage,codomain:super::H,_argument:Handle,t:super::Atom)->(r:super::H)
+    requires super::atom_of(super::tree_at(&s.terms,codomain))==Some(t)
+    ensures r==codomain
+{
+    // At cutoff zero, the remapper reuses a closed row. On a metadata miss,
+    // only a Variable leaf reads the replacement in the Substitute branch.
+    if s.required_bindings(super::unpack(codomain))==Some(0) {return codomain;}
+    proof {super::root_equation(&s.terms,super::physical(codomain));super::known_is_live(&s.terms,super::physical(codomain));reveal(super::edges);}
+    match s.try_node(super::unpack(codomain)).unwrap() {
+        super::Term::Two|super::Term::TwoZero|super::Term::TwoOne|super::Term::Empty|super::Term::Sort(_)=>codomain,
+        _=>unreachable!(),
+    }
+}
+fn lower_exec(a:Row)->(t:Option<super::Atom>) ensures t==lower(a) {
+    match a {Row::Two=>Some(super::Atom::Two),Row::TwoZero=>Some(super::Atom::TwoZero),Row::TwoOne=>Some(super::Atom::TwoOne),
+        Row::Empty=>Some(super::Atom::Empty),Row::Universe(k,n)=>Some(super::Atom::Universe(k,n)),_=>None}
+}
+proof fn literal_at(s:&Storage,o:Origin,h:Handle,t:super::Atom)
+    requires backed(world(s,o),h),lower(h.row)==Some(t) ensures super::atom_of(super::tree_at(&s.terms,h.identity))==Some(t)
+{}
+proof fn pi_at(s:&Storage,o:Origin,h:Handle,d:super::H,c:super::H,t:super::Atom)
+    requires backed(world(s,o),h),h.row==Row::Complex(Extra::Pi(d,c,t))
+    ensures super::read(&s.terms,super::physical(h.identity))==Some(super::Term::Pi{domain:super::physical(d),codomain:super::physical(c)}),
+        super::known(&s.terms,super::physical(h.identity)),super::atom_of(super::tree_at(&s.terms,c))==Some(t)
+{}

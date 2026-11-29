@@ -6,7 +6,7 @@ from soundness.application.check import change
 from soundness.ground import variable_bounds
 from soundness.ground.application_frames import arms, audit_pi_head
 from soundness.ground.declarations import KERNEL
-from soundness.ground.driver import matching
+from soundness.ground.driver import change_in_module, matching
 from soundness.receiver.example import run_example
 from soundness.verus_run import verify_case
 
@@ -262,7 +262,7 @@ def check_controls(verus, compiler, code, out):
             verus,
             out,
             name,
-            change(code, before, after),
+            change_in_module(code, module, before, after),
             diagnostic,
             function=function,
             module=module,

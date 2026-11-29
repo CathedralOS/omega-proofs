@@ -24,10 +24,16 @@ The ordinary branch calls the kernel's internal comparison operation. This path 
 
 This establishes partial correctness on the two application continuations. The remaining scheduler and child frames, cache reuse, the semantic correctness of the comparison algorithm and the full term representation remain separate obligations. Neither termination nor completeness follows from this proof.
 
-## Running the checks
+## Concrete certificate proofs
 
 The concrete certificate checker also derives the result of a closed application whose callee directly names an ordinary bodyless function declaration. This covers arbitrary nonempty signatures of such functions with literal domains and literal or variable codomains. The callee takes no universe arguments and must have zero universe parameters. The argument and requested type are literals. For a declaration `f : Π (A : Type₁), A`, passing `Type₀` returns the argument handle `Type₀`, while passing `Strict₀` returns `Strict₀`. Acceptance requires the caller's grants to contain the ordinal of that particular declaration.
 
-For this fragment, the receiver checks declaration formation in order, infers the argument, compares it with the declared domain and substitutes into the callee's own codomain. The proof follows the generation-checked free-variable bound from decoding through sharing and allocation. This rules out treating the bound variable as closed when substituting. The result applies to this family of named functions. Higher-order arguments, lambda-headed applications and compound codomains still need proofs in the concrete receiver.
+For this fragment, the receiver checks declaration formation in order, infers the argument, compares it with the declared domain and substitutes into the callee's own codomain. The proof follows the generation-checked free-variable bound from decoding through sharing and allocation. This rules out treating the bound variable as closed when substituting.
+
+The receiver also handles applications of a lambda with a literal annotation, a literal or variable body, a literal argument and a literal requested result. This includes closed certificates with an empty signature and no grants. For example, `(λ x : Two, x)(zero)` has type `Two`. If the annotation is `Type₁` and the argument is `Type₀`, the identity lambda returns a term of type `Type₁`.
+
+The checker verifies the annotation is a type, binds it while inferring the body, restores the outer bindings, and inserts a Pi node with the inferred body type as its codomain. The same inference cache survives these operations. The application opens that returned Pi and checks its argument and result through the existing continuations. The proof at the request entry is `verify_lambda_request`. A nested lambda or a compound domain, body type or argument lies outside this proof.
+
+## Running the checks
 
 Run `python -B soundness/application/check.py` with the pinned Omega checkout and Verus installation. Set `VERUS` to the pinned executable when it is outside the usual local cache. The runner requires all 14 isolated changes to the source arms to fail verification, runs the two targeted kernel tests through `mbx`, then runs the argument-dependent Rust client against the public kernel API.

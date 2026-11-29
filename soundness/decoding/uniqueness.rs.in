@@ -150,6 +150,7 @@ spec fn binder_counts(t:Term)->Seq<u32> {edges(&t).map_values(|s:Edge|s.1)}
 spec fn edge_indices(t:Term,b:Seq<u8>,p:int,hs:Seq<Handle>)->bool {
     forall|i:int| 0<=i<edges(&t).len() ==> wire_handle(b,p+1+4*i,hs,#[trigger] edges(&t)[i].0)
 }
+#[verifier::rlimit(25)]
 proof fn row_shape(t:Term,b:Seq<u8>,p:int,e:int,hs:Seq<Handle>)
     requires row_bytes(t,b,p,e,hs),
     ensures
