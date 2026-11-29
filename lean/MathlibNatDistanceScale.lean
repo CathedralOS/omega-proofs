@@ -51,6 +51,8 @@ example (d : Nat) : 1 - d = 0 ↔ 0 < d := Nat.sub_eq_zero_iff_le
 example {i j : Nat} (h : equalMark i j = 0) : 1 - Nat.dist i j = 0 :=
   Nat.sub_eq_zero_iff_le.mpr (distPosOfNe ((equalMark_zero i j).mp h))
 
+example : ¬ 2 ≤ Nat.dist 1 0 := by decide
+
 #print axioms distEquation
 #print axioms distMulRight
 #print axioms distMulLeft

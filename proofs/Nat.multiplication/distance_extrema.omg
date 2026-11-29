@@ -113,3 +113,11 @@ ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { pre
 {
     zero_distance_mark(i, j);
 }
+
+// Use the positive-distance theorem at the closest distinct endpoints.
+machine adjacent_positive()
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+    |metric|::dist(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Zero)), |nat|::Nat::Zero)
+{
+    dist_pos_of_ne(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Zero);
+}

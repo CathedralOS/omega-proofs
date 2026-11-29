@@ -698,10 +698,11 @@ def natural_distance_scale_ports():
     classical = ("propext", "Classical.choice", "Quot.sound")
     zero = "|nat|::Nat::Zero"
     one = f"|nat|::Nat::Succ {{ prev: {zero} }}"
-    def port(name, machine, wrapper, source, changes, axioms):
+    def port(name, machine, wrapper, source, changes, axioms, extra_controls=()):
         diagnostic = (f"cannot prove ensures contract for `{machine}`", "no available equality proves the stated Identity")
         return Port(f"Nat.{name}", "MathlibNatDistanceScale", f"MathlibNatDistanceScale.{wrapper}",
-                    [NegativeControl(old, new, diagnostic) for old, new in changes], source_name=source,
+                    [NegativeControl(old, new, diagnostic) for old, new in changes] + list(extra_controls),
+                    source_name=source,
                     source_directory="Nat.multiplication", source_dependencies=("law.omg", "subtraction.omg", "distance.omg"),
                     mathlib_module="Mathlib.Data.Nat.Dist", axiom_dependencies=axioms, replay=False)
 
@@ -734,13 +735,15 @@ def natural_distance_scale_ports():
     ], ("propext",))
 
     premise = f"requires |proof|::Identity::<|nat|::Nat>(equal_mark(i, j), {zero})"
-    positive = f"|difference|::sub({one}, |metric|::dist(i, j)), {zero}"
     two = f"|nat|::Nat::Succ {{ prev: {one} }}"
+    adjacent_bound = f"|difference|::sub({one},\n    |metric|::dist({one}, {zero}))"
+    stronger_bound = NegativeControl(adjacent_bound, adjacent_bound.replace(f"sub({one},", f"sub({two},"),
+                                     ("cannot prove ensures contract for `adjacent_positive`",
+                                      "no available equality proves the stated Identity"))
     yield port("dist_pos_of_ne", "dist_pos_of_ne", "distPosOfNe", source, [
-        (premise, ""), (premise, premise.replace(f", {zero})", f", {one})")),
-        (positive, f"|difference|::sub({two}, |metric|::dist(i, j)), {zero}"),
+        (premise, ""), (premise, "requires |proof|::Identity::<|nat|::Nat>(i, j)"),
         ("zero_distance_mark(i, j);", ""),
-    ], classical)
+    ], classical, [stronger_bound])
 
 
 def natural_distance_bound_ports():
