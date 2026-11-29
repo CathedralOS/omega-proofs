@@ -1,0 +1,332 @@
+// An encoded prefix is independent of the bytes after it.
+spec fn begins(b:Seq<u8>,p:int,content:Seq<u8>)->bool {
+    0<=p && p+content.len()<=b.len() && b.subrange(p,p+content.len())==content
+}
+proof fn split_begin(b:Seq<u8>,p:int,x:Seq<u8>,y:Seq<u8>)
+    requires begins(b,p,x+y),
+    ensures begins(b,p,x),begins(b,p+x.len(),y),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let both=x+y;
+    let content=b.subrange(p,p+both.len());
+    assert forall|i:int| 0<=i<x.len() implies #[trigger] b.subrange(p,p+x.len())[i]==x[i] by {
+        assert(content[i]==b[p+i]);assert(both[i]==x[i]);
+    }
+    assert forall|i:int| 0<=i<y.len() implies #[trigger] b.subrange(p+x.len(),p+x.len()+y.len())[i]==y[i] by {
+        assert(content[x.len()+i]==b[p+x.len()+i]);assert(both[x.len()+i]==y[i]);
+    }
+    assert(b.subrange(p,p+x.len()) =~= x);
+    assert(b.subrange(p+x.len(),p+x.len()+y.len()) =~= y);
+}
+spec fn level_at(b:Seq<u8>,p:int,l:Level)->bool {begins(b,p,level_bytes(l))}
+spec fn level_possible(b:Seq<u8>,p:int)->bool {exists|l:Level| #[trigger] level_at(b,p,l)}
+spec fn level_tag(l:Level)->u8 {
+    match l {Level::Constant(_)=>1,Level::Parameter(_)=>2,Level::Successor(_)=>3,Level::Maximum(_,_)=>4}
+}
+proof fn level_minimum(l:Level)
+    ensures level_bytes(l).len()>0,level_bytes(l)[0]==level_tag(l),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    match l {Level::Constant(_)=>{},Level::Parameter(_)=>{},Level::Successor(_)=>{},Level::Maximum(_,_)=>{}}
+}
+spec fn tail_bytes(stack:Seq<Option<Level>>)->Seq<u8>
+    decreases stack.len()
+{
+    if stack.len()==0 {seq![]} else {
+        let rest=tail_bytes(stack.drop_last());
+        match stack.last() {None=>rest,Some(right)=>level_bytes(right)+rest}
+    }
+}
+spec fn same_frames(actual:Seq<DecFrame>,shadow:Seq<Option<Level>>)->bool {
+    actual.len()==shadow.len() && forall|i:int| 0<=i<shadow.len() ==>
+        (#[trigger] actual[i] is MaximumLeft)==(#[trigger] shadow[i]).is_some()
+}
+proof fn push_frame(actual:Seq<DecFrame>,shadow:Seq<Option<Level>>,f:DecFrame,g:Option<Level>)
+    requires same_frames(actual,shadow),(f is MaximumLeft)==g.is_some(),
+    ensures same_frames(actual.push(f),shadow.push(g)),
+        tail_bytes(shadow.push(g))==(if g.is_some() {level_bytes(g.unwrap())+tail_bytes(shadow)} else {tail_bytes(shadow)}),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(shadow.push(g).drop_last() =~= shadow);
+}
+proof fn pop_frame(actual:Seq<DecFrame>,shadow:Seq<Option<Level>>)
+    requires same_frames(actual,shadow),actual.len()>0,
+    ensures same_frames(actual.drop_last(),shadow.drop_last()),
+        (actual.last() is MaximumLeft)==shadow.last().is_some(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert((actual[actual.len() as int-1] is MaximumLeft)==shadow[shadow.len() as int-1].is_some());
+}
+proof fn expose_level(b:Seq<u8>,p:int,l:Level,rest:Seq<u8>)
+    requires begins(b,p,level_bytes(l)+rest),
+    ensures p<b.len(),b[p]==level_tag(l),match l {
+        Level::Constant(_)|Level::Parameter(_)=>p+5<=b.len() && begins(b,p+5,rest),
+        Level::Successor(v)=>begins(b,p+1,level_bytes(*v)+rest),
+        Level::Maximum(v,w)=>begins(b,p+1,level_bytes(*v)+(level_bytes(*w)+rest)),
+    },
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    level_minimum(l);
+    split_begin(b,p,level_bytes(l),rest);
+    assert(b[p]==b.subrange(p,p+level_bytes(l).len())[0]);
+    match l {
+        Level::Constant(n)|Level::Parameter(n)=>{
+            vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+            assert(vstd::bytes::spec_u32_to_le_bytes(n).len()==4);
+        },
+        Level::Successor(v)=>{
+            assert(level_bytes(l)+rest =~= seq![3u8]+(level_bytes(*v)+rest));
+            split_begin(b,p,seq![3u8],level_bytes(*v)+rest);
+        },
+        Level::Maximum(v,w)=>{
+            assert(level_bytes(l)+rest =~= seq![4u8]+(level_bytes(*v)+(level_bytes(*w)+rest)));
+            split_begin(b,p,seq![4u8],level_bytes(*v)+(level_bytes(*w)+rest));
+        },
+    }
+}
+
+proof fn head_rest(b:Seq<u8>,p:int,x:Seq<u8>)
+    requires begins(b,p,x),
+    ensures b.skip(p)==x+b.skip(p+x.len()),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(b.skip(p) =~= x+b.skip(p+x.len()));
+}
+
+proof fn consumed_level(b:Seq<u8>,p:int,e:int,want:Level,got:Level)
+    requires level_at(b,p,want),0<=p<=e<=b.len(),b.take(e)==b.take(p)+level_bytes(got),
+    ensures got==want,e==p+level_bytes(want).len(),
+{
+    head_rest(b,p,level_bytes(want));after_prefix(b,p,e,level_bytes(got));
+    level_prefix(want,got,b.skip(p+level_bytes(want).len()),b.skip(e));
+}
+spec fn possible_sort(b:Seq<u8>,p:int)->bool {
+    exists|s:Sort| #[trigger] begins(b,p,sort_wire(s))
+}
+proof fn sort_ready(b:Seq<u8>,p:int)
+    requires possible_sort(b,p),
+    ensures p<b.len(),b[p]==1 || b[p]==2,level_possible(b,p+1),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let s=choose|s:Sort| begins(b,p,sort_wire(s));
+    match s {
+        Sort::Type(l)=>{split_begin(b,p,seq![1u8],level_bytes(l));assert(level_at(b,p+1,l));},
+        Sort::Strict(l)=>{split_begin(b,p,seq![2u8],level_bytes(l));assert(level_at(b,p+1,l));},
+    }
+    assert(b.subrange(p,p+1)[0]==b[p]);
+}
+spec fn list_at(b:Seq<u8>,p:int,xs:Seq<Level>)->bool {
+    xs.len()<=u32::MAX && begins(b,p,le_word(xs.len() as u32)+level_list_bytes(xs))
+}
+spec fn possible_list(b:Seq<u8>,p:int)->bool {
+    exists|xs:Seq<Level>| #[trigger] list_at(b,p,xs)
+}
+proof fn list_size(xs:Seq<Level>)
+    ensures xs.len()<=level_list_bytes(xs).len(),
+    decreases xs.len(),
+{
+    if xs.len()>0 {list_size(xs.drop_last());level_minimum(xs.last());}
+}
+proof fn list_ready(b:Seq<u8>,p:int,xs:Seq<Level>)
+    requires list_at(b,p,xs),
+    ensures p+4<=b.len(),wire_word(b,p)==xs.len(),xs.len()<=b.len()-p-4,begins(b,p+4,level_list_bytes(xs)),
+{
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    assert(le_word(xs.len() as u32).len()==4);
+    split_begin(b,p,le_word(xs.len() as u32),level_list_bytes(xs));
+    list_size(xs);recover_word(b,p,xs.len() as u32);
+}
+spec fn valid_index(b:Seq<u8>,p:int,n:nat)->bool {
+    0<=p && p+4<=b.len() && wire_word(b,p)<n
+}
+spec fn child_ok(b:Seq<u8>,p:int,n:nat,i:int)->bool {valid_index(b,p+4*i,n)}
+spec fn child_words(b:Seq<u8>,p:int,n:nat,fields:nat)->bool {
+    forall|i:int| 0<=i<fields ==> #[trigger] child_ok(b,p,n,i)
+}
+spec fn possible_row(b:Seq<u8>,p:int,n:nat)->bool {
+    exists|t:Term,end:int,hs:Seq<Handle>| hs.len()==n && #[trigger] row_bytes(t,b,p,end,hs)
+}
+
+// Row handles in a writer plan belong to the source. The physical reader
+// allocates its own handles, which may differ at every position.
+type RowPlan = (Seq<Handle>,Seq<Term>,Seq<int>);
+spec fn plan_slot(b:Seq<u8>,s:RowPlan,i:int)->bool {
+    row_bytes(s.1[i],b,s.2[i],s.2[i+1],s.0.take(i))
+}
+spec fn row_plan(b:Seq<u8>,origin:int,n:nat,s:RowPlan)->bool {
+    s.0.len()==n && s.1.len()==n && s.2.len()==n+1 && s.2[0]==origin &&
+        forall|i:int| 0<=i<n ==> #[trigger] plan_slot(b,s,i)
+}
+spec fn has_plan(b:Seq<u8>,origin:int,n:nat)->bool {
+    exists|s:RowPlan| #[trigger] row_plan(b,origin,n,s)
+}
+spec fn owner_term_agrees(a:&Arena,s:RowPlan,i:int)->bool {
+    known(a,s.0[i]) && witness(a,s.0[i]).0==node(&s.1[i],associated(a,edges(&s.1[i])))
+}
+spec fn owner_key_agrees(a:&Arena,m:Map<H,u32>,owners:Seq<Handle>,h:H)->bool {
+    let i=m[h] as int;
+    i<owners.len() && known(a,physical(h)) && known(a,owners[i]) &&
+        witness(a,physical(h)).0==witness(a,owners[i]).0
+}
+proof fn row_minimum(b:Seq<u8>,s:RowPlan,n:nat)
+    requires row_plan(b,0,s.0.len(),s),n<=s.0.len(),
+    ensures s.2[n as int]>=n,
+    decreases n,
+{
+    if n>0 {row_minimum(b,s,(n-1) as nat);assert(plan_slot(b,s,n-1));}
+}
+proof fn read_prefix(a:&Arena,c:&Arena,s:RowPlan,ks:Seq<Handle>,qs:Seq<int>,b:Seq<u8>,end:int,n:nat)
+    requires row_plan(b,0,ks.len(),s),table_bytes(c,ks,qs,b,0,end),n<=ks.len(),
+        forall|i:int| 0<=i<ks.len() ==> #[trigger] owner_term_agrees(a,s,i),
+        forall|i:int| 0<=i<ks.len() ==> #[trigger] known(c,ks[i]),
+    ensures qs.take(n as int+1)==s.2.take(n as int+1),
+        forall|j:int| 0<=j<n ==> #[trigger] trees_agree(a,c,s.0,ks,j),
+    decreases n,
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    if n>0 {
+        let j=n-1;
+        read_prefix(a,c,s,ks,qs,b,end,j as nat);
+        assert(qs[j]==qs.take(j+1)[j]);assert(s.2[j]==s.2.take(j+1)[j]);
+        assert(plan_slot(b,s,j));assert(row_at(c,ks,qs,b,j));assert(owner_term_agrees(a,s,j));
+        let l=s.1[j];let r=read(c,ks[j]).unwrap();
+        aligned_rows(l,r,b,s.2[j],s.2[j+1],qs[j+1],s.0.take(j),ks.take(j));
+        represented_children(c,ks[j]);
+        let x=edges(&l);let y=edges(&r);
+        assert(associated(a,x) =~= associated(c,y)) by {
+            assert forall|i:int| 0<=i<x.len() implies associated(a,x)[i]==associated(c,y)[i] by {
+                let p=s.2[j]+1+4*i;
+                assert(wire_handle(b,p,s.0.take(j),x[i].0));
+                assert(wire_handle(b,p,ks.take(j),y[i].0));
+                assert(trees_agree(a,c,s.0,ks,wire_word(b,p) as int));
+            }
+        }
+        assert(x.map_values(|e:Edge|e.1) =~= y.map_values(|e:Edge|e.1));
+        assert(trees_agree(a,c,s.0,ks,j));
+        assert(qs.take(n as int+1) =~= qs.take(n as int).push(qs[n as int]));
+        assert(s.2.take(n as int+1) =~= s.2.take(n as int).push(s.2[n as int]));
+    } else {assert(qs.take(1) =~= s.2.take(1));}
+}
+
+// Reading the nested buffer only needs room for the allocator's reserved
+// slots. A u32 row count always leaves this room on a 64-bit target.
+fn read_owner_table(nodes:&Vec<u8>,source:&TermArena,count:u32,
+    Ghost(s):Ghost<RowPlan>)->(out:(TermArena,Vec<Handle>))
+    requires count+2<=usize::MAX,row_plan(nodes@,0,count as nat,s),s.2.last()==nodes.len(),
+        forall|i:int| 0<=i<count ==> #[trigger] owner_term_agrees(&source.terms,s,i),
+    ensures out.0.terms.valid_metadata(),all_known(&out.0.terms),out.1.len()==count,
+        table_bytes(&out.0.terms,out.1@,s.2,nodes@,0,nodes.len() as int),
+        forall|i:int| 0<=i<count ==> #[trigger] known(&out.0.terms,out.1@[i]),
+        forall|i:int| 0<=i<count ==> #[trigger] trees_agree(&source.terms,&out.0.terms,s.0,out.1@,i),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    proof {assert(has_plan(nodes@,0,count as nat));}
+    let mut input=DecInput{bytes:nodes,pos:0};
+    let (arena,handles,Ghost(qs))=match decode_rows(&mut input,count as usize) {
+        Ok(table)=>table, Err(_)=>{assert(false);unreachable!()},
+    };
+    proof {
+        let a=&source.terms;
+        assert forall|i:int| 0<=i<count implies #[trigger] known(&arena.terms,handles@[i]) by {
+            assert(handles@.contains(handles@[i]));
+        }
+        read_prefix(a,&arena.terms,s,handles@,qs,nodes@,input.pos as int,count as nat);
+        assert(qs.take(count+1) =~= qs);assert(s.2.take(count+1) =~= s.2);
+    }
+    (arena,handles)
+}
+
+fn materialize_written_rows(nodes:&Vec<u8>,source:&TermArena,c:&Certificate,m:&IndexTable,count:u32,
+    Ghost(s):Ghost<RowPlan>)->(out:(TermArena,Vec<Handle>))
+    requires row_plan(nodes@,0,count as nat,s),s.2.last()==nodes.len(),
+        forall|i:int| 0<=i<count ==> #[trigger] owner_term_agrees(&source.terms,s,i),
+        forall|h:H| m@.contains_key(h) ==> #[trigger] owner_key_agrees(&source.terms,m@,s.0,h),
+        nodes.len()<=usize::MAX-18,c.signature.len()<=u32::MAX,c.context.len()<=u32::MAX,
+        obeys_key_model::<H>(),hash_map_inv(m),fields_in(c,m@.dom()),
+    ensures out.0.terms.valid_metadata(),checked_table(nodes,&out.0.terms,m,count,c,out.1@,s.2),
+        forall|h:H| m@.contains_key(h) ==> #[trigger] same_tree_at_index(&source.terms,&out.0.terms,m@,out.1@,h),
+{
+    proof {row_minimum(nodes@,s,count as nat);}
+    let (arena,handles)=read_owner_table(nodes,source,count,Ghost(s));
+    proof {
+        let a=&source.terms;
+        assert forall|h:H| m@.contains_key(h) implies #[trigger] same_tree_at_index(a,&arena.terms,m@,handles@,h) by {
+            assert(owner_key_agrees(a,m@,s.0,h));
+            assert(trees_agree(a,&arena.terms,s.0,handles@,m@[h] as int));
+        }
+        assert forall|i:int| 0<=i<c.signature.len() implies #[trigger] declaration_mapped(c.signature@[i],m@,handles@) by {
+            let d=c.signature@[i];assert(owner_key_agrees(a,m@,s.0,d.ty));
+            if let Some(h)=d.body {assert(owner_key_agrees(a,m@,s.0,h));}
+        }
+        assert forall|i:int| 0<=i<c.context.len() implies #[trigger] mapped(m@,handles@,c.context@[i]) by {
+            assert(owner_key_agrees(a,m@,s.0,c.context@[i]));
+        }
+        assert(owner_key_agrees(a,m@,s.0,c.term));assert(owner_key_agrees(a,m@,s.0,c.expected));
+    }
+    (arena,handles)
+}
+fn write_from_owner_rows(nodes:&Vec<u8>,source:&TermArena,c:&Certificate,m:&IndexTable,count:u32,Ghost(s):Ghost<RowPlan>)
+    ->(bytes:Vec<u8>)
+    requires row_plan(nodes@,0,count as nat,s),s.2.last()==nodes.len(),
+        forall|i:int| 0<=i<count ==> #[trigger] owner_term_agrees(&source.terms,s,i),
+        forall|h:H| m@.contains_key(h) ==> #[trigger] owner_key_agrees(&source.terms,m@,s.0,h),
+        nodes.len()<=usize::MAX-18,c.signature.len()<=u32::MAX,c.context.len()<=u32::MAX,
+        obeys_key_model::<H>(),hash_map_inv(m),fields_in(c,m@.dom()),
+    ensures physical_statement(bytes@)==Some(parsed_judgment(DecodedCertificate{arena:*source,certificate:*c})),
+        exists|d:DecodedCertificate| #[trigger] read_certificate_bytes(d,bytes@,bytes.len() as int),
+{
+    let (arena,handles)=materialize_written_rows(nodes,source,c,m,count,Ghost(s));
+    let image=image_certificate(c,m,&handles);
+    let ghost decoded=DecodedCertificate{arena,certificate:image};
+    let bytes=write_checked_certificate(nodes,c,m,count,Ghost(decoded),Ghost(handles@),Ghost(s.2));
+    proof {same_image_judgment(DecodedCertificate{arena:*source,certificate:*c},decoded,m@,handles@);}
+    bytes
+}
+
+
+proof fn after_take(b:Seq<u8>,p:int,e:int,x:Seq<u8>)
+    requires 0<=p<=e<=b.len(),b.take(e)==b.take(p)+x,
+    ensures begins(b,p,x),e==p+x.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(b.take(p).len()==p);assert(b.take(e).len()==e);
+    assert((b.take(p)+x).len()==p+x.len());assert(e==p+x.len());
+    assert forall|i:int| 0<=i<x.len() implies #[trigger] b.subrange(p,e)[i]==x[i] by {
+        assert((b.take(p)+x)[p+i]==x[i]);assert(b.take(e)[p+i]==b[p+i]);
+    }
+    assert(b.subrange(p,e) =~= x);
+}
+spec fn field_count(tag:u8)->Option<nat> {
+    match tag { @@WIDTHS@@ _=>None }
+}
+proof fn node_ready(b:Seq<u8>,p:int,n:nat)
+    requires possible_row(b,p,n),
+    ensures 0<=p<b.len(),match b[p] {
+        1=>p+5<=b.len(),
+        2=>possible_sort(b,p+1),
+        20=>p+9<=b.len() && possible_list(b,p+5),
+        tag=>field_count(tag).is_some() && child_words(b,p+1,n,field_count(tag).unwrap()),
+    },
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let (t,e,hs)=choose|t:Term,end:int,hs:Seq<Handle>| hs.len()==n && row_bytes(t,b,p,end,hs);
+    row_shape(t,b,p,e,hs);
+    assert(child_words(b,p+1,n,edges(&t).len())) by {
+        assert forall|i:int| 0<=i<edges(&t).len() implies #[trigger] child_ok(b,p+1,n,i) by {
+            assert(wire_handle(b,p+1+4*i,hs,edges(&t)[i].0));
+        }
+    }
+    reveal(edges);
+    match t {
+        Term::Sort(s)=>{
+            after_take(b,p+1,e,sort_wire(s));
+            assert(begins(b,p+1,sort_wire(s)));
+        },
+        Term::Constant{declaration,levels}=>{
+            let bytes=le_word(levels.len() as u32)+level_list_bytes(levels@);
+            assert(b.take(e) =~= b.take(p+5)+bytes);
+            after_take(b,p+5,e,bytes);assert(list_at(b,p+5,levels@));
+        },
+        @@WIDTH_ARMS@@
+    }
+}

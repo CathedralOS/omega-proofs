@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from soundness.arena.check import reviewed
+from soundness.decoding.read_written import check_for_written_rows
 from soundness.key.check import row_table
 from soundness.key_framing import source as framing
 from soundness.levels.check_rust import VERUS, replace_once, reviewed_source
@@ -395,6 +396,8 @@ def check(verus, compiler, out, base):
             }.get(name, "error: postcondition not satisfied"),
             function=function,
         )
+
+    check_for_written_rows(verus, compiler, out / "read-written", complete)
 
 
 if __name__ == "__main__":
