@@ -144,6 +144,19 @@ def natural_product_port(name, lean_theorem, original, false_conclusion, citatio
     )
 
 
+def natural_power_port(name, wrapper, operands, citation=None, axioms=()):
+    machine = name.replace("'", "_prime")
+    diagnostic = (f"cannot prove ensures contract for `{machine}`",)
+    left, right = operands
+    original = f"ensures |proof|::Identity::<Nat>({left}, {right})"
+    false = f"ensures |proof|::Identity::<Nat>({left}, Nat::Zero)"
+    controls = [NegativeControl(original, false, diagnostic)]
+    if citation:
+        controls.append(NegativeControl(citation, "", diagnostic))
+    return Port(f"Nat.{name}", "NatPowers", wrapper, controls, source_directory="Nat.multiplication",
+                axiom_dependencies=axioms, replay=False)
+
+
 INTEGER_WIDTHS = (8, 16, 32, 64)
 
 
@@ -618,6 +631,58 @@ PORTS = (
         "mul_mul_mul_comm", "natMulMulMulComm",
         "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, d))",
         "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, c))", "mul_left_comm(b, c, d);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_zero", "natPowZero",
+        ("pow(x, Nat::Zero)", "Nat::Succ { prev: Nat::Zero }"),
+    ),
+    natural_power_port(
+        "pow_succ", "natPowSucc",
+        ("pow(x, Nat::Succ { prev: n })", "mul(pow(x, n), x)"),
+    ),
+    natural_power_port(
+        "pow_add_one", "natPowAddOne",
+        ("pow(x, add(n, Nat::Succ { prev: Nat::Zero }))", "mul(pow(x, n), x)"),
+    ),
+    natural_power_port(
+        "pow_one", "natPowOne",
+        ("pow(x, Nat::Succ { prev: Nat::Zero })", "x"), "one_mul(x);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_succ'", "natPowSuccPrime",
+        ("pow(x, Nat::Succ { prev: n })", "mul(x, pow(x, n))"), "mul_comm(pow(x, n), x);",
+    ),
+    natural_power_port(
+        "pow_add_one'", "natPowAddOnePrime",
+        ("pow(x, add(n, Nat::Succ { prev: Nat::Zero }))", "mul(x, pow(x, n))"), "pow_succ_prime(x, n);",
+    ),
+    natural_power_port(
+        "one_pow", "natOnePow",
+        ("pow(Nat::Succ { prev: Nat::Zero }, n)", "Nat::Succ { prev: Nat::Zero }"), "one_pow(prev);",
+    ),
+    natural_power_port(
+        "pow_two", "natPowTwo",
+        ("pow(x, Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } })", "mul(x, x)"), "pow_one(x);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_add", "natPowAdd",
+        ("pow(x, add(m, n))", "mul(pow(x, m), pow(x, n))"), "pow_add(x, m, prev);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_add'", "natPowAddPrime",
+        ("pow(x, add(m, n))", "mul(pow(x, n), pow(x, m))"), "mul_comm(pow(x, m), pow(x, n));", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_mul", "natPowMul",
+        ("pow(x, mul(m, n))", "pow(pow(x, m), n)"), "pow_mul(x, m, prev);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "pow_mul'", "natPowMulPrime",
+        ("pow(x, mul(m, n))", "pow(pow(x, n), m)"), "pow_mul(x, n, m);", axioms=("propext",),
+    ),
+    natural_power_port(
+        "mul_pow", "natMulPow",
+        ("pow(mul(x, y), n)", "mul(pow(x, n), pow(y, n))"), "mul_pow(x, y, prev);", axioms=("propext",),
     ),
     *integer_order_ports(),
     Port(

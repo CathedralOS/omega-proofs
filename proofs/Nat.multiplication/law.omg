@@ -248,3 +248,122 @@ ensures |proof|::Identity::<Nat>(mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b
     mul_left_comm(b, c, d);
     mul_assoc(a, c, mul(b, d));
 }
+
+// Lean raises a natural number to a power by recursion on the exponent.
+machine pow(a: Nat, n: Nat) -> Nat
+terminates by n
+{
+    transition n {
+        Nat::Zero -> Nat::Succ { prev: Nat::Zero },
+        Nat::Succ { prev } -> (mul(pow(a, prev), a))
+    }
+}
+
+public machine pow_zero(x: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, Nat::Zero), Nat::Succ { prev: Nat::Zero })
+{}
+
+public machine pow_succ(x: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, Nat::Succ { prev: n }), mul(pow(x, n), x))
+{}
+
+public machine pow_add_one(x: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, add(n, Nat::Succ { prev: Nat::Zero })), mul(pow(x, n), x))
+{}
+
+public machine pow_one(x: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, Nat::Succ { prev: Nat::Zero }), x)
+{
+    one_mul(x);
+}
+
+public machine pow_succ_prime(x: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, Nat::Succ { prev: n }), mul(x, pow(x, n)))
+{
+    mul_comm(pow(x, n), x);
+}
+
+public machine pow_add_one_prime(x: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, add(n, Nat::Succ { prev: Nat::Zero })), mul(x, pow(x, n)))
+{
+    pow_succ_prime(x, n);
+}
+
+public machine one_pow(n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(pow(Nat::Succ { prev: Nat::Zero }, n), Nat::Succ { prev: Nat::Zero })
+{
+    transition n {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: Nat) {
+        one_pow(prev);
+    }
+}
+
+public machine pow_two(x: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } }), mul(x, x))
+{
+    pow_one(x);
+}
+
+public machine pow_add(x: Nat, m: Nat, n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(pow(x, add(m, n)), mul(pow(x, m), pow(x, n)))
+{
+    transition n {
+        Nat::Zero -> base(x, m),
+        Nat::Succ { prev } -> step(x, m, prev)
+    }
+    machine base(x: Nat, m: Nat) { mul_one(pow(x, m)); }
+    machine step(x: Nat, m: Nat, prev: Nat) {
+        pow_add(x, m, prev);
+        mul_assoc(pow(x, m), pow(x, prev), x);
+    }
+}
+
+public machine pow_add_prime(x: Nat, m: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, add(m, n)), mul(pow(x, n), pow(x, m)))
+{
+    pow_add(x, m, n);
+    mul_comm(pow(x, m), pow(x, n));
+}
+
+public machine pow_mul(x: Nat, m: Nat, n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(pow(x, mul(m, n)), pow(pow(x, m), n))
+{
+    transition n {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(x, m, prev)
+    }
+    machine base() {}
+    machine step(x: Nat, m: Nat, prev: Nat) {
+        pow_add(x, mul(m, prev), m);
+        pow_mul(x, m, prev);
+    }
+}
+
+public machine pow_mul_prime(x: Nat, m: Nat, n: Nat)
+ensures |proof|::Identity::<Nat>(pow(x, mul(m, n)), pow(pow(x, n), m))
+{
+    mul_comm(m, n);
+    pow_mul(x, n, m);
+}
+
+public machine mul_pow(x: Nat, y: Nat, n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(pow(mul(x, y), n), mul(pow(x, n), pow(y, n)))
+{
+    transition n {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(x, y, prev)
+    }
+    machine base() {}
+    machine step(x: Nat, y: Nat, prev: Nat) {
+        mul_pow(x, y, prev);
+        mul_mul_mul_comm(pow(x, prev), pow(y, prev), x, y);
+    }
+}
