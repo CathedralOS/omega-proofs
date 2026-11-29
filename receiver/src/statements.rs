@@ -11,6 +11,9 @@ pub(crate) enum Order {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Port {
+    WordAndComm(IntegerType),
+    WordOrComm(IntegerType),
+    WordXorSelf(IntegerType),
     AndComm,
     AndAssoc,
     EqSymm,
@@ -35,11 +38,6 @@ impl Port {
             _ => {
                 let unknown = || format!("unknown theorem {id:?}");
                 let (carrier, theorem) = id.split_once('.').ok_or_else(unknown)?;
-                let order = match theorem {
-                    "le_trans" => Order::NonStrict,
-                    "lt_trans" => Order::Strict,
-                    _ => return Err(unknown().into()),
-                };
                 let (sign, width) = match carrier {
                     "UInt8" => (IntegerSign::Unsigned, 8),
                     "UInt16" => (IntegerSign::Unsigned, 16),
@@ -51,9 +49,20 @@ impl Port {
                     "Int64" => (IntegerSign::Signed, 64),
                     _ => return Err(unknown().into()),
                 };
-                Ok(Self::IntegerTransitivity {
-                    order,
-                    ty: IntegerType::new(sign, width)?,
+                let ty = IntegerType::new(sign, width)?;
+                Ok(match theorem {
+                    "and_comm" => Self::WordAndComm(ty),
+                    "or_comm" => Self::WordOrComm(ty),
+                    "xor_self" => Self::WordXorSelf(ty),
+                    "lt_trans" => Self::IntegerTransitivity {
+                        order: Order::Strict,
+                        ty,
+                    },
+                    "le_trans" => Self::IntegerTransitivity {
+                        order: Order::NonStrict,
+                        ty,
+                    },
+                    _ => return Err(unknown().into()),
                 })
             }
         }
@@ -61,6 +70,8 @@ impl Port {
 
     pub(crate) fn negative(self) -> &'static str {
         match self {
+            Self::WordAndComm(_) | Self::WordOrComm(_) => "a change to the right operand",
+            Self::WordXorSelf(_) => "the negation of the XOR identity",
             Self::AndComm | Self::AndAssoc => "the OR goal",
             Self::EqSymm | Self::EqTrans => "the disequality goal",
             Self::IntegerTransitivity { .. } => "the reversed-order goal",
@@ -69,11 +80,15 @@ impl Port {
 
     pub(crate) fn contract(self) -> Result<Contract> {
         let arity = match self {
-            Self::AndComm | Self::EqSymm => 2,
+            Self::AndComm | Self::EqSymm | Self::WordAndComm(_) | Self::WordOrComm(_) => 2,
+            Self::WordXorSelf(_) => 1,
             Self::AndAssoc | Self::EqTrans | Self::IntegerTransitivity { .. } => 3,
         };
         let ty = match self {
-            Self::IntegerTransitivity { ty, .. } => ScalarType::Integer(ty),
+            Self::IntegerTransitivity { ty, .. }
+            | Self::WordAndComm(ty)
+            | Self::WordOrComm(ty)
+            | Self::WordXorSelf(ty) => ScalarType::Integer(ty),
             _ => ScalarType::Boolean,
         };
         let subjects: Vec<_> = (1..=arity)
@@ -84,6 +99,27 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         let (premises, goal, false_goal) = match self {
+            Self::WordAndComm(ty) | Self::WordOrComm(ty) => {
+                let x = values[0].clone();
+                let y = values[1].clone();
+                let op = if matches!(self, Self::WordAndComm(_)) {
+                    ScalarTerm::integer_bitwise_and
+                } else {
+                    ScalarTerm::integer_bitwise_or
+                };
+                let lhs = op(ty, x.clone(), y.clone())?;
+                (
+                    vec![],
+                    equal(lhs.clone(), op(ty, y, x.clone())?)?,
+                    equal(lhs, x)?,
+                )
+            }
+            Self::WordXorSelf(ty) => {
+                let x = values[0].clone();
+                let lhs = ScalarTerm::integer_bitwise_xor(ty, x.clone(), x)?;
+                let goal = equal(lhs, ScalarTerm::integer(ty, ty.zero())?)?;
+                (vec![], goal.clone(), implies(goal, Proposition::Falsehood))
+            }
             Self::IntegerTransitivity { order, .. } => {
                 let [x, y, z] = values.as_slice() else {
                     unreachable!()
@@ -169,6 +205,9 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         match self {
+            Self::WordAndComm(_) | Self::WordOrComm(_) | Self::WordXorSelf(_) => self
+                .contract()
+                .is_ok_and(|c| c.subjects == subjects && c.premises == premises && c.goal == *goal),
             Self::IntegerTransitivity { order, .. } => {
                 let [x, y, z] = vals.as_slice() else {
                     return false;

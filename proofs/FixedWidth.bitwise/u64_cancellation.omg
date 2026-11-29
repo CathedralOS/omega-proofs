@@ -1,0 +1,105 @@
+use u64.omg as bits;
+
+machine complement_both(a: u64, b: u64)
+requires a == b
+ensures (~a) == (~b)
+{}
+
+machine xor_both_right(a: u64, b: u64, c: u64)
+requires a == b
+ensures (a ^ c) == (b ^ c)
+{}
+
+machine xor_both_left(a: u64, b: u64, c: u64)
+requires a == b
+ensures (c ^ a) == (c ^ b)
+{}
+
+machine undo_xor_right(a: u64, c: u64)
+ensures ((a ^ c) ^ c) == a
+{}
+
+machine undo_xor_left(a: u64, c: u64)
+ensures (c ^ (c ^ a)) == a
+{}
+
+public machine not_eq_comm_forward(x0: u64, x1: u64)
+requires ((~x0) == x1)
+ensures (x0 == (~x1))
+{
+    complement_both(~x0, x1);
+    |bits|::not_not(x0);
+}
+
+public machine not_eq_comm_backward(x0: u64, x1: u64)
+requires (x0 == (~x1))
+ensures ((~x0) == x1)
+{
+    complement_both(x0, ~x1);
+    |bits|::not_not(x1);
+}
+
+public machine not_inj_forward(x0: u64, x1: u64)
+requires ((~x0) == (~x1))
+ensures (x0 == x1)
+{
+    complement_both(~x0, ~x1);
+    |bits|::not_not(x0);
+    |bits|::not_not(x1);
+}
+
+public machine not_inj_backward(x0: u64, x1: u64)
+requires (x0 == x1)
+ensures ((~x0) == (~x1))
+{
+    complement_both(x0, x1);
+}
+
+public machine xor_eq_zero_iff_forward(x0: u64, x1: u64)
+requires ((x0 ^ x1) == 0u64)
+ensures (x0 == x1)
+{
+    xor_both_right(x0 ^ x1, 0u64, x1);
+    undo_xor_right(x0, x1);
+    |bits|::zero_xor(x1);
+}
+
+public machine xor_eq_zero_iff_backward(x0: u64, x1: u64)
+requires (x0 == x1)
+ensures ((x0 ^ x1) == 0u64)
+{
+    xor_both_right(x0, x1, x1);
+    |bits|::xor_self(x1);
+}
+
+public machine xor_left_inj_forward(x0: u64, x1: u64, x2: u64)
+requires ((x0 ^ x2) == (x1 ^ x2))
+ensures (x0 == x1)
+{
+    xor_both_right(x0 ^ x2, x1 ^ x2, x2);
+    undo_xor_right(x0, x2);
+    undo_xor_right(x1, x2);
+}
+
+public machine xor_left_inj_backward(x0: u64, x1: u64, x2: u64)
+requires (x0 == x1)
+ensures ((x0 ^ x2) == (x1 ^ x2))
+{
+    xor_both_right(x0, x1, x2);
+}
+
+public machine xor_right_inj_forward(x0: u64, x1: u64, x2: u64)
+requires ((x2 ^ x0) == (x2 ^ x1))
+ensures (x0 == x1)
+{
+    xor_both_left(x2 ^ x0, x2 ^ x1, x2);
+    undo_xor_left(x0, x2);
+    undo_xor_left(x1, x2);
+}
+
+public machine xor_right_inj_backward(x0: u64, x1: u64, x2: u64)
+requires (x0 == x1)
+ensures ((x2 ^ x0) == (x2 ^ x1))
+{
+    xor_both_left(x0, x1, x2);
+}

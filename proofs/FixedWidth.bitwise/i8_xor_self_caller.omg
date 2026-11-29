@@ -1,0 +1,10 @@
+use i8.omg as law;
+data LawContract = machine(x: i8) ensures (x ^ x) == 0i8;
+machine use_law<Law: LawContract>(x: i8)
+ensures (x ^ x) == 0i8
+{
+    Law(x);
+}
+machine main() {
+    use_law::<|law|::xor_self>(5i8);
+}

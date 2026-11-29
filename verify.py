@@ -42,6 +42,7 @@ class Port:
     run_source: bool = False
     inventory_module: str = ""
     compiled_integer_form: str = ""
+    saved_caller: str = "main.omg"
 
 
 def product_ports():
@@ -1748,13 +1749,38 @@ def fixed_width_ring_ports():
     signed = (((), "mul_comm zero_sub"), (("propext", "Quot.sound"), "sub_sub"))
     unsigned = ((("propext",), "mul_comm zero_sub"), ((), "neg_one_eq"),
                 (("propext", "Quot.sound"), "sub_eq_add_mul"))
+    yield from fixed_width_equation_ports("FixedWidth.ring", common, signed, unsigned)
+
+
+def fixed_width_bitwise_ports():
+    quot = ("propext", "Quot.sound")
+    choice = ("propext", "Classical.choice", "Quot.sound")
+    common = (
+        (quot, "and_assoc and_comm and_self and_zero not_neg_one not_zero or_assoc or_comm "
+         "or_self or_zero xor_assoc xor_comm xor_self xor_zero zero_and zero_or zero_xor"),
+        (choice, "and_neg_one and_not_self neg_add_mul_eq_mul_not neg_eq_not_add "
+         "neg_mul_not_eq_add_mul neg_one_and neg_one_or neg_one_xor not_and_self "
+         "not_eq_neg_sub not_not not_or_self not_xor or_neg_one or_not_self xor_neg_one xor_not"),
+    )
+    for port in fixed_width_equation_ports("FixedWidth.bitwise", common, ((choice, "not_eq_neg_add"),), ()):
+        scalar = Path(port.source_name).stem
+        if scalar in ("i8", "u16") and port.lean_theorem in ("and_comm", "or_comm", "xor_self"):
+            port = replace(port, replay=True, saved_caller=f"{scalar}_{port.lean_theorem}_caller.omg")
+        yield port
+    yield from fixed_width_implication_ports("FixedWidth.bitwise", (
+        (choice, "not_eq_comm not_inj"),
+        (quot, "xor_eq_zero_iff xor_left_inj xor_right_inj"),
+    ))
+
+
+def fixed_width_equation_ports(directory, common, signed, unsigned):
     for width in INTEGER_WIDTHS:
         for carrier, scalar, extra in ((f"Int{width}", f"i{width}", signed),
                                       (f"UInt{width}", f"u{width}", unsigned)):
             for axioms, names in (*common, *extra):
                 for name in names.split():
-                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
-                               source_directory="FixedWidth.ring", source_name=f"{scalar}.omg",
+                    yield Port(f"{carrier}.{name}", "FixedWidthEquations", name, [], replay=False,
+                               source_directory=directory, source_name=f"{scalar}.omg",
                                axiom_dependencies=axioms, compiled_integer_form="equation")
 
 
@@ -1764,17 +1790,21 @@ def fixed_width_cancellation_ports():
          "left_eq_add right_eq_add sub_eq_iff_eq_add sub_left_inj"),
         (("propext", "Quot.sound"), "neg_inj neg_ne_zero sub_right_inj"),
     )
+    yield from fixed_width_implication_ports("FixedWidth.ring", laws)
+
+
+def fixed_width_implication_ports(directory, laws):
     for width in INTEGER_WIDTHS:
         for carrier, scalar in ((f"Int{width}", f"i{width}"), (f"UInt{width}", f"u{width}")):
             for axioms, names in laws:
                 for name in names.split():
-                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
-                               source_directory="FixedWidth.ring", source_name=f"{scalar}_cancellation.omg",
+                    yield Port(f"{carrier}.{name}", "FixedWidthEquations", name, [], replay=False,
+                               source_directory=directory, source_name=f"{scalar}_cancellation.omg",
                                source_dependencies=(f"{scalar}.omg",), axiom_dependencies=axioms,
                                compiled_integer_form="equivalence")
 
 
-def check_ring_statement(port, report, source):
+def check_integer_statement(port, report, source):
     row = compiled_statement(port, report)
     scalar = row["scalar"]
     if row["form"] != port.compiled_integer_form:
@@ -2559,6 +2589,7 @@ PORTS = (
     *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
     *fixed_width_ring_ports(),
+    *fixed_width_bitwise_ports(),
     *fixed_width_cancellation_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
@@ -3048,7 +3079,7 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     if port.compiled_boolean_form:
         controls = check_boolean_statement(port, lean_report, text)
     elif port.compiled_integer_form:
-        controls = check_ring_statement(port, lean_report, text)
+        controls = check_integer_statement(port, lean_report, text)
     else:
         dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
                         if port.axiom_dependencies else "does not depend on any axioms")
@@ -3084,7 +3115,7 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
               f"Evidence: {out}", flush=True)
         return
     artifact = out / "theorem.psi"
-    compiler("--emit-psi", str(artifact), source.name if port.run_source else "main.omg")
+    compiler("--emit-psi", str(artifact), source.name if port.run_source else port.saved_caller)
     execution = compiler("run", str(artifact))
     (out / "omega-run.log").write_text(execution, encoding="utf-8")
     if "Psi exit 0" not in execution.splitlines():
@@ -3149,6 +3180,13 @@ def verify_artifact_substitutions(out, receiver=None):
                     ("relation", f"{prefix}{width}.{other_relation}"),
                 ):
                     refuse(port, supplied, out / port / f"cross-{kind}-refusal.log")
+    for expected, supplied, label in (
+        ("Int8.or_comm", "Int8.and_comm", "operation"),
+        ("UInt8.and_comm", "Int8.and_comm", "signedness"),
+        ("Int16.and_comm", "Int8.and_comm", "width"),
+        ("Int8.xor_self", "UInt16.xor_self", "carrier"),
+    ):
+        refuse(expected, supplied, out / supplied / f"word-{label}-refusal.log")
     print("Receiver refused the cross-theorem, cross-width, cross-sign and cross-relation substitutions.", flush=True)
 
 
