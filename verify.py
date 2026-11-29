@@ -227,6 +227,35 @@ def interval_control(machine, original, replacement, reason="no available equali
     return NegativeControl(original, replacement, (f"cannot prove ensures contract for `ico_{machine}`", reason))
 
 
+def padded_prefix_ports():
+    def port(name, wrapper, machine, changes, axioms):
+        controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{machine}`",))
+                    for before, after in changes]
+        return Port(f"List.{name}", "MathlibListTakeD", wrapper, controls, source_directory="Mathlib.List.takeD",
+                    mathlib_module="Mathlib.Data.List.TakeDrop", axiom_dependencies=axioms, replay=False)
+
+    yield port("takeD_length", "paddedLength", "take_d_length", [
+        ("length::<T>(take_d::<T>(n, xs, pad)), n)", "length::<T>(take_d::<T>(n, xs, pad)), length::<T>(xs))"),
+        ("take_d_length::<T>(prev, tail_of::<T>(xs), pad);", ""),
+    ], ())
+    yield port("takeD_left", "paddedLeft", "take_d_left", [
+        ("take_d::<T>(length::<T>(xs), append::<T>(xs, ys), pad), xs)",
+         "take_d::<T>(length::<T>(xs), append::<T>(xs, ys), pad), ys)"),
+        ("take_d_left::<T>(tail, ys, pad);", ""),
+    ], ("propext",))
+    signature = "public machine take_d_eq_take<T>(prefix: List<T>, suffix: List<T>, pad: T)"
+    statement = (signature + "\nensures |proof|::Identity::<List<T>>(\n"
+                 "    take_d::<T>(length::<T>(prefix), append::<T>(prefix, suffix), pad),\n"
+                 "    take::<T>(length::<T>(prefix), append::<T>(prefix, suffix)))")
+    unconstrained = statement.replace("pad: T)", "pad: T, n: Nat)").replace("length::<T>(prefix)", "n")
+    yield port("takeD_eq_take", "paddedEqTake", "take_d_eq_take", [
+        (statement, statement.replace("take::<T>(length::<T>(prefix)", "take::<T>(length::<T>(suffix)")),
+        (statement, unconstrained),
+        ("    take_d_left::<T>(prefix, suffix, pad);\n", ""),
+        ("    take_left::<T>(prefix, suffix);\n", ""),
+    ], ())
+
+
 def list_interval_port(name, wrapper, controls, axioms=("propext",)):
     return Port(f"List.Ico.{name}", "MathlibListIntervals", wrapper, controls,
                 source_directory="Mathlib.List.Ico", mathlib_module="Mathlib.Data.List.Intervals",
@@ -565,6 +594,7 @@ PORTS = (
         interval_control("succ_singleton", "    sub_succ_self(n);\n", ""),
     ]),
     *interval_ports(),
+    *padded_prefix_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
