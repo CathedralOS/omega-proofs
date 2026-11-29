@@ -124,7 +124,7 @@ fn walk(s:&mut TermArena,root:Handle,scope:u32,op:Operation)->(r:Result<Handle,(
     }
 }
 #[verifier::exec_allows_no_decreases_clause]
-fn shift(s:&mut TermArena,x:Handle,cutoff:u32,amount:u32)->(r:Result<Handle,()>)
+pub(super) fn shift(s:&mut TermArena,x:Handle,cutoff:u32,amount:u32)->(r:Result<Handle,()>)
     requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,x)
     ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
         (amount==0 || closed_argument(old(s),x)) ==> *final(s)==*old(s) && r==Ok(x),

@@ -162,7 +162,7 @@ def controls(verus, compiler, program, out):
             "compare_supplied_recursor_to_itself",
             "structurally_equal(rec_decl.ty, expected_rec_ty)",
             "structurally_equal(rec_decl.ty, rec_decl.ty)",
-            "member_guard",
+            "matches_built",
             "postcondition not satisfied",
         ),
     ):

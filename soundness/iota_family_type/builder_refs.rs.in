@@ -1,0 +1,55 @@
+pub(super) proof fn lift_references(a:&Arena,h:Handle,t:Tree,depth:nat,cut:nat,n:nat)
+    requires denotes(a,h,t,depth)
+    ensures type_references(Some(rewrite(t,Rewrite::Lift(n),cut)))==type_references(Some(t))
+    decreases depth,
+{
+    reveal(type_references);
+    let result=rewrite(t,Rewrite::Lift(n),cut);
+    if n==0 {return;}
+    unfold(a,h,t,depth);let row=read(a,h).unwrap();let es=super::edges(&row);
+    if t->Node_label is Variable {
+        assert(row is Variable);reveal(super::edges);assert(t->Node_children.len()==0);assert(result->Node_children.len()==0);
+    } else {
+        assert forall|i:int|0<=i<t->Node_children.len() implies
+            type_references(Some(#[trigger] result->Node_children[i]))==type_references(Some(t->Node_children[i])) by {
+            lift_references(a,es[i].0,t->Node_children[i],(depth-1) as nat,(cut+t->Node_binders[i]) as nat,n);
+        }
+    }
+    assert(type_references(Some(t)) =~= type_references(Some(result))) by {
+        assert forall|k:u32| mentions(t,k)==mentions(result,k) by {
+            reveal_with_fuel(mentions,2);
+            if mentions(t,k) && !(t->Node_label matches Label::Global(u,_) && u==k) {
+                let i=choose|i:int|0<=i<t->Node_children.len() && mentions(#[trigger] t->Node_children[i],k);
+                assert(type_references(Some(t->Node_children[i])).contains(k));
+                assert(type_references(Some(result->Node_children[i])).contains(k));
+                assert(mentions(result->Node_children[i],k));
+            }
+            if mentions(result,k) && !(result->Node_label matches Label::Global(u,_) && u==k) {
+                let i=choose|i:int|0<=i<result->Node_children.len() && mentions(#[trigger] result->Node_children[i],k);
+                assert(type_references(Some(result->Node_children[i])).contains(k));
+                assert(type_references(Some(t->Node_children[i])).contains(k));
+                assert(mentions(t->Node_children[i],k));
+            }
+        }
+    }
+}
+pub(super) proof fn binary_references(t:Tree,x:Tree,y:Tree)
+    requires t->Node_label is Compound,t->Node_children==seq![x,y]
+    ensures type_references(Some(t))==type_references(Some(x)).union(type_references(Some(y)))
+{
+    assert forall|k:u32| mentions(t,k)==(mentions(x,k)||mentions(y,k)) by {
+        if mentions(t,k) {
+            let i=choose|j:int|0<=j<t->Node_children.len() && mentions(#[trigger] t->Node_children[j],k);
+            assert(i==0 || i==1);
+        }
+        if mentions(x,k) {assert(mentions(t->Node_children[0],k));}
+        if mentions(y,k) {assert(mentions(t->Node_children[1],k));}
+    }
+    assert(type_references(Some(t)) =~= type_references(Some(x)).union(type_references(Some(y))));
+}
+pub(super) proof fn leaf_references(t:Tree)
+    requires t->Node_children.len()==0
+    ensures type_references(Some(t))==(match t->Node_label {Label::Global(i,_)=>ISet::empty().insert(i),_=>ISet::empty()})
+{
+    assert(type_references(Some(t)) =~= (match t->Node_label {Label::Global(i,_)=>ISet::empty().insert(i),_=>ISet::empty()}));
+}

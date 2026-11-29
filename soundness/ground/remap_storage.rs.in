@@ -15,7 +15,7 @@ fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(x):Ghost<Rewrite>)->(r:bool)
     r
 }
 // A successful insertion preserves all old roots and all authenticated summaries.
-fn insert(s:&mut TermArena,t:Term)->(r:Result<Handle,()>)
+pub(super) fn insert(s:&mut TermArena,t:Term)->(r:Result<Handle,()>)
     requires allocation_ready(&old(s).terms),variable_bounds(old(s)),!(t is Dummy),
         forall|i:int|0<=i<edges(&t).len() ==> #[trigger] known(&old(s).terms,edges(&t)[i].0)
     ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),

@@ -1,0 +1,48 @@
+type Refs=ISet<u32>;
+#[derive(Copy,Clone)]
+struct N {h:Handle,refs:Ghost<Refs>}
+pub(super) closed spec fn names(a:&Arena,h:Handle)->Refs {grant_walk::type_references(Some(witness(a,h).0))}
+spec fn backed(a:&Arena,x:N)->bool {known(a,x.h) && names(a,x.h)==x.refs@}
+pub(super) closed spec fn ready(s:&TermArena)->bool {allocation_ready(&s.terms) && variable_bounds(s)}
+pub(super) closed spec fn extends(a:&Arena,b:&Arena)->bool {
+    forall|h:Handle| #[trigger] known(a,h) ==> known(b,h) && witness(a,h).0==witness(b,h).0 && names(b,h)==names(a,h)
+}
+proof fn frame(a:&Arena,b:&Arena) requires b.keeps(a) ensures extends(a,b)
+{assert forall|h:Handle| #[trigger] known(a,h) implies known(b,h) && witness(a,h).0==witness(b,h).0 && names(b,h)==names(a,h) by {old_witness(a,b,h);}}
+proof fn trans(a:&Arena,b:&Arena,c:&Arena) requires extends(a,b),extends(b,c) ensures extends(a,c)
+{assert forall|h:Handle| #[trigger] known(a,h) implies known(c,h) && witness(a,h).0==witness(c,h).0 && names(a,h)==names(c,h) by {assert(known(b,h));}}
+fn original(s:&TermArena,h:Handle)->(v:N)
+    requires known(&s.terms,h) ensures backed(&s.terms,v),v.h==h
+{N{h,refs:Ghost(names(&s.terms,h))}}
+fn leaf(s:&mut TermArena,row:Term)->(r:Result<N,()>)
+    requires ready(old(s)),row is Sort || row is Variable || row is Constant
+    ensures ready(final(s)),extends(&old(s).terms,&final(s).terms),r matches Ok(v) ==> backed(&final(s).terms,v) &&
+        v.refs@==(match row {Term::Constant{declaration,..}=>Refs::empty().insert(declaration),_=>Refs::empty()})
+{
+    proof {reveal(edges);}
+    let ghost prev=s.terms;let result=physical_remap::insert(s,row);proof {frame(&prev,&s.terms);}
+    let h=result?;
+    proof {let t=witness(&s.terms,h).0;assert(t->Node_children.len()==0);grant_walk::leaf_references(t);}
+    Ok(original(s,h))
+}
+fn combine(s:&mut TermArena,x:N,y:N,pi:bool)->(r:Result<N,()>)
+    requires ready(old(s)),backed(&old(s).terms,x),backed(&old(s).terms,y)
+    ensures ready(final(s)),extends(&old(s).terms,&final(s).terms),r matches Ok(v) ==> backed(&final(s).terms,v) &&
+        v.refs@==x.refs@.union(y.refs@)
+{
+    let row=if pi {Term::Pi{domain:x.h,codomain:y.h}} else {Term::Apply{function:x.h,argument:y.h}};
+    let ghost a=s.terms;proof {reveal(edges);assert forall|i:int|0<=i<edges(&row).len() implies #[trigger] known(&a,edges(&row)[i].0) by {assert(i==0 || i==1);}}
+    let result=physical_remap::insert(s,row);proof {frame(&a,&s.terms);}let h=result?;
+    proof {let t=witness(&s.terms,h).0;assert(t->Node_children =~= seq![witness(&a,x.h).0,witness(&a,y.h).0]);
+        grant_walk::binary_references(t,witness(&a,x.h).0,witness(&a,y.h).0);}
+    Ok(original(s,h))
+}
+fn shifted(s:&mut TermArena,x:N,cut:u32,n:u32)->(r:Result<N,()>)
+    requires ready(old(s)),backed(&old(s).terms,x)
+    ensures ready(final(s)),extends(&old(s).terms,&final(s).terms),r matches Ok(v) ==> backed(&final(s).terms,v) && v.refs@==x.refs@
+{
+    let ghost a=s.terms;let result=physical_remap::shift(s,x.h,cut,n);
+    proof {frame(&a,&s.terms);}let h=result?;
+    proof {let w=witness(&a,x.h);witness_valid(&a,x.h);grant_walk::lift_references(&a,x.h,w.0,w.1,cut as nat,n as nat);}
+    Ok(original(s,h))
+}

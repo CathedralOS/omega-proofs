@@ -1,0 +1,57 @@
+// Only row metadata and equality against this call's returned canonical tree
+// can establish admission. The built handles are a ghost record of the loop.
+pub(super) closed spec fn position(b:&Block,m:int)->int {b.base as int+b.indices.len()+b.ctors.len()+m}
+spec fn accepted(a:&Arena,c:&Certificate,b:&Block,start:&Arena,m:int,h:Handle)->bool {
+    let row=c.signature@[position(b,m)];
+    known(a,h) && known(a,physical(row.ty)) && row.kind==DeclarationKind::Recursor{inductive:(b.base as int+m) as u32} &&
+    row.body.is_none() && row.level_arity==b.level as int+1 &&
+    witness(a,physical(row.ty)).0==witness(a,h).0 && names(a,h)==b.references(start)
+}
+spec fn accepted_prefix(a:&Arena,c:&Certificate,b:&Block,start:&Arena,hs:Seq<Handle>)->bool {
+    forall|m:int|0<=m<hs.len() ==> accepted(a,c,b,start,m,#[trigger] hs[m])
+}
+pub(super) closed spec fn admitted(s:&TermArena,c:&Certificate,b:&Block,start:&Arena,hs:Seq<Handle>)->bool {
+    hs.len()==b.indices.len() && position(b,b.indices.len() as int)<=c.signature.len() && position(b,b.indices.len() as int)<=u32::MAX as int+1 &&
+    accepted_prefix(&s.terms,c,b,start,hs)
+}
+spec fn supplied(a:&Arena,c:&Certificate,b:&Block,m:int)->bool {known(a,physical(c.signature@[position(b,m)].ty))}
+pub(super) closed spec fn inputs(s:&TermArena,c:&Certificate,b:&Block)->bool {
+    ready(s) && b.valid(&s.terms) && b.level<u32::MAX && position(b,b.indices.len() as int)<=c.signature.len() &&
+    position(b,b.indices.len() as int)<=u32::MAX as int+1 &&
+    forall|m:int|0<=m<b.indices.len() ==> #[trigger] supplied(&s.terms,c,b,m)
+}
+#[verifier::loop_isolation(false)]
+pub(super) fn check_recursors(s:&mut TermArena,c:&Certificate,b:&Block)->(r:Result<Ghost<Seq<Handle>>,()>)
+    requires inputs(old(s),c,b)
+    ensures r matches Ok(gs) ==> admitted(final(s),c,b,&old(s).terms,gs@)
+{
+    let ghost start=s.terms;let ghost mut built:Seq<Handle>=seq![];
+    let d=b.counts();
+    for m in 0..d.nm
+        invariant ready(s),extends(&start,&s.terms),built.len()==m,accepted_prefix(&s.terms,c,b,&start,built),
+    {
+        let idx=b.base as usize+d.nm+d.nc+m;let row=&c.signature[idx];
+        if !shifted_equality::metadata(row,b.base+m as u32,b.level){return Err(());}
+        let ghost prev=s.terms;let h=build(s,Ghost(start),b,m)?;
+        proof {trans(&start,&prev,&s.terms);
+            assert forall|i:int|0<=i<built.len() implies accepted(&s.terms,c,b,&start,i,#[trigger] built[i]) by {
+                assert(accepted(&prev,c,b,&start,i,built[i]));}
+            assert(idx as int==position(b,m as int));assert(supplied(&start,c,b,m as int));assert(known(&start,physical(row.ty)));}
+        if !shifted_equality::matches_built(s,unpack(row.ty),h){return Err(());}
+        proof {assert(accepted(&s.terms,c,b,&start,m as int,h));built=built.push(h);}
+    }
+    Ok(Ghost(built))
+}
+pub(super) proof fn sibling(s:&TermArena,c:&Certificate,b:&Block,start:&Arena,hs:Seq<Handle>,a:usize,d:usize,
+        p:Seq<grant_walk::Syntax>)
+    requires admitted(s,c,b,start,hs),b.member(a),b.member(d),
+        grant_walk::sibling_path(judgment(*s,*c),p),p.len()>0,p.last()==grant_walk::Syntax::Decl(position(b,a as int) as u32)
+    ensures grant_walk::sibling_path(judgment(*s,*c),p.push(grant_walk::Syntax::Decl(position(b,d as int) as u32)))
+{
+    let j=judgment(*s,*c);let x=position(b,a as int) as u32;let y=position(b,d as int) as u32;
+    assert(accepted(&s.terms,c,b,start,a as int,hs[a as int]));
+    assert(accepted(&s.terms,c,b,start,d as int,hs[d as int]));
+    let left=witness(&s.terms,hs[a as int]).0;let right=witness(&s.terms,hs[d as int]).0;
+    assert(shifted_equality::checked_member(j,x,left));assert(shifted_equality::checked_member(j,y,right));
+    checked_sibling_step(j,p,x,y,left,right);
+}
