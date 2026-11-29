@@ -91,31 +91,46 @@ private def leaf : LeafCache.Primitives World where
 private abbrev heads : HeadMachine.Operations World :=
   ⟨fun h s => (some h,s),fun _ _ _ => none,fun _ _ _ => none⟩
 
-private def issue (s : State) := do
-  let body : SharedCache.Fresh (Nat × Nat) LeafCache.Fault := fun hs _ row table st => do
-    let (answer,heap) ← LeafCache.compute leaf pre hs row (st.2,table)
-    return (answer,heap.2,(st.1,heap.1))
-  let r ← SharedCache.run cache body [domain] carrier s.2.2 (s.1,s.2.1)
-  match r.event with
-  | .stored k | .hit k => return (k,r.heap.1,r.heap.2,r.table)
-  | .refused _ => none
+private def withComparison (call : List Key → State → Key → Key → Key → Option (Bool × State)) : RecursiveInference.Operations World where
+  leaves := leaf
+  heads := heads
+  insertPi d b s := if d = domain ∧ b = domain then some (result,s) else none
+  compare := call
+  replace b x s := if b = domain ∧ x = variableKey then some (domain,s) else none
+
+-- The carrier's universe inference calls the ordinary memoized driver. At
+-- depth one it has no dependent comparison child of its own.
+private abbrev childOps := withComparison (fun _ _ _ _ _ => none)
+private def issue (s : State) := memoized reader ids pre childOps cache 1 binders carrier s
+
+private def carrierResult (s : State) := match s.2.2 (0,carrier) with
+  | some k => some (k,s)
+  | none => some (successor,s.1,s.2.1,put s.2.2 (0,carrier) successor)
+
+private theorem carrier_computation : issue = carrierResult := by
+  funext s
+  obtain ⟨b,n,m⟩ := s
+  unfold issue memoized
+  simp only [RecursiveInference.replay]
+  unfold cachedStep SharedCache.run
+  cases lookup : m (0,carrier) with
+  | none | some =>
+    simp only [show LeafCache.selectedScope cache (binders.map fun i => ids[i.val]) carrier (b,n) = (0,(b,n)) from rfl,
+      lookup,carrierResult]
+    rfl
 
 private def classify (_ : List Key) : Root.SortCall World := fun s h k =>
   if h = carrier ∧ k = successor then (s,.ok false) else (s,.error ())
 
-private def comparison (ks : List Key) (s : State) (x d c : Key) : Option (Bool × State) := do
+private def compareUsing (inferCarrier : State → Option (Key × State)) (ks : List Key) (s : State) (x d c : Key) : Option (Bool × State) := do
   guard (ks = [domain] ∧ x = domain ∧ d = domain ∧ c = carrier)
-  let (k,after) ← issue s
+  let (k,after) ← inferCarrier s
   guard (k = successor)
   let (some last,.ok (.complete verdict)) := Root.compareQuery reader pre v ds heads (classify ks) ⟨x,d,c⟩ k (some after) | none
   return (verdict,last)
 
-private def operations : RecursiveInference.Operations World where
-  leaves := leaf
-  heads := heads
-  insertPi d b s := if d = domain ∧ b = domain then some (result,s) else none
-  compare := comparison
-  replace b x s := if b = domain ∧ x = variableKey then some (domain,s) else none
+private abbrev comparison := compareUsing issue
+private abbrev operations := withComparison comparison
 
 private def reported : Omega.DriverFlow.PiProgram.Calls (Root.ComparisonState World) Key Nat where
   infer i ks h k f := ∃ s after, i = some s ∧ ks = [domain] ∧ h = carrier ∧ k = successor ∧
@@ -153,7 +168,7 @@ private def operations_ok : Effects reader v pre ds operations where
     · intro _ _ _ _ _ yes; cases yes
   inserted := by
     intro d b s k after ok
-    dsimp [operations] at ok
+    dsimp [operations,withComparison] at ok
     split at ok
     · rename_i h; obtain ⟨rfl,rfl⟩ := h; cases ok; rfl
     contradiction
@@ -166,72 +181,36 @@ private def operations_ok : Effects reader v pre ds operations where
     by_cases chosen : ks = [domain] ∧ x = domain ∧ d = domain ∧ c = carrier
     · obtain ⟨rfl,rfl,rfl,rfl⟩ := chosen
       cases call : issue s with
-      | none => simp [comparison,call] at ok
+      | none => simp [comparison,compareUsing,call] at ok
       | some reply =>
         obtain ⟨k,last⟩ := reply
         by_cases right : k = successor
         · subst k
           have same : Root.compareQuery reader pre v ds heads (classify [domain]) ⟨domain,domain,carrier⟩ successor (some last) =
               (some last,.ok (.complete true)) := by rfl
-          simp [comparison,guard,call,same] at ok
+          simp [comparison,compareUsing,guard,call,same] at ok
           subst after
           exact ⟨1,successor,some last,last.1,last.2,last.1,last.2,.complete true,
             ⟨s,last,rfl,rfl,rfl,rfl,call,rfl⟩,rfl,same,rfl,rfl⟩
-        · simp [comparison,guard,call,right] at ok; contradiction
-    · simp [comparison,guard,chosen] at ok; contradiction
+        · simp [comparison,compareUsing,guard,call,right] at ok; contradiction
+    · simp [comparison,compareUsing,guard,chosen] at ok; contradiction
   substituted := by
     intro b a s k after ok
-    dsimp [operations] at ok
+    dsimp [operations,withComparison] at ok
     split at ok
     · rename_i chosen; obtain ⟨rfl,rfl⟩ := chosen; cases ok
       exact BetaReadback.Event.at_session (B:=.const 1) (x:=.var 0) (by decide)
     contradiction
 
-private theorem issue_hit (found : m (0,carrier) = some k) :
-    issue (b,n,m) = some (k,b,n,m) := by
-  unfold issue SharedCache.run
-  simp only [show LeafCache.selectedScope cache [domain] carrier (b,n) = (0,(b,n)) from rfl,found]
-  rfl
-
-private theorem issue_miss (absent : m (0,carrier) = none) :
-    issue (b,n,m) = some (successor,b,n,put m (0,carrier) successor) := by
-  unfold issue SharedCache.run
-  simp only [show LeafCache.selectedScope cache [domain] carrier (b,n) = (0,(b,n)) from rfl,absent]
-  rfl
-
-private abbrev query : Request Locals Key := LeafCache.request cache [domain] ctx carrier (0,0)
-private abbrev caller : List (Slot Locals Key) := [
-  .pending ⟨"Conversion",none,.converted⟩,.pending ⟨"ConversionScope",some .converted,.converted⟩,
-  .pending ⟨"Compared.Argument",some .converted,.inferred⟩]
-
-private theorem valid_carrier :
-    RecordedRequest v ds limit scopes query ∧ RecordedTyping ids reader (signature (v.graph ds)) ctx carrier successor := by
-  refine ⟨⟨index carrier (by decide),rfl,?_,by intro impossible; contradiction⟩,by decide,?_⟩
-  · rw [CacheScope.graphBound]; rfl
-  · exact ⟨.univ 0,.univ 1,.univ rfl,.univ rfl,.sort⟩
-
-private theorem recorded_carrier {s : State} (done : issue s = some (successor,last)) :
-    InferredInComparison reader v ds limit scopes s [domain] carrier successor (some last) := by
-  obtain ⟨b,n,m⟩ := s
-  cases found : m (0,carrier) with
-  | some k =>
-    rw [issue_hit found] at done
-    obtain ⟨rfl,rfl⟩ := Option.some.inj done
-    refine ⟨_,binders,query,caller,[],rfl,rfl,rfl,rfl,?_,by intro w mem; contradiction⟩
-    exact .next .start (by intro h same; contradiction)
-      (.hit ⟨.op "Infer" .inferred,[],.delivered .inferred⟩ (by decide) rfl rfl found)
-  | none =>
-    rw [issue_miss found] at done
-    obtain ⟨_,rfl⟩ := Option.some.inj done
-    refine ⟨_,binders,query,caller,[⟨query,successor⟩],rfl,rfl,rfl,rfl,?_,?_⟩
-    · let memo := Omega.DriverFlow.Handles.remember
-      have suspended : Invocation Compiled.operands Omega.DriverFlow.Compiled.program caller query m
-          ⟨.inferred successor,.memo query :: caller,m⟩ [] :=
-        .next .start (by intro h same; contradiction)
-          (.miss ⟨.op "Infer" .inferred,[memo],.delivered .inferred⟩ (by decide) rfl (fs:=[]) rfl found rfl)
-      exact .next suspended (by intro h same; intro eq; have impossible : 4 = 3 := congrArg List.length eq; omega)
-        (.record ⟨.frame memo,[],.delivered .inferred⟩ (by decide) rfl)
-    · intro w mem; obtain rfl := List.mem_singleton.mp mem; exact valid_carrier
+private def childEffects : Effects reader v pre ds childOps where
+  leaves := leaves_ok
+  heads := operations_ok.heads
+  inserted := operations_ok.inserted
+  Levels := Nat
+  sortCall := classify
+  compared := reported
+  comparison := by intro _ _ _ _ _ _ ok; contradiction
+  substituted := operations_ok.substituted
 
 private theorem heads_keep (table : Table Key) : HeadMachine.History (fun s => s.2 = table) heads := by
   constructor
@@ -239,12 +218,12 @@ private theorem heads_keep (table : Table Key) : HeadMachine.History (fun s => s
   · intro _ _ _ _ _ _ ok; cases ok
   · intro _ _ _ _ _ _ ok; cases ok
 
-private theorem callbacks : ComparisonCallbacks operations_ok limit scopes where
+private theorem callbacks : RecursiveCallbacks operations_ok childOps cache 1 limit scopes where
   inferred := by
-    intro s ks h k f yes
+    intro s ks h k f _ yes
     obtain ⟨_,last,same,rfl,rfl,rfl,done,rfl⟩ := yes
     cases same
-    exact recorded_carrier done
+    exact ⟨binders,ctx,last,rfl,rfl,rfl,done⟩
   sorted := by intro _ _ _ _ _ _ yes; contradiction
   inserted := by intro _ _ _ _ yes; contradiction
   shared := by
@@ -256,7 +235,10 @@ private theorem callbacks : ComparisonCallbacks operations_ok limit scopes where
     cases yes
   heads := heads_keep
 
-private theorem cache_ok : CacheEffects reader v ds limit scopes operations cache where
+private theorem cache_for {call : List Key → State → Key → Key → Key → Option (Bool × State)}
+    (checked : ∀ {ks s x d c last}, PhysicalHistory v ds (signature (v.graph ds)) limit scopes reader s.2.2 →
+      call ks s x d c = some (true,last) → WritesFrom reader v ds limit scopes s.2.2 last.2.2) :
+    CacheEffects reader v ds limit scopes (withComparison call) cache where
   covered := by
     intro h r known
     obtain ⟨xs,ys,eq,_⟩ := List.lookup_eq_some_iff.mp known
@@ -277,12 +259,19 @@ private theorem cache_ok : CacheEffects reader v ds limit scopes operations cach
   heads := heads_keep
   allocation := by
     intro r s k after ok
-    cases r <;> simp only [allocate,operations,leaf] at ok <;> try contradiction
+    cases r <;> simp only [allocate,withComparison,leaf] at ok <;> try contradiction
     all_goals repeat first | split at ok | contradiction | cases ok; rfl
-  shift := by intro h d s k after ok; dsimp [operations,leaf] at ok; split at ok <;> cases ok; rfl
+  shift := by intro h d s k after ok; dsimp [withComparison,leaf] at ok; split at ok <;> cases ok; rfl
   instantiate := by intro h s k after ok; cases ok; rfl
-  substitute := by intro b x s k after ok; dsimp [operations] at ok; split at ok <;> cases ok; rfl
-  comparison := comparison_writes operations_ok callbacks
+  substitute := by intro b x s k after ok; dsimp [withComparison] at ok; split at ok <;> cases ok; rfl
+  comparison := checked
+
+private theorem childCache : CacheEffects reader v ds limit scopes childOps cache :=
+  cache_for (by intro ks s x d c last past done; contradiction)
+
+private theorem cache_ok : CacheEffects reader v ds limit scopes operations cache :=
+  cache_for (recursive_comparison_writes (v:=v) (ds:=ds) (read:=reader) rfl rfl
+    operations_ok childEffects childCache callbacks)
 
 private abbrev initialTable : Table Key := fun _ => none
 private abbrev start : State := (2,0,initialTable)
@@ -305,7 +294,10 @@ theorem public_carrier_history :
       PhysicalTyping reader (signature (v.graph ds)) ⟨0,.empty⟩ @@TREE_LAMBDA@@ result ∧
       PhysicalHistory v ds (signature (v.graph ds)) limit scopes reader final.2.2 ∧
       inspect (result,final) = (result,0,1,some successor,some domainType,some domain) := by
-  have observed : run.map inspect = some (result,0,1,some successor,some domainType,some domain) := rfl
+  have observed : run.map inspect = some (result,0,1,some successor,some domainType,some domain) := by
+    unfold run operations comparison
+    rw [carrier_computation]
+    rfl
   obtain ⟨⟨out,final⟩,done,values⟩ := Option.map_eq_some_iff.mp observed
   have key : out = result := congrArg Prod.fst values
   subst out
