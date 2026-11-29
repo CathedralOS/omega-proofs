@@ -2,6 +2,9 @@
 // loops below are the reviewed production prefix-order machine.
 enum DecFrame {Successor,MaximumLeft,MaximumRight(Level)}
 struct DecInput<'a> { bytes:&'a Vec<u8>, pos:usize }
+spec fn decoded_row(t:&Term,handles:Seq<Handle>)->bool {
+    !(*t is Dummy) && forall|k:int| 0<=k<edges(t).len() ==> handles.contains(#[trigger] edges(t)[k].0)
+}
 fn decoded_lookup(handles:&[Handle],index:usize)->(r:Result<Handle,CodecError>)
     ensures index<handles.len() ==> r==Ok(handles@[index as int]),
         index>=handles.len() ==> r.is_err(),
@@ -69,11 +72,10 @@ impl<'a> DecInput<'a> {
         proof {assert(handles@[index as int]==h);}
         Ok(h)
     }
-    #[verifier::rlimit(32)]
+    @@READERS@@
     fn node(&mut self,handles:&[Handle])->(r:Result<Term,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
-            r matches Ok(t) ==> !(t is Dummy) &&
-              forall|k:int| 0<=k<edges(&t).len() ==> handles@.contains(#[trigger] edges(&t)[k].0),
+            r matches Ok(t) ==> decoded_row(&t,handles@),
     {
         proof {reveal(edges);}
         match self.octet()? {
@@ -85,10 +87,6 @@ impl<'a> DecInput<'a> {
         }
     }
 }
-// Summary folding is independent of represented trees. It cannot affect the
-// selected row or handle and the proof works for either optional result.
-#[verifier::external_body]
-fn decoded_summaries(_arena:&TermArena,_term:&Term)->(Option<u32>,Option<bool>){unimplemented!()}
 
 fn decoded_empty()->(r:TermArena)
     ensures r.terms.valid_metadata(),r.terms.items.len()==0,r.terms.active_count==0,
@@ -129,7 +127,8 @@ fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<H
                 assert(handles@.contains(edges(&term)[k].0));
             }
         }
-        let (required,flag)=decoded_summaries(&arena,&term);
+        let required=arena.row_bound(&term);
+        let flag=arena.row_parameters(&term);
         let ghost pre=arena.terms;
         let ghost old_handles=handles@;
         let h=arena.represented_insert(term,required,flag);

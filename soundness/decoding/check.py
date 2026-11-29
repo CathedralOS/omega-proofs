@@ -75,6 +75,7 @@ def fragment(compiler):
     )[0]
     rows = row_table(compiler)
     arms = []
+    readers = []
     described = set()
     for tag, name in re.findall(r"(\d+)\s*=>\s*(\w+)", unit):
         if rows[name] != (int(tag), []):
@@ -91,14 +92,26 @@ def fragment(compiler):
             f"if k=={i} {{assert(edges(&term)[k].0=={f});}}"
             for i, f in enumerate(fields)
         )
-        arms.append(f"""{tag}=>{{{reads} let term=Term::{name}{{{",".join(fields)}}};
-            proof {{ assert forall|k:int| 0<=k<edges(&term).len() implies handles@.contains(#[trigger] edges(&term)[k].0) by {{ {cases} }} }}
-            Ok(term) }},""")
+        arms.append(f"{tag}=>self.read_{name.lower()}(handles),")
+        readers.append(f"""
+    fn read_{name.lower()}(&mut self,handles:&[Handle])->(r:Result<Term,CodecError>)
+        requires old(self).valid(),
+        ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(t) ==> decoded_row(&t,handles@),
+    {{
+        {reads}
+        let term=Term::{name}{{{",".join(fields)}}};
+        proof {{ reveal(edges);
+            assert forall|k:int| 0<=k<edges(&term).len() implies handles@.contains(#[trigger] edges(&term)[k].0) by {{ {cases} }}
+        }}
+        Ok(term)
+    }}""")
     if described != set(rows) - {"Variable"}:
         raise ValueError("Incomplete decoded node tags")
     code = replace_once(
         (HERE / "parser.rs.in").read_text(encoding="utf-8"), "@@ROWS@@", "\n".join(arms)
     )
+    code = replace_once(code, "@@READERS@@", "\n".join(readers))
     machine = framing.body(src, "decode_level")
     machine = machine[machine.index("let mut frames = Vec::new();") :]
     machine = (
@@ -154,33 +167,14 @@ def check(verus, compiler, out, base):
             "parse_certificate",
         ),
     ):
-        path = out / (name + ".rs")
-        path.write_text(replace_once(model, old, new), encoding="utf-8")
-        result = subprocess.run(
-            [
-                verus,
-                "--crate-type=lib",
-                "--verify-root",
-                "--verify-function",
-                function,
-                path,
-            ],
-            capture_output=True,
-            check=False,
-            text=True,
+        verify_case(
+            verus,
+            out,
+            name,
+            replace_once(model, old, new),
+            "error: postcondition not satisfied",
+            function=function,
         )
-        report = result.stdout + result.stderr
-        (out / (name + ".log")).write_text(report, encoding="utf-8")
-        if (
-            not result.returncode
-            or "error: postcondition not satisfied" not in report
-            or not re.search(
-                r"^verification results:: \d+ verified, 1 errors \(partial verification with `--verify-\*`\)$",
-                report,
-                re.MULTILINE,
-            )
-        ):
-            raise RuntimeError(f"Unexpected result for {name}:\n{report}")
 
 
 if __name__ == "__main__":

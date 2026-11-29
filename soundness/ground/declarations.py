@@ -51,15 +51,17 @@ def include_source(compiler):
 
 def attach(receiver, compiler):
     include_source(compiler)
-    start = receiver.index("#[verifier::external_body]\nfn check_nonempty_signature")
-    end = receiver.index("#[verifier::external_body]\nfn inferred_sort", start)
+    start = receiver.index("#[verifier::external_body]\nfn check_signature")
+    end = receiver.index("{unimplemented!()}", start) + len("{unimplemented!()}")
     base = receiver[start:end]
-    abstract = base[:base.index("{unimplemented!()}") + len("{unimplemented!()}")]
-    abstract = change(abstract, "check_nonempty_signature", "check_other_signature")
-    abstract = change(abstract, "sig.len()>0,", "!atomic_signature(signatures(&old(arena).terms,sig@)),")
+    abstract = change(base, "fn check_signature", "fn check_other_signature")
+    abstract = change(abstract, "requires allocation_ready", "requires !atomic_signature(signatures(&old(arena).terms,sig@)),allocation_ready")
     receiver = change(receiver, base, abstract + "\n" + (HERE / "declarations.rs.in").read_text(encoding="utf8") + "\n")
-    receiver = change(receiver, "sig.len()==0 || formed_nonempty_signature(sig)",
-                      "if atomic_signature(sig) {atomic_prefix_formed(sig,sig.len() as int)} else {formed_nonempty_signature(sig)}")
+    receiver = change(receiver, "uninterp spec fn formed_signature(sig:Seq<DeclView>)->bool;",
+                      """uninterp spec fn other_formed_signature(sig:Seq<DeclView>)->bool;
+spec fn formed_signature(sig:Seq<DeclView>)->bool {
+    if atomic_signature(sig) {atomic_prefix_formed(sig,sig.len() as int)} else {other_formed_signature(sig)}
+}""")
     # This lives inside the existing checked driver module and uses its actual
     # inference, normalization and concrete arena allocator.
     anchor = "pub(crate) fn certificate_check(storage:"
@@ -76,17 +78,21 @@ def attach(receiver, compiler):
 def check(verus, compiler, receiver, out):
     code = attach(receiver, compiler)
     verify_case(verus, out, "ordinary_atomic_receiver", code)
-    for name, before, after, failure in (
+    check_controls(verus, compiler, code, out)
+
+
+def check_controls(verus, compiler, code, out):
+    for name, before, after, failure, function in (
         ("assume_declared_sort", "let sort=atomic_driver::declaration_sort(arena,Ghost(origin),d.ty,declared)?;",
-         "let sort=Atom::Universe(false,0);", "assert(proves_atom(declared,sort))"),
+         "let sort=Atom::Universe(false,0);", "assert(proves_atom(declared,sort))", "check_atomic_row"),
         ("ignore_definition_failure", "        verdict?;\n    }\n    Ok(())\n}",
-         "        let _=verdict;\n    }\n    Ok(())\n}", "result.is_ok() ==> atomic_row_formed"),
+         "        let _=verdict;\n    }\n    Ok(())\n}", "result.is_ok() ==> atomic_row_formed", "check_atomic_row"),
         ("wrong_declaration_arity", "let context=Context::with_level_arity(d.level_arity)",
-         "let context=Context::with_level_arity(0)", "context.level_arity==d.level_arity"),
+         "let context=Context::with_level_arity(0)", "context.level_arity==d.level_arity", "check_signature"),
         ("current_row_in_prefix", ".with_signature(Signature{declarations:signature.declarations});",
-         ".with_signature(Signature{declarations:Ghost(all.take(i+1))});", "context.sig@==prefix"),
+         ".with_signature(Signature{declarations:Ghost(all.take(i+1))});", "context.sig@==prefix", "check_signature"),
     ):
-        verify_case(verus, out, name, change(code, before, after), failure)
+        verify_case(verus, out, name, change(code, before, after), failure, function=function)
     observed = run_example(compiler, out, "ordinary_atomic_signature")
     (out / "compiled.log").write_text(observed, encoding="utf8")
     if "Ordinary atomic signatures: formed, wrong body, non-type, overflow." not in observed.splitlines():

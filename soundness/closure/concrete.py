@@ -95,14 +95,18 @@ fn certificate_assumption_closure(a:&TermArena,c:&Certificate)->(r:BTreeSet<u32>
 def check(verus, compiler, source, out):
     code = attach(source, compiler)
     verify_case(verus, out, "grant_receiver", code)
+    check_controls(verus, code, out)
+
+
+def check_controls(verus, code, out):
     controls = (
         ("omit_tree_goal", "j.term==t || j.expected==t || j.context.contains(t)",
-         "j.term==t || j.context.contains(t)", "ensures root(judgment(*a,*c),s)=="),
+         "j.term==t || j.context.contains(t)", "ensures root(judgment(*a,*c),s)==", "roots_correspond"),
         ("omit_tree_definition", "j.signature[i as int].ty==t || j.signature[i as int].body==Some(t)",
-         "j.signature[i as int].ty==t", "ensures next(judgment(*a,*c),meaning(a,v),meaning(a,w))"),
+         "j.signature[i as int].ty==t", "ensures next(judgment(*a,*c),meaning(a,v),meaning(a,w))", "edge_forward"),
         ("use_witness_for_grant_goal", "certificate_assumptions(a,&c.signature,&c.context,c.term,c.expected)",
          "certificate_assumptions(a,&c.signature,&c.context,c.term,c.term)",
-         "result@.contains(i)==dependencies(judgment(*a,*c)).contains(i)"),
+         "result@.contains(i)==dependencies(judgment(*a,*c)).contains(i)", "certificate"),
     )
-    for name, old, new, failure in controls:
-        verify_case(verus, out, name, replace_once(code, old, new), failure)
+    for name, old, new, failure, function in controls:
+        verify_case(verus, out, name, replace_once(code, old, new), failure, module="grant_walk", function=function)

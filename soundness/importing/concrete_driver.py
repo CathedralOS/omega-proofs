@@ -96,7 +96,7 @@ def driver(compiler):
         "let certificate = share(arena.initial, certificate)?;",
         """let ghost start=arena.terms;
     let ghost input=*certificate;
-    let certificate = concrete_certificate(arena,certificate,summaries)?;
+    let certificate = concrete_certificate(arena,certificate)?;
     let ghost shared=arena.terms;
     proof {checked_inputs(&start,&input,&shared,&certificate);}""",
     )

@@ -26,7 +26,9 @@ fn store(s:&mut Storage,origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
     let ghost previous=world(s);
     let ghost before=s.terms;
     let ghost stored=term;
-    let h=s.insert_with_summaries(term,Some(0),Some(false));
+    let bound=s.row_bound(&term);
+    let params=s.row_parameters(&term);
+    let h=s.insert_with_summaries(term,bound,params);
     let pair=super::pack(h);
     proof {
         super::keeps_transitive(&origin@,&before,&s.terms);

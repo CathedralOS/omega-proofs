@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from soundness.decoding.check import fragment as decoded_parser
 from soundness.key_binding.check import prepare
 from soundness.key_framing import source as framing
 from soundness.levels.check_rust import replace_once
@@ -31,14 +32,10 @@ def canonical_decoder(compiler, code):
     start = code.index(marker)
     end = code.index("{unimplemented!()}", start)
     contract = code[start:end].removeprefix("#[verifier::external_body]\n")
-    parser = """#[verifier::external_body]
-fn parse_certificate(_bytes:&Vec<u8>)->(r:Result<(DecodedCertificate,usize),CodecError>)
-    ensures r matches Ok(pair) ==> ready(&pair.0.arena,&pair.0.certificate),
-{unimplemented!()}
-"""
     return (
         code[:start]
-        + parser
+        + decoded_parser(compiler)
+        + "\n"
         + contract
         + "{"
         + body
@@ -67,23 +64,10 @@ def receiver(compiler):
         "obeys_key_model::<H>(),syntax_key_laws()",
         "obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>()",
     )
-    body = body.replace(
-        "budget:&mut Budget)",
-        "budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])",
-    )
-    body = replace_once(
-        body,
-        "    Ghost(wanted):Ghost<Judgment>",
-        "    summaries:&[(Option<u32>,Option<bool>)],Ghost(wanted):Ghost<Judgment>",
-    )
-    body = replace_once(body, "grants,budget);", "grants,budget,summaries);")
-    body = replace_once(
-        body, "grants,budget,Ghost(carrier(", "grants,budget,summaries,Ghost(carrier("
-    )
     body = replace_once(
         body,
         "    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)",
-        "    let ghost before=decoded.arena.terms;\n    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget,summaries)",
+        "    let ghost before=decoded.arena.terms;\n    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)",
     )
     body = replace_once(
         body,

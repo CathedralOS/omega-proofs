@@ -41,8 +41,7 @@ spec fn prepared(key:&Term,row:&Term,children:Seq<Handle>)->bool {
 }
 // Entry is projected into lookup followed by insertion on a miss. At every return
 // each key in the table still names a concrete row with that exact key.
-fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,children:&[Handle],
-              required:Option<u32>,flag:Option<bool>)->(res:Result<Handle,()>)
+fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,children:&[Handle])->(res:Result<Handle,()>)
     requires allocation_ready(&old(a).terms),
         known(&old(a).terms,original),
         replacements(&old(a).terms,&read(&old(a).terms,original).unwrap(),children@),
@@ -66,7 +65,7 @@ fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,childre
             assert(edges(&found)==edges(&key));
         }
     }
-    let h=a.share_row(original,children,hit,required,flag)?;
+    let h=a.share_row(original,children,hit)?;
     proof {
         assert forall|k:Key| entries.contains_key(k) implies {
             let v=#[trigger] entries[k]; let r=read(&a.terms,v).unwrap();

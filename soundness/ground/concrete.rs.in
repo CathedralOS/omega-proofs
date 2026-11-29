@@ -72,10 +72,11 @@ spec fn derives(sig:Seq<DeclView>,arity:u32,ctx:Seq<Option<Tree>>,t:Option<Tree>
 // The chosen certificate belongs to the caller. The witness comes from the
 // received bytes. Closed atomic derivations have no declaration premises.
 fn verify_atomic_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
-    grants:&BTreeSet<u32>,budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])
+    grants:&BTreeSet<u32>,budget:&mut Budget)
     ->(r:Result<(),MathematicalProofActualError>)
     requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
-    ensures r.is_ok() ==> match *actual {
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@),
+        r.is_ok() ==> match *actual {
         ProofTerm::Other=>false,
         ProofTerm::Mathematical{certificate,..}=> match structural_read(certificate@) {
             None=>false,Some(j)=>{
@@ -89,7 +90,7 @@ fn verify_atomic_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificat
         }
     },
 {
-    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget,summaries)?;
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;
     proof {
         if let ProofTerm::Mathematical{certificate,..}=actual {
             let j=structural_read(certificate@).unwrap();

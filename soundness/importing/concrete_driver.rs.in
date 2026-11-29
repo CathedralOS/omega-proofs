@@ -83,7 +83,7 @@ proof fn checked_inputs(a:&Arena,c:&Certificate,b:&Arena,d:&Certificate)
     }
 }
 
-fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])->(r:Result<(),()>)
+fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget)->(r:Result<(),()>)
     requires allocation_ready(&old(arena).terms),
         fields_in(certificate,syntax_set(&old(arena).terms)),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
     ensures r.is_ok() ==> {

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from soundness.arena_tree.check import model
+from soundness.arena.row_summaries import fragment as row_summaries
 from soundness.importing.canonical import canonical_code
 from soundness.importing.canonical_key import row_equality
 from soundness.levels.check_rust import replace_once
@@ -25,6 +26,7 @@ def store_program(compiler, source):
     return "\n".join(
         [
             model(compiler),
+            row_summaries(compiler),
             replace_once(template, "@@BODY@@", body),
             row_equality(compiler, layout),
             (HERE / "canonical_table.rs.in").read_text(encoding="utf-8"),

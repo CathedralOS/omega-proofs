@@ -65,7 +65,7 @@ proof fn order_fits(a:&TermArena,v:Seq<H>,n:int)
 
 // The source chooses a complete child slice before it queries the syntax table.
 // The earlier traversal fixes the input arena and the order throughout this pass.
-fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Option<u32>,Option<bool>)])->(result:Result<Vec<Handle>,()>)
+fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize)->(result:Result<Vec<Handle>,()>)
     requires allocation_ready(&old(a).terms),
         ordered(old(a),order@,slots as int),without_dummy(old(a),order@),
         obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
@@ -125,8 +125,7 @@ fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Op
         let children=&kids[..es.len()];
         let key=if changed {row.rebuilt(children)} else {clone_for_entry(row)};
         assert(prepared(&key,row,children@));
-        let (bound,flag)=summaries.get(pos).copied().unwrap_or((None,None));
-        let h=intern_row(a,&mut syntax,key,original,children,bound,flag)?;
+        let h=intern_row(a,&mut syntax,key,original,children)?;
         proof {
             keeps_transitive(&start.terms,&before,&a.terms);
             keep_prefix(&start.terms,&before,&a.terms,order@,pos as int,canonical@);

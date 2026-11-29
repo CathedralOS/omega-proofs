@@ -42,8 +42,7 @@ spec fn entry_matches(a:&Arena,h:Handle,original:&Term,children:Seq<Handle>)->bo
 }
 
 impl TermArena {
-    fn share_row(&mut self, original:Handle, children:&[Handle], hit:Option<Handle>,
-                 required:Option<u32>,flag:Option<bool>)->(res:Result<Handle,()>)
+    fn share_row(&mut self, original:Handle, children:&[Handle], hit:Option<Handle>)->(res:Result<Handle,()>)
         requires allocation_ready(&old(self).terms),
             known(&old(self).terms,original),
             replacements(&old(self).terms,&read(&old(self).terms,original).unwrap(),children@),
@@ -99,6 +98,8 @@ impl TermArena {
             assert(associated(&a,edges(&rebuilt)) =~= associated(&a,edges(row)));
             assert(edges(&rebuilt).map_values(|e:Edge|e.1) =~= edges(row).map_values(|e:Edge|e.1));
         }
+        let required=self.row_bound(&rebuilt);
+        let flag=self.row_parameters(&rebuilt);
         Ok(self.represented_insert(rebuilt,required,flag))
     }
 }

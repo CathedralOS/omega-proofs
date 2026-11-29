@@ -1,8 +1,13 @@
 """Check the production child order, sharing table and arena across the whole pass."""
 
+import argparse
 import re
 from pathlib import Path
 
+from soundness.closure.concrete import (
+    attach as attach_grant_walk,
+    check_controls as check_grant_controls,
+)
 from soundness.importing.arena_order import arena_order_fragment
 from soundness.importing.canonical import canonical_code
 from soundness.importing.concrete_driver import driver
@@ -31,10 +36,12 @@ def concrete_program(compiler, sources, stored):
     signature = sources["signature.rs"]
     passes = "\n".join((stored, arena_order_fragment(raw), concrete_pass(raw)))
     cert = concrete_certificate(raw, signature)
-    return "\n".join((passes, cert, driver(compiler), receiver(compiler)))
+    program = "\n".join((passes, cert, driver(compiler), receiver(compiler)))
+    return attach_grant_walk(program, compiler)
 
 
 def check_pass(verus, compiler, sources, stored, out):
+    from soundness.decoding.check import check as check_decoding
     from soundness.ground.driver import check as check_atomic_driver
 
     raw = sources["certificate.rs"]
@@ -42,10 +49,12 @@ def check_pass(verus, compiler, sources, stored, out):
     cert = concrete_certificate(raw, signature)
     module = concrete_program(compiler, sources, stored)
     verify_case(verus, out, "concrete_receiver", module)
+    check_decoding(verus, compiler, out / "decoding", out / "concrete_receiver.rs")
     check_atomic_driver(verus, compiler, out / "atomic", module)
+    check_grant_controls(verus, module, out / "grants")
 
     # Change the Rust operands before projecting them into the concrete pass.
-    for name, old, new, before, after, reason in (
+    for name, old, new, before, after, reason, function in (
         (
             "use_parent_slot",
             "children[index] = canonical[child.arena_index() as usize];",
@@ -53,6 +62,7 @@ def check_pass(verus, compiler, sources, stored, out):
             concrete_pass(raw),
             concrete_pass,
             "assertion failed",
+            "concrete_canonicalize",
         ),
         (
             "remap_witness_to_theorem",
@@ -61,46 +71,70 @@ def check_pass(verus, compiler, sources, stored, out):
             cert,
             lambda changed: concrete_certificate(changed, signature),
             "postcondition not satisfied",
+            "concrete_certificate",
         ),
     ):
         mutant = replace_once(raw, old, new)
         verify_case(
-            verus, out, name, replace_once(module, before, after(mutant)), reason
+            verus,
+            out,
+            name,
+            replace_once(module, before, after(mutant)),
+            reason,
+            function=function,
         )
 
-    for name, old, new, reason in (
+    for name, old, new, reason, owner, function in (
         (
             "skip_canonical_byte_comparison",
             "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
             "diff_key(bytes,bytes.as_slice())",
             "postcondition not satisfied",
+            None,
+            "decode_mathematical_certificate",
         ),
         (
             "publish_child_as_parent",
             "canonical[original.arena_index() as usize]=h;",
             "canonical[original.arena_index() as usize]=kids[0];",
             "assertion failed",
+            None,
+            "concrete_canonicalize",
         ),
         (
             "lose_input_trees",
             "ensures final(arena).terms.keeps(&old(arena).terms),r matches Ok(s)",
             "ensures r matches Ok(s)",
             "precondition not satisfied",
+            None,
+            "verify_mathematical_certificate",
         ),
         (
             "check_witness_against_itself",
             "Operation::Check { term, expected },",
             "Operation::Check { term, expected: term },",
             "postcondition not satisfied",
+            "typing",
+            "check_certificate_context",
         ),
         (
             "skip_reported_dependencies",
             "let closure = certificate_assumption_closure(&decoded.arena, &decoded.certificate);",
             "let closure = BTreeSet::<u32>::new();",
             "postcondition not satisfied",
+            None,
+            "check_grants",
         ),
     ):
-        verify_case(verus, out, name, replace_once(module, old, new), reason)
+        verify_case(
+            verus,
+            out,
+            name,
+            replace_once(module, old, new),
+            reason,
+            function=function,
+            module=owner,
+        )
 
 
 def concrete_certificate(source, signature):
@@ -143,3 +177,23 @@ def concrete_certificate(source, signature):
     )
     template = (HERE / "concrete_certificate.rs.in").read_text(encoding="utf-8")
     return decls + roots + "}\n" + replace_once(template, "@@REMAP@@", remap)
+
+
+if __name__ == "__main__":
+    from soundness.batch.check import reviewed
+    from soundness.importing.canonical_store import store_program
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", required=True, type=Path)
+    parser.add_argument("--verus", required=True, type=Path)
+    parser.add_argument(
+        "--out", type=Path, default=HERE.parents[1] / ".out" / "concrete-receiver"
+    )
+    args = parser.parse_args()
+    compiler = args.compiler.resolve()
+    sources = reviewed(compiler)
+    stored = store_program(compiler, sources["certificate.rs"])
+    check_pass(args.verus.resolve(), compiler, sources, stored, args.out)
+    print(
+        f"Verified the single-certificate receiver, the atomic typing driver and their controls. Evidence in {args.out.resolve()}"
+    )

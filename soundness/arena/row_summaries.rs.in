@@ -1,0 +1,36 @@
+verus! {
+@@SCOPE@@
+impl TermArena {
+    fn row_bound(&self,row:&Term)->Option<u32> {
+        if let Term::Variable(index)=row {return @@VAR@@;}
+        let mut required=0u32;
+        let children=row.ordered_edges();
+        for i in 0..children.len() {
+            let (child,binders)=children[i];
+            required=@@BOUND@@;
+        }
+        Some(required)
+    }
+
+    fn row_parameters(&self,row:&Term)->Option<bool> {
+        match row {
+            Term::Sort(Sort::Type(level)) | Term::Sort(Sort::Strict(level)) => Some(@@FLAG@@),
+            Term::Constant{levels,..}=>{
+                for i in 0..levels.len() {
+                    if levels[i].parameter_arity(Ghost(0))>0 {return Some(true);}
+                }
+                Some(false)
+            },
+            _=>{
+                let mut has=false;
+                let children=row.ordered_edges();
+                for i in 0..children.len() {
+                    let (child,_)=children[i];
+                    has=@@PARAMS@@;
+                }
+                Some(has)
+            }
+        }
+    }
+}
+}
