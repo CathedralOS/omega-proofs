@@ -7,7 +7,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT))
 import verify
-from soundness.closure.check_rust import check as check_rust, default_verus
+from soundness.closure.check_rust import check as check_rust, default_verus, read_sources
+from soundness.closure.check_loops import check as check_loops
 
 
 def checked_closure(lean, out):
@@ -31,9 +32,10 @@ def checked_closure(lean, out):
         raise RuntimeError("Expected all 1,024 distinct signature and root selections")
     if expected != observed:
         raise RuntimeError("Lean and Rust reported different closures. See lean.log and rust.log.")
-    check_rust(default_verus(), out / "verus")
+    check_rust(default_verus(), out / "verus", verify.COMPILER)
+    check_loops(default_verus(), out / "verus", read_sources(verify.COMPILER))
     print(f"Closure passed four Lean theorems, 1,024 Rust comparisons, and the Verus "
-          f"traversal proof with five source mutation controls. Evidence: {out}", flush=True)
+          f"traversal and executable loop proofs with eight source mutation controls. Evidence: {out}", flush=True)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import shutil
 import verify
 
 
-def run_example(compiler, out, name):
+def run_example(compiler, out, name, *arguments):
     receiver = verify.ROOT / "receiver"
     manifest = (receiver / "Cargo.toml").read_text(encoding="utf-8")
     # Keep the receiver's locked dependencies when --compiler names a second
@@ -35,6 +35,8 @@ def run_example(compiler, out, name):
             project,
             "--bin",
             binary,
+            "--",
+            *arguments,
         ],
         cwd=compiler,
     )

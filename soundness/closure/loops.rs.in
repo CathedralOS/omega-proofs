@@ -1,0 +1,278 @@
+verus! {
+spec fn members<T>(s:Seq<T>) -> ISet<T> { ISet::new(|x:T| s.contains(x)) }
+
+proof fn tail_members<T>(s:Seq<T>)
+    requires s.len()>0
+    ensures members(s) =~= members(s.drop_last()).insert(s.last())
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(s =~= s.drop_last().push(s.last()));
+    assert forall|x:T| members(s).contains(x) == members(s.drop_last()).insert(s.last()).contains(x) by {
+        if s.contains(x) {
+            let p=choose|p:int| 0<=p<s.len() && #[trigger] s[p]==x;
+            if p<s.len()-1 { assert(s.drop_last()[p]==x); }
+        }
+    }
+}
+
+proof fn skip_members<T>(s:Seq<T>,i:int)
+    requires 0<=i<s.len()
+    ensures members(s.skip(i)) =~= members(s.skip(i+1)).insert(s[i])
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(s.skip(i) =~= seq![s[i]]+s.skip(i+1));
+    assert forall|x:T| members(s.skip(i)).contains(x) == members(s.skip(i+1)).insert(s[i]).contains(x) by {
+        if s.skip(i).contains(x) {
+            let k=choose|k:int| 0<=k<s.skip(i).len() && #[trigger] s.skip(i)[k]==x;
+            if k>0 { assert(s.skip(i+1)[k-1]==x); }
+        }
+        if s.skip(i+1).contains(x) {
+            let k=choose|k:int| 0<=k<s.skip(i+1).len() && #[trigger] s.skip(i+1)[k]==x;
+            assert(s.skip(i)[k+1]==x);
+        }
+    }
+}
+
+// HashSet and BTreeSet have different iteration orders. The proof observes
+// membership for both, and verifies the actual Vec pushes and pops separately.
+#[verifier::reject_recursive_types(T)]
+struct Members<T> { entries:Ghost<ISet<T>> }
+impl<T> Members<T> {
+    fn new()->(out:Self) ensures out.entries@==ISet::<T>::empty()
+    { Self{entries:Ghost(ISet::empty())} }
+    #[verifier::external_body]
+    fn insert(&mut self,x:T)->(fresh:bool)
+        ensures fresh==!old(self).entries@.contains(x), final(self).entries@==old(self).entries@.insert(x)
+    {unimplemented!()}
+}
+#[verifier::external_body]
+fn push_ordinals(out:&mut Vec<u32>, from:Members<u32>)
+    ensures members(final(out)@) =~= members(old(out)@).union(from.entries@)
+{unimplemented!()}
+#[verifier::external_body]
+fn ordinal_vector(from:Members<u32>)->(out:Vec<u32>)
+    ensures members(out@) =~= from.entries@
+{unimplemented!()}
+
+struct ReadArena { rows:Ghost<Map<TermHandle,Term>> }
+impl ReadArena {
+    #[verifier::external_body]
+    fn node(&self,h:TermHandle)->(out:&Term)
+        requires self.rows@.dom().contains(h)
+        ensures *out==self.rows@[h]
+    {unimplemented!()}
+}
+// The source enumerates the row's children in reverse order before pushing.
+// A set view suffices here, including when the same handle occurs twice.
+#[verifier::external_body]
+fn push_children(pending:&mut Vec<TermHandle>,node:&Term)
+    ensures members(final(pending)@) =~= members(old(pending)@).union(
+        ISet::new(|h:TermHandle|walked_edges(*node).contains(Vertex::Term(h))))
+{unimplemented!()}
+
+spec fn collect_view(frame:Queues,seen:ISet<TermHandle>,p:Seq<TermHandle>,refs:ISet<u32>) -> Queues {
+    Queues{seen_terms:seen,pending:members(p),referenced:refs,..frame}
+}
+
+struct TermReferenceWalk<'a> {arena:&'a ReadArena, seen:Members<TermHandle>, pending:Vec<TermHandle>}
+impl<'a> TermReferenceWalk<'a> {
+    #[verifier::exec_allows_no_decreases_clause]
+    fn collect(&mut self,term:TermHandle,out:&mut Members<u32>,Ghost(g):Ghost<Store>,
+        Ghost(roots):Ghost<ISet<Vertex>>,Ghost(frame):Ghost<Queues>)
+        requires well_formed_graph(g),old(self).arena.rows@==g.arena,old(self).pending@.len()==0,
+            frontier_ok(g,roots,project(Queues{scheduled:frame.scheduled.insert(term),
+                ..collect_view(frame,old(self).seen.entries@,old(self).pending@,old(out).entries@)}))
+        ensures final(self).arena==old(self).arena,final(self).pending@.len()==0,
+            frontier_ok(g,roots,project(collect_view(frame,final(self).seen.entries@,final(self).pending@,final(out).entries@)))
+    {
+        broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+        let ghost begin=Queues{scheduled:frame.scheduled.insert(term),
+            ..collect_view(frame,self.seen.entries@,self.pending@,out.entries@)};
+        proof {event_preserves(g,roots,begin,Event::Start(term,frame.scheduled));}
+        @@PUSH_TERM@@
+        proof {
+            assert(members(old(self).pending@) =~= ISet::empty());
+            assert(members(self.pending@) =~= ISet::empty().insert(term));
+            assert(collect_view(frame,self.seen.entries@,self.pending@,out.entries@)==execute(g,begin,Event::Start(term,frame.scheduled)));
+        }
+        while self.pending.len()>0
+            invariant well_formed_graph(g),self.arena==old(self).arena,self.arena.rows@==g.arena,
+                frontier_ok(g,roots,project(collect_view(frame,self.seen.entries@,self.pending@,out.entries@)))
+        {
+            let ghost q=collect_view(frame,self.seen.entries@,self.pending@,out.entries@);
+            let ghost pre=self.pending@;
+            let term=self.pending.pop().unwrap();
+            let ghost rest=members(self.pending@);
+            proof {tail_members(pre);event_preserves(g,roots,q,Event::TermPop(term,rest));}
+            if @@SEEN_TERM@@ {
+                proof {
+                    assert(self.seen.entries@ =~= q.seen_terms);
+                    assert(collect_view(frame,self.seen.entries@,self.pending@,out.entries@)==queue_term(g,q,rest,term));
+                }
+                continue;
+            }
+            proof {
+                assert(project(q).pending.contains(Vertex::Term(term)));
+                assert(project(q).seen.union(project(q).pending).contains(Vertex::Term(term)));
+            }
+            let node=self.arena.node(term);
+            if let Term::Constant{declaration,..}=node {
+                @@ADD_REFERENCE@@
+            } else {
+                push_children(&mut self.pending,node);
+            }
+            proof {assert(collect_view(frame,self.seen.entries@,self.pending@,out.entries@)==queue_term(g,q,rest,term));}
+        }
+    }
+}
+
+spec fn settled(seen:ISet<TermHandle>,visited:ISet<u32>,work:ISet<u32>,assumptions:ISet<u32>) -> Queues {
+    Queues{seen_terms:seen,visited,worklist:work,assumptions,..fresh(ISet::empty())}
+}
+
+#[verifier::exec_allows_no_decreases_clause]
+fn closure_over(references:&mut TermReferenceWalk,signature:&[Declaration],seeds:Members<u32>,
+    Ghost(roots):Ghost<ISet<Vertex>>) -> (assumptions:Members<u32>)
+    requires u32::MAX<=usize::MAX,old(references).pending@.len()==0,
+        ({
+            let g=Store{arena:old(references).arena.rows@,signature:signature@};
+            well_formed_graph(g) && frontier_ok(g,roots,project(settled(old(references).seen.entries@,ISet::empty(),seeds.entries@,ISet::empty())))
+        })
+    ensures ({
+        let g=Store{arena:old(references).arena.rows@,signature:signature@};
+        forall|i:u32| #[trigger] assumptions.entries@.contains(i) == (by_path(g,roots,Vertex::Decl(i)) && granted(g,i))
+    })
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost g=Store{arena:references.arena.rows@,signature:signature@};
+    let mut assumptions=Members::new();
+    let mut visited=Members::new();
+    let mut worklist=ordinal_vector(seeds);
+    while worklist.len()>0
+        invariant u32::MAX<=usize::MAX,references.arena==old(references).arena,references.pending@.len()==0,
+            well_formed_graph(g),g.arena==references.arena.rows@,g.signature==signature@,
+            frontier_ok(g,roots,project(settled(references.seen.entries@,visited.entries@,members(worklist@),assumptions.entries@)))
+    {
+        let ghost q=settled(references.seen.entries@,visited.entries@,members(worklist@),assumptions.entries@);
+        let ghost pre=worklist@;
+        let index=worklist.pop().unwrap();
+        let ghost rest=members(worklist@);
+        proof {tail_members(pre);event_preserves(g,roots,q,Event::DeclPop(index,rest));}
+        if @@VISITED@@ {
+            proof {
+                assert(visited.entries@ =~= q.visited);
+                assert(settled(references.seen.entries@,visited.entries@,rest,assumptions.entries@)==queue_decl(g,q,rest,index));
+            }
+            continue;
+        }
+        if index as usize >= signature.len() {continue;}
+        let declaration=&signature[index as usize];
+        @@OPAQUE@@
+        let mut referenced=Members::new();
+        let ghost frame=settled(references.seen.entries@,visited.entries@,rest,assumptions.entries@);
+        let ghost after=queue_decl(g,q,rest,index);
+        let ghost waiting=match declaration.body {Some(b)=>ISet::empty().insert(b),None=>ISet::empty()};
+        proof {
+            assert(after.scheduled =~= waiting.insert(declaration.ty)) by {match declaration.body {Some(_) => {},None => {}}}
+            assert(members(references.pending@) =~= ISet::empty());
+            assert(after==Queues{scheduled:waiting.insert(declaration.ty),..collect_view(frame,references.seen.entries@,references.pending@,referenced.entries@)});
+        }
+        references.collect(declaration.ty,&mut referenced,Ghost(g),Ghost(roots),Ghost(Queues{scheduled:waiting,..frame}));
+        @@COLLECT_BODY@@
+        let ghost done=collect_view(frame,references.seen.entries@,references.pending@,referenced.entries@);
+        proof {event_preserves(g,roots,done,Event::Flush);}
+        @@FLUSH_REFERENCES@@
+        proof {
+            assert(members(references.pending@) =~= ISet::empty());
+            assert(settled(references.seen.entries@,visited.entries@,members(worklist@),assumptions.entries@)==flushed(done));
+        }
+    }
+    proof {
+        let q=settled(references.seen.entries@,visited.entries@,members(worklist@),assumptions.entries@);
+        assert(project(q).pending =~= ISet::empty());
+        finished(g,roots,project(q));
+        assert forall|i:u32| #[trigger] assumptions.entries@.contains(i) == (by_path(g,roots,Vertex::Decl(i)) && granted(g,i)) by {
+            reachable_iff_path(g,roots,Vertex::Decl(i));
+            assert(project(q).assumptions.contains(i) == (reachable(g,roots,Vertex::Decl(i)) && granted(g,i)));
+        }
+    }
+    assumptions
+}
+
+fn judgment_assumption_closure(arena:&ReadArena,signature:&[Declaration],terms:&[TermHandle]) -> (result:Members<u32>)
+    requires u32::MAX<=usize::MAX,well_formed_graph(Store{arena:arena.rows@,signature:signature@}),
+        forall|h:TermHandle| terms@.contains(h) ==> valid_vertex(Store{arena:arena.rows@,signature:signature@},Vertex::Term(h))
+    ensures ({
+        let g=Store{arena:arena.rows@,signature:signature@};
+        let roots=project(fresh(members(terms@))).pending;
+        forall|i:u32| #[trigger] result.entries@.contains(i) == (by_path(g,roots,Vertex::Decl(i)) && granted(g,i))
+    })
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let g=Ghost(Store{arena:arena.rows@,signature:signature@});
+    let ghost rootq=fresh(members(terms@));
+    let ghost roots=project(rootq).pending;
+    proof {
+        assert forall|v:Vertex| #[trigger] roots.contains(v) implies valid_vertex(g@,v) by {
+            match v {Vertex::Term(h)=>{assert(terms@.contains(h));},Vertex::Decl(i)=>{}}
+        }
+        initial(g@,roots);
+        assert(project(rootq).seen =~= ISet::empty());
+        assert(project(rootq)==State{seen:ISet::empty(),pending:roots,assumptions:ISet::empty()});
+    }
+    let mut references=TermReferenceWalk{arena,seen:Members::new(),pending:Vec::new()};
+    let mut seeds=Members::new();
+    let mut i=0usize;
+    proof {assert(members(terms@.skip(0)) =~= members(terms@));}
+    while i<terms.len()
+        invariant i<=terms.len(), references.arena==arena,references.pending@.len()==0,well_formed_graph(g@),u32::MAX<=usize::MAX,
+            g@==(Store{arena:arena.rows@,signature:signature@}),
+            frontier_ok(g@,roots,project(collect_view(fresh(members(terms@.skip(i as int))),references.seen.entries@,references.pending@,seeds.entries@)))
+        decreases terms.len()-i
+    {
+        let term=terms[i];
+        proof {skip_members(terms@,i as int);}
+        references.collect(term,&mut seeds,g,Ghost(roots),Ghost(fresh(members(terms@.skip(i+1)))));
+        i+=1;
+    }
+    proof {
+        let q=collect_view(fresh(members(terms@.skip(i as int))),references.seen.entries@,references.pending@,seeds.entries@);
+        event_preserves(g@,roots,q,Event::Flush);
+        assert(members(terms@.skip(i as int)) =~= ISet::empty());
+        assert(members(references.pending@) =~= ISet::empty());
+        assert(flushed(q).worklist =~= seeds.entries@);
+        assert(flushed(q)==settled(references.seen.entries@,ISet::empty(),seeds.entries@,ISet::empty()));
+    }
+    closure_over(&mut references,signature,seeds,Ghost(roots))
+}
+
+fn certificate_assumptions(arena:&ReadArena,signature:&[Declaration],context:&[TermHandle],term:TermHandle,expected:TermHandle)
+    -> (result:Members<u32>)
+    requires u32::MAX<=usize::MAX,well_formed_graph(Store{arena:arena.rows@,signature:signature@}),
+        forall|v:Vertex| #[trigger] expected_roots(context@,term,expected).contains(v) ==>
+            valid_vertex(Store{arena:arena.rows@,signature:signature@},v)
+    ensures ({let g=Store{arena:arena.rows@,signature:signature@}; forall|i:u32| #[trigger] result.entries@.contains(i) ==
+        (by_path(g,expected_roots(context@,term,expected),Vertex::Decl(i)) && granted(g,i))})
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let mut roots=Vec::new();
+    let mut i=0usize;
+    while i<context.len()
+        invariant i<=context.len(),roots@==context@.take(i as int),
+        decreases context.len()-i
+    {
+        roots.push(context[i]);
+        assert(roots@ =~= context@.take(i+1));
+        i+=1;
+    }
+    @@CERTIFICATE_ROOTS@@
+    proof {
+        assert(project(fresh(members(roots@))).pending =~= expected_roots(context@,term,expected));
+        assert forall|h:TermHandle| #[trigger] roots@.contains(h) implies
+            valid_vertex(Store{arena:arena.rows@,signature:signature@},Vertex::Term(h)) by {
+            assert(expected_roots(context@,term,expected).contains(Vertex::Term(h)));
+        }
+    }
+    judgment_assumption_closure(arena,signature,&roots)
+}
+}
