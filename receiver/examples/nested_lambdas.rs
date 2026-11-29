@@ -21,18 +21,18 @@ fn call(a: &mut TermArena, function: TermHandle, argument: TermHandle) -> TermHa
     a.insert(Term::Apply { function, argument })
 }
 
-fn decision(
+fn decision_error(
     term: impl FnOnce(&mut TermArena) -> TermHandle,
     goal: impl Fn(&mut TermArena) -> TermHandle,
-) -> Result<(), Error> {
-    decision_for(term, &goal, &goal)
+) -> Option<Error> {
+    decision_error_for(term, &goal, &goal)
 }
 
-fn decision_for(
+fn decision_error_for(
     term: impl FnOnce(&mut TermArena) -> TermHandle,
     goal: impl FnOnce(&mut TermArena) -> TermHandle,
     wanted: impl FnOnce(&mut TermArena) -> TermHandle,
-) -> Result<(), Error> {
+) -> Option<Error> {
     let mut a = TermArena::new();
     let w = term(&mut a);
     let g = goal(&mut a);
@@ -53,6 +53,7 @@ fn decision_for(
         &BTreeSet::new(),
         &mut Budget::default(),
     )
+    .err()
 }
 
 fn plain(a: &mut TermArena, d: Term, b: Term) -> TermHandle {
@@ -119,86 +120,86 @@ mod open_arguments;
 fn main() {
     let id = |a: &mut TermArena| plain(a, Term::Two, Term::Variable(0));
     let id_type = |a: &mut TermArena| arrow(a, Term::Two, Term::Two);
-    assert!(decision(id, id_type).is_ok());
+    assert!(decision_error(id, id_type).is_none());
     assert!(matches!(
-        decision_for(id, id_type, |a| arrow(a, Term::Two, Term::Empty)),
-        Err(Error::KernelCarrierMismatch)
+        decision_error_for(id, id_type, |a| arrow(a, Term::Two, Term::Empty)),
+        Some(Error::KernelCarrierMismatch)
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::Empty, Term::Two)),
-        Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+        decision_error(id, |a| arrow(a, Term::Empty, Term::Two)),
+        Some(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::Two, Term::Empty)),
-        Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+        decision_error(id, |a| arrow(a, Term::Two, Term::Empty)),
+        Some(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     assert!(matches!(
-        decision(|a| plain(a, Term::Two, Term::Variable(1)), id_type),
-        Err(Error::Kernel(CoreError::UnboundVariable {
+        decision_error(|a| plain(a, Term::Two, Term::Variable(1)), id_type),
+        Some(Error::Kernel(CoreError::UnboundVariable {
             index: 1,
             context_depth: 1
         }))
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::TwoZero, Term::Two)),
-        Err(Error::Kernel(CoreError::NotASort { .. }))
+        decision_error(id, |a| arrow(a, Term::TwoZero, Term::Two)),
+        Some(Error::Kernel(CoreError::NotASort { .. }))
     ));
-    assert!(decision(|a| plain(a, Term::Two, Term::TwoOne), id_type).is_ok());
+    assert!(decision_error(|a| plain(a, Term::Two, Term::TwoOne), id_type).is_none());
     let applied = |a: &mut TermArena| {
         let f = id(a);
         let x = a.insert(Term::TwoOne);
         call(a, f, x)
     };
-    assert!(decision(applied, |a| a.insert(Term::Two)).is_ok());
+    assert!(decision_error(applied, |a| a.insert(Term::Two)).is_none());
     assert!(matches!(
-        decision_for(applied, |a| a.insert(Term::Two), |a| a.insert(Term::Empty)),
-        Err(Error::KernelCarrierMismatch)
+        decision_error_for(applied, |a| a.insert(Term::Two), |a| a.insert(Term::Empty)),
+        Some(Error::KernelCarrierMismatch)
     ));
     assert!(matches!(
-        decision(applied, |a| a.insert(Term::Empty)),
-        Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+        decision_error(applied, |a| a.insert(Term::Empty)),
+        Some(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     for n in [1, 2, 6, 17] {
         // The receipt still promises the original nested codomain.
         assert!(matches!(
-            decision_for(
+            decision_error_for(
                 |a| partial(a, n, Term::Two),
                 |a| closed_arrows(a, n, Term::Two, Term::Two),
                 |a| closed_arrows(a, n, Term::Two, Term::Empty),
             ),
-            Err(Error::KernelCarrierMismatch)
+            Some(Error::KernelCarrierMismatch)
         ));
-        assert!(decision(|a| nested(a, n), |a| parameter_type(a, n)).is_ok());
+        assert!(decision_error(|a| nested(a, n), |a| parameter_type(a, n)).is_none());
         assert!(
-            decision(
+            decision_error(
                 |a| partial(a, n, Term::Two),
                 |a| closed_arrows(a, n, Term::Two, Term::Two)
             )
-            .is_ok()
+            .is_none()
         );
         // Empty lives in Strict₀, while this lambda quantifies over Type₀.
-        let strict_argument = decision(
+        let strict_argument = decision_error(
             |a| partial(a, n, Term::Empty),
             |a| closed_arrows(a, n, Term::Empty, Term::Empty),
         );
         assert!(
             matches!(
                 strict_argument,
-                Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
+                Some(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
             ),
             "depth {n}: {strict_argument:?}"
         );
         assert!(matches!(
-            decision(
+            decision_error(
                 |a| partial(a, n, Term::Two),
                 |a| closed_arrows(a, n, Term::Two, Term::Empty)
             ),
-            Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+            Some(Error::Kernel(CoreError::TypeMismatch { .. }))
         ));
-        assert!(decision(|a| apply_all(a, n, false), |a| a.insert(Term::Two)).is_ok());
+        assert!(decision_error(|a| apply_all(a, n, false), |a| a.insert(Term::Two)).is_none());
         assert!(matches!(
-            decision(|a| apply_all(a, n, true), |a| a.insert(Term::Two)),
-            Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
+            decision_error(|a| apply_all(a, n, true), |a| a.insert(Term::Two)),
+            Some(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
         ));
     }
     open_arguments::check();

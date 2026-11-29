@@ -1,5 +1,6 @@
 use super::{
-    CoreError, Error, Term, TermArena, TermHandle, call, decision, lambda, nested, pi, universe,
+    CoreError, Error, Term, TermArena, TermHandle, call, decision_error, lambda, nested, pi,
+    universe,
 };
 
 // A and B are distinct type parameters. An open argument is either A itself
@@ -64,10 +65,10 @@ pub(super) fn check() {
     for n in [1, 6] {
         for compound in [false, true] {
             let goal = |a: &mut TermArena| open_application_type(a, n, compound);
-            assert!(decision(|a| open_application(a, n, 1, compound), goal).is_ok());
+            assert!(decision_error(|a| open_application(a, n, 1, compound), goal).is_none());
             assert!(matches!(
-                decision(|a| open_application(a, n, 0, compound), goal),
-                Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+                decision_error(|a| open_application(a, n, 0, compound), goal),
+                Some(Error::Kernel(CoreError::TypeMismatch { .. }))
             ));
         }
     }
