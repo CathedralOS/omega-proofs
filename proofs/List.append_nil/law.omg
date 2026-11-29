@@ -1,0 +1,29 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+machine append<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append::<T>(tail, ys) }
+    }
+}
+
+public machine append_nil<T>(xs: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(append::<T>(xs, List::Nil), xs)
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(tail)
+    }
+    machine done() {}
+    machine step(tail: List<T>) {
+        append_nil::<T>(tail);
+    }
+}

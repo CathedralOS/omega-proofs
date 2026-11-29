@@ -61,6 +61,19 @@ PORTS = (
         ],
     ),
     Port(
+        "List.append_nil", "ListAppendNil", "listAppendNilType",
+        [
+            NegativeControl("append::<T>(xs, List::Nil), xs", "append::<T>(xs, xs), xs", (
+                "cannot prove ensures contract for `append_nil` in the case", "::Cons`", "no available equality",
+            )),
+            NegativeControl("append_nil::<T>(tail);", "", (
+                "cannot prove ensures contract for `append_nil` in the case", "::Cons`", "no available equality",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
         "List.append_assoc", "ListAppendAssoc", "listAppendAssocType",
         [
             NegativeControl(
@@ -219,6 +232,54 @@ PORTS = (
                 "cannot prove ensures contract for exit from eq_trans", "x == z",
             )),
         ],
+    ),
+    Port(
+        "List.length_reverse", "ListLengthReverse", "listLengthReverseType",
+        [
+            NegativeControl(
+                "length::<T>(reverse::<T>(xs)), length::<T>(xs)",
+                "length::<T>(reverse::<T>(xs)), Nat::Succ { prev: length::<T>(xs) }",
+                ("cannot prove ensures contract for `length_reverse`", "no available equality"),
+            ),
+            NegativeControl("length_reverse_aux::<T>(xs, List::Nil);", "", (
+                "cannot prove ensures contract for `length_reverse`", "no available equality",
+            )),
+            NegativeControl("length_reverse_aux::<T>(tail, List::Cons { head: head, tail: ys });", "", (
+                "cannot prove ensures contract for `length_reverse_aux` in the case", "::Cons`",
+            )),
+            NegativeControl("zero_add(length::<T>(ys));", "", (
+                "cannot prove ensures contract for `length_reverse_aux` in the case", "::Nil`",
+            )),
+            NegativeControl("succ_add(length::<T>(tail), length::<T>(ys));", "", (
+                "cannot prove ensures contract for `length_reverse_aux` in the case", "::Cons`",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
+        "List.reverse_append", "ListReverseAppend", "listReverseAppendType",
+        [
+            NegativeControl(
+                "append::<T>(reverse::<T>(ys), reverse::<T>(xs))",
+                "append::<T>(reverse::<T>(xs), reverse::<T>(ys))",
+                ("cannot prove ensures contract for `reverse_append`", "no available equality"),
+            ),
+            NegativeControl("aux_inputs::<T>(tail, ys, List::Cons { head: head, tail: acc });", "", (
+                "cannot prove ensures contract for `aux_inputs` in the case", "::Cons`",
+            )),
+            NegativeControl("aux_suffix::<T>(tail, List::Cons { head: head, tail: acc }, suffix);", "", (
+                "cannot prove ensures contract for `aux_suffix` in the case", "::Cons`",
+            )),
+            NegativeControl("aux_inputs::<T>(xs, ys, List::Nil);", "", (
+                "cannot prove ensures contract for `reverse_append`", "no available equality",
+            )),
+            NegativeControl("aux_suffix::<T>(ys, List::Nil, reverse::<T>(xs));", "", (
+                "cannot prove ensures contract for `reverse_append`", "no available equality",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
     ),
     Port(
         "List.reverse_reverse", "ListReverseReverse", "listReverseReverseType",

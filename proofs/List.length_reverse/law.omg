@@ -1,0 +1,90 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+// Lean's Nat.add recurses on its second argument.
+machine add(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> (a),
+        Nat::Succ { prev } -> Nat::Succ { prev: add(a, prev) }
+    }
+}
+
+machine zero_add(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Zero, b), b)
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { zero_add(prev); }
+}
+
+machine succ_add(a: Nat, b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Succ { prev: a }, b), Nat::Succ { prev: add(a, b) })
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(a, prev)
+    }
+    machine done() {}
+    machine step(a: Nat, prev: Nat) { succ_add(a, prev); }
+}
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+machine length<T>(xs: List<T>) -> Nat
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (Nat::Zero),
+        List::Cons { head, tail } -> Nat::Succ { prev: length::<T>(tail) }
+    }
+}
+
+machine reverse_aux<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> (reverse_aux::<T>(tail, List::Cons { head: head, tail: ys }))
+    }
+}
+
+machine reverse<T>(xs: List<T>) -> List<T> {
+    transition { _ -> (reverse_aux::<T>(xs, List::Nil)) }
+}
+
+// Moving an element from xs to the accumulator preserves the total length.
+machine length_reverse_aux<T>(xs: List<T>, ys: List<T>)
+terminates by xs
+ensures |proof|::Identity::<Nat>(
+    length::<T>(reverse_aux::<T>(xs, ys)), add(length::<T>(xs), length::<T>(ys)))
+{
+    transition xs {
+        List::Nil -> base(ys),
+        List::Cons { head, tail } -> step(head, tail, ys)
+    }
+    machine base(ys: List<T>) { zero_add(length::<T>(ys)); }
+    machine step(head: T, tail: List<T>, ys: List<T>) {
+        length_reverse_aux::<T>(tail, List::Cons { head: head, tail: ys });
+        succ_add(length::<T>(tail), length::<T>(ys));
+    }
+}
+
+public machine length_reverse<T>(xs: List<T>)
+ensures |proof|::Identity::<Nat>(length::<T>(reverse::<T>(xs)), length::<T>(xs))
+{
+    length_reverse_aux::<T>(xs, List::Nil);
+}
