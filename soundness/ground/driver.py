@@ -426,6 +426,7 @@ def check(verus, compiler, out, receiver=None):
     from soundness.ground import application_driver, lambda_driver, named, products
     from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
+    from soundness.importing.physical_receiver import check as check_physical_receiver
 
     kernel = read(compiler)
     for fragment in (
@@ -447,6 +448,7 @@ def check(verus, compiler, out, receiver=None):
         receiver = concrete_program(compiler, sources, stored)
     composed = specialize(receiver, kernel, compiler)
     with_names = named.attach(composed, compiler)
+    check_physical_receiver(verus, compiler, out / "physical", with_names)
     with_keys = tiny_parse.attach(tiny_writer.attach(with_names, compiler))
     with_keys = products.attach(with_keys, compiler)
     with_keys = application_driver.attach(with_keys, compiler)
