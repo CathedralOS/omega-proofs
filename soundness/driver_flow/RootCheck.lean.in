@@ -65,21 +65,25 @@ inductive Control (B C H : Type)
   | busy (op : Call H) (cont : op.Value → Script H)
       (scope : List B × List (DriverScope.Slot B)) (state : Handles.State C H)
 
-inductive Exec [DecidableEq H] (p : Host B C H) : Control B C H → Table H → List (Write C H) → Prop
-  | done : Exec p (.ready .accept ctx m) m []
-  | issue : Exec p (.busy op cont (ctx,[]) ⟨op.start p ctx,[],m⟩) final hist →
-      Exec p (.ready (.issue op cont) ctx m) final hist
+inductive LoggedExec [DecidableEq H] (p : Host B C H) (empty : L)
+    (observe : List B → Handles.State C H → L → L) : Control B C H → Table H → List (Write C H) → L → Prop
+  | done : LoggedExec p empty observe (.ready .accept ctx m) m [] empty
+  | issue : LoggedExec p empty observe (.busy op cont (ctx,[]) ⟨op.start p ctx,[],m⟩) final hist log →
+      LoggedExec p empty observe (.ready (.issue op cont) ctx m) final hist log
   | tick : Handles.Step Compiled.operands program a b wrote →
       DriverScope.Step DriverScope.Compiled.program scope nextScope →
-      Exec p (.busy op cont nextScope b) final rest →
-      Exec p (.busy op cont scope a) final (rest ++ wrote)
-  | deliver {op : Call H} {cont : op.Value → Script H} (x : op.Value) : op.observed p ctx x → Exec p (.ready (cont x) ctx m) final hist →
-      Exec p (.busy op cont (ctx,[]) ⟨op.finish x,[],m⟩) final hist
+      LoggedExec p empty observe (.busy op cont nextScope b) final rest log →
+      LoggedExec p empty observe (.busy op cont scope a) final (rest ++ wrote) (observe scope.1 a log)
+  | deliver {op : Call H} {cont : op.Value → Script H} (x : op.Value) : op.observed p ctx x → LoggedExec p empty observe (.ready (cont x) ctx m) final hist log →
+      LoggedExec p empty observe (.busy op cont (ctx,[]) ⟨op.finish x,[],m⟩) final hist log
+
+abbrev Exec [DecidableEq H] (p : Host B C H) (s : Control B C H) (final : Table H) (hist : List (Write C H)) :=
+  LoggedExec p () (fun _ _ _ => ()) s final hist ()
 
 -- Cutting the flat sequence at a delivery recovers the complete child run.
 -- The child may push further calls, write cache entries or restore binders.
 private theorem cut [DecidableEq H] {p : Host B C H} {atState : Control B C H}
-    (exec : Exec p atState final hist) :
+    (exec : LoggedExec p () (fun _ _ _ => ()) atState final hist token) :
     ∀ (op : Call H) (cont : op.Value → Script H) scope (st : Handles.State C H),
       atState = .busy op cont scope st →
       ∀ (initial : Handles.State C H) h0 (root : List B),
@@ -347,7 +351,7 @@ theorem cached_success [DecidableEq H] (p : Host B C H) (ctx : List B) (w goal g
   apply infer_hit goalHit
   simp only [formed]
   apply infer_hit witnessHit
-  apply Exec.issue
+  apply LoggedExec.issue
   let cb : Frame := ⟨"Conversion",none,.converted⟩
   let scope : Frame := ⟨"ConversionScope",some .converted,.converted⟩
   let q := p.request ctx carrier

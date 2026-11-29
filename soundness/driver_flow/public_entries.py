@@ -179,6 +179,11 @@ def check(run, compiler, directory, mir):
                     "public_inference",
                     "signature_formed",
                     "authorized",
+                    "authorized_logged",
+                    "physical_effects",
+                    "formed_body_checked",
+                    "formed_signature",
+                    "authorized_formed",
                 )
             },
         },
@@ -199,6 +204,14 @@ def check(run, compiler, directory, mir):
         "BodyRun read pre v ds ops B w goal",
         "BodyRun read pre v ds ops B w w",
         "body_checked",
+    )
+    reject_in_theorem(
+        run,
+        proof,
+        "AuthorizeWitnessAsItsOwnGoal",
+        "actual 0 ids[h.val] ids[e.val] start",
+        "actual 0 ids[h.val] ids[h.val] start",
+        "authorized_formed",
     )
     reject_in_theorem(
         run,

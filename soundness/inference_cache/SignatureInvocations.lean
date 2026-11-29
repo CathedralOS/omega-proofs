@@ -1,6 +1,7 @@
 import RuntimePiComparison
 import SignatureEntries
-import SessionInference
+import MatchedWrites
+import CheckFormedEffects
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -62,34 +63,6 @@ def nameResult (ids : List Key) (ds : List (DeclRow (Fin ids.length))) (ordinal 
   | some r => decide (ids[r.type.val] = out)
   | none => false
 
-def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (read : Reader)
-    (limit : Nat) (scopes : Nat → Option Locals) (hist : List (Write Locals Key)) : Prop :=
-  ∀ z ∈ hist, RecordedRequest v ds limit scopes z.request ∧
-    match read z.request.term with
-    | some (.variable _) | some (.sort _) | some (.constant _) => Nonempty (LeafCache.Miss read v pre ds z)
-    | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
-      Nonempty (SessionInference.StoredRun read v pre ds limit scopes z)
-    | none => False
-
-private theorem recorded_write (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (writes : Writes v pre ds read limit scopes hist) (z : Write Locals Key) (member : z ∈ hist) :
-    RecordedRequest v ds limit scopes z.request ∧
-      RecordedTyping ids read (signature (v.graph ds)) z.request.context z.request.term z.child := by
-  obtain ⟨request,event⟩ := writes z member
-  refine ⟨request,?_⟩
-  have submitted : z.request.term ∈ ids := by
-    obtain ⟨i,ranked,_⟩ := request
-    rw [← rank_sound ranked]
-    exact List.getElem_mem _
-  split at event
-  all_goals first
-    | obtain ⟨miss⟩ := event
-      obtain ⟨mem,tree⟩ := LeafCache.miss_observed packed submitted miss
-      exact ⟨mem,OrdinaryInference.typed live packed tree miss.context⟩
-    | obtain ⟨run⟩ := event
-      exact SessionInference.stored_typing live packed run
-    | contradiction
-
 -- Public compound inference clones the empty context, starts a fresh cache
 -- and returns its remaining normalization budget and mutated arena.
 structure InferenceCall (read : Reader) (v : View ids) (pre : List DeclarationEntry)
@@ -122,20 +95,21 @@ theorem inferred_type (live : reindex read ids = some v) (packed : projectDeclar
 def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (ops : HeadMachine.Operations σ) (B : Type) (w goal : Key) : Prop :=
   ∃ (p : Host Key Locals Key), ∃ sort, ∃ phases : Omega.DriverFlow.PiProgram.Calls (State σ) Key B,
-    ∃ limit scopes final hist,
+    ∃ limit scopes final hist events,
     p.context [] = ⟨0,.empty⟩ ∧ RecordedRequest v ds limit scopes (p.request [] goal) ∧
     RecordedRequest v ds limit scopes (p.request [] w) ∧
-    Exec (Root.piObserved p read pre v ds ops sort phases)
-      (.ready (ordinary (Root.piObserved p read pre v ds ops sort phases) [] w goal) [] (fun _ => none)) final hist ∧
-    Writes v pre ds read limit scopes hist
+    CallTrace.Execution (Root.piObserved p read pre v ds ops sort phases)
+      (.ready (ordinary (Root.piObserved p read pre v ds ops sort phases) [] w goal) [] (fun _ => none)) final hist events ∧
+    MatchedWrites.Returns read v pre ds limit scopes (fun _ => none) events
 
 theorem body_checked (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
     (prim : HeadMachine.PrimitiveReads read ops) (invoked : BodyRun read pre v ds ops B w goal) :
     ∃ T : Tm 0, Reads read goal (erase T) ∧ CheckedAt read (signature (v.graph ds)) w T := by
-  obtain ⟨p,sort,phases,_,_,_,_,empty,wanted,witness,ran,writes⟩ := invoked
+  obtain ⟨p,sort,phases,_,_,_,_,_,empty,wanted,witness,trace,returns⟩ := invoked
+  obtain ⟨ran,_,writes⟩ := MatchedWrites.from_execution live packed trace .empty returns
   obtain ⟨_,k,_,typedGoal,typedWitness,_,matched⟩ :=
     Root.physical_children (p:=Root.piObserved p read pre v ds ops sort phases)
-      live .empty wanted witness ran (fun z hz => recorded_write live packed writes z hz)
+      live .empty wanted witness ran writes
   change PhysicalTyping read _ (p.context []) goal _ at typedGoal
   change PhysicalTyping read _ (p.context []) w k at typedWitness
   rw [empty] at typedGoal typedWitness
@@ -145,11 +119,13 @@ theorem body_checked (live : reindex read ids = some v) (packed : projectDeclara
   exact ⟨T,goalRead,k,I,⟨t,I,wRead,iRead,synth⟩,iRead,
     Root.pi_receipt_converts live packed prim receipt iRead goalRead⟩
 
-structure Evidence (read : Reader) (v : View ids) (ops : HeadMachine.Operations σ) (calls : Calls σ)
-    (B : Type) : Prop where
+structure InferenceEvidence (read : Reader) (v : View ids) (calls : Calls σ) : Prop where
   inserted : ∀ {l s h last}, calls.insertSort l s = some (h,last) → read h = some (.sort l)
   scheduled : ∀ {pre ds h state out last}, projectDeclarations v pre = some ds →
     calls.compound pre h state = (some out,last) → Nonempty (InferenceCall read v pre ds h out state last)
+
+structure Evidence (read : Reader) (v : View ids) (ops : HeadMachine.Operations σ) (calls : Calls σ)
+    (B : Type) extends InferenceEvidence read v calls where
   checked : ∀ {pre ds w goal state last}, projectDeclarations v pre = some ds →
     calls.checkBody pre 0 w goal state = (true,last) → BodyRun read pre v ds ops B w goal
 
@@ -195,7 +171,7 @@ private theorem leaf_effect_typed (live : reindex read ids = some v) (packed : p
   | name hit result => exact named_result live packed hit (.const source) _ (fun _ rd => result ▸ rd)
 
 private theorem leaf_typed (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (prim : HeadMachine.PrimitiveReads read ops) (ev : Evidence read v ops calls B)
+    (prim : HeadMachine.PrimitiveReads read ops) (ev : InferenceEvidence read v calls)
     (source : read h = some row) (ok : leaf ops calls pre row budget s = (some out,last)) :
     PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
   exact leaf_effect_typed live packed _ source (leaf_return prim ev.inserted ok)
@@ -221,7 +197,7 @@ theorem leaf_miss_then_hit (live : reindex read ids = some v) (packed : projectD
   exact ⟨_,miss,hit,arena_handle_return live past dst hit (by intro _ h; contradiction)⟩
 
 theorem public_inference (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (prim : HeadMachine.PrimitiveReads read ops) (ev : Evidence read v ops calls B)
+    (prim : HeadMachine.PrimitiveReads read ops) (ev : InferenceEvidence read v calls)
     (ok : infer read ops calls pre 0 h state = (some out,last)) :
     PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
   cases state with
@@ -243,9 +219,116 @@ theorem signature_formed (live : reindex read ids = some v) (packed : projectDec
     (prior : SignatureLoop.Accepted (operations ids read ops calls) pre)
     (checked : SignatureLoop.extendSignature (operations ids read ops calls) pre added state = some (.accepted actual last)) :
     GoodSig (signature (v.graph ds)) := by
-  have sorts := Root.signature_sorts (v:=v) prim (fun packed ok => public_inference live packed prim ev ok)
+  have sorts := Root.signature_sorts (v:=v) prim (fun packed ok => public_inference live packed prim ev.toInferenceEvidence ok)
   have sound := SortCallback.signature_calls live sorts (fun packed ok => body_checked live packed prim (ev.checked packed ok))
   exact (SignatureLoop.extend_signature_formed live sound prior checked packed).2
+
+-- Both declaration checking and the caller's final request enter the same compiled
+-- Check operation. Running out of the projected depth or reaching an unsupported row
+-- refuses the request; a completed mismatch retains the state supplied by the driver.
+abbrev CheckOperations (σ : Type) := List DeclarationEntry → Omega.DriverFlow.CheckFormed.Ops (Nat × σ) Key Nat
+
+-- Resolve exactly the declarations visible at this call. If a prefix cannot be
+-- represented, even the first required inference (formation of the goal) refuses.
+def physicalChecks (read : Reader) (v : View ids)
+    (core : List DeclarationEntry → RecursiveInference.Operations σ)
+    (inference : List DeclarationEntry → CheckFormedEffects.Infer σ) : CheckOperations σ := fun pre =>
+  let rows := projectDeclarations v pre
+  CheckFormedEffects.ops read pre v (rows.getD []) (core pre)
+    (fun st xs h => rows.bind fun _ => inference pre st xs h)
+
+theorem physical_effects (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (prim : RecursiveInference.Effects read v pre ds (core pre))
+    (inferred : ∀ {n} {Γ : Ctx n} {xs h st k later}, CheckFormedSound.Bound read xs Γ →
+      inference pre st xs h = some (k,later) → PhysicalTyping read (signature (v.graph ds)) ⟨n,Γ⟩ h k) :
+    CheckFormedSound.Effects read (signature (v.graph ds)) (physicalChecks read v core inference pre) := by
+  simpa only [physicalChecks,packed,Option.getD_some,Option.bind_some] using
+    CheckFormedEffects.effects live packed prim inferred
+
+def formedBody (p : CheckOperations σ) (depth : Nat) (pre : List DeclarationEntry)
+    (arity : Nat) (w goal : Key) (start : State σ) : Bool × State σ :=
+  if arity != 0 then (false,none) else
+    match start with
+    | none => (false,none)
+    | some initial =>
+      match Omega.DriverFlow.CheckFormed.run (p pre) depth [] w goal initial with
+      | some (.checked _,last) => (true,some last)
+      | some (.mismatch _ _,last) => (false,some last)
+      | none => (false,none)
+
+theorem formed_body_checked (effects : CheckFormedSound.Effects read sig (p pre))
+    (ran : formedBody p depth pre 0 w goal start = (true,last)) :
+    CheckedHandles read sig w goal := by
+  cases start with
+  | none => simp [formedBody] at ran
+  | some initial =>
+    cases h : Omega.DriverFlow.CheckFormed.run (p pre) depth [] w goal initial with
+    | none => simp [formedBody,h] at ran
+    | some pair =>
+      obtain ⟨out,finish⟩ := pair
+      cases out with
+      | mismatch => simp [formedBody,h] at ran
+      | checked ys => exact CheckFormedSound.checked effects .empty h
+
+def formedOperations (ids : List Key) (read : Reader) (ops : HeadMachine.Operations σ) (calls : Calls σ)
+    (checking : CheckOperations σ) (depth : Nat) :=
+  SortCallback.operations read (Root.sortPhases ids read ops (infer read ops calls)) (formedBody checking depth)
+
+theorem formed_signature (live : reindex read ids = some v) (packed : projectDeclarations v actual = some ds)
+    (prim : HeadMachine.PrimitiveReads read ops) (ev : InferenceEvidence read v calls)
+    (effects : ∀ {priorRows rows}, projectDeclarations v priorRows = some rows →
+      CheckFormedSound.Effects read (signature (v.graph rows)) (checking priorRows))
+    (prior : SignatureLoop.Accepted (formedOperations ids read ops calls checking depth) pre)
+    (checked : SignatureLoop.extendSignature (formedOperations ids read ops calls checking depth) pre added state =
+      some (.accepted actual last)) : GoodSig (signature (v.graph ds)) := by
+  have sorts := Root.signature_sorts (v:=v) prim (fun packed ok => public_inference live packed prim ev ok)
+  have sound := SortCallback.semantic_calls (checkBody:=formedBody checking depth) live sorts
+    (fun packed ok => formed_body_checked (effects packed) ok)
+  exact (SignatureLoop.extend_signature_formed live sound prior checked packed).2
+
+-- Grant discovery still starts at both exact physical keys. Lambda checking can
+-- establish the ordinary judgment without synthesizing a physical Pi for the witness.
+theorem authorized_formed (live : reindex read ids = some v) (actual : List DeclarationEntry)
+    (decls : projectDeclarations v actual = some ds)
+    (ops : HeadMachine.Operations σ) (calls : Calls σ) (checking : CheckOperations σ)
+    (prim : HeadMachine.PrimitiveReads read ops) (ev : InferenceEvidence read v calls)
+    (effects : ∀ {priorRows rows}, projectDeclarations v priorRows = some rows →
+      CheckFormedSound.Effects read (signature (v.graph rows)) (checking priorRows))
+    (prior : SignatureLoop.Accepted (formedOperations ids read ops calls checking depth) pre)
+    (signatureRun : SignatureLoop.extendSignature (formedOperations ids read ops calls checking depth) pre added state =
+      some (.accepted actual last))
+    (h e : Fin ids.length) (T : Tm 0) (requested : Reads read ids[e.val] (erase T))
+    (root : formedBody checking rootDepth actual 0 ids[h.val] ids[e.val] start = (true,finish))
+    (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
+    (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
+    ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
+      ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  exact authorized_checked_handles live actual decls (formed_signature live decls prim ev effects prior signatureRun)
+    h e T requested (formed_body_checked (effects decls) root)
+    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
+
+theorem authorized_logged (live : reindex read ids = some v) (actual : List DeclarationEntry)
+    (decls : projectDeclarations v actual = some ds)
+    (formed : GoodSig (signature (v.graph ds)))
+    (h e : Fin ids.length) (T : Tm 0) (requested : Reads read ids[e.val] (erase T))
+    (prim : HeadMachine.PrimitiveReads read ops)
+    (past : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read initial)
+    (goalRequest : RecordedRequest v ds limit scopes (p.request ctx ids[e.val]))
+    (witnessRequest : RecordedRequest v ds limit scopes (p.request ctx ids[h.val]))
+    (empty : p.context ctx = ⟨0,.empty⟩)
+    (trace : CallTrace.Execution (Root.piObserved p read actual v ds ops sort phases)
+      (.ready (ordinary (Root.piObserved p read actual v ds ops sort phases) ctx ids[h.val] ids[e.val]) ctx initial) final hist events)
+    (returns : MatchedWrites.Returns read v actual ds limit scopes initial events)
+    (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
+    (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
+    ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
+      ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  obtain ⟨exec,_,writes⟩ := MatchedWrites.from_execution live decls trace past returns
+  obtain ⟨_,I,typed,inferred,cv⟩ := Root.checked_pi_receipt live decls prim past goalRequest
+    witnessRequest empty requested exec writes
+  exact authorized_physical_typing live actual decls formed h e I T inferred requested cv
+    (p.request ctx ids[h.val]) rfl empty (empty ▸ typed)
+    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
 
 theorem authorized (live : reindex read ids = some v) (actual : List DeclarationEntry)
     (decls : projectDeclarations v actual = some ds)
@@ -259,23 +342,24 @@ theorem authorized (live : reindex read ids = some v) (actual : List Declaration
     (goalRequest : RecordedRequest v ds limit scopes (p.request ctx ids[e.val]))
     (witnessRequest : RecordedRequest v ds limit scopes (p.request ctx ids[h.val]))
     (empty : p.context ctx = ⟨0,.empty⟩)
-    (exec : Exec (Root.piObserved p read actual v ds ops sort phases)
-      (.ready (ordinary (Root.piObserved p read actual v ds ops sort phases) ctx ids[h.val] ids[e.val]) ctx initial) final hist)
-    (writes : Writes v actual ds read limit scopes hist)
+    (trace : CallTrace.Execution (Root.piObserved p read actual v ds ops sort phases)
+      (.ready (ordinary (Root.piObserved p read actual v ds ops sort phases) ctx ids[h.val] ids[e.val]) ctx initial) final hist events)
+    (returns : MatchedWrites.Returns read v actual ds limit scopes initial events)
     (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
     (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
     ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
       ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
-  have formed := signature_formed live decls prim ev prior signatureRun
-  obtain ⟨_,I,typed,inferred,cv⟩ := Root.checked_pi_receipt live decls prim past goalRequest
-    witnessRequest empty requested exec (recorded_write live decls writes)
-  exact authorized_physical_typing live actual decls formed h e I T inferred requested cv
-    (p.request ctx ids[h.val]) rfl empty (empty ▸ typed)
-    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
+  exact authorized_logged live actual decls (signature_formed live decls prim ev prior signatureRun)
+    h e T requested prim past goalRequest witnessRequest empty trace returns walk grants policy
 
 #print axioms leaf_return
 #print axioms leaf_miss_then_hit
 #print axioms authorized
+#print axioms authorized_logged
+#print axioms physical_effects
+#print axioms formed_body_checked
+#print axioms formed_signature
+#print axioms authorized_formed
 #print axioms inferred_type
 #print axioms body_checked
 #print axioms public_inference

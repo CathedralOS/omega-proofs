@@ -93,16 +93,26 @@ def operations (read : Reader) (p : Phases σ)
     (body : List DeclarationEntry → Nat → Key → Key → σ → Bool × σ) : SignatureLoop.Operations σ :=
   ⟨run read p,body⟩
 
-theorem signature_calls (live : reindex read ids = some v) (observed : Evidence read v p)
+theorem semantic_calls (live : reindex read ids = some v) (observed : Evidence read v p)
     (body : ∀ {pre ds h ty s last}, projectDeclarations v pre = some ds →
       checkBody pre 0 h ty s = (true,last) →
-      ∃ T : Tm 0, Reads read ty (erase T) ∧ CheckedAt read (signature (v.graph ds)) h T) :
+      CheckedHandles read (signature (v.graph ds)) h ty) :
     SignatureLoop.Sound read v (operations read p checkBody) := by
   constructor
   · intro pre ds h s level last packed successful
     obtain ⟨k,mid,head,inf,norm,sort⟩ := returns successful
     exact HeadReduction.sort_checked live packed (observed.infer packed inf) (observed.normalize packed norm) sort
   · exact body
+
+theorem signature_calls (live : reindex read ids = some v) (observed : Evidence read v p)
+    (body : ∀ {pre ds h ty s last}, projectDeclarations v pre = some ds →
+      checkBody pre 0 h ty s = (true,last) →
+      ∃ T : Tm 0, Reads read ty (erase T) ∧ CheckedAt read (signature (v.graph ds)) h T) :
+    SignatureLoop.Sound read v (operations read p checkBody) := by
+  apply semantic_calls live observed
+  intro pre ds h ty s last packed ran
+  obtain ⟨_,requested,checked⟩ := body packed ran
+  exact checked_handles_from_result requested checked
 
 #print axioms compiled_route
 #print axioms schedule

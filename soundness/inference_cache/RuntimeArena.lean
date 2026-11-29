@@ -11,6 +11,17 @@ structure Key where
   generation : Nat
   deriving DecidableEq, Repr
 
+theorem first_index_le (ids : List Key) (i : Fin ids.length) :
+    ids.idxOf ids[i.val] ≤ i.val := by
+  induction ids with
+  | nil => exact Fin.elim0 i
+  | cons k ks ih =>
+    refine Fin.cases (motive := fun i : Fin (ks.length+1) => (k::ks).idxOf (k::ks)[i.val] ≤ i.val) (by simp) (fun j => ?_) i
+    simp only [Fin.val_succ, List.getElem_cons_succ, List.idxOf_cons]
+    split
+    · omega
+    · simpa using ih j
+
 def mapRow (f : H → K) : TermRow H → TermRow K
   | .variable i => .variable i
   | .constant i => .constant i

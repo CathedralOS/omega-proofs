@@ -65,9 +65,15 @@ theorem checked_from_result {t : Tm 0} (subject : Reads read h (erase t))
   cases read_same hB hA
   exact ⟨_,synth,conv⟩
 
+theorem checked_handles_from_result (requested : Reads read goal (erase (T : Tm 0)))
+    (checked : CheckedAt read sig w T) : CheckedHandles read sig w goal := by
+  have copy := checked
+  obtain ⟨_,_,⟨t,_,subject,_⟩,_⟩ := copy
+  exact ⟨t,T,subject,requested,checked_from_result subject checked⟩
+
 def DeclarationChecks (read : Reader) (s : Sig) (entry : DeclarationEntry) : Prop :=
   (∃ level, CheckedAt read s entry.type (.univ level)) ∧
-  ∀ h, entry.body = some h → ∃ T : Tm 0, Reads read entry.type (erase T) ∧ CheckedAt read s h T
+  ∀ h, entry.body = some h → CheckedHandles read s h entry.type
 
 -- The driver checks each type and optional definition before it appends the row.
 -- Its checks therefore use exactly the declarations preceding the current ordinal.
@@ -91,9 +97,10 @@ theorem prefix_checks_form_signature (live : reindex read ids = some v)
   | none => simp [e] at body
   | some h =>
     simp [e] at body
-    obtain ⟨T,expected,result⟩ := bodies h e
+    obtain ⟨t,T,witness,expected,result⟩ := bodies h e
     cases read_same ty expected
-    exact checked_from_result body result
+    cases read_same body witness
+    exact result
 
 #print axioms prefix_signature
 #print axioms project_prefix

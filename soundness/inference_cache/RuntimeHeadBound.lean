@@ -3,17 +3,6 @@ import RuntimeHeadMachine
 namespace Omega.Strengthening.Runtime.HeadMachine
 open ArenaGrants StoredGraph HeadReduction
 
-private theorem index_le (ids : List Key) (i : Fin ids.length) :
-    ids.idxOf ids[i.val] ≤ i.val := by
-  induction ids with
-  | nil => exact Fin.elim0 i
-  | cons k ks ih =>
-    refine Fin.cases (motive := fun i : Fin (ks.length+1) => (k::ks).idxOf (k::ks)[i.val] ≤ i.val) (by simp) (fun j => ?_) i
-    simp only [Fin.val_succ, List.getElem_cons_succ, List.idxOf_cons]
-    split
-    · omega
-    · simpa using ih j
-
 -- The first occurrence suffices for shared or repeated roots in the physical
 -- postorder. Every function of an application occurs strictly earlier.
 theorem application_rank {read : Reader} {ids : List Key} {v : View ids} (live : reindex read ids = some v)
@@ -25,7 +14,7 @@ theorem application_rank {read : Reader} {ids : List Key} {v : View ids} (live :
   cases eq : v.row i <;> simp [eq,mapRow] at h
   rename_i fn arg
   rw [h.1]
-  exact Nat.lt_of_le_of_lt (index_le ids (widen i fn)) fn.isLt
+  exact Nat.lt_of_le_of_lt (first_index_le ids (widen i fn)) fn.isLt
 
 -- The budget pays for restarting at any focus. A push adds one frame while
 -- descending to a lower row. A neutral pop only reduces the stack length.

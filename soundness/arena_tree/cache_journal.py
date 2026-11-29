@@ -331,6 +331,24 @@ def check(observed, baseline):
     for name in ("variable", "shared"):
         entries = ",".join(write(w) for w in runs[name][2])
         proof = proof.replace(f"@@{name.upper()}_WRITES@@", "[" + entries + "]")
+    # Each binder in this closed lambda's public interval is the same U0.
+    # Emit actual term, scope, value and binding vector for each lookup/store.
+    observed_events = []
+    for line in data["shared"][1:]:
+        item = event(line)
+        if item.kind == "before":
+            continue
+        bindings = "[" + ",".join(map(key, item.bindings)) + "]"
+        ctx = "bodyCtx" if item.bindings else "outerCtx"
+        scope, h = item.key
+        request = f"⟨{ctx},{key(h)},true,{scope}⟩"
+        if item.kind == "miss":
+            observed_events.append(f".miss {bindings} {request}")
+        elif item.kind == "hit":
+            observed_events.append(f".hit {bindings} {request} {key(item.result)}")
+        else:
+            observed_events.append(f".store {request} {key(item.result)}")
+    proof = proof.replace("@@SHARED_EVENTS@@", "[" + ", ".join(observed_events) + "]")
     hit = runs["shared"][1].children[1]
     return proof.replace("@@HIT_KEY@@", f"({hit.key[0]},{key(hit.key[1])})").replace(
         "@@HIT_RESULT@@", key(hit.result)

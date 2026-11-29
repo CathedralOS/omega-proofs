@@ -575,6 +575,13 @@ fn cached_leaf_case() {
     assert!(
         matches!(arena.get(ty),Term::Pi { domain, codomain } if domain == alias && codomain == u)
     );
+    mathematical_kernel::check_type(&mut arena, &context, named, ty, &mut Budget::default())
+        .unwrap();
+    let wrong_witness =
+        mathematical_kernel::check_type(&mut arena, &context, alias, ty, &mut Budget::default());
+    assert!(
+        matches!(wrong_witness, Err(CoreError::TypeMismatch { expected, actual }) if expected == ty && actual == u)
+    );
     let error = mathematical_kernel::check_type(
         &mut arena,
         &context,

@@ -10,7 +10,7 @@ import BetaReadback
 import VariableWrites
 import RuntimePrefix
 import RuntimeCheck
-import SignatureInvocations
+import CheckSession
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -62,6 +62,7 @@ example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR
 @@CACHE_EXECUTION@@
 
 @@RECURSIVE_CACHE@@
+@@CHECK_SESSION@@
 @@SCOPED_CACHE@@
 
 @@INFERENCE_TREE@@
@@ -170,7 +171,8 @@ example : ∃ entry, declarations[2]? = some entry ∧
       tyResult,_,.refl,.refl⟩
   · intro h hit
     cases hit
-    exact ⟨_,ty,@@PREFIX_BODY_RESULT@@,.const 0,
+    apply checked_handles_from_result ty
+    exact ⟨@@PREFIX_BODY_RESULT@@,.const 0,
       ⟨_,_,body,bodyResult,.const (D:=⟨.const 0,none⟩) (by rfl)⟩,bodyResult,_,.refl,.refl⟩
 private def reported : List Nat := @@GRANTS@@
 
