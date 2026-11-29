@@ -1,0 +1,46 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use units.omg as natural;
+use integer_associated.omg as signed;
+
+public machine unit_magnitude(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(n, m)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(n, |natural|::one())
+{
+    |signed|::recover_magnitude(|signed|::act(s, t), |nat|::mul(n, m));
+    |signed|::equal_sums(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::negative(|signed|::act(s, t), |nat|::mul(n, m)), |natural|::one(), |nat|::Nat::Zero);
+    |signed|::chain(|nat|::mul(n, m), |nat|::add(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::negative(|signed|::act(s, t), |nat|::mul(n, m))), |natural|::one());
+    |natural|::factor_of_one(n, m);
+}
+
+public machine unit_classification(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(n, m)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, n), |signed|::positive(|signed|::sign(s), |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, n), |signed|::negative(|signed|::sign(s), |natural|::one()))
+{
+    unit_magnitude(s, n, t, m);
+    |signed|::normalized_parts(s, |natural|::one());
+}
+
+public machine opposite_unit(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::act(s, t), |signed|::flip(|signed|::act(s, |signed|::flip(t))))
+{
+    transition s {
+        |nat|::Nat::Zero -> positive(t),
+        |nat|::Nat::Succ { prev } -> negative(t)
+    }
+    machine positive(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine negative(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}

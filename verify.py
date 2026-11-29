@@ -1331,6 +1331,46 @@ def integer_square_order_ports():
         yield port(theorem, wrapper, controls)
 
 
+def integer_unit_classification_ports():
+    module = "Mathlib.Algebra.Ring.Int.Units"
+    zero, one = "|nat|::Nat::Zero", "|natural|::one()"
+    def eq(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def component(name, sign, magnitude):
+        return f"|signed|::{name}({sign}, {magnitude})"
+    sign, product = "|signed|::act(s, t)", "|nat|::mul(n, m)"
+    possible = [eq(component(p, sign, product), bound) for p, bound in [("positive", one), ("negative", zero)]]
+    claim = "ensures " + eq("n", one)
+    before = "requires " + ",\n        ".join(possible) + "\n" + claim
+    classify = [NegativeControl(before, "requires " + keep + "\n" + claim,
+                                ("cannot prove ensures contract for `unit_magnitude`", "a cited law's premise"))
+                for keep in possible]
+    conclusion = "ensures " + eq(component("positive", "s", "n"), component("positive", "|signed|::sign(s)", one))
+    both_needed = "requires " + ",\n        ".join(possible) + "\n" + conclusion
+    classify.append(NegativeControl(both_needed, "requires " + possible[0] + "\n" + conclusion,
+                                    ("cannot prove ensures contract for `unit_classification`", "a cited law's premise")))
+    opposite = "|signed|::flip(|signed|::act(s, |signed|::flip(t)))"
+    wrong_sign = NegativeControl(eq(sign, opposite), eq(sign, "|signed|::act(s, |signed|::flip(t))"),
+                                 ("cannot prove ensures contract for `opposite_unit`", "no available equality proves"))
+    for name, wrapper, controls in [("units_eq_one_or", "twoValues", classify),
+                                    ("units_ne_iff_eq_neg", "different", classify + [wrong_sign])]:
+        yield Port("Int." + name, "MathlibIntegerUnitClassification", "IntegerUnitClassification." + wrapper,
+                   controls, source_directory="Nat.multiplication", source_name="unit_classification.omg",
+                   source_dependencies=("law.omg", "units.omg", "subtraction.omg", "add_cancel.omg", "integer_associated.omg"),
+                   mathlib_module=module, axiom_dependencies=("propext", "Classical.choice"), replay=False)
+
+    same = "same: equal(a, b),\n    left_inv: equal(mul(x, a), e), right_inv: equal(mul(b, y), e)\n): equal(x, y)"
+    project = "): equal(a, b) = same(equal(a, b), select_value"
+    generic = [NegativeControl(same, same.replace("same: equal(a, b)", "same: equal(a, a)"),
+                               ("mathematical declaration `inverse_unique`", "ArgumentTypeMismatch")),
+               NegativeControl(project, project.replace("): equal(a, b) =", "): equal(a, x) ="),
+                               ("mathematical declaration `value_projection`", "TypeMismatch"))]
+    for prefix, wrapper in [("units_eq_one_or", "valueEquality"), ("units_ne_iff_eq_neg", "negativeValueEquality")]:
+        yield Port(f"_private.{module}.0.Int.{prefix}._simp_1_1", "MathlibIntegerUnitClassification",
+                   "IntegerUnitClassification." + wrapper, generic, source_directory="Monoid.units_ext",
+                   mathlib_module=module, axiom_dependencies=("propext",), replay=False)
+
+
 def integer_ordered_unit_ports():
     zero, one = "|nat|::Nat::Zero", "|sqrt|::one()"
     def succ(x):
@@ -2891,6 +2931,7 @@ PORTS = (
     *positive_coercion_ports(),
     *positive_nonzero_ports(),
     *positive_interval_ports(),
+    *integer_unit_classification_ports(),
     *integer_ordered_unit_ports(),
     *integer_sqrt_ports(),
     *natural_square_root_ports(),
