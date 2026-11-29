@@ -1,0 +1,208 @@
+namespace Omega.Strengthening.Runtime.Example.NamedCheckLogged
+open ArenaGrants StoredGraph RecursiveInference ArenaSummary ArenaAllocationLog
+open Omega.DriverFlow Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
+open NamedCheckHeap
+
+def key (n : Nat) : Key := ⟨n,1⟩
+abbrev Pos := Fin (log.writes.length+1)
+abbrev State := Nat × Pos × Table Key
+
+def ids := final.cells.map Cell.key
+def rd : Reader := fun h => (final.cells.find? fun c => c.key == h).map Cell.row
+def view : View ids := (reindex rd ids).get (by decide)
+def pre : List DeclarationEntry := Omega.Strengthening.Runtime.Example.leafPrefix
+def ds := (projectDeclarations view pre).get (by decide)
+
+-- Recheck the actual table lookups and only update the one physical slot
+-- named by RememberInference. Keys outside this run retain their input value.
+def tableStep (t : Table Key) (e : Stamp) : Option (Table Key) :=
+  let q := (e.scope,e.term)
+  match e.phase,e.returned with
+  | .miss,none | .beforeStore,some _ => if (t q).isNone then some t else none
+  | .hit,some k => if t q == some k then some t else none
+  | .afterStore,some k => if (t q).isNone then some (put t q k) else none
+  | _,_ => none
+
+-- A top-level hit ends immediately. A top-level miss ends when Rust has
+-- written its result, after every nested miss has written its own result.
+private def groupStamps : List Stamp → List (Nat × Key) → List Stamp → Option (List (List Stamp))
+  | [],[],[] => some []
+  | [],_,_ => none
+  | e::es,pending,reverse => do
+    let q := (e.scope,e.term)
+    let next ← match e.phase,e.returned with
+      | .miss,none => some (q::pending)
+      | .hit,some _ => some pending
+      | .beforeStore,some _ => if pending.head? == some q then some pending else none
+      | .afterStore,some _ => if pending.head? == some q then some (pending.drop 1) else none
+      | _,_ => none
+    if next.isEmpty then
+      return (e::reverse).reverse :: (← groupStamps es [] [])
+    else groupStamps es next (e::reverse)
+
+def sections := (groupStamps stamps [] []).get (by decide)
+
+def infer : CheckFormedEffects.Infer (Pos × Table Key) := fun st bs h => do
+  let (r,events) ← (callbacks.zip sections).find? fun (r,_) =>
+    r.bindings == bs && r.subject == h && r.initialCursor == st.2.1.val && r.initialBudget == st.1
+  let t ← events.foldlM tableStep st.2.2
+  if b : r.finalCursor < log.writes.length+1 then
+    return (r.result,r.finalBudget,⟨r.finalCursor,b⟩,t)
+  else none
+
+def baseArena : ArenaOperations Pos where
+  required h s := (log.atHeap limit s.val).required h
+  read h s := (log.atHeap limit s.val).read h
+  scope _ s := (0,s)
+  shift _ _ _ := none
+  instantiate h s := if h == key 1 && ((log.atHeap limit s.val).read h).isSome then (.ok h,s) else (.error 0,s)
+  insert := RecordedInsert.insert log.writes
+  replace _ _ _ := none
+  compare _ _ _ _ _ := none
+
+def computed :=
+  CheckSessionInference.infer rd ids pre baseArena.core baseArena.cache [] 2
+
+structure Case where
+  bindings : List Key
+  operand : Key
+  carrier : Key
+  result : Key
+  before : Nat
+  after : Nat
+
+private def positions := (CheckJournal.positive.map CheckJournal.positions).get (by decide)
+private def recordedComparisons : List (Key × Key × Key) := NamedCheckHeap.comparisonQueries
+
+-- The suspended Check names all three comparison operands. The carrier's
+-- own inference event supplies its lexical bindings and its two arena sizes.
+private def comparisonCases : Option (List Case) := do
+  guard (positions.2.length == recordedComparisons.length)
+  (positions.2.zip recordedComparisons).mapM fun (i,left,right,carrier) => do
+    let r ← callbacks[i]?
+    guard (left == right && carrier == r.subject)
+    return ⟨r.bindings,left,carrier,r.result,r.initialCursor,r.finalCursor⟩
+
+def casesData := comparisonCases.get (by decide)
+
+theorem casesData_exact : casesData =
+    [⟨[],key 11,key 21,key 22,21,22⟩,⟨[key 11],key 1,key 23,key 24,23,24⟩] := rfl
+
+def caseState (row : Case) (bs : List Key) (s : State) (a d c : Key) : Prop :=
+  bs = row.bindings ∧ a = row.operand ∧ d = row.operand ∧ c = row.carrier ∧
+    s.1 = 65536 ∧ s.2.1.val = row.before ∧ s.2.2 (0,row.carrier) = none
+
+instance caseDecide (row : Case) (bs : List Key) (s : State) (a d c : Key) :
+    Decidable (caseState row bs s a d c) := by unfold caseState; infer_instance
+
+def compare (bs : List Key) (s : State) (a d c : Key) : Option (Bool × State) := do
+  let _ ← casesData.find? (fun row => decide (caseState row bs s a d c))
+  let (carrierType,after) ← infer s bs c
+  match Root.compareQuery rd pre view ds baseArena.core.heads (ArenaComparison.shared ids rd pre baseArena bs)
+      ⟨a,d,c⟩ carrierType (some after) with
+  | (some last,.ok (.complete true)) => return (true,last)
+  | _ => none
+
+theorem compare_observed {bs st a d c last} (ok : compare bs st a d c = some (true,last)) :
+    ∃ row ∈ casesData, caseState row bs st a d c := by
+  unfold compare at ok
+  obtain ⟨row,found,_⟩ := Option.bind_eq_some_iff.mp ok
+  exact ⟨row,List.mem_of_find?_eq_some found,of_decide_eq_true (List.find?_some (p:=fun row => decide (caseState row bs st a d c)) found)⟩
+
+def arena : ArenaOperations Pos := { baseArena with compare := compare }
+
+def source : PhysicalCheckReturn.Source Pos :=
+  ⟨arena,fun _ _ _ _ => ⟨compare,infer⟩⟩
+
+def invocation : PhysicalCheckReturn.Invocation source pre initial.witness initial.goal where
+  count := log.writes.length
+  evaluate := id
+  decideHeap := inferInstance
+  entry := ⟨initial.cursor,by decide⟩
+  budget := initial.budget
+
+def exitPos : Pos := ⟨final.cursor,by decide⟩
+
+def tableAt (n : Nat) : Table Key :=
+  (stamps.take n).foldl (fun t s => match s.phase,s.returned with
+    | .afterStore,some r => put t (s.scope,s.term) r
+    | _,_ => t) (fun _ => none)
+
+def record (i : Fin callbacks.length) (start stop : Nat) : CheckTranscript.Record invocation.toWindow.Index :=
+  let r := callbacks[i]
+  have bounds : ∀ j : Fin callbacks.length, callbacks[j].initialCursor+1 < invocation.count+2 ∧
+      callbacks[j].finalCursor+1 < invocation.count+2 := by decide
+  ⟨(r.initialBudget,⟨r.initialCursor+1,(bounds i).1⟩,tableAt start),r.bindings,r.subject,r.result,
+    (r.finalBudget,⟨r.finalCursor+1,(bounds i).2⟩,tableAt stop)⟩
+
+-- A section covers exactly the cache events seen between callback entry and
+-- return. Carry both complete prefix tables into each generated Check record.
+def measuredRecord (i : Fin callbacks.length) : CheckTranscript.Record invocation.toWindow.Index :=
+  let start := ((sections.take i.val).map List.length).sum
+  have size : sections.length = callbacks.length := by decide
+  let stop := start + (sections[i.val]'(by rw [size]; exact i.isLt)).length
+  record i start stop
+
+def records := (positions.1.mapM fun i =>
+  (if inside : i < callbacks.length then some (measuredRecord ⟨i,inside⟩) else none)).get (by decide)
+
+set_option maxRecDepth 50000
+set_option maxHeartbeats 8000000
+
+def allRecords := (List.finRange callbacks.length).map (fun i => invocation.toWindow.record (measuredRecord i))
+
+-- Compare complete function-valued maps, including cells that this callback
+-- only reads. Rust records both tables independently at each call boundary.
+theorem reported_tables :
+    allRecords.map (fun r => (r.bindings,r.term,r.returned,r.initial.2.2,r.final.2.2)) =
+    CheckJournal.acceptedRoots.map (fun r => (r.bindings,r.request.2,r.returned,r.incoming,r.outgoing)) := rfl
+
+theorem computed_all : ∀ i : Fin allRecords.length, (allRecords[i]).replays computed := by
+  intro i
+  have : i.val < 6 := i.isLt
+  obtain h|h|h|h|h|h : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 := by omega
+  all_goals obtain ⟨n,lt⟩ := i; dsimp at h; subst n; rfl
+
+theorem logged :
+    CheckCallLog.check (CheckFormedEffects.ops rd pre view ds invocation.ops.core invocation.ops.infer)
+      (ids.idxOf initial.witness+1) [] initial.witness initial.goal (initial.budget,invocation.entry.succ,fun _ => none) =
+    some (.checked [],(final.budget,exitPos.succ,tableAt stamps.length),records) := by rfl
+
+theorem rawLogged :
+    CheckCallLog.check (CheckFormedEffects.ops rd pre view ds invocation.raw.core invocation.raw.infer)
+      (ids.idxOf initial.witness+1) [] initial.witness initial.goal (initial.budget,invocation.evaluate invocation.entry,fun _ => none) =
+    some (.checked [],(final.budget,invocation.evaluate exitPos,tableAt stamps.length),records.map invocation.toWindow.record) := by rfl
+
+theorem wrong_previous_table :
+   infer (65536,20,fun _ => none) [] (key 11) = none := by rfl
+
+theorem wrong_private_carrier :
+   compare [] (65536,21,tableAt 10) (key 11) (key 11) (key 23) = none := by rfl
+
+theorem inference_observed {bs st h k last} (success : infer st bs h = some (k,last)) :
+    ∃ r es, (r,es) ∈ callbacks.zip sections ∧ r.bindings = bs ∧ r.subject = h ∧
+      r.initialCursor = st.2.1.val ∧ r.initialBudget = st.1 ∧
+      r.finalCursor = last.2.1.val ∧ r.finalBudget = last.1 ∧ r.result = k ∧
+      es.foldlM tableStep st.2.2 = some last.2.2 := by
+  unfold infer at success
+  obtain ⟨⟨r,es⟩,fnd,rest⟩ := Option.bind_eq_some_iff.mp success
+  have selected := List.find?_some (l:=callbacks.zip sections) (p:=fun (r,_) => r.bindings == bs && r.subject == h &&
+    r.initialCursor == st.2.1.val && r.initialBudget == st.1) fnd
+  simp only [Bool.and_eq_true,beq_iff_eq] at selected
+  obtain ⟨t,folded,out⟩ := Option.bind_eq_some_iff.mp rest
+  split at out
+  · cases out
+    exact ⟨r,es,List.mem_of_find?_eq_some fnd,selected.1.1.1,selected.1.1.2,selected.1.2,selected.2,
+      rfl,rfl,rfl,folded⟩
+  · contradiction
+
+theorem every_stamp_in_order : sections.flatten = stamps := by rfl
+
+#print axioms reported_tables
+#print axioms computed_all
+#print axioms logged
+#print axioms rawLogged
+#print axioms inference_observed
+#print axioms wrong_previous_table
+#print axioms wrong_private_carrier
+end Omega.Strengthening.Runtime.Example.NamedCheckLogged

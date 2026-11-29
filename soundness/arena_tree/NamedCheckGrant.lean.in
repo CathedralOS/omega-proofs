@@ -1,0 +1,88 @@
+namespace Omega.Strengthening.Runtime.Example.NamedCheckGrant
+open ArenaGrants StoredGraph NamedCheckHeap NamedCheckLogged
+
+set_option maxRecDepth 50000
+set_option maxHeartbeats 4000000
+
+abbrev witness : Tm 0 := .lam (.const 1) (.const 1)
+abbrev requested : Tm 0 := .pi (.const 1) (.univ 0)
+abbrev sig := signature (view.graph ds)
+
+theorem physical_roots :
+    initial.witness = @@WITNESS@@ ∧ initial.goal = @@REQUEST@@ ∧
+    Reads rd initial.witness (erase witness) ∧ Reads rd initial.goal (erase requested) := by
+  exact ⟨rfl,rfl,.lam rfl (.const rfl) (.const rfl),.pi rfl (.const rfl) (.univ rfl)⟩
+
+private theorem exact_term {x y : Tm 0} (one : Reads rd h (erase x)) (two : Reads rd h (erase y)) : x = y :=
+  Option.some.inj (((scope_exact 0 _ x).mpr rfl).symm.trans
+    ((scope_exact 0 _ y).mpr (unique_read one two)))
+
+theorem checked : Checks sig .empty witness requested := by
+  obtain ⟨x,y,hx,hy,check⟩ := NamedCheckReturn.checked
+  exact (exact_term hx physical_roots.2.2.1) ▸ (exact_term hy physical_roots.2.2.2) ▸ check
+
+private def signatureAt : Sig
+  | 0 => some ⟨.univ 0,none⟩
+  | 1 => some ⟨.univ 0,some (.const 0)⟩
+  | _+2 => none
+
+theorem projected_signature : sig = signatureAt := by
+  funext i
+  match i with
+  | 0 | 1 => rfl
+  | n+2 => rfl
+
+private theorem exactly (d : Synth s ctx t T) : Checks s ctx t T := ⟨T,d,T,.refl,.refl⟩
+
+theorem formed : GoodSig sig := by
+  rw [projected_signature]
+  intro i d row
+  match i with
+  | 0 =>
+    cases row
+    exact ⟨⟨1,exactly .sort⟩,fun b h => by cases h⟩
+  | 1 =>
+    cases row
+    refine ⟨⟨1,exactly .sort⟩,?_⟩
+    intro b h
+    cases h
+    exact exactly (.const (i:=0) (D:=⟨.univ 0,none⟩) rfl)
+  | n+2 => cases row
+
+def roots : List (Vertex Key) := heapRoots [] initial.witness initial.goal
+def visited := (walk (physicalNext rd pre) 25 [] roots).get (by decide)
+
+theorem through_definition_body : Following (physicalNext rd pre) (.term initial.witness)
+    [.term (key 11),.declaration 1,.term (key 10),.declaration 0] (.declaration 0) :=
+  .step (by decide) (.step (by decide) (.step (by decide) (.step (by decide) (.stop _))))
+
+theorem closure :
+    visited.val.filterMap (onlyOpaque (physicalRows pre)) = [@@USED@@] ∧
+    PhysicalReport rd pre roots [0] := ⟨rfl,completed_physical_report visited.property⟩
+
+theorem allowed :
+    ∃ permitted, GoodSig permitted ∧ Checks permitted .empty witness requested ∧
+      ∀ i d, permitted i = some d → d.body = none → i ∈ [0] := by
+  let h : Fin ids.length := ⟨16,by decide⟩
+  let e : Fin ids.length := ⟨17,by decide⟩
+  have walked := (key_report_iff (v:=view) (ds:=ds) (actual:=pre) (read:=rd) rfl rfl (heapRoots [] h e)).mp closure.2
+  obtain ⟨t,readback,permitted,good,typing,granted⟩ := authorized_checked_handles (v:=view) (read:=rd)
+    rfl pre rfl formed h e requested physical_roots.2.2.2 NamedCheckReturn.checked walked [0] rfl
+  exact ⟨permitted,good,(exact_term readback physical_roots.2.2.1) ▸ typing,granted⟩
+
+theorem reported_missing : (visited.val.filterMap (onlyOpaque (physicalRows pre))).filter
+    (fun i => !([] : List Nat).contains i) = [@@MISSING@@] := rfl
+
+theorem empty_policy_refused :
+    (visited.val.filterMap (onlyOpaque (physicalRows pre))).all (fun i => ([] : List Nat).contains i) = false := rfl
+
+#print axioms physical_roots
+#print axioms checked
+#print axioms projected_signature
+#print axioms formed
+#print axioms closure
+#print axioms through_definition_body
+#print axioms allowed
+#print axioms reported_missing
+#print axioms empty_policy_refused
+end Omega.Strengthening.Runtime.Example.NamedCheckGrant

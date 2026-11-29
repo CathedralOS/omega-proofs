@@ -146,10 +146,13 @@ def read_capture(raw, baseline):
             opened = None
     require(opened is None and [(f,l) for f,l,*_ in callbacks_with_state] == [(f,l) for f,l,_ in callbacks],
             "lost a callback state")
-    return plain, inserts, reads, left, right, callbacks_with_state, states
+    queries = [tuple(journal.handle(k) for k in line.split()[2:])
+               for line in interval if line.startswith(check_journal.MARK + "compare ")]
+    require(all(len(q) == 3 for q in queries), "invalid comparison operands")
+    return plain, inserts, reads, left, right, callbacks_with_state, states, queries
 
 
-def render(inserts, reads, left, right, callbacks, states):
+def render(inserts, reads, left, right, callbacks, states, queries):
     key, seq, row, opt = journal.lean_key, journal.lean_list, summaries.render_row, summaries.opt
     flag = {0: "(some false)", 1: "(some true)", None: "none"}
 
@@ -166,6 +169,7 @@ def render(inserts, reads, left, right, callbacks, states):
     goal = left[4][left[3]][0]
     text = (HERE / "NamedCheckHeap.lean.in").read_text(encoding="utf8")
     for tag, value in {
+        "COMPARISONS": seq(f"({key(l)},{key(r)},{key(c)})" for l,r,c in queries),
         "WRITES": ",\n".join(f"⟨{key(h)},{row(right[4][h][0])},{flag[p]}⟩" for h,_,_,p in inserts),
         "REQUESTS": ", ".join(row(r) for _,r,_,_ in inserts),
         "STAMPS": ", ".join(stamps),

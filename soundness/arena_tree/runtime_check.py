@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from soundness.inference_cache import transcript_check
-from soundness.arena_tree import scope_observer
+from soundness.arena_tree import named_check_grant, scope_observer
 from soundness.driver_flow import arena_cache_access
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
@@ -555,6 +555,9 @@ def check(lean, compiler, out, modules):
     example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
     example += "\n" + (HERE / "AlignedInferenceExample.lean.in").read_text(encoding="utf8")
     example += "\n" + (HERE / "PhysicalScopeDriverExample.lean.in").read_text(encoding="utf8")
+    for module in ("Logged", "History", "Compared", "Driver", "Alignment", "Return"):
+        example += "\n" + (HERE / f"NamedCheck{module}.lean.in").read_text(encoding="utf8")
+    example += "\n" + named_check_grant.run(compiler, out, output)
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
@@ -569,6 +572,23 @@ def check(lean, compiler, out, modules):
         "RecursiveCacheExample.swapped_siblings_refused": usual,
         "RecursiveCacheExample.changed_input_refused": usual,
         "InferenceTree.ArenaCache.carrier_scheduled": ("propext",),
+        **{"NamedCheckLogged." + name: exact for name in ("reported_tables", "computed_all", "logged", "rawLogged", "wrong_private_carrier")},
+        "NamedCheckLogged.inference_observed": usual,
+        "NamedCheckLogged.wrong_previous_table": ("propext",),
+        "NamedCheckLogged.compared": usual,
+        "NamedCheckHistory.all_insertions": usual,
+        "NamedCheckHistory.physical": usual,
+        **{"NamedCheckDriver." + name: exact for name in ("compiled_check", "physical_check", "cache_stamps",
+            "public_question", "changed_store_refused")},
+        **{"NamedCheckAlignment." + name: exact for name in ("driver_forest", "direct", "direct_ordered")},
+        "NamedCheckReturn.actual_check": exact,
+        "NamedCheckReturn.captured": usual,
+        "NamedCheckReturn.checked": usual,
+        "NamedCheckGrant.physical_roots": (),
+        **{"NamedCheckGrant." + name: ("propext",) for name in (
+            "through_definition_body", "reported_missing", "empty_policy_refused")},
+        **{"NamedCheckGrant." + name: exact for name in ("projected_signature", "formed", "closure")},
+        **{"NamedCheckGrant." + name: usual for name in ("checked", "allowed")},
         "NamedCheckHeap.captured_heaps": usual,
         **{"NamedCheckHeap." + name: () for name in ("same_callbacks", "all_cache_steps", "public_return", "wrong_carrier_heap_refused")},
         "SummaryTrace.physical_summary_trace": usual,

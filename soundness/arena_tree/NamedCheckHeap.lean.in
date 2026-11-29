@@ -38,6 +38,7 @@ def reads : List Lookup := [@@READS@@]
 def initial : Endpoint := @@INITIAL@@
 def final : Endpoint := @@FINAL@@
 def callbacks : List Callback := [@@CALLS@@]
+def comparisonQueries : List (Key × Key × Key) := @@COMPARISONS@@
 
 inductive Phase | miss | hit | beforeStore | afterStore deriving DecidableEq
 

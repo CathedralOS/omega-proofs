@@ -1,0 +1,70 @@
+namespace Omega.Strengthening.Runtime.Example.NamedCheckReturn
+open ArenaGrants StoredGraph RecursiveInference
+open Omega.DriverFlow Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
+open NamedCheckHeap NamedCheckLogged
+
+abbrev body : PhysicalCheckReturn.Body Pos := CheckTranscript.perform rd view source.operations
+abbrev entry : Root.ComparisonState Pos := some (initial.budget,invocation.evaluate invocation.entry)
+abbrev finish : Root.ComparisonState Pos := some (final.budget,invocation.evaluate exitPos)
+
+theorem actual_check : body pre 0 initial.witness initial.goal entry = (true,finish) := by rfl
+
+private structure Ordered (es : List ScopeSession.Event) where
+  call : (i : Fin records.length) → let r := records[i]
+    CallAlignment.Call rd view pre ds invocation.ops.core invocation.ops.cache
+      (SessionInference.occurred es) NamedCheckAlignment.forest r.bindings r.term r.initial r.returned r.final
+  ordered : ∀ i j, i.val < j.val → (call i).position < (call j).position
+
+private theorem live : ∀ j : Fin NamedCheckLogged.records.length,
+    NamedCheckLogged.records[j].initial.2.1 ≠ 0 ∧ NamedCheckLogged.records[j].final.2.1 ≠ 0 := by decide
+
+-- The public Check starts with an empty cache and exits on the very same
+-- heap and budget in both the raw and finite-state executions.
+theorem captured :
+    Nonempty (PhysicalCheckReturn.Return rd view pre ds source body initial.witness initial.goal entry finish) := by
+  obtain ⟨journal,ran,events,scopes⟩ := NamedCheckDriver.physical_check
+  have closed : RecordedScopes.calls journal.events = [] := by rw [events]; rfl
+  let cap : CheckTranscript.Capture rd view pre ds invocation.ops initial.witness initial.goal := {
+    host := NamedCheckDriver.host
+    log := journal
+    finalTable := tableAt 18
+    writes := NamedCheckDriver.writes
+    steps := ran
+    edges := []
+    scopeReturns := scopes
+    arenaCalls := closed ▸ NamedCheckHistory.evidence (events:=[]) (@compared []) }
+  have parsed : CallNesting.callForest (fun _ => none) cap.journal = some NamedCheckAlignment.forest := by
+    change CallNesting.callForest _ journal.events = _
+    rw [events]
+    exact NamedCheckAlignment.driver_forest
+  have supp : CheckTranscript.Supported cap NamedCheckAlignment.forest records := by
+    have cover : Ordered (RecordedScopes.calls cap.journal) := closed ▸ (⟨NamedCheckAlignment.direct,NamedCheckAlignment.direct_ordered⟩ : Ordered [])
+    exact ⟨cover.call,cover.ordered⟩
+  refine ⟨{ toInvocation := invocation
+            exit := exitPos
+            remaining := final.budget
+            input := rfl
+            output := rfl
+            actual := actual_check
+            capture := cap
+            forest := NamedCheckAlignment.forest
+            parsed := parsed
+            table := tableAt stamps.length
+            restored := []
+            records := records
+            logged := logged
+            rawLogged := rawLogged
+            liveRecords := ?_
+            supported := supp }⟩
+  intro r mem
+  obtain ⟨i,lt,eq⟩ := List.getElem_of_mem mem
+  exact eq ▸ live ⟨i,lt⟩
+
+theorem checked : CheckedHandles rd (signature (view.graph ds)) initial.witness initial.goal := by
+  obtain ⟨r⟩ := captured
+  exact r.checked rfl rfl
+
+#print axioms captured
+#print axioms checked
+#print axioms actual_check
+end Omega.Strengthening.Runtime.Example.NamedCheckReturn
