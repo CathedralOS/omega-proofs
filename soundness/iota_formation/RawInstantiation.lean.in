@@ -210,6 +210,28 @@ def run (dummy raw : Raw) (depth : Nat) (args : List Raw) : Option Raw :=
   | _::_,0 => some (instantiateRev args.reverse raw)
   | _::_,r+1 => peelRaw (r+1) (instantiateRev args.reverse (wrapRaw dummy (r+1) raw))
 
+private theorem peel_after_arguments (args : List Raw) (r : Nat) (view : peelRaw r t = some b) :
+    ∃ out, peelRaw r (instantiateRev args t) = some out := by
+  induction args generalizing t b with
+  | nil => exact ⟨b,view⟩
+  | cons a rest ih => exact ih (peel_replace r t b (shift a 0 rest.length) 0 view)
+
+theorem run_some (dummy raw : Raw) (depth : Nat) (args : List Raw) :
+    (run dummy raw depth args).isSome := by
+  cases args with
+  | nil => rfl
+  | cons a as => cases depth with
+    | zero => rfl
+    | succ r =>
+      obtain ⟨out,ok⟩ := peel_after_arguments (a::as).reverse (r+1) (peel_wrap dummy raw (r+1))
+      simp only [run,ok,Option.isSome_some]
+
+def under (dummy raw : Raw) (depth : Nat) (args : List Raw) : Raw :=
+  (run dummy raw depth args).get (run_some dummy raw depth args)
+
+theorem under_eq (h : run dummy raw depth args = some out) : under dummy raw depth args = out := by
+  simp [under,h]
+
 theorem run_exact (g : Globals n) {xs : Args n k} (args : Reads g xs actual.reverse)
     (r : Nat) (dummy raw : Raw) {term : Tm ((n+k)+r)}
     (read : decode (below (below g k) r) raw = some term) :
@@ -231,7 +253,7 @@ private theorem move_binder (ρ : Ren n m) (g : Globals n) :
   cases h : g d ls <;> simp [moveGlobals,weaken,h,wk,ren_ren]
   rfl
 
-private theorem move_depth (ρ : Ren n m) (g : Globals n) (r : Nat) :
+theorem move_depth (ρ : Ren n m) (g : Globals n) (r : Nat) :
     moveGlobals (underN ρ r) (below g r) = below (moveGlobals ρ g) r := by
   induction r with
   | zero => rfl
@@ -290,6 +312,7 @@ theorem generated_child (g : Globals m) (dummy : Raw) (marker : ∀ {k}, Tm k)
       decode globals (Sites.ih_index move r j nm c nf q raw) = some moved ∧
       decode globals (Sites.ih_domain move r j nm c nf q raw) = some moved ∧
       ((((pack params).append extra).append fields).append later).instantiateUnder marker r moved = some value ∧
+      value = sub (liftSub ((pack params).append fields).lookup r) t ∧
       HasType u D value (sub (liftSub ((pack params).append fields).lookup r) A) := by
   dsimp only
   let v := (pack params).append fields
@@ -306,8 +329,9 @@ theorem generated_child (g : Globals m) (dummy : Raw) (marker : ∀ {k}, Tm k)
   obtain ⟨moved,idx,dom,equal⟩ :=
     child_template_agreement marker params extra fields later r _ read inside fits
   have evaluated := under_exact marker v.values r (ren (underN v.order r) t)
-  refine ⟨out,moved,_,ran,result,idx,dom,equal.trans evaluated,?_⟩
-  rw [sub_ren,protect (rfl : simultaneous v.values ∘ v.order = v.lookup)]
+  have same := protect (rfl : simultaneous v.values ∘ v.order = v.lookup) r
+  refine ⟨out,moved,_,ran,result,idx,dom,equal.trans evaluated,by rw [sub_ren,same]; rfl,?_⟩
+  rw [sub_ren,same]
   exact substitution typed _ _ (typed_under valuation locals)
 
 theorem run_typed (g : Globals n) {xs : Args n k} (args : Reads g xs actual.reverse)
