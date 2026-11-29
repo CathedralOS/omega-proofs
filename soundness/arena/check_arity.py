@@ -9,8 +9,7 @@ from soundness.verus_run import verify_case
 HERE = Path(__file__).resolve().parent
 
 
-def check(verus, compiler, out):
-    base = annotated(compiler)
+def arity_function(compiler):
     source = reviewed_source(compiler)
     body = unique_match(
         source, r"pub fn parameter_arity\(&self\) -> u32 (\{.*?^        \})"
@@ -82,7 +81,11 @@ def check(verus, compiler, out):
         + body
         + "\n} }\n"
     )
-    code = base + "\n" + function
+    return function
+
+
+def check(verus, compiler, out):
+    code = annotated(compiler) + "\n" + arity_function(compiler)
     verify_case(verus, out, "arity", code)
     verify_case(
         verus,

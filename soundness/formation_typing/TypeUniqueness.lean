@@ -31,6 +31,9 @@ private theorem origin (typed : Derives u Γ t T) : Origin u Γ t T := by
       obtain ⟨_,_,f,a,e⟩ := old
       exact ⟨_,_,f,a,e.trans eq⟩
 
+theorem application_origin (app : Derives u Γ (.app f a) T) :
+    ∃ A B, Derives u Γ f (.pi A B) ∧ Derives u Γ a A ∧ Equal (plug a B) T := origin app
+
 theorem app_function_typable (app : Derives u Γ (.app f a) T) : ∃ G, Derives u Γ f G := by
   obtain ⟨_,_,fn,_,_⟩ := origin app
   exact ⟨_,fn⟩

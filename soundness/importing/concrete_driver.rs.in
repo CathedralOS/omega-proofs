@@ -30,15 +30,18 @@ uninterp spec fn derives(sig:Seq<DeclView>,arity:u32,ctx:Seq<Option<Tree>>,t:Opt
 // survives only when its handle already represented a finite tree.
 #[verifier::external_body]
 fn check_signature(arena:&mut TermArena,sig:&Vec<Declaration>,_budget:&mut Budget)->(r:Result<Signature,()>)
+    requires allocation_ready(&old(arena).terms),
     ensures final(arena).terms.keeps(&old(arena).terms),r matches Ok(s) ==>
         s.declarations@==signatures(&old(arena).terms,sig@) && formed_signature(s.declarations@),
+        allocation_ready(&final(arena).terms),
 {unimplemented!()}
 
 #[verifier::external_body]
 fn drive_in_context(arena:&mut TermArena,c:&Context,op:Operation,_budget:&mut Budget,cache:&mut InferredTypes)->(r:Result<JudgmentValue,()>)
-    requires formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,values(&old(arena).terms,c.bindings@)),
+    requires allocation_ready(&old(arena).terms),formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,values(&old(arena).terms,c.bindings@)),
         old(cache).sig@==c.sig@,old(cache).arity==c.level_arity,old(cache).prefix@.is_prefix_of(c.bindings@),
     ensures final(arena).terms.keeps(&old(arena).terms),
+        allocation_ready(&final(arena).terms),
         final(cache).sig@==old(cache).sig@,final(cache).arity==old(cache).arity,final(cache).prefix@==old(cache).prefix@,
         r.is_ok() ==> match op {
             Operation::Infer(t)=>match r.unwrap() {
@@ -53,8 +56,8 @@ fn drive_in_context(arena:&mut TermArena,c:&Context,op:Operation,_budget:&mut Bu
 
 #[verifier::external_body]
 fn inferred_sort(arena:&mut TermArena,c:&Context,binding:H,ty:H,_budget:&mut Budget)->(r:Result<(),()>)
-    requires derives(c.sig@,c.level_arity,values(&old(arena).terms,c.bindings@),tree_at(&old(arena).terms,binding),tree_at(&old(arena).terms,ty)),
-    ensures final(arena).terms.keeps(&old(arena).terms),
+    requires allocation_ready(&old(arena).terms),derives(c.sig@,c.level_arity,values(&old(arena).terms,c.bindings@),tree_at(&old(arena).terms,binding),tree_at(&old(arena).terms,ty)),
+    ensures final(arena).terms.keeps(&old(arena).terms),allocation_ready(&final(arena).terms),
         r.is_ok() ==> is_type(c.sig@,c.level_arity,values(&old(arena).terms,c.bindings@),tree_at(&old(arena).terms,binding)),
 {unimplemented!()}
 
@@ -80,8 +83,8 @@ proof fn checked_inputs(a:&Arena,c:&Certificate,b:&Arena,d:&Certificate)
     }
 }
 
-fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])->(r:Result<(),()>)
-    requires u32::MAX<usize::MAX,old(arena).terms.valid_metadata(),room(&old(arena).terms,old(arena).terms.items.len() as int),
+fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget)->(r:Result<(),()>)
+    requires allocation_ready(&old(arena).terms),
         fields_in(certificate,syntax_set(&old(arena).terms)),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
     ensures r.is_ok() ==> {
         &&& final(arena).terms.keeps(&old(arena).terms)

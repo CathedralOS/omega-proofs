@@ -14,6 +14,7 @@ from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
 from soundness.recursive_conversion.check import generate as recursive_decision
+from soundness.receiver.example import run_example
 from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
@@ -431,10 +432,27 @@ REPORTS = {
         "",
         "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +Contextual.Judgment.weakenTyping +Contextual.Judgment.weakenConversion +Contextual.Judgment.fresh +Contextual.Judgment.typedEta",
     ),
+    "BinderTransport": ("BinderTransport.", "+native_identity_domain +contextual_identity +strict_fiber_binder"),
+    "DependentRules": (
+        "DependentRules.",
+        "of_contextual +substitute +under_converted_domain typed_sides +eta_expansion +pi_instantiations +strict_dependent_body",
+    ),
+    "DependentPiInversion": (
+        "DependentPiInversion.",
+        "+core_components +index_image +term_image +contextual_instance +path_invert +transport_body +eta_indexed_pis +strict_indexed_pis strict_sort_obligation",
+    ),
+    "DependentRegularity": (
+        "DependentRules.",
+        "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
+    ),
+    "UniverseSeparation": (
+        "UniverseSeparation.",
+        "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height",
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
@@ -442,16 +460,34 @@ REPORTS = {
     ),
     "TraceAnalysis": (
         "RecursiveDecision.",
-        "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound",
+        "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound +strictApplication +Trace.direct_sound *run_sound_through_two",
     ),
-    "ContextApplication": ("RecursiveDecision.", "*contextualApplication"),
-    "TraceReplay": ("RecursiveDecision.", "*replayApplications"),
-    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal"),
+    "ContextApplication": (
+        "RecursiveDecision.",
+        "*contextualApplication +recordedApplication_advances +function_bodies_across_domains +function_bodies_at_pi_instances",
+    ),
+    "TraceReplay": ("RecursiveDecision.", "*replayApplications +Trace.spine_sound +Trace.composed_sound"),
+    "RecursiveSoundness": (
+        "RecursiveDecision.",
+        "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine *completed_spine_under_binder *judgeAt_proved_on_composed *run_sound_at_pi_instances",
+    ),
+    "SubstitutionExposure": (
+        "RecursiveDecision.",
+        "+substituted_children +exposed_children_of_inversion *recorded_substituted_children",
+    ),
+    "RecursiveResidual": (
+        "RecursiveDecision.",
+        "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances *run_sound_after_substituting_head",
+    ),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
     ),
     "FunctionEtaKeys": ("FunctionEtaCertificate.", "*packet_sound"),
+    "AuthorizedDeclarations": (
+        "AuthorizedDeclarations.",
+        "*Example.invalid_prefix *check_sound Derives.interpret *packet_sound *observed_derives *exact_requested",
+    ),
     "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
     "TypedSubstitution": (
         "",
@@ -495,6 +531,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "Term::Sort(sort) => { node.u8(2); encode_sort(node, sort)?; }",
         "3 => Pi { domain, codomain }, 4 => Lambda { domain, body }, 5 => Apply { function, argument },",
         "1 => Sort::Type(decode_level(reader)?), 2 => Sort::Strict(decode_level(reader)?),",
+        "20 => Term::Constant { declaration: reader.u32()?, levels: decode_counted(reader, decode_level)?, },",
     ):
         exact(wire, operation)
     out.mkdir(parents=True, exist_ok=True)
@@ -574,6 +611,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 "ContextApplication",
                 "TraceReplay",
                 "RecursiveSoundness",
+                "RecursiveResidual",
+                "SubstitutionExposure",
             )
         },
     }
@@ -584,6 +623,17 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             if name in generated
             else (HERE / (name + ".lean")).read_text(encoding="utf8"),
         )
+    authorized = (HERE / "AuthorizedDeclarations.lean").read_text(encoding="utf8")
+    for name, old, new, theorem in (
+        ("IgnoreDefinitionEdge", "| some b => roots rows b", "| some _ => []", "observed_derives"),
+        ("IgnoreDeclarationGrants", "if approved rows w grants then", "if true then", "check_sound"),
+        ("AcceptDifferentCallerKey", "if incoming ≠ caller then", "if incoming ≠ incoming then", "packet_sound"),
+    ):
+        run(name, replace(authorized, old, new), "AuthorizedDeclarations." + theorem)
+    compiled = run_example(compiler, out, "authorized_declarations")
+    if "Seven ordinary certificate decisions matched." not in compiled.splitlines():
+        raise ValueError(f"Unexpected compiled declaration decisions:\n{compiled}")
+    (out / "ordinary-declarations.log").write_text(compiled, encoding="utf8")
     for name, old, new, failed in (
         (
             "DomainRelevance",
@@ -653,6 +703,27 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "PiEquality.pi_injective",
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
+    rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "SkipUnrecognizedHeterogeneousChildren",
+        replace(generated["RecursiveResidual"], ".composed = false → fns.usesTypedEquality",
+                ".composed = true → fns.usesTypedEquality"),
+        "RecursiveDecision.run_sound_from_heterogeneous_children",
+    )
+    run(
+        "InstantiateBothBodiesOnTheLeft",
+        replace(rules, "(opened_family τ)", "(opened_family σ)"),
+        "DependentRules.pi_instantiations",
+    )
+    run(
+        "DemandNativeSubstitutions",
+        replace(
+            rules,
+            "(h : Environment u Γ Δ σ) :\n    Derivation u Δ (c.substitute σ)",
+            "(h : TypedEnvironment u Γ Δ σ) :\n    Derivation u Δ (c.substitute σ)",
+        ),
+        "DependentRules.under_converted_domain",
+    )
     run(
         "OverrideCompletedRefusal",
         replace(
@@ -670,6 +741,22 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             "args.needsTransport ∨ False",
         ),
         "RecursiveDecision.Trace.typed_or_transport",
+    )
+    run(
+        "ExtendDepthWithoutATransportProof",
+        replace(
+            generated["TraceAnalysis"], "(limit : depth ≤ 2)", "(limit : depth ≤ 3)"
+        ),
+        "RecursiveDecision.run_sound_through_two",
+    )
+    run(
+        "KeepOldDomainAfterApplying",
+        replace(
+            generated["TraceReplay"],
+            "let ⟨m,.pi _ body⟩ ← fns.spineTelescope | none",
+            "let ⟨m,.pi dom _⟩ ← fns.spineTelescope | none\n    let body := wk dom",
+        ),
+        "RecursiveDecision.Trace.spine_sound",
     )
     run(
         "SpecializeAtLeftTypeAlone",
@@ -745,7 +832,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nineteen targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
+        "Verified dependent inference, typed conversion, and caller-keyed certificates with ordinary declaration grants. "
+        "Targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
         flush=True,
     )
 

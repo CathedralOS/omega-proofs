@@ -1,0 +1,230 @@
+use vstd::prelude::*;
+verus! {
+@@RULES@@
+
+// Two physical handles can denote the same atom. An allocation can choose
+// any identity. The semantic row must survive for the duration of this call.
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct Handle { identity:(u32,u32), row:Atom }
+type Rows=IMap<(u32,u32),Atom>;
+spec fn preserves(before:Rows,after:Rows)->bool {
+    forall|id:(u32,u32)| #[trigger] before.contains_key(id) ==> after.contains_key(id) && after[id]==before[id]
+}
+spec fn backed(rows:Rows,h:Handle)->bool {
+    rows.contains_key(h.identity) && rows[h.identity]==h.row
+}
+@@STORAGE@@
+
+// The keys are scope, physical slot and generation. The first component of
+// each ghost value records the term at insertion for the proof.
+type CacheKey=(usize,(u32,u32));
+struct Cache { entries:Ghost<Map<CacheKey,(Handle,Handle)>> }
+impl Cache {
+    spec fn valid(&self,rows:Rows)->bool {
+        forall|key:CacheKey| #[trigger] self.entries@.contains_key(key) ==> {
+            let (term,ty)=self.entries@[key];
+            &&& term.identity==key.1
+            &&& backed(rows,term) && backed(rows,ty)
+            &&& proves_atom(term.row,ty.row)
+        }
+    }
+    #[verifier::external_body]
+    fn get(&self,key:(usize,Handle))->(r:Option<Handle>)
+        ensures r==if self.entries@.contains_key((key.0,key.1.identity)) {Some(self.entries@[(key.0,key.1.identity)].1)} else {None}
+    {unimplemented!()}
+    #[verifier::external_body]
+    fn insert(&mut self,key:(usize,Handle),value:Handle)
+        ensures final(self).entries@==old(self).entries@.insert((key.0,key.1.identity),(key.1,value))
+    {unimplemented!()}
+}
+
+fn infer_atom(node:Atom)->(r:Result<Atom,()>) ensures r matches Ok(ty) ==> proves_atom(node,ty),
+{ @@INFER@@ }
+fn infer_leaf(storage:&mut Storage,origin:Ghost<Origin>,h:Handle)->(r:Result<Handle,()>)
+    requires stable(old(storage),origin@),
+    ensures stable(final(storage),origin@),preserves(world(old(storage)),world(final(storage))),
+        r matches Ok(ty) ==> proves_atom(h.row,ty.row) && backed(world(final(storage)),ty),
+{store(storage,origin,infer_atom(h.row)?)}
+fn focus(node:Atom)->(r:Option<(Handle,usize)>) ensures r.is_none(),
+{ @@FOCUS@@ }
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+fn normal(term:Handle)->(r:Result<Handle,()>) ensures r==Ok(term),
+{ @@NORMAL@@ }
+fn formed_sort(inferred:Handle)->(r:Result<Atom,()>)
+    ensures r matches Ok(s) ==> s==inferred.row && s is Universe,
+{ @@SORT@@ }
+
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+struct Terms { left:Handle,right:Handle }
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+struct Query { terms:Terms,shared_type:Handle }
+impl Query {
+    fn ordinary(left:Handle,right:Handle,shared_type:Handle)->(q:Self)
+        ensures q.terms.left==left,q.terms.right==right,q.shared_type==shared_type,
+    { @@ORDINARY@@ }
+}
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+enum Work {SharedSort(Query)}
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+enum Compared {Check{expected:Handle,actual:Handle}}
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+enum Pending {
+    RememberInference{scope:usize,term:Handle},
+    ConversionScope{prefix:usize}, Conversion(Work), CheckScope{prefix:usize},
+    CheckExpected{term:Handle,expected:Handle},CheckActual{expected:Handle,shared_type:Handle},
+    Compared(Compared),
+}
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+enum Operation { ReusedInference(Handle), Infer(Handle), Check{term:Handle,expected:Handle},
+    Convert(Query),CheckFormed{term:Handle,expected:Handle,sort:Option<Atom>} }
+#[derive(Copy,Clone,Structural,PartialEq,Eq)]
+enum JudgmentValue {Inferred(Handle),Converted(bool),Checked}
+
+spec fn query_backed(rows:Rows,q:Query)->bool {
+    backed(rows,q.terms.left) && backed(rows,q.terms.right) && backed(rows,q.shared_type)
+}
+spec fn frame_backed(rows:Rows,f:Pending)->bool {
+    match f {
+        Pending::RememberInference{term,..}=>backed(rows,term),
+        Pending::CheckExpected{term,expected}=>backed(rows,term) && backed(rows,expected),
+        Pending::CheckActual{expected,shared_type}=>backed(rows,expected) && backed(rows,shared_type),
+        Pending::Compared(Compared::Check{expected,actual})=>backed(rows,expected) && backed(rows,actual),
+        Pending::Conversion(Work::SharedSort(q))=>query_backed(rows,q),
+        _=>true,
+    }
+}
+spec fn stack_backed(rows:Rows,p:Seq<Pending>)->bool {
+    forall|i:int| 0<=i<p.len() ==> frame_backed(rows,#[trigger] p[i])
+}
+spec fn op_backed(rows:Rows,op:Operation)->bool {
+    match op {
+        Operation::ReusedInference(h)|Operation::Infer(h)=>backed(rows,h),
+        Operation::Check{term,expected}|Operation::CheckFormed{term,expected,..}=>backed(rows,term) && backed(rows,expected),
+        Operation::Convert(q)=>query_backed(rows,q),
+    }
+}
+proof fn retained_handle(before:Rows,after:Rows,h:Handle)
+    requires preserves(before,after),backed(before,h),ensures backed(after,h),
+{}
+proof fn retain(before:Rows,after:Rows,p:Seq<Pending>,c:&Cache)
+    requires preserves(before,after),stack_backed(before,p),c.valid(before),
+    ensures stack_backed(after,p),c.valid(after),
+{
+    assert forall|i:int| 0<=i<p.len() implies frame_backed(after,#[trigger] p[i]) by {
+        assert(frame_backed(before,p[i]));
+        match p[i] {
+            Pending::CheckExpected{term,expected}=>{retained_handle(before,after,term);retained_handle(before,after,expected);},
+            Pending::CheckActual{expected,shared_type}=>{retained_handle(before,after,expected);retained_handle(before,after,shared_type);},
+            Pending::RememberInference{term,..}=>{retained_handle(before,after,term);},
+            Pending::Compared(Compared::Check{expected,actual})=>{retained_handle(before,after,expected);retained_handle(before,after,actual);},
+            Pending::Conversion(Work::SharedSort(q))=>{
+                retained_handle(before,after,q.terms.left);retained_handle(before,after,q.terms.right);
+                retained_handle(before,after,q.shared_type);
+            },
+            _=>{},
+        }
+    }
+    assert forall|k:CacheKey| #[trigger] c.entries@.contains_key(k) implies {
+        let (t,ty)=c.entries@[k]; t.identity==k.1 && backed(after,t) && backed(after,ty) && proves_atom(t.row,ty.row)
+    } by {assert(c.entries@.contains_key(k));}
+}
+impl JudgmentValue {
+    fn require_inferred(self)->(h:Handle) requires self is Inferred, ensures self==Self::Inferred(h)
+    { match self {Self::Inferred(h)=>h,_=>unreachable!()} }
+    fn require_converted(self)->(b:bool) requires self is Converted, ensures self==Self::Converted(b)
+    { match self {Self::Converted(b)=>b,_=>unreachable!()} }
+    fn require_checked(self) requires self is Checked {}
+}
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Step {Complete(bool)}
+@@EQUALITY@@
+fn enter_heads(query:Query)->(r:Result<Step,()>)
+    ensures r==Ok(Step::Complete(true)) ==> query.terms.left.row==query.terms.right.row,
+{ @@HEADS@@ }
+fn resume(work:Work,value:JudgmentValue,rows:Ghost<Rows>)->(r:Result<Step,()>)
+    requires value is Inferred,
+        match work {Work::SharedSort(q)=>query_backed(rows@,q)},
+        match work {Work::SharedSort(q)=>q.shared_type.row is Universe
+            && proves_atom(q.shared_type.row,(value->Inferred_0).row)},
+    ensures r==Ok(Step::Complete(true)) ==> match work {Work::SharedSort(q)=>q.terms.left.row==q.terms.right.row},
+{
+    @@COMPARE@@
+}
+
+spec fn query_for(q:Query,t:Handle,e:Handle)->bool {
+    proves_atom(t.row,q.terms.left.row) && q.terms.right==e &&
+    q.shared_type.row is Universe && proves_atom(e.row,q.shared_type.row)
+}
+spec fn checking(p:Seq<Pending>)->bool {
+    p.len()>=1 && p[0]==(Pending::CheckScope{prefix:0})
+}
+spec fn comparing(p:Seq<Pending>)->bool {
+    checking(p) && p.len()>=2 && p[1] is Compared
+}
+spec fn converting(p:Seq<Pending>)->bool {
+    comparing(p) && p.len()>=3 && p[2]==(Pending::ConversionScope{prefix:0})
+}
+spec fn inference(p:Seq<Pending>,h:Handle,t:Handle,e:Handle)->bool {
+    ||| p.len()==1 && p[0]==(Pending::CheckExpected{term:t,expected:e}) && h==e
+    ||| p.len()==2 && checking(p) && h==t && match p[1] {
+        Pending::CheckActual{expected,shared_type}=>expected==e && shared_type.row is Universe
+            && proves_atom(e.row,shared_type.row), _=>false }
+    ||| p.len()==4 && converting(p) && match p[3] {
+        Pending::Conversion(Work::SharedSort(q))=>q.shared_type==h && query_for(q,t,e),_=>false }
+}
+spec fn running(p:Seq<Pending>,op:Operation,t:Handle,e:Handle)->bool {
+    match op {
+        Operation::Check{term,expected}=>p.len()==0 && term==t && expected==e,
+        Operation::Infer(h)=>inference(p,h,t,e),
+        Operation::CheckFormed{term,expected,sort}=>p.len()==0 && term==t && expected==e &&
+            (sort matches Some(s) && s is Universe && proves_atom(e.row,s)),
+        Operation::Convert(q)=>p.len()==2 && comparing(p) && query_for(q,t,e),
+        Operation::ReusedInference(_)=>false,
+    }
+}
+spec fn delivers(p:Seq<Pending>,v:JudgmentValue,t:Handle,e:Handle)->bool {
+    match v {
+        JudgmentValue::Checked=>(p.len()==0 || p.len()==1 && checking(p)) && proves_atom(t.row,e.row),
+        JudgmentValue::Converted(b)=>(p.len()==2 && comparing(p) || p.len()==3 && converting(p))
+            && (b ==> proves_atom(t.row,e.row)),
+        JudgmentValue::Inferred(ty)=>exists|h:Handle| #[trigger] inference(p,h,t,e) && proves_atom(h.row,ty.row),
+    }
+}
+spec fn returning(p:Seq<Pending>,v:JudgmentValue,t:Handle,e:Handle)->bool {
+    if p.len()>0 && p.last() is RememberInference {
+        let term=p.last()->RememberInference_term;
+        v matches JudgmentValue::Inferred(ty) && inference(p.drop_last(),term,t,e) && proves_atom(term.row,ty.row)
+    } else {delivers(p,v,t,e)}
+}
+proof fn delivered_subject(p:Seq<Pending>,v:JudgmentValue,t:Handle,e:Handle)
+    requires delivers(p,v,t,e),v is Inferred,
+    ensures exists|h:Handle| #[trigger] inference(p,h,t,e) && proves_atom(h.row,(v->Inferred_0).row)
+{}
+
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+fn drive(storage:&mut Storage,origin:Ghost<Origin>,term_input:Handle,expected_input:Handle,cache:&mut Cache)->(r:Result<JudgmentValue,()>)
+    requires old(cache).valid(world(old(storage))),stable(old(storage),origin@),
+        backed(world(old(storage)),term_input),backed(world(old(storage)),expected_input),
+    ensures final(cache).valid(world(final(storage))),stable(final(storage),origin@),
+        r matches Ok(v) ==> v is Checked && proves_atom(term_input.row,expected_input.row),
+{
+    let operation=Operation::Check{term:term_input,expected:expected_input};
+    @@DRIVER@@
+}
+
+// With no incoming context entries, check_certificate_context creates a cache
+// and proceeds directly to the final Check. Entries added during this check
+// remain available when the loop visits another inference request.
+pub(crate) fn certificate_check(storage:&mut Storage,origin:Ghost<Origin>,term_id:(u32,u32),term:Atom,expected_id:(u32,u32),expected:Atom)->(r:Result<(),()>)
+    requires stable(old(storage),origin@),
+        world(old(storage)).contains_key(term_id),world(old(storage))[term_id]==term,
+        world(old(storage)).contains_key(expected_id),world(old(storage))[expected_id]==expected,
+    ensures stable(final(storage),origin@),r.is_ok() ==> proves_atom(term,expected),
+{
+    let mut cache=Cache{entries:Ghost(Map::empty())};
+    drive(storage,origin,Handle{identity:term_id,row:term},Handle{identity:expected_id,row:expected},&mut cache)?;
+    Ok(())
+}
+}

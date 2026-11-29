@@ -10,6 +10,7 @@ inductive Fields where
   | empty
   | index (i : Nat)
   | universe (k : Dependent.Kind) (l : Level)
+  | constant (ordinal : Nat) (levels : List Level)
 
 abbrev Payload := Nat × Fields
 

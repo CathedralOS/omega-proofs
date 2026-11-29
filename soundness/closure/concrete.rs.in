@@ -1,0 +1,316 @@
+spec fn arena_rows(a:&TermArena)->Map<H,Term> {
+    Map::new(syntax_set(&a.terms), |h:H|read(&a.terms,physical(h)).unwrap())
+}
+
+fn live_row(a:&TermArena,h:H)->(row:&Term)
+    requires arena_rows(a).dom().contains(h)
+    ensures *row==arena_rows(a)[h]
+{
+    proof {known_is_live(&a.terms,physical(h));}
+    a.try_node(unpack(h)).unwrap()
+}
+
+spec fn ordinals(s:&BTreeSet<u32>)->ISet<u32> {ISet::new(|i:u32|s@.contains(i))}
+
+spec fn child(row:Term,h:H)->bool {
+    exists|k:int| 0<=k<super::edges(&row).len() && #[trigger] pair(super::edges(&row)[k].0)==h
+}
+spec fn names(row:Term,i:u32)->bool {
+    match label(&row) {Label::Global(n,_)=>n==i,_=>false}
+}
+
+proof fn row_edges(row:Term,v:Vertex)
+    ensures field_edges(row).contains(v)==match v {
+        Vertex::Term(h)=>child(row,h), Vertex::Decl(i)=>names(row,i)
+    }
+{
+    reveal(super::edges);
+    match row {@@ROW_CASES@@}
+}
+
+// The order matches the source iterator. Set membership discards duplicate
+// positions while the concrete stack retains them.
+fn push_children(pending:&mut Vec<H>,node:&Term)
+    ensures members(final(pending)@) =~= members(old(pending)@).union(
+        ISet::new(|h:H|walked_edges(*node).contains(Vertex::Term(h))))
+{
+    let es=node.ordered_edges();
+    let mut i=es.len();
+    let ghost original=pending@;
+    while i>0
+        invariant i<=es.len(), es@==super::edges(node),
+            forall|h:H| #[trigger] pending@.contains(h)==
+                (original.contains(h) || exists|k:int| i<=k<es.len() && #[trigger] pair(es@[k].0)==h)
+        decreases i
+    {
+        i-=1;
+        let ghost before=pending@;
+        pending.push(pack(es[i].0));
+        proof {
+            tail_members(pending@);
+            assert(pending@.drop_last() =~= before);
+            assert(members(pending@) =~= members(before).insert(pair(es@[i as int].0)));
+        }
+        assert forall|h:H| #[trigger] pending@.contains(h)==
+            (original.contains(h) || exists|k:int| i<=k<es.len() && #[trigger] pair(es@[k].0)==h) by {
+            if h==pair(es@[i as int].0) {assert(pair(es@[i as int].0)==h);}
+            if before.contains(h) && !original.contains(h) {
+                let k=choose|k:int| i<k<es.len() && #[trigger] pair(es@[k].0)==h;
+                assert(i<=k<es.len() && pair(es@[k].0)==h);
+            }
+            if (exists|k:int| i<=k<es.len() && #[trigger] pair(es@[k].0)==h) {
+                let k=choose|k:int| i<=k<es.len() && #[trigger] pair(es@[k].0)==h;
+                if k>i {assert(pair(es@[k].0)==h);}
+            }
+        }
+    }
+    proof {term_correspondence(*node);}
+    assert forall|h:H| #[trigger] members(pending@).contains(h)==
+        (members(original).contains(h) || walked_edges(*node).contains(Vertex::Term(h))) by {
+        row_edges(*node,Vertex::Term(h));
+    }
+}
+
+spec fn graph(a:&TermArena,c:&Certificate)->Store {Store{arena:arena_rows(a),signature:c.signature@}}
+spec fn seeds(c:&Certificate)->ISet<Vertex> {expected_roots(c.context@,c.term,c.expected)}
+
+proof fn formed_graph(a:&TermArena,c:&Certificate)
+    requires fields_in(c,syntax_set(&a.terms))
+    ensures well_formed_graph(graph(a,c)),forall|v:Vertex| #[trigger] seeds(c).contains(v) ==> valid_vertex(graph(a,c),v)
+{
+    let g=graph(a,c);
+    assert forall|h:H| syntax_set(&a.terms).contains(h) implies #[trigger] valid_vertex(g,Vertex::Term(h)) by {
+        known_is_live(&a.terms,physical(h));
+    }
+    assert forall|v:Vertex| seeds(c).contains(v) implies #[trigger] valid_vertex(g,v) by {
+        if let Vertex::Term(h)=v {if c.context@.contains(h) {
+            let i=choose|i:int| 0<=i<c.context.len() && c.context@[i]==h; assert(c.context@[i]==h);
+        }}
+    }
+    assert forall|v:Vertex,w:Vertex| valid_vertex(g,v) && #[trigger] edges(g,v).contains(w) implies valid_vertex(g,w) by {
+        match v {
+            Vertex::Term(h)=>{
+                let row=g.arena[h];
+                row_edges(row,w);
+                root_equation(&a.terms,physical(h));
+                if let Vertex::Term(ch)=w {
+                    let k=choose|k:int| 0<=k<super::edges(&row).len() && #[trigger] pair(super::edges(&row)[k].0)==ch;
+                    assert(physical(ch)==super::edges(&row)[k].0);
+                    in_syntax_set(&a.terms,ch);
+                }
+            }
+            Vertex::Decl(i)=>{if (i as int)<c.signature.len() {
+                let d=c.signature@[i as int];
+                assert(syntax_set(&a.terms).contains(d.ty));
+                if let Some(h)=d.body {assert(syntax_set(&a.terms).contains(h));}
+            }}
+        }
+    }
+}
+
+pub(super) proof fn keep_fields(a:&Arena,b:&Arena,c:&Certificate)
+    requires b.keeps(a),fields_in(c,syntax_set(a))
+    ensures fields_in(c,syntax_set(b))
+{
+    assert forall|h:H| syntax_set(a).contains(h) implies #[trigger] syntax_set(b).contains(h) by {
+        old_witness(a,b,physical(h)); in_syntax_set(b,h);
+    }
+}
+
+enum Syntax { Term(Option<Tree>), Decl(u32) }
+
+spec fn meaning(a:&TermArena,v:Vertex)->Syntax {
+    match v {Vertex::Term(h)=>Syntax::Term(tree_at(&a.terms,h)),Vertex::Decl(i)=>Syntax::Decl(i)}
+}
+spec fn root(j:Judgment,v:Syntax)->bool {
+    match v {Syntax::Term(t)=>j.term==t || j.expected==t || j.context.contains(t), Syntax::Decl(_)=>false}
+}
+spec fn next(j:Judgment,v:Syntax,w:Syntax)->bool {
+    match v {
+        Syntax::Term(Some(t))=>match w {
+            Syntax::Decl(i)=>match t->Node_label {Label::Global(n,_)=>n==i,_=>false},
+            Syntax::Term(Some(u))=>t->Node_children.contains(u),
+            _=>false,
+        },
+        Syntax::Decl(i)=> (i as int)<j.signature.len() && (match w {
+            Syntax::Term(t)=>j.signature[i as int].ty==t || j.signature[i as int].body==Some(t),_=>false}),
+        _=>false,
+    }
+}
+spec fn syntax_path(j:Judgment,p:Seq<Syntax>)->bool decreases p.len() {
+    if p.len()==0 {false} else if p.len()==1 {root(j,p[0])}
+    else {syntax_path(j,p.drop_last()) && next(j,p[p.len()-2],p.last())}
+}
+spec fn named(j:Judgment,i:u32)->bool {
+    exists|p:Seq<Syntax>| #[trigger] syntax_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i)
+}
+spec fn opaque(j:Judgment,i:u32)->bool {
+    (i as int)<j.signature.len() && j.signature[i as int].kind is Ordinary && j.signature[i as int].body is None
+}
+pub(super) closed spec fn dependencies(j:Judgment)->Set<u32> {
+    Seq::new(j.signature.len(),|k:int| k as u32).to_set().filter(|i:u32|opaque(j,i) && named(j,i))
+}
+
+proof fn roots_correspond(a:&TermArena,c:&Certificate,s:Syntax)
+    ensures root(judgment(*a,*c),s)==(exists|v:Vertex| #[trigger] seeds(c).contains(v) && meaning(a,v)==s)
+{
+    let j=judgment(*a,*c);
+    if let Syntax::Term(t)=s {
+        if t==j.term {assert(seeds(c).contains(Vertex::Term(c.term)));}
+        if t==j.expected {assert(seeds(c).contains(Vertex::Term(c.expected)));}
+        if j.context.contains(t) {
+            let k=choose|k:int| 0<=k<j.context.len() && j.context[k]==t;
+            let h=c.context@[k];
+            assert(c.context@.contains(h));
+            assert(j.context[k]==tree_at(&a.terms,h));
+            assert(seeds(c).contains(Vertex::Term(h)));
+        }
+    }
+    if exists|v:Vertex| #[trigger] seeds(c).contains(v) && meaning(a,v)==s {
+        let v=choose|v:Vertex| #[trigger] seeds(c).contains(v) && meaning(a,v)==s;
+        if let Vertex::Term(h)=v {if c.context@.contains(h) {
+            let k=choose|k:int| 0<=k<c.context.len() && c.context@[k]==h;
+            assert(j.context[k]==tree_at(&a.terms,h));
+            assert(j.context.contains(tree_at(&a.terms,h)));
+        }}
+    }
+}
+
+proof fn edge_forward(a:&TermArena,c:&Certificate,v:Vertex,w:Vertex)
+    requires valid_vertex(graph(a,c),v),edges(graph(a,c),v).contains(w)
+    ensures next(judgment(*a,*c),meaning(a,v),meaning(a,w))
+{
+    let j=judgment(*a,*c);
+    match v {
+        Vertex::Decl(i)=>{
+            let d=c.signature@[i as int]; assert(j.signature[i as int]==declaration(d,|h:H|tree_at(&a.terms,h)));
+        }
+        Vertex::Term(h)=>{
+            let r=arena_rows(a)[h];
+            root_equation(&a.terms,physical(h)); row_edges(r,w);
+            if let Vertex::Term(ch)=w {
+                let k=choose|k:int| 0<=k<super::edges(&r).len() && #[trigger] pair(super::edges(&r)[k].0)==ch;
+                let t=witness(&a.terms,physical(h)).0;
+                assert(physical(ch)==super::edges(&r)[k].0);
+                assert(t->Node_children[k]==witness(&a.terms,physical(ch)).0);
+                assert(t->Node_children.contains(witness(&a.terms,physical(ch)).0));
+            }
+        }
+    }
+}
+
+proof fn edge_back(a:&TermArena,c:&Certificate,v:Vertex,s:Syntax)
+    requires valid_vertex(graph(a,c),v),next(judgment(*a,*c),meaning(a,v),s)
+    ensures exists|w:Vertex| #[trigger] edges(graph(a,c),v).contains(w) && meaning(a,w)==s
+{
+    let g=graph(a,c); let j=judgment(*a,*c);
+    match v {
+        Vertex::Decl(i)=>{
+            let d=c.signature@[i as int]; assert(j.signature[i as int]==declaration(d,|h:H|tree_at(&a.terms,h)));
+            assert(edges(g,v).contains(Vertex::Term(d.ty)));
+            if let Some(h)=d.body {assert(edges(g,v).contains(Vertex::Term(h)));}
+        }
+        Vertex::Term(h)=>{
+            let r=arena_rows(a)[h]; root_equation(&a.terms,physical(h));
+            match s {
+                Syntax::Decl(i)=>{row_edges(r,Vertex::Decl(i)); assert(edges(g,v).contains(Vertex::Decl(i)));}
+                Syntax::Term(Some(u))=>{
+                    let t=witness(&a.terms,physical(h)).0;
+                    let k=choose|k:int| 0<=k<t->Node_children.len() && t->Node_children[k]==u;
+                    let ch=super::edges(&r)[k].0;
+                    assert(t->Node_children[k]==witness(&a.terms,ch).0);
+                    row_edges(r,Vertex::Term(pair(ch)));
+                    assert(edges(g,v).contains(Vertex::Term(pair(ch))));
+                }
+                Syntax::Term(None)=>{}
+            }
+        }
+    }
+}
+
+proof fn descend(a:&TermArena,c:&Certificate,p:Seq<Vertex>)
+    requires fields_in(c,syntax_set(&a.terms)),p.len()>0,path(graph(a,c),seeds(c),p)
+    ensures valid_vertex(graph(a,c),p.last()),syntax_path(judgment(*a,*c),p.map_values(|v:Vertex|meaning(a,v)))
+    decreases p.len()
+{
+    let mapped=p.map_values(|v:Vertex| meaning(a,v));
+    formed_graph(a,c);
+    if p.len()==1 {
+        assert(p[0]==p.last());
+        roots_correspond(a,c,meaning(a,p[0]));
+    } else {
+        let pre=p.drop_last();
+        descend(a,c,pre);
+        edge_forward(a,c,pre.last(),p.last());
+        assert(mapped.drop_last() =~= pre.map_values(|v:Vertex| meaning(a,v)));
+        assert(mapped[mapped.len()-2]==meaning(a,pre.last()));
+        assert(mapped.last()==meaning(a,p.last()));
+    }
+}
+
+proof fn ascend(a:&TermArena,c:&Certificate,p:Seq<Syntax>)
+    requires fields_in(c,syntax_set(&a.terms)),p.len()>0,syntax_path(judgment(*a,*c),p)
+    ensures exists|q:Seq<Vertex>| #[trigger] path(graph(a,c),seeds(c),q) && q.len()>0 &&
+        valid_vertex(graph(a,c),q.last()) && meaning(a,q.last())==p.last()
+    decreases p.len()
+{
+    let g=graph(a,c); let roots=seeds(c);
+    formed_graph(a,c);
+    if p.len()==1 {
+        roots_correspond(a,c,p[0]);
+        let v=choose|v:Vertex| #[trigger] roots.contains(v) && meaning(a,v)==p[0];
+        let q=seq![v]; assert(path(g,roots,q));
+    } else {
+        let pre=p.drop_last(); ascend(a,c,pre);
+        let q=choose|q:Seq<Vertex>| #[trigger] path(g,roots,q) && q.len()>0 && valid_vertex(g,q.last()) &&
+            meaning(a,q.last())==pre.last();
+        edge_back(a,c,q.last(),p.last());
+        let w=choose|w:Vertex| #[trigger] edges(g,q.last()).contains(w) && meaning(a,w)==p.last();
+        let longer=q.push(w);
+        assert(longer.drop_last() =~= q);
+        assert(path(g,roots,longer));
+    }
+}
+
+proof fn exact_ordinal(a:&TermArena,c:&Certificate,i:u32)
+    requires fields_in(c,syntax_set(&a.terms))
+    ensures dependencies(judgment(*a,*c)).contains(i)==
+        (by_path(graph(a,c),seeds(c),Vertex::Decl(i)) && granted(graph(a,c),i))
+{
+    let g=graph(a,c); let roots=seeds(c); let j=judgment(*a,*c);
+    if (i as int)<c.signature.len() {
+        let d=c.signature@[i as int];
+        assert(j.signature[i as int]==declaration(d,|h:H|tree_at(&a.terms,h)));
+        let ids=Seq::new(j.signature.len(),|k:int|k as u32);
+        assert(ids[i as int]==i); assert(ids.contains(i));
+    }
+    if by_path(g,roots,Vertex::Decl(i)) {
+        let p=choose|p:Seq<Vertex>| #[trigger] path(g,roots,p) && p.len()>0 && p.last()==Vertex::Decl(i);
+        descend(a,c,p);
+        let q=p.map_values(|v:Vertex|meaning(a,v));
+        assert(q.last()==Syntax::Decl(i));
+        assert(syntax_path(j,q));
+    }
+    if named(j,i) {
+        let p=choose|p:Seq<Syntax>| #[trigger] syntax_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i);
+        ascend(a,c,p);
+        let q=choose|q:Seq<Vertex>| #[trigger] path(g,roots,q) && q.len()>0 &&
+            valid_vertex(g,q.last()) && meaning(a,q.last())==p.last();
+        assert(q.last()==Vertex::Decl(i));
+        assert(by_path(g,roots,Vertex::Decl(i)));
+    }
+}
+
+pub(super) fn certificate(a:&TermArena,c:&Certificate)->(out:BTreeSet<u32>)
+    requires fields_in(c,syntax_set(&a.terms)),u32::MAX<usize::MAX
+    ensures btree_set_wf(&out),out@==dependencies(judgment(*a,*c))
+{
+    proof { formed_graph(a,c); }
+    let result=certificate_assumptions(a,&c.signature,&c.context,c.term,c.expected);
+    assert(result@ =~= dependencies(judgment(*a,*c))) by {
+        assert forall|i:u32| #[trigger] result@.contains(i)==dependencies(judgment(*a,*c)).contains(i) by {
+            exact_ordinal(a,c,i);
+        }
+    }
+    result
+}

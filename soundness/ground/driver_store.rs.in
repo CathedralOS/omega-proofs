@@ -1,0 +1,47 @@
+type Storage=super::TermArena;
+type Origin=super::Arena;
+pub(super) open spec fn world(s:&Storage)->Rows {
+    IMap::new(|h:super::H| super::atom_of(super::tree_at(&s.terms,h)).is_some(),
+        |h:super::H| super::atom_of(super::tree_at(&s.terms,h)).unwrap())
+}
+pub(super) open spec fn stable(s:&Storage,origin:Origin)->bool {
+    super::allocation_ready(&s.terms) && s.terms.keeps(&origin)
+}
+
+// These are the checked failure conditions of arena insertion. A panicking
+// insertion cannot contribute to a successful certificate verdict.
+fn store(s:&mut Storage,origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
+    requires stable(old(s),origin@),
+    ensures stable(final(s),origin@),preserves(world(old(s)),world(final(s))),
+        r matches Ok(h) ==> h.row==row && backed(world(final(s)),h),
+{
+    use super::{Term,Sort,Level};
+    if !super::can_insert(&s.terms) {return Err(());}
+    let term=match row {
+        Atom::Two=>Term::Two,Atom::TwoZero=>Term::TwoZero,Atom::TwoOne=>Term::TwoOne,
+        Atom::Empty=>Term::Empty,
+        Atom::Universe(false,n)=>Term::Sort(Sort::Type(Level::Constant(n))),
+        Atom::Universe(true,n)=>Term::Sort(Sort::Strict(Level::Constant(n))),
+    };
+    let ghost previous=world(s);
+    let ghost before=s.terms;
+    let ghost stored=term;
+    let bound=s.row_bound(&term);
+    let params=s.row_parameters(&term);
+    let h=s.insert_with_summaries(term,bound,params);
+    let pair=super::pack(h);
+    proof {
+        super::keeps_transitive(&origin@,&before,&s.terms);
+        reveal(super::edges);
+        super::inserted_tree(&before,&s.terms,stored,h);
+        assert(super::associated(&before,super::edges(&stored)).len()==0);
+        assert(super::atom_of(super::tree_at(&s.terms,pair))==Some(row));
+        assert forall|k:super::H| #[trigger] previous.contains_key(k) implies
+            world(s).contains_key(k) && previous[k]==world(s)[k] by {
+            assert(super::known(&before,super::physical(k)));
+            super::old_witness(&before,&s.terms,super::physical(k));
+        }
+        assert(preserves(previous,world(s)));
+    }
+    Ok(Handle{identity:pair,row})
+}

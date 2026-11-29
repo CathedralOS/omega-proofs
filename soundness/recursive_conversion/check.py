@@ -415,6 +415,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
             "declined_iff",
             "observed_false",
             "observed_accepted",
+            "run_height",
         ],
     )
     generated(

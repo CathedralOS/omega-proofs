@@ -50,12 +50,11 @@ fn shared(states:Ghost<(Arena,Arena)>,order:Ghost<Seq<H>>,table:&Vec<Handle>,h:H
 }
 
 #[verifier::loop_isolation(false)]
-fn concrete_certificate(a:&mut TermArena,c:&Certificate,summaries:&[(Option<u32>,Option<bool>)])->(r:Result<Certificate,()>)
-    requires u32::MAX<usize::MAX,old(a).terms.valid_metadata(),
-        room(&old(a).terms,old(a).terms.items.len() as int),
+fn concrete_certificate(a:&mut TermArena,c:&Certificate)->(r:Result<Certificate,()>)
+    requires allocation_ready(&old(a).terms),
         fields_in(c,syntax_set(&old(a).terms)),
         obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
-    ensures r matches Ok(result) ==> final(a).terms.keeps(&old(a).terms) &&
+    ensures r matches Ok(result) ==> allocation_ready(&final(a).terms) && final(a).terms.keeps(&old(a).terms) &&
         view(&result,|h:H|tree_at(&final(a).terms,h))==view(c,|h:H|tree_at(&old(a).terms,h)),
 {
     let ghost start=*a;
@@ -69,7 +68,7 @@ fn concrete_certificate(a:&mut TermArena,c:&Certificate,summaries:&[(Option<u32>
         }
         order_fits(a,order@,slots as int);
     }
-    let table=concrete_canonicalize(a,&order,slots,summaries);
+    let table=concrete_canonicalize(a,&order,slots)?;
     let id=Ghost((start.terms,a.terms));
     let rows=Ghost(order@);
     let ghost from=|h:H|tree_at(&start.terms,h);

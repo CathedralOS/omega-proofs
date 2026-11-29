@@ -249,7 +249,7 @@ def audit(sources):
     envelope(sources["envelope"])
 
 
-def check_source(compiler):
+def reviewed_sources(compiler):
     compiler = Path(compiler)
 
     def git(*args):
@@ -269,6 +269,11 @@ def check_source(compiler):
         ):
             raise ValueError(f"Unreviewed certificate framing source: {path}")
         sources[name] = (compiler / path).read_text(encoding="utf-8")
+    return sources
+
+
+def check_source(compiler):
+    sources = reviewed_sources(compiler)
     audit(sources)
     controls = [
         (

@@ -2,10 +2,46 @@
 
 from pathlib import Path
 
+from soundness.decoding.check import fragment as decoded_parser
 from soundness.key_binding.check import prepare
+from soundness.key_framing import source as framing
 from soundness.levels.check_rust import replace_once
 
 HERE = Path(__file__).resolve().parent
+
+
+def canonical_decoder(compiler, code):
+    sources = framing.reviewed_sources(compiler)
+    framing.envelope(sources["envelope"])
+    body = framing.body(sources["wire"], "decode_canonical", "")
+    body = replace_once(body, "let mut reader = Reader::new(bytes);", "")
+    body = replace_once(
+        body,
+        "let value = decode(&mut reader)?;",
+        "let (value,remaining)=parse_certificate(bytes)?;",
+    )
+    body = body.replace("reader.remaining()", "remaining")
+    body = replace_once(
+        body,
+        "encode(&value)? != bytes",
+        "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
+    )
+    body = replace_once(body, "CodecError::TrailingBytes(remaining)", "CodecError{}")
+    body = replace_once(body, "CodecError::NonCanonicalEncoding", "CodecError{}")
+    marker = "#[verifier::external_body]\nfn decode_mathematical_certificate("
+    start = code.index(marker)
+    end = code.index("{unimplemented!()}", start)
+    contract = code[start:end].removeprefix("#[verifier::external_body]\n")
+    return (
+        code[:start]
+        + decoded_parser(compiler)
+        + "\n"
+        + contract
+        + "{"
+        + body
+        + "}"
+        + code[end + len("{unimplemented!()}") :]
+    )
 
 
 def receiver(compiler):
@@ -28,27 +64,18 @@ def receiver(compiler):
         "obeys_key_model::<H>(),syntax_key_laws()",
         "obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>()",
     )
-    body = body.replace(
-        "budget:&mut Budget)",
-        "budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])",
-    )
-    body = replace_once(
-        body,
-        "    Ghost(wanted):Ghost<Judgment>",
-        "    summaries:&[(Option<u32>,Option<bool>)],Ghost(wanted):Ghost<Judgment>",
-    )
-    body = replace_once(body, "grants,budget);", "grants,budget,summaries);")
-    body = replace_once(
-        body, "grants,budget,Ghost(carrier(", "grants,budget,summaries,Ghost(carrier("
-    )
     body = replace_once(
         body,
         "    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)",
-        "    let ghost before=decoded.arena.terms;\n    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget,summaries)",
+        "    let ghost before=decoded.arena.terms;\n    verify_mathematical_certificate(&mut decoded.arena, &decoded.certificate, budget)",
     )
     body = replace_once(
         body,
         "    check_grants(&decoded, granted_assumptions)",
         "    proof {keep_certificate(&before,&decoded.arena.terms,&decoded.certificate);}\n    check_grants(&decoded, granted_assumptions)",
     )
-    return (HERE / "concrete_receiver.rs.in").read_text(encoding="utf-8") + "\n" + body
+    return (
+        (HERE / "concrete_receiver.rs.in").read_text(encoding="utf-8")
+        + "\n"
+        + canonical_decoder(compiler, body)
+    )

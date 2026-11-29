@@ -1,0 +1,99 @@
+spec fn name_of(t:Option<Tree>)->Option<u32> {
+    match t {
+        Some(Tree::Node{label:Label::Global(i,levels),binders,children})
+            if levels.len()==0 && binders.len()==0 && children.len()==0 => Some(i),
+        _=>None
+    }
+}
+proof fn name_is_not_atom(t:Option<Tree>)
+    ensures name_of(t).is_some() ==> atom_of(t).is_none()
+{}
+fn observe_name(a:&TermArena,h:H)->(r:Option<u32>)
+    requires known(&a.terms,physical(h))
+    ensures r==name_of(tree_at(&a.terms,h))
+{
+    proof {root_equation(&a.terms,physical(h));known_is_live(&a.terms,physical(h));reveal(edges);}
+    let row=a.try_node(unpack(h)).unwrap();
+    match row {
+        Term::Constant{declaration,levels}=>{
+            assert(associated(&a.terms,edges(row)).len()==0);
+            if levels.is_empty(){Some(*declaration)}else{None}
+        }
+        _=>None,
+    }
+}
+spec fn named_profile(sig:Seq<DeclView>,t:Option<Tree>,expected:Option<Tree>)->bool {
+    atomic_signature(sig) && name_of(t).is_some() && atom_of(expected).is_some()
+}
+spec fn named_derivation(sig:Seq<DeclView>,t:Option<Tree>,expected:Option<Tree>)->bool {
+    match name_of(t) {
+        None=>false,Some(i)=>(i as int)<sig.len() && sig[i as int].kind is Ordinary &&
+            sig[i as int].arity==0 && atom_of(sig[i as int].ty).is_some() &&
+            atom_of(sig[i as int].ty)==atom_of(expected)
+    }
+}
+
+// A literal type contains no universe variables. The summary may be absent.
+// At a leaf, a literal universe level has arity zero; the other atomic heads
+// return the original term. Both source paths therefore retain its identity.
+fn literal_instantiation(a:&TermArena,h:H,t:Atom)->(r:Result<H,()>)
+    requires atom_of(tree_at(&a.terms,h))==Some(t)
+    ensures r==Ok(h)
+{
+    if a.has_level_params(unpack(h))==Some(false) {return Ok(h);}
+    proof {known_is_live(&a.terms,physical(h));root_equation(&a.terms,physical(h));reveal(edges);}
+    let row=a.try_node(unpack(h)).unwrap();
+    let es=row.ordered_edges();
+    assert(es.len()==0);
+    match row {
+        Term::Sort(Sort::Type(Level::Constant(_))) | Term::Sort(Sort::Strict(Level::Constant(_)))=>Ok(h),
+        Term::Two | Term::TwoZero | Term::TwoOne | Term::Empty=>Ok(h),
+        _=>unreachable!(),
+    }
+}
+
+proof fn transfer_fields(a:&Arena,c:&Certificate,b:&Arena,d:&Certificate)
+    requires fields_in(c,syntax_set(a)),view(c,|h:H|tree_at(a,h))==view(d,|h:H|tree_at(b,h))
+    ensures fields_in(d,syntax_set(b))
+{
+    checked_inputs(a,c,b,d);
+    assert(view(c,|h:H|tree_at(a,h)).signature.len()==c.signature.len());
+    assert(view(d,|h:H|tree_at(b,h)).signature.len()==d.signature.len());
+    in_syntax_set(b,d.term); in_syntax_set(b,d.expected);
+    assert forall|k:int| 0<=k<d.context.len() implies syntax_set(b).contains(#[trigger] d.context@[k]) by {
+        in_syntax_set(b,d.context@[k]);
+    }
+    assert forall|k:int| 0<=k<d.signature.len() implies {
+        let row=#[trigger] d.signature@[k]; syntax_set(b).contains(row.ty) &&
+            (row.body matches Some(h) ==> syntax_set(b).contains(h))
+    } by {
+        let left=c.signature@[k]; let right=d.signature@[k];
+        let v=view(c,|h:H|tree_at(a,h));
+        assert(v.signature[k]==declaration(left,|h:H|tree_at(a,h)));
+        assert(v.signature[k]==declaration(right,|h:H|tree_at(b,h)));
+        assert(syntax_set(a).contains(left.ty));in_syntax_set(b,right.ty);
+        if let Some(h)=right.body {
+            assert(left.body.is_some());assert(syntax_set(a).contains(left.body.unwrap()));in_syntax_set(b,h);
+        }
+    }
+}
+
+fn selected_context(c:&Certificate,arena:&mut TermArena,context:Context,bindings:&[H],term:H,
+        expected:H,budget:&mut Budget)->(result:Result<(),()>)
+    requires allocation_ready(&old(arena).terms),formed_signature(context.sig@),
+        context.sig@==signatures(&old(arena).terms,c.signature@),context.bindings.len()==0,
+        good(&old(arena).terms,bindings@),known(&old(arena).terms,physical(term)),known(&old(arena).terms,physical(expected))
+    ensures result.is_ok() ==> final(arena).terms.keeps(&old(arena).terms) &&
+        formed_context(context.sig@,context.level_arity,values(&old(arena).terms,bindings@)) &&
+        derives(context.sig@,context.level_arity,values(&old(arena).terms,bindings@),
+                tree_at(&old(arena).terms,term),tree_at(&old(arena).terms,expected))
+{
+    if bindings.is_empty() && selected(arena,&c.signature) {
+        if let (Some(i),Some(ty))=(observe_name(arena,term),observe(arena,expected)) {
+            named_driver::check(arena,&c.signature,term,i,expected,ty)?;
+            return Ok(());
+        }
+    }
+    assert(bindings.len()>0 || !named_profile(context.sig@,tree_at(&arena.terms,term),tree_at(&arena.terms,expected)));
+    crate::typing::check_certificate_context(arena,context,bindings,term,expected,budget)
+}

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from soundness.arena_tree.check import model
+from soundness.arena.row_summaries import fragment as row_summaries
 from soundness.importing.canonical import canonical_code
 from soundness.importing.canonical_key import row_equality
 from soundness.levels.check_rust import replace_once
@@ -25,6 +26,7 @@ def store_program(compiler, source):
     return "\n".join(
         [
             model(compiler),
+            row_summaries(compiler),
             replace_once(template, "@@BODY@@", body),
             row_equality(compiler, layout),
             (HERE / "canonical_table.rs.in").read_text(encoding="utf-8"),
@@ -38,6 +40,12 @@ def check_store(verus, compiler, source, out):
 
     for name, before, after, diagnostic in (
         (
+            "allocate_past_checked_limit",
+            "if !can_insert(&self.terms) {return Err(());}",
+            "",
+            "precondition not satisfied",
+        ),
+        (
             "cache_original",
             "table.insert(key,h);",
             "table.insert(key,original);",
@@ -45,8 +53,8 @@ def check_store(verus, compiler, source, out):
         ),
         (
             "return_original_on_hit",
-            "return stored;",
-            "return original;",
+            "return Ok(stored);",
+            "return Ok(original);",
             "postcondition not satisfied",
         ),
         (
