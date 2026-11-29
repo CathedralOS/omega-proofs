@@ -31,10 +31,10 @@ private theorem sortPrimitives : HeadMachine.PrimitiveReads sortRead sortOps := 
 
 -- Both handles and the remaining contraction budget come from the Rust run.
 private theorem sortHistory : HeadReduction.Returned sortRead sortDeclarations @@SORT_INFERRED@@ @@SORT_HEAD@@ :=
-  HeadMachine.returned sortPrimitives (fuel:=6) (budget:=@@PAIR_BUDGET@@) (s:=0)
+  HeadMachine.finite_returned (ids:=exposure.map Prod.fst) sortPrimitives (budget:=@@PAIR_BUDGET@@) (s:=0)
     (left:=@@LEFT_REMAIN@@) (last:=2) (by decide)
 
-example : HeadMachine.normalize sortRead sortDeclarations sortOps 6 @@SORT_INFERRED@@ 1 0 = none := by decide
+example : HeadMachine.normalizeFinite (exposure.map Prod.fst) sortRead sortDeclarations sortOps @@SORT_INFERRED@@ 1 0 = none := by decide
 
 example : ¬ PhysicalReplace sortRead @@SORT_BODY@@ @@SORT_BODY@@ @@SORT_HEAD@@ := by
   intro wrong
@@ -65,18 +65,33 @@ example : ∃ v ds, reindex sortRead (exposure.map Prod.fst) = some v ∧
   have same : Root.equalRows v ds ⟨@@SORT_HEAD@@,@@SORT_REQUESTED@@,@@SORT_DOMAIN@@⟩ = true := by
     simpa [compareRows,live,packed] using equal
   have rhs : HeadReduction.Returned sortRead sortDeclarations @@SORT_REQUESTED@@ @@SORT_REQUESTED@@ :=
-    HeadMachine.returned sortPrimitives (fuel:=2) (budget:=0) (s:=2) (left:=0) (last:=2) (by decide)
+    HeadMachine.finite_returned (ids:=exposure.map Prod.fst) sortPrimitives (budget:=0) (s:=2) (left:=0) (last:=2) (by decide)
   exact ⟨v,ds,live,packed,HeadReduction.sort_checked live packed typed sortHistory rfl,
     Root.returned_heads_convert live packed sortHistory rhs same (.const rfl) (.univ rfl)⟩
 
-private def compareReductions (budget : Nat) := do
+private def inferSortSubject : Root.SortInference Nat := fun _ _ h s =>
+  (if h = @@SORT_SUBJECT@@ then some @@SORT_INFERRED@@ else none,s)
+
+example : SortCallback.run sortRead (Root.sortPhases (exposure.map Prod.fst) sortRead sortOps inferSortSubject)
+    sortDeclarations 0 @@SORT_SUBJECT@@ (some (@@PAIR_BUDGET@@,0)) =
+    (some @@SORT_LEVEL@@,some (@@LEFT_REMAIN@@,2)) := by decide
+
+private def compareExample (strict : Bool) (l r : Key) (budget : Nat) := do
   let v ← reindex sortRead (exposure.map Prod.fst)
   let ds ← projectDeclarations v sortDeclarations
-  Root.compareHeads sortRead sortDeclarations v ds sortOps
-    ⟨@@SORT_INFERRED@@,@@SORT_BETA@@,@@SORT_DOMAIN@@⟩ 6 5 budget 0
+  let (state,out) := Root.compareQuery sortRead sortDeclarations v ds sortOps
+    (fun s _ _ => (s,.ok strict)) ⟨l,r,@@SORT_DOMAIN@@⟩ @@SORT_DOMAIN@@ (some (budget,0))
+  return (state,out.toOption)
 
-example : compareReductions @@PAIR_BUDGET@@ = some (true,@@RIGHT_REMAIN@@,3) := by decide
-example : compareReductions (@@PAIR_BUDGET@@ - 1) = none := by decide
+private def compareReductions := compareExample false @@SORT_INFERRED@@ @@SORT_BETA@@
+example : compareReductions @@PAIR_BUDGET@@ = some (some (@@RIGHT_REMAIN@@,3),some (.complete true)) := by decide
+example : compareReductions (@@PAIR_BUDGET@@ - 1) = some (none,none) := by decide
+example : compareExample false @@SORT_HEAD@@ @@SORT_REQUESTED@@ 0 =
+    some (some (0,0),some (.complete true)) := by decide
+example : compareExample false @@SORT_INFERRED@@ @@SORT_DOMAIN@@ 2 =
+    some (some (0,2),some (.delegated @@SORT_HEAD@@ @@SORT_DOMAIN@@ @@SORT_DOMAIN@@)) := by decide
+example : compareExample true @@SORT_INFERRED@@ @@SORT_DOMAIN@@ 0 =
+    some (some (0,0),some (.complete true)) := by decide
 
 example : (@@SORT_HEAD@@ : Key) ≠ @@SORT_REQUESTED@@ := by decide
 example : compareRows @@SORT_INFERRED@@ @@SORT_REQUESTED@@ = some false := by decide

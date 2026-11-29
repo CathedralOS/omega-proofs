@@ -356,9 +356,9 @@ def check(lean, compiler, out, modules):
     )
     heads = check_module(
         run, "RuntimeHeadCheck",
-        {ns + "Root." + t: usual for t in (
+        {ns + "Root.signature_sorts": ("propext",), **{ns + "Root." + t: usual for t in (
             "returned_heads_convert", "comparison_converts", "checked_returned_heads", "authorized_returned_heads",
-        )}, CACHE,
+        )}}, CACHE,
     )
     reject_in_theorem(
         run, heads, "IgnoreRightHead", "⟨leftHead,rightHead,carrier⟩",
@@ -369,23 +369,35 @@ def check(lean, compiler, out, modules):
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
-    # Evaluate the same public observations with a fresh budget for the right.
-    # Conversion can still be logically valid while the budget contract breaks.
-    declaration = heads[heads.index("def compareHeads "):heads.index("theorem comparison_converts ")]
-    declaration = declaration.replace("def compareHeads ", "def resetComparisonBudget ")
-    declaration = declaration.replace("(l,remaining,mid)", "(l,_remaining,mid)")
-    before = "ops rightFuel q.right remaining mid"
-    if declaration.count(before) != 1:
-        raise ValueError("Expected one shared right-hand budget")
-    declaration = declaration.replace(before, "ops rightFuel q.right budget mid")
-    example = example.replace(
-        "namespace Omega.Strengthening.Runtime.Example",
-        "namespace Omega.Strengthening.Runtime.Root\n"
-        "open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck\n"
-        + declaration + "\nend Omega.Strengthening.Runtime.Root\n"
-        "namespace Omega.Strengthening.Runtime.Example",
-        1,
-    ).replace("Root.compareHeads ", "Root.resetComparisonBudget ")
+    # Replay the emitted comparator with the right-hand budget restored to
+    # its value before the left call. Preserve the actual post-left heap.
+    from soundness.driver_flow.compare_heads import extraction, render
+    from soundness.ground.declarations import KERNEL
+    from soundness.levels.check_rust import replace_once
+
+    kernel = compiler / KERNEL
+    forms, tags = extraction(mir, (kernel / "typing.rs").read_text(encoding="utf8"),
+                             (kernel / "term.rs").read_text(encoding="utf8"))
+    template = (HERE.parent / "driver_flow/CompareProgram.lean.in").read_text(encoding="utf8")
+    generated = render(template, tags, forms)
+    body = generated[generated.index("def run "):generated.index("end Omega.DriverFlow.CompareProgram")]
+    body = replace_once(body, "def run ", "def resetRun (restore : S → S → S) ")
+    body = replace_once(body, "ops.head s2 right", "ops.head (restore s0 s2) right")
+    query = heads[heads.index("abbrev compareQuery "):heads.index("theorem comparison_converts ")]
+    query = replace_once(query, "abbrev compareQuery ", "abbrev resetQuery ")
+    query = replace_once(query, "CompareProgram.run ", "CompareProgram.resetRun "
+                         "(fun (before after : ComparisonState σ) => match before,after with | some (b,_),some (_,s) => some (b,s) | _,_ => none) ")
+    injected = ("namespace Omega.DriverFlow.CompareProgram\n" + body + "\nend Omega.DriverFlow.CompareProgram\n"
+                "namespace Omega.Strengthening.Runtime.Root\n"
+                "open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck\n"
+                + query + "\nend Omega.Strengthening.Runtime.Root\n")
+    example = replace_once(example, "namespace Omega.Strengthening.Runtime.Example\n",
+                           injected + "namespace Omega.Strengthening.Runtime.Example\n")
+    probe = example[example.index("private def compareExample "):example.index("private def compareReductions ")]
+    probe = replace_once(probe, "def compareExample ", "def resetExample ")
+    probe = replace_once(probe, "Root.compareQuery ", "Root.resetQuery ")
+    example = replace_once(example, "private def compareReductions := compareExample ",
+                           probe + "private def compareReductions := resetExample ")
     assertions = [i for i, s in enumerate(example.splitlines(), 1) if s.startswith("example : compareReductions ")]
     status, log = run("ResetRightBudget", example)
     if (len(assertions) != 2 or not status or log.count(": error:") != 2
