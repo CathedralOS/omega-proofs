@@ -1,0 +1,101 @@
+"""Carry the computed free-variable count from the actual parser into substitution."""
+
+from pathlib import Path
+
+from soundness.application.check import change
+
+HERE = Path(__file__).parent
+
+
+def post(s, name, predicate):
+    start = s.index(name)
+    pos = s.index("ensures ", start) + len("ensures ")
+    return s[:pos] + predicate + ",\n        " + s[pos:]
+
+
+def attach(code):
+    code = post(
+        code,
+        "fn insert_with_summaries(",
+        "variable_bounds(old(self)) && right_bound(&term,required) ==> variable_bounds(final(self))",
+    )
+    i = code.index("fn insert_with_summaries(")
+    j = code.index("        handle\n", i)
+    code = (
+        code[:j]
+        + """        proof {if variable_bounds(&before) && right_bound(&term,required) {
+            bounds_after_insert(&before,self,handle,term,required);
+        }}
+"""
+        + code[j:]
+    )
+    code = post(
+        code,
+        "fn represented_insert(",
+        "variable_bounds(old(self)) && right_bound(&r,required) ==> variable_bounds(final(self))",
+    )
+    code = change(
+        code,
+        "fn row_bound(&self,row:&Term)->Option<u32> {",
+        "fn row_bound(&self,row:&Term)->(r:Option<u32>) ensures right_bound(row,r) {",
+    )
+    code = post(
+        code,
+        "fn share_row(",
+        "variable_bounds(old(self)) ==> variable_bounds(final(self))",
+    )
+    code = post(
+        code, "fn intern_row(", "variable_bounds(old(a)) ==> variable_bounds(final(a))"
+    )
+    code = post(
+        code,
+        "fn concrete_canonicalize(",
+        "result.is_ok() && variable_bounds(old(a)) ==> variable_bounds(final(a))",
+    )
+    i = code.index(
+        "for pos in iter: 0..order.len()", code.index("fn concrete_canonicalize(")
+    )
+    j = code.index("invariant ", i) + len("invariant ")
+    code = (
+        code[:j]
+        + "variable_bounds(old(a)) ==> variable_bounds(a),\n            "
+        + code[j:]
+    )
+    code = post(
+        code,
+        "fn concrete_certificate(",
+        "r.is_ok() && variable_bounds(old(a)) ==> variable_bounds(final(a))",
+    )
+    code = post(code, "fn decoded_empty(", "variable_bounds(&r)")
+    code = post(
+        code, "fn decode_rows(", "r matches Ok(pair) ==> variable_bounds(&pair.0)"
+    )
+    i = code.index("for i in iter:0..node_count", code.index("fn decode_rows("))
+    j = code.index("invariant ", i) + len("invariant ")
+    code = code[:j] + "variable_bounds(&arena),\n            " + code[j:]
+    code = post(
+        code,
+        "fn parse_certificate(",
+        "r matches Ok(pair) ==> variable_bounds(&pair.0.arena)",
+    )
+    code = change(
+        code,
+        "    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && a.terms.items.len()<=u32::MAX",
+        "    variable_bounds(a) && a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && a.terms.items.len()<=u32::MAX",
+    )
+    code = post(
+        code,
+        "fn store(s:&mut Storage,origin:Ghost<Origin>,row:Atom)",
+        "super::variable_bounds(old(s)) ==> super::variable_bounds(final(s))",
+    )
+    code = post(
+        code,
+        "pub(super) fn allocate_value(",
+        "super::variable_bounds(old(s)) ==> super::variable_bounds(final(s))",
+    )
+    return (
+        code
+        + "\nverus! {\n"
+        + (HERE / "variable_bounds.rs.in").read_text(encoding="utf8")
+        + "\n}\n"
+    )

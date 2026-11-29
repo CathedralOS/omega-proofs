@@ -1,0 +1,31 @@
+// The function name and argument come from the receipt. Its result is compared
+// with the caller's chosen type and its opaque declaration must be granted.
+fn verify_application_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+        grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@) &&
+        match *actual {
+            ProofTerm::Mathematical{certificate,..}=>{
+                let j=structural_read(certificate@).unwrap();
+                let wanted=judgment(chosen.arena,chosen.certificate);
+                match (call_shape(j.term),atom_of(wanted.expected)) {
+                    (Some(c),Some(t)) if function_signature(wanted.signature)=>
+                        application_rule(wanted.signature,c,t) && grants@.contains(c.index), _=>true,
+                }
+            },_=>false,
+        }
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;
+    proof {
+        if let ProofTerm::Mathematical{certificate,..}=actual {
+            let j=structural_read(certificate@).unwrap();
+            if let (Some(c),Some(t))=(call_shape(j.term),atom_of(j.expected)) {
+                if function_signature(j.signature) {
+                    assert(application_rule(j.signature,c,t));grant_walk::call_grant(j,c);
+                    assert(dependencies(j).contains(c.index));assert(grants@.contains(c.index));
+                }
+            }
+        }
+    }
+    Ok(())
+}

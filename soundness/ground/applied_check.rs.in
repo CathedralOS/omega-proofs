@@ -1,0 +1,18 @@
+pub(super) fn check(s:&mut Storage,sig:&[super::Declaration],a:super::Applied,goal:super::H,expected:super::Atom)
+    ->(r:Result<(),()>)
+    requires super::allocation_ready(&old(s).terms),super::variable_bounds(old(s)),
+        super::call_data(&old(s).terms,a.call),super::supplied(&old(s).terms,a.annotation,a.pi),!a.pi.shape.sigma,
+        (a.pi.shape.fiber matches super::Fiber::Variable(i) ==> i==0),
+        (a.call.syntax.index as int)<sig.len(),sig@[a.call.syntax.index as int].ty==a.annotation,
+        sig@[a.call.syntax.index as int].level_arity==a.arity,
+        super::atom_of(super::tree_at(&old(s).terms,goal))==Some(expected)
+    ensures final(s).terms.keeps(&old(s).terms),r.is_ok() ==> a.arity==0 && super::application_result(a.pi.shape,a.call.syntax.argument,expected)
+{
+    let o=Ghost(Origin{arena:s.terms,input:a,signature:sig@});
+    let h=Handle{identity:a.call.root,row:Row::Complex(Extra::Apply(a))};
+    let goal=Handle{identity:goal,row:literal(expected)};
+    proof {saved(s,o@);literal_backed(s,o@,goal.identity,expected);}
+    let mut cache=Cache::new();
+    drive(s,o,h,goal,&mut cache,sig)?;
+    Ok(())
+}

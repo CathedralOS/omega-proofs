@@ -1,0 +1,16 @@
+pub(super) proof fn call_grant(j:Judgment,c:super::CallShape)
+    requires super::call_shape(j.term)==Some(c),(c.index as int)<j.signature.len(),
+        j.signature[c.index as int].kind is Ordinary,j.signature[c.index as int].body.is_none()
+    ensures dependencies(j).contains(c.index)
+{
+    let fn_tree=Some(j.term.unwrap()->Node_children[0]);
+    let root_path=seq![Syntax::Term(j.term)];
+    let via=root_path.push(Syntax::Term(fn_tree));
+    assert(via.drop_last() =~= root_path);assert(syntax_path(j,root_path));
+    assert(j.term.unwrap()->Node_children.contains(fn_tree.unwrap()));
+    assert(syntax_path(j,via));
+    let full=via.push(Syntax::Decl(c.index));
+    assert(super::name_of(fn_tree)==Some(c.index));
+    assert(full.drop_last() =~= via);assert(syntax_path(j,full));assert(named(j,c.index));
+    let ids=Seq::new(j.signature.len(),|k:int|k as u32);assert(ids[c.index as int]==c.index);assert(ids.contains(c.index));
+}
