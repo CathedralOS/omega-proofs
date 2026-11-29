@@ -194,6 +194,15 @@ def option_consumer_ports():
     )
 
 
+def missing_sum_cases(name, parameters):
+    prefix = f"ensures {name}_statement::<{parameters}>(s)\n{{\n    transition s {{\n"
+    left = "        |sum|::Sum::Inl { value } -> {},\n"
+    right = "        |sum|::Sum::Inr { value } -> {}\n"
+    for missing, remaining in (("Inl", right), ("Inr", left)):
+        yield NegativeControl(prefix + left + right, prefix + remaining,
+                              (f"match over `Sum` does not cover `Sum::{missing}`",))
+
+
 def sum_ports():
     maps = "(f: A -> C) -> (g: B -> D) -> "
     more_maps = "(h: C -> E) -> (i: D -> F) -> "
@@ -205,12 +214,7 @@ def sum_ports():
         controls = [NegativeControl(statement, f"(other: {other_type}) -> " + equality + replacement + ");", refusal)
                     for other_type, replacement in mutations]
         if case_parameters:
-            prefix = f"ensures {name}_statement::<{case_parameters}>(s)\n{{\n    transition s {{\n"
-            left = "        |sum|::Sum::Inl { value } -> {},\n"
-            right = "        |sum|::Sum::Inr { value } -> {}\n"
-            for missing, remaining in (("Inl", right), ("Inr", left)):
-                controls.append(NegativeControl(prefix + left + right, prefix + remaining, (
-                    f"match over `Sum` does not cover `Sum::{missing}`",)))
+            controls.extend(missing_sum_cases(name, case_parameters))
         return Port(f"Sum.{name}", "SumLaws", f"SumLaws.{wrapper}", controls, source_directory="Sum",
                     source_name="laws.omg", source_dependencies=("operations.omg",), replay=False)
 
@@ -244,6 +248,36 @@ def sum_ports():
               "|sum|::map::<C, D, E, F>(h, i, |sum|::map::<A, B, C, D>(f, g, s))", rhs,
               [("A -> E", rhs.replace(left_comp, "other")), ("B -> F", rhs.replace(right_comp, "other"))],
               case_parameters="A, B, C, D, E, F")
+
+
+def sum_getter_ports():
+    for side, opposite, output, other, level, other_level in [
+        ("left", "right", "A", "B", "u", "v"), ("right", "left", "B", "A", "v", "u"),
+    ]:
+        for case, var, payload in [("inl", "a", "A"), ("inr", "b", "B"), ("swap", "s", "")]:
+            name = f"get_{side}_{case}"
+            refusal = (f"cannot prove ensures contract for `{name}`", "no available equality proves the stated Identity")
+            observed = f"|obs|::get_{side}::<A, B>(|sum|::{case}::<A, B>({var}))"
+            if case == "swap":
+                expected = f"|obs|::get_{opposite}::<A, B>(s)"
+                goal = f"|obs|::get_{side}::<B, A>(|sum|::swap::<A, B>(s)), "
+                changes = [(goal + expected, goal + f"|obs|::none::<{other}>()")]
+            elif payload == output:
+                changes = [(observed + f", |obs|::some::<{output}>({var})", observed + f", |obs|::none::<{output}>()")]
+            else:
+                # Give both sides the input's payload type. Returning Some(value) is well typed and false.
+                original = (f"Type<{level}> =\n    |proof|::Identity::<|opt|::Optional<{output}>>("
+                            + observed + f", |obs|::none::<{output}>())")
+                common = observed.replace("A, B", f"{payload}, {payload}")
+                wrong = (f"Type<{other_level}> =\n    |proof|::Identity::<|opt|::Optional<{payload}>>("
+                         + common + f", |obs|::some::<{payload}>({var}))")
+                changes = [(original, wrong)]
+            controls = [NegativeControl(before, after, refusal) for before, after in changes]
+            if case == "swap":
+                controls.extend(missing_sum_cases(name, "A, B"))
+            yield Port(f"Sum.get{side.title()}?_{case}", "SumGetters", f"SumGetters.{side}{case.title()}", controls,
+                       source_directory="Sum", source_name="get_laws.omg",
+                       source_dependencies=("observations.omg", "operations.omg"), replay=False)
 
 
 def boolean_parameters(arity):
@@ -727,6 +761,7 @@ PORTS = (
     ),
     *option_consumer_ports(),
     *sum_ports(),
+    *sum_getter_ports(),
     *product_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
