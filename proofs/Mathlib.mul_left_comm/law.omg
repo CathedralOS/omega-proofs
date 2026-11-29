@@ -1,0 +1,17 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public trait CommutativeSemigroup<T> {
+    machine mul(a: T, b: T) -> T reaches none crashes none terminates;
+    machine mul_comm(a: @T, b: @T)
+    ensures |proof|::Identity::<T>(mul($a, $b), mul($b, $a));
+    machine mul_assoc(a: @T, b: @T, c: @T)
+    ensures |proof|::Identity::<T>(mul(mul($a, $b), $c), mul($a, mul($b, $c)));
+}
+
+public machine mul_left_comm<T, const Ops: CommutativeSemigroup<T>>(a: @T, b: @T, c: @T)
+ensures |proof|::Identity::<T>(Ops::mul($a, Ops::mul($b, $c)), Ops::mul($b, Ops::mul($a, $c)))
+{
+    Ops::mul_assoc(a, b, c);
+    Ops::mul_comm(a, b);
+    Ops::mul_assoc(b, a, c);
+}

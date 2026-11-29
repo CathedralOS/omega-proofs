@@ -1,0 +1,101 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+machine append<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append::<T>(tail, ys) }
+    }
+}
+
+// Move the head to the accumulator at each recursive step, as in Lean's
+// List.reverseAux.
+machine reverse_aux<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> (reverse_aux::<T>(tail, List::Cons { head: head, tail: ys }))
+    }
+}
+
+machine reverse<T>(xs: List<T>) -> List<T> {
+    transition { _ -> (reverse_aux::<T>(xs, List::Nil)) }
+}
+
+// Reversing concatenated inputs fills the accumulator from the first list,
+// then continues with the second list.
+machine aux_inputs<T>(xs: List<T>, ys: List<T>, acc: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(
+    reverse_aux::<T>(append::<T>(xs, ys), acc), reverse_aux::<T>(ys, reverse_aux::<T>(xs, acc)))
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(head, tail, ys, acc)
+    }
+    machine done() {}
+    machine step(head: T, tail: List<T>, ys: List<T>, acc: List<T>) {
+        aux_inputs::<T>(tail, ys, List::Cons { head: head, tail: acc });
+    }
+}
+
+// Appending a suffix to the initial accumulator preserves that suffix.
+machine aux_suffix<T>(xs: List<T>, acc: List<T>, suffix: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(
+    reverse_aux::<T>(xs, append::<T>(acc, suffix)), append::<T>(reverse_aux::<T>(xs, acc), suffix))
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(head, tail, acc, suffix)
+    }
+    machine done() {}
+    machine step(head: T, tail: List<T>, acc: List<T>, suffix: List<T>) {
+        aux_suffix::<T>(tail, List::Cons { head: head, tail: acc }, suffix);
+    }
+}
+
+public machine reverse_aux_eq_append<T>(xs: List<T>, ys: List<T>)
+ensures |proof|::Identity::<List<T>>(
+    reverse_aux::<T>(xs, ys), append::<T>(reverse_aux::<T>(xs, List::Nil), ys))
+{
+    aux_suffix::<T>(xs, List::Nil, ys);
+}
+
+machine nil<T>() -> List<T> {
+    transition { _ -> (List::Nil) }
+}
+
+public machine reverse_nil<T>()
+ensures |proof|::Identity::<List<T>>(reverse::<T>(nil::<T>()), nil::<T>())
+{}
+
+public machine reverse_singleton<T>(a: T) -> List<T>
+ensures |proof|::Identity::<List<T>>(
+    reverse::<T>(List::Cons { head: a, tail: List::Nil }), List::Cons { head: a, tail: List::Nil })
+{
+    transition { _ -> List::Cons { head: a, tail: List::Nil } }
+}
+
+public machine reverse_cons<T>(a: T, xs: List<T>)
+ensures |proof|::Identity::<List<T>>(
+    reverse::<T>(List::Cons { head: a, tail: xs }),
+    append::<T>(reverse::<T>(xs), List::Cons { head: a, tail: List::Nil }))
+{
+    reverse_aux_eq_append::<T>(xs, List::Cons { head: a, tail: List::Nil });
+}
+
+public machine reverse_concat<T>(xs: List<T>, a: T)
+ensures |proof|::Identity::<List<T>>(
+    reverse::<T>(append::<T>(xs, List::Cons { head: a, tail: List::Nil })),
+    List::Cons { head: a, tail: reverse::<T>(xs) })
+{
+    aux_inputs::<T>(xs, List::Cons { head: a, tail: List::Nil }, List::Nil);
+}

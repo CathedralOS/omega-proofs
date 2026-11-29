@@ -1,0 +1,79 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+// Lean's Nat.add recurses on its second argument.
+machine add(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> (a),
+        Nat::Succ { prev } -> Nat::Succ { prev: add(a, prev) }
+    }
+}
+
+machine zero_add(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Zero, b), b)
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { zero_add(prev); }
+}
+
+machine succ_add(a: Nat, b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Succ { prev: a }, b), Nat::Succ { prev: add(a, b) })
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(a, prev)
+    }
+    machine done() {}
+    machine step(a: Nat, prev: Nat) { succ_add(a, prev); }
+}
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+machine append<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append::<T>(tail, ys) }
+    }
+}
+
+machine replicate<T>(copies: Nat, value: T) -> List<T>
+terminates by copies
+{
+    transition copies {
+        Nat::Zero -> List::Nil,
+        Nat::Succ { prev } -> List::Cons { head: value, tail: replicate::<T>(prev, value) }
+    }
+}
+
+public machine replicate_add<T>(m: Nat, n: Nat, value: T)
+terminates by m
+ensures |proof|::Identity::<List<T>>(
+    replicate::<T>(add(m, n), value), append::<T>(replicate::<T>(m, value), replicate::<T>(n, value)))
+{
+    transition m {
+        Nat::Zero -> base(n),
+        Nat::Succ { prev } -> step(prev, n, value)
+    }
+    machine base(n: Nat) { zero_add(n); }
+    machine step(prev: Nat, n: Nat, value: T) {
+        succ_add(prev, n);
+        replicate_add::<T>(prev, n, value);
+    }
+}

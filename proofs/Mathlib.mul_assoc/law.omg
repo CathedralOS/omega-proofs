@@ -1,0 +1,13 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public trait Semigroup<T> {
+    machine mul(a: T, b: T) -> T reaches none crashes none terminates;
+    machine assoc(a: T, b: T, c: T)
+    ensures |proof|::Identity::<T>(mul(mul(a, b), c), mul(a, mul(b, c)));
+}
+
+public machine mul_assoc<T, const S: Semigroup<T>>(a: T, b: T, c: T)
+ensures |proof|::Identity::<T>(S::mul(S::mul(a, b), c), S::mul(a, S::mul(b, c)))
+{
+    S::assoc(a, b, c);
+}

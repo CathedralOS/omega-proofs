@@ -1,8 +1,8 @@
 # Omega proof ports
 
-This repository checks ports of upstream Lean theorems with a pinned Omega
-compiler. Each port pairs a valid theorem with a small source change that Omega
-must refuse. For five ports, a separate receiver also checks the proof saved in
+This repository checks ports from pinned Lean and mathlib releases with a
+pinned Omega compiler. Each port pairs a valid theorem with a small source
+change that Omega must refuse. For five ports, a separate receiver also checks the proof saved in
 Psi, Omega's portable program format.
 
 The [kernel soundness work](soundness/README.md) checks properties of the
@@ -15,21 +15,32 @@ checker itself and records the remaining proof obligations. Run it with
 | [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
 | [List.append_nil](lean/ListAppendNil.lean) | [Appending an empty list on the right preserves the list](proofs/List.append_nil/law.omg) | Omega checks the induction during compilation |
 | [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
+| [Semigroup associativity (mathlib)](lean/MathlibSemigroup.lean) | [Use the supplied associativity law for an arbitrary multiplication operation](proofs/Mathlib.mul_assoc/law.omg) | Omega checks the supplied law during compilation |
+| [Multiplication in a commutative semigroup (mathlib)](lean/MathlibSemigroup.lean) | [Swap the first two factors of a three-factor product for any commutative semigroup](proofs/Mathlib.mul_left_comm/law.omg) | Omega checks the three law citations during compilation |
+| [List.replicate_add (mathlib)](lean/MathlibListReplicateAdd.lean) | [Repeating an arbitrary value m + n times equals appending m copies to n copies](proofs/Mathlib.List.replicate_add/law.omg) | Omega checks the induction over unbounded natural numbers during compilation |
 | [List.length_append](lean/ListLengthAppend.lean) | [The length of two concatenated lists equals the sum of their lengths for any element type](proofs/List.length_append/law.omg) | Omega checks the induction during compilation |
 | [List.length_append on Bool](lean/ListLengthAppend.lean) | [The length of two concatenated Boolean lists equals the sum of their lengths](proofs/List.length_append.Bool/law.omg) | Omega checks the induction during compilation |
+| [Six addition laws for Nat](lean/NatAddLaws.lean) | [Zero, successor, associativity, left and right commutativity, and four-addend interchange on unbounded natural numbers](proofs/Nat.add_laws/law.omg) | Omega checks the induction and the use of each cited law during compilation |
 | [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
+| [Six Boolean algebra laws](lean/BoolAlgebra.lean) | [Both De Morgan laws and the four left/right distributive laws for AND and OR](proofs/Bool.algebra/law.omg) | Omega checks both Boolean cases during compilation |
 | [Bool.and_comm](lean/BoolAndComm.lean) | [Swapping two Boolean operands preserves AND](proofs/Bool.and_comm/law.omg) | Replayed |
 | [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
 | [Eq.trans](lean/EqTrans.lean) | [Identity composes on borrowed values of generic type T](proofs/Eq.trans/generic.omg) | Named citation could not resolve the generic callable type |
 | [Eq.trans on Bool](lean/EqTrans.lean) | [From x = y and y = z, derive x = z](proofs/Eq.trans.Bool/law.omg) | Replayed with both premises |
 | [List.length_reverse](lean/ListLengthReverse.lean) | [Reversal preserves the length of a list of any element type](proofs/List.length_reverse/law.omg) | Omega checks the induction during compilation |
 | [List.reverse_append](lean/ListReverseAppend.lean) | [Reversing two concatenated lists gives the reversed second list followed by the reversed first](proofs/List.reverse_append/law.omg) | Omega checks the induction during compilation |
+| [List reversal and its accumulator](lean/ListReverseLaws.lean) | [Reversal of empty, singleton, cons and suffix-extended lists, and the relation between reverseAux and append](proofs/List.reverse_laws/law.omg) · [Reversing the accumulator twice](proofs/List.reverse_reverse/law.omg) | Omega checks the generic laws and their helper proofs during compilation |
 | [List.reverse_reverse for any element type](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of elements of an arbitrary type](proofs/List.reverse_reverse/law.omg) | Omega checks the proof with its element type left arbitrary during compilation |
 | [List.reverse_reverse on UInt64](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of u64 values](proofs/List.reverse_reverse.UInt64/law.omg) | Omega checks this law during compilation and publishes its list type |
 | [List.reverse_reverse on Bool and UInt64](lean/ListReverseReverse.lean) | [Two callers use the same generic proof on Boolean and u64 lists](proofs/List.reverse_reverse.instances/law.omg) | Both callers and their guarantees are checked during compilation |
+
+The [declaration inventory](inventory/README.md) lists the theorem declarations
+present in the pinned Lean distribution or a compiled external library. Its
+registration report groups specialized ports under the upstream theorem they
+reference. The verification runner checks the actual proof and its controls.
 
 ## Run the checks
 
@@ -46,6 +57,17 @@ checks Lean's commit, fetches the revision in `omega-revision` into `.omega/`,
 and builds Omega. Each run writes the Lean axiom reports, Omega diagnostics,
 and applicable Psi files and replay logs under a fresh `.out/verification-*/`
 directory. Each theorem's negative test runs on a separate copy of its source.
+
+To test a candidate Omega compiler, run
+`python verify.py --omega-revision <full-commit-hash>`. The runner builds that
+revision in `.omega/` and links the proof receiver against the same checkout.
+The next default run selects the repository pin again.
+
+For ports that import mathlib, the runner checks out the commit in
+`mathlib-revision` under `.out/upstream/mathlib4/`. It uses the pinned Lean
+toolchain’s Lake executable to fetch the compiled modules needed by those
+ports and checks the Lean wrappers in that project’s environment. The first
+run needs network access to mathlib, its locked dependencies and the build cache.
 
 ## What the tests distinguish
 
@@ -68,6 +90,24 @@ same law on the tail. Removing that recursive call makes the nonempty case
 fail. Swapping the last two lists on the right makes the empty case fail.
 Lean checks a counterexample to the swap using two distinct Boolean elements.
 [Lean append associativity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L627-L630)
+
+**Multiplication in a commutative semigroup.** Omega proves
+`a * (b * c) = b * (a * c)` for an arbitrary type and multiplication
+operation. The caller supplies proofs that the operation is associative and
+commutative. The proof uses associativity twice and commutativity once.
+Removing any one of those citations makes Omega reject the proof. The
+separate `mul_assoc` port checks that the caller supplied associativity
+for the same multiplication. Lean reports zero axioms for both theorems.
+[mathlib associativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Semigroup.lean#L166-L167) · [mathlib left commutativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Basic.lean#L117-L118)
+
+**Splitting a repeated list.** Mathlib proves that making `m + n` copies
+of a value gives the same list as appending `m` copies to `n` copies.
+Omega proves the equality by induction on `m` for any element type and
+unbounded natural numbers. Lean checks the upstream statement at `Type u`
+and at `Type`, and reports propositional extensionality as its sole axiom.
+The Omega controls change the second block to `m` copies and, separately,
+remove each of the three proof calls needed in the induction.
+[mathlib proof](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Data/List/Basic.lean#L213-L214)
 
 **Length after concatenation.** Both input lists can have any finite length.
 The generic proof also leaves their common element type arbitrary.

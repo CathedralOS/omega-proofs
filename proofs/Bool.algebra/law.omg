@@ -1,0 +1,47 @@
+public machine not_and(x: bool, y: bool)
+ensures !(x && y) == (!x || !y)
+{
+    transition !(x && y) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_or(x: bool, y: bool)
+ensures !(x || y) == (!x && !y)
+{
+    transition !(x || y) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_or_distrib_left(x: bool, y: bool, z: bool)
+ensures (x && (y || z)) == ((x && y) || (x && z))
+{
+    transition (x && (y || z)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_or_distrib_right(x: bool, y: bool, z: bool)
+ensures ((x || y) && z) == ((x && z) || (y && z))
+{
+    transition ((x || y) && z) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_and_distrib_left(x: bool, y: bool, z: bool)
+ensures (x || (y && z)) == ((x || y) && (x || z))
+{
+    transition (x || (y && z)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_and_distrib_right(x: bool, y: bool, z: bool)
+ensures ((x && y) || z) == ((x || z) && (y || z))
+{
+    transition ((x && y) || z) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
