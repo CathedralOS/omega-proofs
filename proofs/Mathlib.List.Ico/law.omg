@@ -103,3 +103,119 @@ ensures |proof|::Identity::<NatList>(ico(n, Nat::Succ { prev: n }), NatList::Con
 {
     sub_succ_self(n);
 }
+
+public machine ico_eq_nil_of_le(n: Nat, m: Nat)
+requires |proof|::Identity::<Nat>(sub(m, n), Nat::Zero)
+ensures |proof|::Identity::<NatList>(ico(n, m), NatList::Nil)
+{}
+
+public machine ico_le_of_empty(n: Nat, m: Nat)
+requires |proof|::Identity::<NatList>(ico(n, m), NatList::Nil)
+ensures |proof|::Identity::<Nat>(sub(m, n), Nat::Zero)
+{ ico_length(n, m); }
+
+public machine ico_eq_cons(n: Nat, m: Nat)
+requires |proof|::Identity::<Nat>(sub(m, n), Nat::Succ { prev: sub(m, Nat::Succ { prev: n }) })
+ensures |proof|::Identity::<NatList>(ico(n, m), NatList::Cons { head: n, tail: ico(Nat::Succ { prev: n }, m) })
+{}
+
+public machine ico_pred_singleton(m: Nat)
+requires |proof|::Identity::<Nat>(Nat::Succ { prev: pred(m) }, m)
+ensures |proof|::Identity::<NatList>(ico(pred(m), m), NatList::Cons { head: pred(m), tail: NatList::Nil })
+{ ico_succ_singleton(pred(m)); }
+
+// Adding an offset to the lower endpoint gives the first number after the range.
+machine plus(n: Nat, d: Nat) -> Nat
+terminates by n
+{
+    transition n {
+        Nat::Zero -> (d),
+        Nat::Succ { prev } -> Nat::Succ { prev: plus(prev, d) }
+    }
+}
+
+machine append(xs: NatList, ys: NatList) -> NatList
+terminates by xs
+{
+    transition xs {
+        NatList::Nil -> (ys),
+        NatList::Cons { head, tail } -> NatList::Cons { head: head, tail: append(tail, ys) }
+    }
+}
+
+machine plus_succ(n: Nat, d: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(plus(n, Nat::Succ { prev: d }), Nat::Succ { prev: plus(n, d) })
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, d) }
+    machine step(prev: Nat, d: Nat) { plus_succ(prev, d); }
+}
+
+machine plus_zero(n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(plus(n, Nat::Zero), n)
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev) }
+    machine step(prev: Nat) { plus_zero(prev); }
+}
+
+machine plus_assoc(n: Nat, a: Nat, b: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(plus(plus(n, a), b), plus(n, plus(a, b)))
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, a, b) }
+    machine step(prev: Nat, a: Nat, b: Nat) { plus_assoc(prev, a, b); }
+}
+
+machine sub_offset(n: Nat, d: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(sub(plus(n, d), n), d)
+{
+    transition n { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, d) }
+    machine step(prev: Nat, d: Nat) { sub_offset(prev, d); }
+}
+
+machine range_join(start: Nat, a: Nat, b: Nat)
+terminates by a
+ensures |proof|::Identity::<NatList>(
+    append(range_from(start, a), range_from(plus(start, a), b)), range_from(start, plus(a, b)))
+{
+    transition a { Nat::Zero -> base(start), Nat::Succ { prev } -> step(start, prev, b) }
+    machine base(start: Nat) { plus_zero(start); }
+    machine step(start: Nat, prev: Nat, b: Nat) {
+        plus_succ(start, prev);
+        range_join(Nat::Succ { prev: start }, prev, b);
+    }
+}
+
+machine count_interval(n: Nat, d: Nat)
+ensures |proof|::Identity::<NatList>(ico(n, plus(n, d)), range_from(n, d))
+{ sub_offset(n, d); }
+
+machine join_lengths(n: Nat, a: Nat, b: Nat)
+ensures |proof|::Identity::<NatList>(
+    append(ico(n, plus(n, a)), ico(plus(n, a), plus(plus(n, a), b))), ico(n, plus(plus(n, a), b)))
+{
+    count_interval(n, a);
+    count_interval(plus(n, a), b);
+    plus_assoc(n, a, b);
+    count_interval(n, plus(a, b));
+    range_join(n, a, b);
+}
+
+// The gaps a and b witness n ≤ m and m ≤ l for arbitrary endpoints.
+public machine ico_append_consecutive(n: Nat, m: Nat, l: Nat, a: Nat, b: Nat)
+requires |proof|::Identity::<Nat>(m, plus(n, a)), |proof|::Identity::<Nat>(l, plus(m, b))
+ensures |proof|::Identity::<NatList>(append(ico(n, m), ico(m, l)), ico(n, l))
+{ join_lengths(n, a, b); }
+
+public machine ico_succ_top(n: Nat, m: Nat, a: Nat)
+requires |proof|::Identity::<Nat>(m, plus(n, a))
+ensures |proof|::Identity::<NatList>(
+    ico(n, Nat::Succ { prev: m }), append(ico(n, m), NatList::Cons { head: m, tail: NatList::Nil }))
+{
+    plus_succ(m, Nat::Zero);
+    plus_zero(m);
+    ico_append_consecutive(n, m, Nat::Succ { prev: m }, a, Nat::Succ { prev: Nat::Zero });
+    ico_succ_singleton(m);
+}
