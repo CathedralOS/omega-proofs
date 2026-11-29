@@ -1,5 +1,15 @@
 # Structural equality of term graphs
 
+## Public comparison under binders
+
+A successful `TermArena::structurally_equal_shifted(source, target, n)` proves the target is the source lifted under `n` binders. At zero it proves identical trees. This holds for all finite represented pairs in the physical arena, including different sharing patterns and absent free-variable summaries. The proof uses the same capture-avoiding lift as substitution. [Lift](../ground/structural_substitution.rs.in) · [Public comparison](shifted_loop.rs.in)
+
+The traversal records active handle pairs until their finish frames pop. Completed pairs also carry the comparison depth, because a variable may be free at one occurrence and locally bound at another. Checked addition rejects unrepresentable indices and depths. The payload comparison uses the physical sort and ordered universe-level comparators. The proof establishes the result of a successful return. [Stack invariant and tree proof](shifted_state.rs.in) · [Source projection and mutation checks](shifted.py)
+
+Direct lambda checking now calls this traversal when comparing the supplied annotation with the expected domain. The mutual-inductive member guard uses the zero-shift result to relate the selected declaration to the canonical builder’s returned handle. The physical grant proof can then use an equality between the canonical types’ reference sets for a sibling step. Identifying every builder output with the Lean recursor tree remains open. [Annotation check](../ground/direct_check.rs.in) · [Recursor member guard](recursor_guard.rs.in) · [Sibling step](../ground/physical_functions.rs.in)
+
+## Internal comparison of acyclic terms
+
 Verus checks that Omega's paired worklist terminates and returns true exactly
 when both live roots unfold to the same ordered tree. The graph can share
 subtrees differently on its two sides. The unfolding stores each constructor,

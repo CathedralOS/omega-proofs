@@ -96,7 +96,8 @@ pub(super) fn check(s:&mut Storage,bare:super::BareLambda,goal:super::H,p:super:
     proof {retain(prior,world(s,o@),Seq::empty(),&cache);}
     let shared_domain=shared?;
     pending.push(Pending::CheckLambdaAnnotation{domain,body,expected_domain,codomain,shared_domain});
-    if !structural(domain,expected_domain,Ghost(world(s,o@))) {
+    proof {for_bare(s,o@);}
+    if !super::shifted_equality::structurally_equal(s,super::unpack(domain.identity),super::unpack(expected_domain.identity)) {
         check_scalar(s,o,domain,shared_domain,&mut bs,&mut cache,&mut pending)?;
     }
     let Some(Pending::CheckLambdaAnnotation{domain,body,expected_domain,codomain,shared_domain})=pending.pop() else {unreachable!()};

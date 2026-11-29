@@ -56,3 +56,10 @@ fn read_function_request(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTre
     }}
     Ok(d)
 }
+
+proof fn checked_sibling_step(j:Judgment,p:Seq<grant_walk::Syntax>,a:u32,b:u32,left:Tree,right:Tree)
+    requires grant_walk::sibling_path(j,p),p.len()>0,p.last()==grant_walk::Syntax::Decl(a),
+        shifted_equality::checked_member(j,a,left),shifted_equality::checked_member(j,b,right),
+        grant_walk::type_references(Some(left))==grant_walk::type_references(Some(right))
+    ensures grant_walk::sibling_path(j,p.push(grant_walk::Syntax::Decl(b)))
+{grant_walk::equal_references_step(j,p,a,b);}

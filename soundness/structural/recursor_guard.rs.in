@@ -1,0 +1,26 @@
+pub(super) open spec fn checked_member(j:Judgment,i:u32,canonical:Tree)->bool {
+    (i as int)<j.signature.len() && j.signature[i as int].kind is Recursor &&
+    j.signature[i as int].body.is_none() && j.signature[i as int].ty==Some(canonical)
+}
+// The expected handle is the value returned by build_recursor_type for this
+// member. The source checks the metadata before construction and compares
+// the type afterwards. Construction preserves the declaration slice.
+pub(super) fn member_guard(s:&TermArena, c:&Certificate, position:usize,nm:usize,nc:usize,m:usize,
+        base:u32,level_arity:u32,expected_rec_ty:Handle)->(admitted:bool)
+    requires m<nm,position as int+nm+nc+m<c.signature.len(),base as int+m<=u32::MAX,level_arity<u32::MAX,
+        known(&s.terms,physical(c.signature@[position as int+nm+nc+m].ty)),known(&s.terms,expected_rec_ty)
+    ensures admitted ==> {
+        let decl=c.signature@[position as int+nm+nc+m];
+        decl.kind==DeclarationKind::Recursor{inductive:(base as int+m) as u32} &&
+        decl.body.is_none() && decl.level_arity==level_arity as int+1 &&
+        tree_at(&s.terms,decl.ty)==Some(witness(&s.terms,expected_rec_ty).0) &&
+        (position as int+nm+nc+m<=u32::MAX ==> checked_member(judgment(*s,*c),(position as int+nm+nc+m) as u32,witness(&s.terms,expected_rec_ty).0))
+    }
+{
+    let rec_pos=position+nm+nc+m;let rec_decl=&c.signature[rec_pos];
+    let kind=match rec_decl.kind {DeclarationKind::Recursor{inductive}=>inductive==base+m as u32,_=>false};
+    if !kind || rec_decl.body.is_some() || rec_decl.level_arity!=level_arity+1 {return false;}
+    let supplied=unpack(rec_decl.ty);
+    if !structurally_equal(s,supplied,@@EXPECTED@@) {return false;}
+    true
+}
