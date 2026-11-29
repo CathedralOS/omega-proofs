@@ -11,6 +11,8 @@ from verify import LEAN_COMMIT
 HERE = Path(__file__).resolve().parent
 THEOREMS = (
     "Omega.Consistency.no_universal_element",
+    "Omega.Strengthening.GlobalTerms.convertible_grants_have_no_assignment",
+    "Omega.Strengthening.GlobalTerms.completed_convertible_needs_grant",
     "Omega.Strengthening.GlobalTerms.ordinary_bottom_needs_opaque",
     "Omega.Strengthening.GlobalTerms.completed_bottom_needs_grant",
     "Omega.Strengthening.GlobalTerms.bottom_grants_have_no_assignment",
@@ -57,6 +59,12 @@ def check_proof(lean, out, module_dirs):
 
     for name, before, after, theorem in (
         (
+            "ForgetOriginalGoal",
+            "(eq : Conv s T (ordinaryBottom l))",
+            "(eq : Conv s T T)",
+            "convertible_grants_have_no_assignment",
+        ),
+        (
             "InhabitedProduct",
             "(.typing t (.pi (.univ k l) (.var 0)))",
             "(.typing t (.pi (.univ k l) (.univ k l)))",
@@ -66,14 +74,10 @@ def check_proof(lean, out, module_dirs):
             "PermitUnlistedOrdinal",
             ".all grants.contains = true",
             ".all (fun _ => true) = true",
-            "completed_bottom_needs_grant",
+            "completed_convertible_needs_grant",
         ),
     ):
-        if source.count(before) != 1:
-            raise ValueError(f"Expected a unique {name} mutation")
-        changed = source.replace(before, after)
-        status, report = run(name, changed)
-        lines = changed.splitlines()
+        lines = source.splitlines(keepends=True)
         start = next(
             i
             for i, line in enumerate(lines, 1)
@@ -83,10 +87,15 @@ def check_proof(lean, out, module_dirs):
             (
                 i
                 for i, line in enumerate(lines, 1)
-                if i > start and line and not line[0].isspace()
+                if i > start and line.strip() and not line[0].isspace()
             ),
             len(lines) + 1,
         )
+        declaration = "".join(lines[start - 1 : end - 1])
+        if declaration.count(before) != 1:
+            raise ValueError(f"Expected a unique {name} mutation in {theorem}")
+        lines[start - 1 : end - 1] = [declaration.replace(before, after)]
+        status, report = run(name, "".join(lines))
         if not status or not any(f".lean:{i}:" in report for i in range(start, end)):
             raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
 
