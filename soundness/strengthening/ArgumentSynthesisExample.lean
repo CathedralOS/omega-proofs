@@ -51,7 +51,7 @@ private theorem layer {x : Dependent.Tm 7} (child : E x actual 128 128) :
     .app (A:=domain) (B:=Dependent.wk actual) (k:=.relevant) (l:=.lit 0)
       (Events.var 1) (by rfl) child
       (.basic (I:=U) (by rfl)) (by rfl)
-      (.basic (I:=U) (start:=128) (last:=128) (by rfl)) (by rfl) (by rfl)
+      (by rfl)
   simpa only [Dependent.plug_wk] using h
 
 theorem nested_typed : Typed 0 Δ (.app (.var 1) (.app (.var 1) (.var 2))) actual := by
@@ -110,6 +110,35 @@ theorem no_ordinary_synthesis (I : Strengthening.Tm 7) :
       have same := (fixed (by rfl) left).symm.trans (fixed (by rfl) right)
       cases same
 
+-- A successful comparison at a universe need not establish that the two
+-- input terms inhabit that universe. In particular U₀ cannot type itself.
+theorem equal_universes_do_not_imply_membership :
+    RecursiveDecision.run 0 32 32 32 .empty U U U 128 = some (true,128) ∧
+    Typed 0 .empty U (.univ .relevant (.next (.lit 0))) ∧ ¬ Typed 0 .empty U U := by
+  refine ⟨rfl,.sort (by trivial),?_⟩
+  intro d
+  have env : Envs (fun _ => 0) .empty (fun i => Fin.elim0 i) (fun i => Fin.elim0 i) := .empty
+  obtain ⟨_,code⟩ := at_universe.mp (d.interpret _ env)
+  have impossible := (universe_shape code).2.2.2
+  exact (Nat.lt_irrefl 0) impossible
+
+-- Closed level syntax can have a different shape with the same rank. The
+-- actual argument typing carries its native sort into the comparison.
+theorem level_representations :
+    (.next (.lit 0) : Level) ≠ .lit 1 ∧
+    (∀ ρ, FormationLevels.denote ρ (.next (.lit 0)) = FormationLevels.denote ρ (.lit 1)) ∧
+    Change (.empty : Dependent.Ctx 0) U U := by
+  refine ⟨?_,fun _ => rfl,?_⟩
+  · intro clash
+    cases clash
+  apply SemanticComparison.change_at_native_sort (u:=0) (R:=.univ .relevant (.lit 1))
+    (steps:=32) (inferDepth:=32) (depth:=32) (k:=.relevant) (l:=.lit 1) (fuel:=128) (left:=128) .empty
+  · exact Typed.sort (by trivial)
+  · exact .convert (.sort (by trivial)) (.core (.level (fun _ => rfl)))
+  · rfl
+
+#print axioms equal_universes_do_not_imply_membership
+#print axioms level_representations
 #print axioms no_ordinary_synthesis
 #print axioms nested_typed
 #print axioms different_function_refused

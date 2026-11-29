@@ -190,6 +190,8 @@ def check_proof(lean, out, module_dirs):
     check_module(
         run, "ArgumentSynthesisExample",
         {
+            namespace + "Example.equal_universes_do_not_imply_membership": usual,
+            namespace + "Example.level_representations": usual,
             namespace + "Example.nested_typed": usual,
             namespace + "Example.different_function_refused": usual,
             namespace + "Example.ordinary_inference_stops": ("propext",),
