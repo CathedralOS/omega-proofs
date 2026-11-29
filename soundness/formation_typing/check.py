@@ -14,7 +14,8 @@ from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
 from soundness.recursive_conversion.check import generate as recursive_decision
-from verify import LEAN_COMMIT, run as run_command
+from soundness.receiver.example import run_example
+from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
 
@@ -596,10 +597,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         ("AcceptDifferentCallerKey", "if incoming ≠ caller then", "if incoming ≠ incoming then", "packet_sound"),
     ):
         run(name, replace(authorized, old, new), "AuthorizedDeclarations." + theorem)
-    compiled = run_command(
-        ["mbx", "run", "--quiet", "--locked", "--manifest-path", ROOT / "receiver/Cargo.toml",
-         "--example", "authorized_declarations"], cwd=compiler,
-    )
+    compiled = run_example(compiler, out, "authorized_declarations")
     if "Seven ordinary certificate decisions matched." not in compiled.splitlines():
         raise ValueError(f"Unexpected compiled declaration decisions:\n{compiled}")
     (out / "ordinary-declarations.log").write_text(compiled, encoding="utf8")

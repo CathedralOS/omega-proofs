@@ -7,6 +7,7 @@ from pathlib import Path
 import verify
 from soundness.application.check import TYPING, arm, change, one
 from soundness.key_binding.check import prepare
+from soundness.receiver.example import run_example
 from soundness.verus_run import verify_case
 
 HERE = Path(__file__).resolve().parent
@@ -167,19 +168,7 @@ def check(verus, compiler, out):
     ]
     for name, original, replacement, diagnostic in controls:
         verify_case(verus, out, name, change(base, original, replacement), diagnostic)
-    result = verify.run(
-        [
-            "mbx",
-            "run",
-            "--quiet",
-            "--locked",
-            "--manifest-path",
-            HERE.parents[1] / "receiver/Cargo.toml",
-            "--example",
-            "ground_atoms",
-        ],
-        cwd=compiler,
-    )
+    result = run_example(compiler, out, "ground_atoms")
     if not {
         "256 matching keys, 256 retargeted refusals, 8 accepted valid judgments",
         "4 ordinary declarations checked with the same final theorem",
