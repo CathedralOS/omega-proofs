@@ -1,0 +1,49 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Extra { Product(super::ProductInput), Variable(u32,super::Atom) }
+spec fn lower(row:Row)->Option<super::Atom> {
+    match row {Row::Two=>Some(super::Atom::Two),Row::TwoZero=>Some(super::Atom::TwoZero),
+      Row::TwoOne=>Some(super::Atom::TwoOne),Row::Empty=>Some(super::Atom::Empty),
+      Row::Universe(k,l)=>Some(super::Atom::Universe(k,l)),_=>None}
+}
+type Storage=super::TermArena;
+struct Origin { arena:super::Arena, term:super::H, product:super::ProductInput }
+spec fn variable(o:Origin,h:super::H)->bool {h==o.product.codomain && o.product.shape.fiber is Variable}
+spec fn world(s:&Storage,o:Origin)->Rows {
+    IMap::new(|h:super::H|h==o.term || variable(o,h) || super::atom_of(super::tree_at(&s.terms,h)).is_some(),
+        |h:super::H|if h==o.term {Row::Complex(Extra::Product(o.product))}
+            else if variable(o,h) {Row::Complex(Extra::Variable(o.product.shape.fiber->Variable_0,o.product.shape.domain))}
+            else {lift(super::atom_of(super::tree_at(&s.terms,h)).unwrap())})
+}
+spec fn stable(s:&Storage,o:Origin)->bool {
+    super::allocation_ready(&s.terms) && s.terms.keeps(&o.arena) &&
+        super::supplied(&o.arena,o.term,o.product)
+}
+proof fn literal_backed(s:&Storage,o:Origin,h:super::H,t:super::Atom)
+    requires stable(s,o),super::atom_of(super::tree_at(&s.terms,h))==Some(t)
+    ensures backed(world(s,o),Handle{identity:h,row:lift(t)})
+{
+    super::old_witness(&o.arena,&s.terms,super::physical(o.term));
+    super::old_witness(&o.arena,&s.terms,super::physical(o.product.codomain));
+}
+fn store(s:&mut Storage,origin:Ghost<Origin>,row:Row)->(r:Result<Handle,()>)
+    requires stable(old(s),origin@)
+    ensures stable(final(s),origin@),preserves(world(old(s),origin@),world(final(s),origin@)),
+        r matches Ok(h) ==> h.row==row && backed(world(final(s),origin@),h)
+{
+    let orig=match row {Row::Two=>super::Atom::Two,Row::TwoZero=>super::Atom::TwoZero,
+      Row::TwoOne=>super::Atom::TwoOne,Row::Empty=>super::Atom::Empty,
+      Row::Universe(k,l)=>super::Atom::Universe(k,l),_=>return Err(())};
+    let ghost before=s.terms;
+    let ghost previous=world(s,origin@);
+    let result=super::atomic_driver::allocate_value(s,Ghost(before),orig);
+    proof {
+        super::keeps_transitive(&origin@.arena,&before,&s.terms);
+        assert forall|k:super::H| #[trigger] previous.contains_key(k) implies world(s,origin@).contains_key(k) &&
+            world(s,origin@)[k]==previous[k] by {
+            if k!=origin@.term && !variable(origin@,k) {super::old_witness(&before,&s.terms,super::physical(k));}
+        }
+    }
+    let id=result?;
+    proof {literal_backed(s,origin@,id,orig);}
+    Ok(Handle{identity:id,row})
+}
