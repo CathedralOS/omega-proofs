@@ -1852,6 +1852,33 @@ def natural_unit_ports():
         yield port(iff, iff_wrapper, forward + reverse_controls)
 
 
+def product_natural_cast_ports():
+    def false(old, new):
+        return NegativeControl(old, new, ("TypeMismatch",))
+    def port(name, theorem, controls):
+        return Port("Prod." + name, "MathlibProductNaturalCast", "ProductNaturalCast." + theorem,
+                    controls, mathlib_module="Mathlib.Data.Nat.Cast.Prod", source_directory="Prod",
+                    source_name="natural_cast.omg", source_dependencies=("operations.omg",),
+                    axiom_dependencies=("propext", "Quot.sound"), replay=False)
+    for proj, field, carrier, cast in [("fst", "first", "A", "ca"), ("snd", "second", "B", "cb")]:
+        result = f"|prod|::{field}::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, n)), {cast}(n))"
+        statement = (f"n: N, eq: {carrier} -> {carrier} -> |proof|::Strict<q>,\n"
+                     f"    refl: (x: {carrier}) -> eq(x, x)\n): eq({result} =")
+        changed = statement.replace("n: N, eq:", "n: N, other: N, eq:").replace(f", {cast}(n)) =", f", {cast}(other)) =")
+        yield port(proj + "_natCast", field, [false(statement, changed)])
+        numeral = (f"|prod|::{field}::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, succ(succ(k)))), "
+                   f"{cast}(succ(succ(k))))")
+        yield port(proj + "_ofNat", field + "Numeral", [false(numeral, numeral.replace(
+            f", {cast}(succ(succ(k))))", f", {cast}(succ(k)))"))])
+    yield port("instAddMonoidWithOne._proof_1", "zeroCast", [
+        false("left: ea(ca(z), zero_a)", "left: ea(ca(z), ca(z))"),
+        false("right: eb(cb(z), zero_b)", "right: eb(cb(z), cb(z))")])
+    pair = "|prod|::make::<A,B>(add_a(ca(n), one_a), add_b(cb(n), one_b))) ="
+    yield port("instAddMonoidWithOne._proof_2", "successorCast", [
+        false(pair, pair.replace("add_a(ca(n), one_a)", "ca(n)")),
+        false(pair, pair.replace("add_b(cb(n), one_b)", "cb(n)"))])
+
+
 def nonzero_natural_cast_ports():
     module = "Mathlib.Data.Nat.Cast.NeZero"
     def false(old, new):
@@ -3104,6 +3131,7 @@ PORTS = (
     *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
+    *product_natural_cast_ports(),
     *nonzero_natural_cast_ports(),
     *boolean_set_ports(),
     *natural_type_tag_ports(),

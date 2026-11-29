@@ -1,0 +1,58 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+let cast_pair<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, n: N
+): |prod|::Pair<A, B> = |prod|::make::<A, B>(ca(n), cb(n));
+
+public let first_cast<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, n: N, eq: A -> A -> |proof|::Strict<q>,
+    refl: (x: A) -> eq(x, x)
+): eq(|prod|::first::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, n)), ca(n)) =
+    refl(ca(n));
+
+public let first_numeral<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, succ: N -> N, k: N, eq: A -> A -> |proof|::Strict<q>,
+    refl: (x: A) -> eq(x, x)
+): eq(|prod|::first::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, succ(succ(k)))), ca(succ(succ(k)))) =
+    refl(ca(succ(succ(k))));
+
+public let second_cast<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, n: N, eq: B -> B -> |proof|::Strict<q>,
+    refl: (x: B) -> eq(x, x)
+): eq(|prod|::second::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, n)), cb(n)) =
+    refl(cb(n));
+
+public let second_numeral<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, succ: N -> N, k: N, eq: B -> B -> |proof|::Strict<q>,
+    refl: (x: B) -> eq(x, x)
+): eq(|prod|::second::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, succ(succ(k)))), cb(succ(succ(k)))) =
+    refl(cb(succ(succ(k))));
+
+public let zero_cast<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, z: N, zero_a: A, zero_b: B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A, B> -> |prod|::Pair<A, B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: ea(ca(z), zero_a), right: eb(cb(z), zero_b)
+): ep(cast_pair::<u,v,w,N,A,B>(ca, cb, z), |prod|::make::<A,B>(zero_a, zero_b)) =
+    pairs(ca(z), zero_a, cb(z), zero_b, left, right);
+
+public let successor_cast<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<u>, A: |proof|::Type<v>, B: |proof|::Type<w>>(
+    ca: N -> A, cb: N -> B, succ: N -> N, n: N, one_a: A, one_b: B,
+    add_a: A -> A -> A, add_b: B -> B -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A, B> -> |prod|::Pair<A, B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: ea(ca(succ(n)), add_a(ca(n), one_a)), right: eb(cb(succ(n)), add_b(cb(n), one_b))
+): ep(cast_pair::<u,v,w,N,A,B>(ca, cb, succ(n)), |prod|::make::<A,B>(add_a(ca(n), one_a), add_b(cb(n), one_b))) =
+    pairs(ca(succ(n)), add_a(ca(n), one_a), cb(succ(n)), add_b(cb(n), one_b), left, right);
