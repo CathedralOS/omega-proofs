@@ -937,6 +937,53 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def positive_interval_ports():
+    natural, sequence = "|list|::Nat", "|list|::NatList"
+    zero = natural + "::Zero"
+    def sub(a, b):
+        return f"|list|::sub({a}, {b})"
+    def equal(a, b, ty=natural):
+        return f"|proof|::Identity::<{ty}>({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls):
+        return Port("PNat." + name, "MathlibPositiveIntervals", "PositiveIntervals." + wrapper, controls,
+                    source_directory="Mathlib.List.Ico", source_name="positive_intervals.omg",
+                    source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.PNat.Interval",
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+
+    for index, (shape, machine, lo, hi, card) in enumerate([
+        ("Icc", "icc", "a", "next(b)", sub("next(next(b))", "next(a)")),
+        ("Ico", "ico", "a", "b", sub("next(b)", "next(a)")),
+        ("Ioc", "ioc", "next(a)", "next(b)", sub("next(b)", "next(a)")),
+        ("Ioo", "ioo", "next(a)", "b", sub(sub("next(b)", "next(a)"), "one()")),
+        ("uIcc", "iucc", "minimum(a, b)", "next(maximum(a, b))", "next(distance(next(a), next(b)))"),
+    ]):
+        indices, values = f"{machine}(a, b)", f"natural_{machine}(a, b)"
+        up = equal(f"|list|::shift({indices}, one(), {zero})", values, sequence)
+        down = equal(f"|list|::shift({values}, {zero}, one())", indices, sequence)
+        yield port(f"map_subtype_embedding_{shape}", shape + "Map", [
+            control("map_" + machine, up, up.replace("one()", zero)),
+        ])
+        yield port(f"{shape}_eq_finset_subtype", shape + "Subtype", [
+            control("subtype_" + machine, down, down.replace("one()", zero)),
+        ])
+        cardinality = equal(f"|list|::length({indices})", card)
+        counts = [control("card_" + machine, cardinality, equal(f"|list|::length({indices})", f"next({card})"))]
+        yield port("card_" + shape, shape + "Card", counts)
+        yield port("card_fintype_" + shape, shape + "Fintype", counts)
+        if shape != "uIcc":
+            lower, upper = equal(sub(lo, "x"), zero), equal(sub("next(x)", hi), zero)
+            member = equal(f"member({lo}, {hi}, x)", zero)
+            premise = f"requires {lower},\n        {upper}\nensures {member}"
+            controls = [
+                control("bounds_" + machine, f"requires {member}\n", "", "a cited law's premise is not established"),
+                control("member_" + machine, premise, f"requires {lower}\nensures {member}"),
+                control("member_" + machine, premise, f"requires {upper}\nensures {member}"),
+            ]
+            yield port(f"instLocallyFiniteOrder._proof_{9+index}", shape + "Mem", controls)
+
+
 def positive_nonzero_ports():
     module = "Mathlib.Algebra.Order.Monoid.PNat"
     zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
@@ -2300,6 +2347,7 @@ PORTS = (
     *positive_natural_ports(),
     *positive_coercion_ports(),
     *positive_nonzero_ports(),
+    *positive_interval_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),
