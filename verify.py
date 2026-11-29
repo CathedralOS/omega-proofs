@@ -694,6 +694,58 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def natural_distance_scale_ports():
+    classical = ("propext", "Classical.choice", "Quot.sound")
+    zero = "|nat|::Nat::Zero"
+    one = f"|nat|::Nat::Succ {{ prev: {zero} }}"
+    def port(name, machine, wrapper, source, changes, axioms, extra_controls=()):
+        diagnostic = (f"cannot prove ensures contract for `{machine}`", "no available equality proves the stated Identity")
+        return Port(f"Nat.{name}", "MathlibNatDistanceScale", f"MathlibNatDistanceScale.{wrapper}",
+                    [NegativeControl(old, new, diagnostic) for old, new in changes] + list(extra_controls),
+                    source_name=source,
+                    source_directory="Nat.multiplication", source_dependencies=("law.omg", "subtraction.omg", "distance.omg"),
+                    mathlib_module="Mathlib.Data.Nat.Dist", axiom_dependencies=axioms, replay=False)
+
+    source = "distance_scale.omg"
+    sub_nm, sub_mn = "|difference|::sub(n, m)", "|difference|::sub(m, n)"
+    formula = f"|metric|::dist(n, m), |nat|::add({sub_nm}, {sub_mn})"
+    yield port("dist.eq_1", "dist_eq_1", "distEquation", source, [
+        (formula, f"|metric|::dist(n, m), {sub_nm}"), (formula, f"|metric|::dist(n, m), {sub_mn}"),
+    ], ())
+
+    for name, wrapper, left, right, result, citation in [
+        ("dist_mul_right", "distMulRight", "n, k", "m, k", "|nat|::mul(|metric|::dist(n, m), k)",
+         f"|nat|::add_mul({sub_nm}, {sub_mn}, k);"),
+        ("dist_mul_left", "distMulLeft", "k, n", "k, m", "|nat|::mul(k, |metric|::dist(n, m))",
+         "dist_mul_right(n, k, m);"),
+    ]:
+        args = f"|nat|::mul({left}), |nat|::mul({right})"
+        original = f"|metric|::dist({args}), {result}"
+        yield port(name, name, wrapper, source, [
+            (original, f"|metric|::dist(n, |nat|::mul({right})), {result}"),
+            (original, f"|metric|::dist(|nat|::mul({left}), m), {result}"),
+            (original, f"|metric|::dist({args}), |metric|::dist(n, m)"), (citation, ""),
+        ], classical)
+
+    source = "distance_extrema.omg"
+    sub = "|difference|::sub(maximum(i, j), minimum(i, j))"
+    yield port("dist_eq_max_sub_min", "dist_eq_max_sub_min", "distEqMaxSubMin", source, [
+        (sub, "|difference|::sub(minimum(i, j), maximum(i, j))"), (sub, "maximum(i, j)"),
+        ("dist_eq_max_sub_min(a, b);", ""),
+    ], ("propext",))
+
+    premise = f"requires |proof|::Identity::<|nat|::Nat>(equal_mark(i, j), {zero})"
+    two = f"|nat|::Nat::Succ {{ prev: {one} }}"
+    adjacent_bound = f"|difference|::sub({one},\n    |metric|::dist({one}, {zero}))"
+    stronger_bound = NegativeControl(adjacent_bound, adjacent_bound.replace(f"sub({one},", f"sub({two},"),
+                                     ("cannot prove ensures contract for `adjacent_positive`",
+                                      "no available equality proves the stated Identity"))
+    yield port("dist_pos_of_ne", "dist_pos_of_ne", "distPosOfNe", source, [
+        (premise, ""), (premise, "requires |proof|::Identity::<|nat|::Nat>(i, j)"),
+        ("zero_distance_mark(i, j);", ""),
+    ], classical, [stronger_bound])
+
+
 def natural_distance_bound_ports():
     zero = "|nat|::Nat::Zero"
     dist = "|metric|::dist(n, m)"
@@ -1449,6 +1501,7 @@ PORTS = (
     *natural_add_cancellation_ports(),
     *natural_distance_ports(),
     *natural_distance_bound_ports(),
+    *natural_distance_scale_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),
