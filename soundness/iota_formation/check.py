@@ -42,6 +42,9 @@ AXIOMS = {
         "ChildTyping",
         "spines_typed variables_decode local_variable_typed telescope_typed canonical_shape canonical_child_typed successful_child_typed run_child_typed discharge_demand functional_field",
     ),
+    "RecursiveMethod": (
+        "RecursiveMethod", "open_field_branch typed_telescope reduced_child reduced_method",
+    ),
     "TypedStep": ("TypedStep", "recursive_demands operand_demands typed_step"),
     "Block": (
         "Block",
@@ -55,6 +58,7 @@ AXIOMS = {
     "StepExample": ("StepExample", "context_formed successor_step"),
 }
 ONLY_PROPEXT = {
+    "RecursiveMethod.open_field_branch",
     "RawInstantiation.argument_order",
     "GrantTrees.lift_preserves",
     "Example.successor_requires",
@@ -118,6 +122,9 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
                 "RawInstantiation.run_exact",
                 "RawInstantiation.generated_child",
                 "RawInstantiation.run_typed",
+                "RecursiveMethod.typed_telescope",
+                "RecursiveMethod.reduced_child",
+                "RecursiveMethod.reduced_method",
             }:
                 axioms = "propext, Classical.choice, Quot.sound"
             expected.append(
@@ -147,6 +154,19 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
     ):
         changed = raw_instantiation.project(src, replace(substitution_source, before, after))
         run(name, changed, "RawInstantiation." + failed)
+    branch = (HERE / "RecursiveMethod.lean").read_text(encoding="utf-8")
+    run(
+        "ForgetRecursiveOperand",
+        replace(branch, "(sub (Fin.cases t w.allArgs.lookup) B) := by",
+                "(sub (Fin.cases (.univ .strict (.lit 0)) w.allArgs.lookup) B) := by"),
+        "RecursiveMethod.reduced_method",
+    )
+    run(
+        "CapturePrecedingField",
+        replace(branch, "result = some (branchResult (.app (.var 3) (.var 0)))",
+                "result = some (branchResult (.app (.var 2) (.var 0)))"),
+        "RecursiveMethod.open_field_branch",
+    )
     run(
         "DiscardShiftedTree",
         replace(
