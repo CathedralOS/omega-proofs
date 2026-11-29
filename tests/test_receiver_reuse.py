@@ -1,6 +1,5 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +12,7 @@ class ReceiverReuseTest(unittest.TestCase):
             root = Path(tmp)
             receiver = root / "receiver"
             receiver.write_bytes(b"first build")
-            ports = [SimpleNamespace(name=name, mathlib_module=None) for name in ("first", "second")]
+            ports = [verify.Port(name, "Example", name, []) for name in ("first", "second")]
 
             def substitute(out, executable):
                 self.assertEqual(executable, receiver)

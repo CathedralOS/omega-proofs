@@ -119,6 +119,9 @@ repository root:
 python verify.py
 ```
 
+Use `python verify.py --jobs 4` to run four proof batches concurrently. Registrations that share an Omega source file stay together so the verifier can reuse its positive result. Each mutation and saved proof still gets its own check. Batches also share the Lean report for a wrapper compiled with the same inputs.
+
+
 With a standalone Lean installation, set `LEAN` to its executable. The runner
 checks Lean's commit, fetches the revision in `omega-revision` into `.omega/`,
 and builds Omega. Each run writes the Lean axiom reports, Omega diagnostics,
