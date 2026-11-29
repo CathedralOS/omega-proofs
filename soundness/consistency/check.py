@@ -9,7 +9,7 @@ from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection", "TypingShape", "OpenContext")
+MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection", "TypingShape", "OpenContext", "ProductHeads")
 AXIOMS = {
     "fundamental": "propext, Classical.choice, Quot.sound",
     "universe_shape": "propext, Quot.sound",
@@ -26,6 +26,10 @@ AXIOMS = {
 }
 REPORTS = {
     "Consistency": AXIOMS,
+    "ProductHeads": {
+        f"ProductHeads.{name}": AXIOMS["fundamental"]
+        for name in ("product_head", "universe_head", "components_or_exposed_application")
+    },
     "OpenContext": {
         **{f"OpenContext.{name}": AXIOMS["fundamental"] for name in (
             "every_context", "type_function_disjoint", "type_strict_disjoint", "components_or_application",
@@ -96,6 +100,8 @@ def check(lean, out, module_dirs):
         if not code or len(failed) != 1 or "sorryAx" not in failed[0]:
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
     for module, name, old, new, theorem in (
+        ("ProductHeads", "ReturnApplicationInsteadOfProduct",
+         "∃ A B, Steps t (.pi A B)", "∃ f x, Steps t (.app f x)", "product_head"),
         ("OpenContext", "UseEmptyForOpenVariables",
          "abbrev opaqueWorld : World := ⟨true⟩", "abbrev opaqueWorld : World := ⟨false⟩", "every_context"),
         ("ProductReflection", "IgnoreFunctionResult",
@@ -110,7 +116,7 @@ def check(lean, out, module_dirs):
         target = re.escape("Omega.Consistency." + module + "." + theorem)
         if not code or not re.search(rf"'{target}' depends on axioms: \[[^\]]*\bsorryAx\b", report):
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
-    print("Verified full dependent interpretation, closed consistency, receiver refusal, product reflection, and typing shape separation in every formed context. All five changes failed their stated conclusions.", flush=True)
+    print("Verified full dependent interpretation, closed consistency, receiver refusal, product reflection, and typing shape separation in every formed context. All six changes failed their stated conclusions.", flush=True)
 
 
 if __name__ == "__main__":

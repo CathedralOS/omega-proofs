@@ -168,7 +168,7 @@ theorem Steps.equal (h : Steps a b) : Equal a b := by
   | refl => exact .beta .refl
   | cons p _ ih => exact p.equal.trans ih
 
-private theorem pi_descendants {A : Tm n} {B : Tm (n+1)} (s : Steps t u) :
+theorem pi_descendants {A : Tm n} {B : Tm (n+1)} (s : Steps t u) :
     t = .pi A B → ∃ C D, u = .pi C D ∧ Steps A C ∧ Steps B D := by
   induction s generalizing A B with
   | refl => intro h; exact ⟨_,_,h,.refl,.refl⟩
@@ -188,7 +188,7 @@ theorem pi_injective {A C : Tm n} {B D : Tm (n+1)}
   cases eq
   exact ⟨ax.equal.trans cx.equal.symm,by'.equal.trans dy.equal.symm⟩
 
-private theorem univ_descendants {t u : Tm n} (steps : Steps t u) :
+theorem univ_descendants {t u : Tm n} (steps : Steps t u) :
     t = .univ k l → ∃ l', u = .univ k l' ∧ ∀ ρ, denote ρ l = denote ρ l' := by
   induction steps generalizing k l with
   | refl => intro eq; exact ⟨_,eq,fun _ => rfl⟩

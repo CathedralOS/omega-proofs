@@ -23,14 +23,22 @@ theorem related_neutrals (code : Meaning ρ rank k T R r) :
     intro f g hf hg x y xy
     exact fibers x y xy (hf.applied x) (hg.applied y)
 
-theorem every_context (formed : DependentRules.Formed u Γ) (ρ : Nat → Nat) :
-    ∃ σ, Envs ρ Γ σ σ := by
+abbrev symbols (n : Nat) : VEnv n := fun _ => EmptyCode
+
+theorem symbol_environment {Γ : Ctx n} (formed : DependentRules.Formed u Γ) (ρ : Nat → Nat) :
+    Envs ρ Γ (symbols n) (symbols n) := by
   induction formed with
-  | empty => exact ⟨Fin.elim0,.empty⟩
-  | ext _ type ih =>
-    obtain ⟨σ,env⟩ := ih
+  | empty => exact .empty
+  | @ext m Γ A k l _ type env =>
     obtain ⟨r,code⟩ := at_universe.mp (fundamental type ρ env)
-    exact ⟨push σ EmptyCode,.ext env ⟨_,_,r,code,related_neutrals code symbol symbol⟩⟩
+    have next := Envs.ext (A := A) env ⟨_,_,r,code,related_neutrals code symbol symbol⟩
+    have same : push (symbols m) EmptyCode = symbols (m+1) := by
+      funext i
+      exact Fin.cases rfl (fun _ => rfl) i
+    rwa [same] at next
+
+theorem every_context (formed : DependentRules.Formed u Γ) (ρ : Nat → Nat) :
+    ∃ σ, Envs ρ Γ σ σ := ⟨_,symbol_environment formed ρ⟩
 
 theorem type_function_disjoint (formed : DependentRules.Formed u Γ) (asType : HasD u Γ t (.univ k l))
     (fn : HasD u Γ t (.pi A B)) : False := by
