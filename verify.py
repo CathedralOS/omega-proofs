@@ -1852,6 +1852,31 @@ def natural_unit_ports():
         yield port(iff, iff_wrapper, forward + reverse_controls)
 
 
+def nonzero_natural_cast_ports():
+    module = "Mathlib.Data.Nat.Cast.NeZero"
+    def false(old, new):
+        return NegativeControl(old, new, ("ArgumentTypeMismatch",))
+    cast_ne = false("is_zero: eq(x, zero)", "is_zero: eq(zero, zero)")
+    reflect = false("same: eqn(n, z)", "same: eqn(n, n)")
+    zero = false("cast_zero: eqr(cast(z), zero), F: |proof|::Strict<w>,\n    nonzero:",
+                 "cast_zero: eqr(zero, zero), F: |proof|::Strict<w>,\n    nonzero:")
+    positive = false("nonzero: eq(n, z) -> F, absurd: F -> Q, witness:",
+                     "nonzero: eq(n, s(z)) -> F, absurd: F -> Q, witness:")
+    stronger_bound = false("absurd: F -> Q, witness: (k: N) -> eq(n, s(k)) -> Q",
+                           "absurd: F -> Q, witness: (k: N) -> eq(n, s(s(k))) -> Q")
+    order_axioms = ("propext", "Classical.choice", "Quot.sound")
+    for name, wrapper, controls, axioms in [
+        ("NeZero.natCast_ne", "cast_ne", [cast_ne], ()),
+        ("NeZero.of_neZero_natCast", "reflect_nonzero", [reflect, zero], ()),
+        ("NeZero.one_le", "one_le", [positive, stronger_bound], order_axioms),
+        ("NeZero.pos_of_neZero_natCast", "positive_of_cast", [reflect, zero, positive, stronger_bound], ()),
+        (f"_private.{module}.0.NeZero.one_le._proof_1_1", "private_one_le", [positive, stronger_bound], order_axioms),
+    ]:
+        yield Port(name, "MathlibNonzeroNaturalCast", "NonzeroNaturalCast." + wrapper, controls,
+                   mathlib_module=module, source_directory="Nat.nonzero_cast", source_name="law.omg",
+                   axiom_dependencies=axioms, replay=False)
+
+
 def natural_type_tag_ports():
     module = "Mathlib.Algebra.Group.Nat.TypeTags"
     for name, wrapper, machine, original, false, citation in [
@@ -3052,6 +3077,7 @@ PORTS = (
     *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
+    *nonzero_natural_cast_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
