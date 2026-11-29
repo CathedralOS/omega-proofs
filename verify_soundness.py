@@ -41,6 +41,7 @@ from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.module_roster.check import check as check_module_roster
 from soundness.identity.check import check as check_identity
 from soundness.formation_comparison.check import check as check_formation_comparison
+from soundness.formation_typing.strict_check import check as check_strict
 from soundness.formation_lambda.check import check as check_formation_lambda
 from soundness.formation_levels.check import check as check_formation_levels
 from soundness.formation_receiver.check import check as check_formation_receiver
@@ -224,6 +225,7 @@ def checks():
                            out / "index-typing", out / "formation-levels", out / "binder-conversion")
     check_recursive_conversion(lean, verify.COMPILER, out / "recursive-conversion", out / "term-substitution",
                                out / "index-typing", out / "formation-levels", out / "formation-typing")
+    check_strict(lean, verify.COMPILER, out / "compiled-strict", [out / "driver-flow", *formation_modules])
     check_session_cache(lean, out / "session-cache", [out / "driver-flow", *formation_modules])
     check_runtime_readback(lean, verify.COMPILER, out / "runtime-readback",
                            [out / "session-cache", out / "driver-flow", *formation_modules])
