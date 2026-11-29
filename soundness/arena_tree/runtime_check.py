@@ -418,6 +418,10 @@ def check(lean, compiler, out, modules):
         for name in ("applied", "typed")}, CACHE)
     reject_in_theorem(run, tree, "ExchangeCalleeAndArgument",
         "some (.apply f q.argument)", "some (.apply q.argument f)", "applied")
+    check_module(run, "PhysicalApplicationMiss", {
+        ns + "OrdinaryInference.Application.observed": ("propext", "Quot.sound"),
+        ns + "OrdinaryInference.Application.typed_result": usual,
+    }, CACHE)
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
