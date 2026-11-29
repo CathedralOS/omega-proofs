@@ -9,7 +9,7 @@ ROOT = HERE.parent.parent
 KERNEL = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/"
 BLOBS = {"term.rs": "7e6eba1ae313e134feae22aefa0662d68a3526f0",
          "signature.rs": "3e79e7eb1e5c432b467c3dc456dc9bc4522cc1a1",
-         "certificate.rs": "001a3ddd670950531ed1c2ea213851efa1436b73"}
+         "certificate.rs": "c87e097be133743b92571bdf87d2ecb0296716d6"}
 VERUS = "0.2026.11.22.1ce6a59"
 
 
@@ -154,12 +154,12 @@ def default_verus():
     return os.environ.get("VERUS") or (str(candidate) if candidate.exists() else "verus")
 
 
-def check(verus, out):
+def check(verus, out, compiler=None):
     version = subprocess.check_output([verus, "--version"], text=True)
     if f"Version: {VERUS}" not in (line.strip() for line in version.splitlines()):
         raise ValueError(f"expected Verus {VERUS}")
     out.mkdir(parents=True, exist_ok=True)
-    src = read_sources(ROOT / ".omega")
+    src = read_sources(compiler if compiler is not None else ROOT / ".omega")
     def run(label, source, expected_failure=None):
         code = generate(source)
         path = out / (label + ".rs")

@@ -17,7 +17,7 @@ WIRE = (
 KERNEL = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/"
 BLOBS = {
     WIRE: "79d751ca78a37a56a53edfc10d7a3de078b02c19",
-    KERNEL + "certificate.rs": "001a3ddd670950531ed1c2ea213851efa1436b73",
+    KERNEL + "certificate.rs": "c87e097be133743b92571bdf87d2ecb0296716d6",
     KERNEL + "signature.rs": "3e79e7eb1e5c432b467c3dc456dc9bc4522cc1a1",
 }
 VERUS = "0.2026.11.22.1ce6a59"

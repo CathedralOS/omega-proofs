@@ -10,6 +10,7 @@ from soundness.closure.check_rust import exact, read_sources, unique
 from soundness.conversion.check import read as conversion_sources
 from soundness.conversion.check import replace
 from soundness.formation_levels.check import ROOT, source
+from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
 from soundness.recursive_conversion.check import generate as recursive_decision
@@ -146,19 +147,145 @@ def application(typing):
     )
 
 
-def certificate(typing, receiver):
-    entry = receiver.split("pub fn verify_mathematical_certificate(", 1)[1].split(
-        "pub fn certificate_assumption_closure", 1
-    )[0]
-    exact(
+def certificate_entry(typing, receiver):
+    # A return before the witness check must break the source audit even if
+    # the later code remains. The cache proof owns the callee's complete body.
+    entry = unique(receiver, r"^(pub fn verify_mathematical_certificate\(.*?^\})")
+    checked_body(
         entry,
-        """let certificate = batch::share_certificate_in_place(arena, certificate)?;
+        """pub fn verify_mathematical_certificate(
+        arena: &mut TermArena, certificate: &MathematicalCertificate,
+        budget: &mut Budget,) -> Result<(), CoreError> {
+        let certificate = batch::share_certificate_in_place(arena, certificate)?;
         let signature = check_signature(arena, &certificate.signature, budget)?;
-        let mut context = Context::with_level_arity(certificate.level_arity).with_signature(signature);
-        for &binding in &certificate.context { infer_sort(arena, &context, binding, budget)?; context = context.extend(binding); }
-        check_type(arena, &context, certificate.term, certificate.expected, budget,)""",
+        crate::typing::check_certificate_context(arena,
+            Context::with_level_arity(certificate.level_arity).with_signature(signature),
+            &certificate.context, certificate.term, certificate.expected, budget,) }""",
+        "public single-certificate",
     )
-    exact(typing, "judgments::check(arena, context, term, expected, budget)")
+    exact(
+        typing,
+        """pub(crate) fn check_certificate_context(arena: &mut TermArena,
+        mut context: Context, bindings: &[TermHandle], term: TermHandle,
+        expected: TermHandle, budget: &mut Budget,) -> Result<(), CoreError> {""",
+    )
+    certificate_driver(typing)
+    exact(typing, "pub(crate) use judgments::check_certificate_context;")
+    exact(
+        typing,
+        """pub fn with_level_arity(level_arity: u32) -> Self {
+            Self { bindings: Vec::new(), level_arity, signature: Signature::new(), } }""",
+    )
+    exact(
+        typing,
+        """pub fn with_signature(&self, signature: Signature) -> Context {
+            Context { bindings: self.bindings.clone(), level_arity: self.level_arity, signature, } }""",
+    )
+    exact(
+        typing,
+        """fn drive_in_context<'a>(arena: &mut TermArena, context: &Context,
+            operation: Operation<'a>, budget: &mut Budget, inferred_types: &mut InferredTypes,
+        ) -> Result<JudgmentValue, CoreError> {
+            let mut context = context.clone(); let mut pending = Vec::new();
+            let mut current = operation; loop {
+            if let Operation::Infer(term) = &current {
+                let term = *term;
+                let scope = if arena.required_bindings(term) == Some(0) {
+                    InferenceScope(0)
+                } else { inferred_types.scope(&context) };
+                if let Some(&ty) = inferred_types.types.get(&(scope, term)) {
+                    current = Operation::ReusedInference(ty);
+                } else { pending.push(Pending::RememberInference { scope, term }); }
+            }
+            let mut value = match current {
+                Operation::ReusedInference(ty) => JudgmentValue::Inferred(ty),""",
+    )
+
+
+def certificate_entry_controls(typing, receiver):
+    caller = unique(receiver, r"^(pub fn verify_mathematical_certificate\(.*?^\})")
+    driver = unique(
+        typing, r"^(    pub\(crate\) fn check_certificate_context\(.*?^    \})"
+    )
+    checks = (
+        (
+            "wrong-level-arity",
+            caller,
+            "with_level_arity(certificate.level_arity)",
+            "with_level_arity(0)",
+        ),
+        (
+            "unchecked-signature",
+            caller,
+            ".with_signature(signature)",
+            ".with_signature(Signature::new())",
+        ),
+        (
+            "swapped-witness-and-goal",
+            caller,
+            "certificate.term,\n        certificate.expected,",
+            "certificate.expected,\n        certificate.term,",
+        ),
+        (
+            "swapped-driver-parameters",
+            driver,
+            "term: TermHandle,\n        expected: TermHandle,",
+            "expected: TermHandle,\n        term: TermHandle,",
+        ),
+        (
+            "reverse-bindings",
+            driver,
+            "for &binding in bindings {",
+            "for &binding in bindings.iter().rev() {",
+        ),
+        (
+            "extend-before-sort",
+            driver,
+            "inferred_sort(arena, &context, binding, ty, budget)?;\n            context.bindings.push(binding);",
+            "context.bindings.push(binding);\n            inferred_sort(arena, &context, binding, ty, budget)?;",
+        ),
+        (
+            "unchecked-binding",
+            driver,
+            "inferred_sort(arena, &context, binding, ty, budget)?;",
+            "",
+        ),
+        (
+            "infer-another-binding",
+            driver,
+            "Operation::Infer(binding),",
+            "Operation::Infer(expected),",
+        ),
+        (
+            "reset-final-cache",
+            driver,
+            "Operation::Check { term, expected },\n            budget,\n            &mut inferred,",
+            "Operation::Check { term, expected },\n            budget,\n            &mut InferredTypes::under(&context),",
+        ),
+        (
+            "missing-check-result",
+            driver,
+            ".map(JudgmentValue::require_checked)",
+            ".map(|_| ())",
+        ),
+    )
+    for name, wrapper, before, after in checks:
+        changed = replace(wrapper, before, after)
+        if wrapper is caller:
+            inputs = typing, replace(receiver, caller, changed)
+        else:
+            inputs = replace(typing, driver, changed), receiver
+        try:
+            certificate_entry(*inputs)
+        except ValueError:
+            continue
+        raise ValueError(
+            f"Certificate entry source control passed unexpectedly: {name}"
+        )
+
+
+def certificate(typing, receiver):
+    certificate_entry(typing, receiver)
     exact(
         typing,
         """Operation::Check { term, expected } => {
@@ -431,6 +558,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             raise ValueError(f"Unexpected proof report for {name}:\n{report}")
 
     receiver = read_sources(compiler)["certificate.rs"]
+    certificate_entry_controls(typing, receiver)
     generated = {
         "FormationInfer": project(typing),
         "Ordinary": application(typing),
@@ -617,7 +745,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nineteen targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nineteen targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
         flush=True,
     )
 

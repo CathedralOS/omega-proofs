@@ -13,7 +13,7 @@ from soundness.verus_run import verify_case
 
 KERNEL = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/"
 BLOBS = {
-    "typing.rs": "2d3033af1165a8de3eb9eae58c91b1d8c476c823",
+    "typing.rs": "99ef6a0c808e3b5e069b835c683835b50e700ef7",
     "term.rs": "7e6eba1ae313e134feae22aefa0662d68a3526f0",
     "conversion.rs": "06cc1e6df24b6b85cf3d4898899836bc62d2b107",
 }

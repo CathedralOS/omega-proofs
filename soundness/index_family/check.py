@@ -107,7 +107,7 @@ def check(verus, compiler, out):
         raise ValueError("Unexpected Verus version")
     for name, blob in (
         ("term.rs", TERM_BLOB),
-        ("typing.rs", "2d3033af1165a8de3eb9eae58c91b1d8c476c823"),
+        ("typing.rs", "99ef6a0c808e3b5e069b835c683835b50e700ef7"),
         ("signature.rs", "3e79e7eb1e5c432b467c3dc456dc9bc4522cc1a1"),
     ):
         path = RUST.replace("inductive.rs", name)

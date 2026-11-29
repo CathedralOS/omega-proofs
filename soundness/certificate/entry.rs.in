@@ -18,7 +18,7 @@ spec fn formed_context(sig: Seq<int>, arity: u32, ctx: Seq<int>) -> bool {
 struct MathematicalCertificate {
     signature: Vec<Handle>, level_arity: u32, context: Vec<Handle>, term: Handle, expected: Handle,
 }
-struct Context { sig: Ghost<Seq<int>>, level_arity: u32, bindings: Ghost<Seq<int>> }
+struct Context { sig: Ghost<Seq<int>>, level_arity: u32, bindings: Vec<Handle> }
 struct TermArena {}
 struct Budget {}
 #[derive(Debug)]
@@ -49,29 +49,56 @@ fn check_signature(_arena: &mut TermArena, sig: &Vec<Handle>, _budget: &mut Budg
 
 impl Context {
     fn with_level_arity(arity: u32) -> (c: Self)
-        ensures c.level_arity == arity, c.bindings@ == Seq::<int>::empty(),
-    { Context { sig: Ghost(Seq::empty()), level_arity: arity, bindings: Ghost(Seq::empty()) } }
+        ensures c.level_arity == arity, c.bindings@ == Seq::<Handle>::empty(),
+    { Context { sig: Ghost(Seq::empty()), level_arity: arity, bindings: Vec::new() } }
     fn with_signature(self, sig: Signature) -> (c: Self)
-        ensures c.level_arity == self.level_arity, c.sig == sig.declarations, c.bindings == self.bindings,
+        ensures c.level_arity == self.level_arity, c.sig == sig.declarations, c.bindings@ == self.bindings@,
     { Context { sig: sig.declarations, ..self } }
-    fn extend(self, binding: Handle) -> (c: Self)
-        ensures c.level_arity == self.level_arity, c.sig == self.sig,
-            c.bindings@ == self.bindings@.push(meaning(binding)),
-    { Context { bindings: Ghost(self.bindings@.push(meaning(binding))), ..self } }
+}
+enum Operation { Infer(Handle), Check { term: Handle, expected: Handle } }
+enum JudgmentValue { Inferred(Handle), Checked }
+impl JudgmentValue {
+    fn require_inferred(self) -> (t: Handle)
+        requires self is Inferred,
+        ensures self == Self::Inferred(t),
+    { match self { Self::Inferred(t) => t, Self::Checked => unreachable!() } }
+
+    fn require_checked(self)
+        requires self == Self::Checked,
+    { match self { Self::Checked => {}, Self::Inferred(_) => unreachable!() } }
+}
+
+// The driver contract assumes that every cached return has the registered
+// typing judgment. The cache stays bound to this signature, arity and prefix.
+struct InferredTypes { sig: Ghost<Seq<int>>, arity: u32, prefix: Ghost<Seq<Handle>> }
+impl InferredTypes {
+    fn under(c: &Context) -> (cache: Self)
+        ensures cache.sig@ == c.sig@, cache.arity == c.level_arity, cache.prefix@ == c.bindings@,
+    { Self { sig: c.sig, arity: c.level_arity, prefix: Ghost(c.bindings@) } }
 }
 
 #[verifier::external_body]
-fn infer_sort(_arena: &mut TermArena, c: &Context, t: Handle, _budget: &mut Budget)
-    -> (r: Result<(), CoreError>)
-    requires formed_signature(c.sig@), formed_context(c.sig@, c.level_arity, c.bindings@),
-    ensures r.is_ok() ==> is_type(c.sig@, c.level_arity, c.bindings@, meaning(t)),
+fn drive_in_context(_arena: &mut TermArena, c: &Context, op: Operation, _budget: &mut Budget, cache: &mut InferredTypes)
+    -> (r: Result<JudgmentValue, CoreError>)
+    requires formed_signature(c.sig@), formed_context(c.sig@, c.level_arity, meanings(c.bindings@)),
+        old(cache).sig@ == c.sig@, old(cache).arity == c.level_arity, old(cache).prefix@.is_prefix_of(c.bindings@),
+    ensures final(cache).sig@ == old(cache).sig@, final(cache).arity == old(cache).arity,
+        final(cache).prefix@ == old(cache).prefix@,
+        r.is_ok() ==> match op {
+            Operation::Infer(t) => match r.unwrap() {
+                JudgmentValue::Inferred(ty) => derives(c.sig@, c.level_arity, meanings(c.bindings@), meaning(t), meaning(ty)),
+                _ => false,
+            },
+            Operation::Check {term,expected} => r.unwrap() == JudgmentValue::Checked &&
+                derives(c.sig@, c.level_arity, meanings(c.bindings@), meaning(term), meaning(expected)),
+        },
 { unimplemented!() }
 
 #[verifier::external_body]
-fn check_type(_arena: &mut TermArena, c: &Context, t: Handle, ty: Handle, _budget: &mut Budget)
+fn inferred_sort(_arena: &mut TermArena, c: &Context, binding: Handle, ty: Handle, _budget: &mut Budget)
     -> (r: Result<(), CoreError>)
-    requires formed_signature(c.sig@), formed_context(c.sig@, c.level_arity, c.bindings@),
-    ensures r.is_ok() ==> derives(c.sig@, c.level_arity, c.bindings@, meaning(t), meaning(ty)),
+    requires derives(c.sig@, c.level_arity, meanings(c.bindings@), meaning(binding), meaning(ty)),
+    ensures r.is_ok() ==> is_type(c.sig@, c.level_arity, meanings(c.bindings@), meaning(binding)),
 { unimplemented!() }
 
 proof fn extend_formed(sig: Seq<int>, arity: u32, prefix: Seq<int>, next: int)
@@ -83,6 +110,21 @@ proof fn extend_formed(sig: Seq<int>, arity: u32, prefix: Seq<int>, next: int)
         if i == prefix.len() { assert(xs.take(i) =~= prefix); }
         else { assert(xs.take(i) =~= prefix.take(i)); }
     }
+}
+
+mod typing {
+    use super::*;
+
+    pub(super) fn check_certificate_context(
+        arena: &mut TermArena, mut context: Context, bindings: &[Handle], term: Handle,
+        expected: Handle, budget: &mut Budget,
+    ) -> (result: Result<(), CoreError>)
+        requires formed_signature(context.sig@), context.bindings@.len() == 0,
+        ensures result.is_ok() ==> {
+            &&& formed_context(context.sig@,context.level_arity,meanings(bindings@))
+            &&& derives(context.sig@,context.level_arity,meanings(bindings@),meaning(term),meaning(expected))
+        },
+    @@DRIVER@@
 }
 
 fn verify_mathematical_certificate(

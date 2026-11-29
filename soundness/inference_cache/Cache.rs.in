@@ -182,6 +182,27 @@ fn extend(context:&mut Context,domain:Handle,Ghost(w):Ghost<World>)
     @@EXTEND@@
     assert(context.bindings@.take(w.initial_bindings.len() as int)=~=w.initial_bindings);
 }
+// The certificate driver adds one binding only after its sort check returns.
+// Its shared cache keeps the same root at every prefix and at the final check.
+fn certificate_bindings(context:&mut Context,bindings:&[Handle],Ghost(w):Ghost<World>)
+    requires under_root(old(context),w)
+    ensures under_root(final(context),w),
+        final(context).bindings@==old(context).bindings@ + bindings@
+{
+    let ghost base=context.bindings@;
+    let mut i=0usize;
+    while i<bindings.len()
+        invariant i<=bindings.len(),under_root(context,w),
+            context.bindings@==base + bindings@.take(i as int)
+        decreases bindings.len()-i
+    {
+        extend(context,bindings[i],Ghost(w));
+        assert(bindings@.take(i as int+1)=~=bindings@.take(i as int).push(bindings@[i as int]));
+        assert(context.bindings@=~=base+bindings@.take(i as int+1));
+        i+=1;
+    }
+    assert(bindings@.take(i as int)=~=bindings@);
+}
 fn restore(context:&mut Context,prefix:usize,Ghost(w):Ghost<World>)
     requires under_root(old(context),w),w.initial_bindings.len()<=prefix<=old(context).bindings.len()
     ensures under_root(final(context),w),final(context).bindings@==old(context).bindings@.take(prefix as int)

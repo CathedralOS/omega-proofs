@@ -15,7 +15,7 @@ ROOT = HERE.parents[1]
 MATH = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/"
 BLOBS = {
     "term.rs": "7e6eba1ae313e134feae22aefa0662d68a3526f0",
-    "typing.rs": "2d3033af1165a8de3eb9eae58c91b1d8c476c823",
+    "typing.rs": "99ef6a0c808e3b5e069b835c683835b50e700ef7",
 }
 
 

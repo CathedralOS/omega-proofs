@@ -17,7 +17,7 @@ from soundness.verus_run import verify_case
 
 HERE = Path(__file__).resolve().parent
 TYPING = SOURCE.replace("term.rs", "typing.rs")
-TYPING_BLOB = "2d3033af1165a8de3eb9eae58c91b1d8c476c823"
+TYPING_BLOB = "99ef6a0c808e3b5e069b835c683835b50e700ef7"
 
 
 def generate(typing, term, clone_body, mutation=None):

@@ -234,7 +234,7 @@ def check(verus, compiler, out):
     for name, blob, fragments in (
         (
             "typing.rs",
-            "2d3033af1165a8de3eb9eae58c91b1d8c476c823",
+            "99ef6a0c808e3b5e069b835c683835b50e700ef7",
             (
                 "pub fn with_level_arity(level_arity: u32) -> Self {Self {bindings: Vec::new(),level_arity,signature: Signature::new(),}}",
                 "pub fn with_signature(&self, signature: Signature) -> Context {Context {bindings: self.bindings.clone(),level_arity: self.level_arity,signature,}}",

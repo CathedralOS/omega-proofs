@@ -1,7 +1,9 @@
 """Verify the two production paths that infer a dependent application's result type."""
 
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from soundness.verus_run import verify_case
 
 TYPING = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing.rs"
-BLOB = "2d3033af1165a8de3eb9eae58c91b1d8c476c823"
+BLOB = "99ef6a0c808e3b5e069b835c683835b50e700ef7"
 VERSION = "0.2026.11.22.1ce6a59"
 
 
@@ -259,13 +261,29 @@ def check(verus, compiler, out):
             or "1 passed; 0 failed" not in report
         ):
             raise RuntimeError(report)
+    # The client must link the same checkout as the projection and kernel tests.
+    manifest = out.resolve() / "Cargo.toml"
+    kernel_rel = Path(TYPING).parent
+    kernel = (compiler.resolve() / kernel_rel).as_posix()
+    source_manifest = (HERE / "Cargo.toml").read_text(encoding="utf-8")
+    manifest.write_text(
+        change(
+            source_manifest,
+            json.dumps("../../.omega/" + kernel_rel.as_posix()),
+            json.dumps(kernel),
+        ),
+        encoding="utf-8",
+    )
+    (out / "src").mkdir(exist_ok=True)
+    shutil.copyfile(HERE / "src/main.rs", out / "src/main.rs")
+    shutil.copyfile(HERE / "Cargo.lock", out / "Cargo.lock")
     client = subprocess.run(
         [
             "mbx",
             "run",
             "--locked",
             "--manifest-path",
-            HERE / "Cargo.toml",
+            manifest,
             "--target-dir",
             ROOT / "receiver/target",
         ],

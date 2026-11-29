@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from soundness.verus_run import verify_case
 
 TYPING = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing.rs"
-BLOB = "2d3033af1165a8de3eb9eae58c91b1d8c476c823"
+BLOB = "99ef6a0c808e3b5e069b835c683835b50e700ef7"
 VERSION = "0.2026.11.22.1ce6a59"
 
 
@@ -28,6 +28,41 @@ def one(text, pattern):
     if len(found) != 1:
         raise ValueError(f"Expected one occurrence of {pattern!r}, got {len(found)}")
     return found[0]
+
+
+def driver_body(text, name):
+    return one(
+        text,
+        r"    (?:pub\(crate\) )?fn "
+        + name
+        + r"(?:<'a>)?\(.*?\) -> Result<[^\n]+> (\{.*?^    \})",
+    )
+
+
+def checked_body(actual, expected, name):
+    def tokens(source):
+        return re.findall(r"\w+|[^\w\s]", re.sub(r"//[^\n]*", "", source))
+
+    if tokens(actual) != tokens(expected):
+        raise ValueError(f"Unreviewed {name} driver")
+
+
+def certificate_driver(text):
+    checked_body(
+        driver_body(text, "check_certificate_context"),
+        """{
+            let mut inferred = InferredTypes::under(&context);
+            for &binding in bindings {
+                let ty = drive_in_context(arena, &context, Operation::Infer(binding), budget, &mut inferred,)?
+                    .require_inferred();
+                inferred_sort(arena, &context, binding, ty, budget)?;
+                context.bindings.push(binding);
+            }
+            drive_in_context(arena, &context, Operation::Check { term, expected }, budget, &mut inferred,)
+                .map(JudgmentValue::require_checked)
+        }""",
+        "certificate context",
+    )
 
 
 def generate(text):
@@ -45,9 +80,16 @@ def generate(text):
         else under
     )
     one(text, r"pub fn len\(&self\) -> usize \{\s*self.bindings.len\(\)\s*\}")
+    checked_body(
+        driver_body(text, "drive"),
+        "{ drive_in_context(arena, context, operation, budget, &mut InferredTypes::under(context),) }",
+        "ordinary",
+    )
+    certificate_driver(text)
+    drive = driver_body(text, "drive_in_context")
     one(
-        text,
-        r"let mut context = context.clone\(\);\s*let mut inferred_types = InferredTypes::under\(&context\);\s*let mut pending = Vec::new\(\);\s*let mut current = operation;\s*loop",
+        drive,
+        r"^\{\s*let mut context = context.clone\(\);\s*let mut pending = Vec::new\(\);\s*let mut current = operation;\s*loop",
     )
     one(text, r"Operation::ReusedInference\(ty\) => JudgmentValue::Inferred\(ty\)")
     body = one(
@@ -56,10 +98,6 @@ def generate(text):
     )
     offset = one(body, r"let bindings = &context.bindings\[(.*?)\.\.\];").replace(
         "self.initial_bindings", "initial_bindings"
-    )
-    drive = one(
-        text,
-        r"    fn drive<'a>\(.*?\) -> Result<JudgmentValue, CoreError> (\{.*?^    \})",
     )
     comparison = one(text, r"    mod comparison \{(.*?)^    \}")
     # Inventory the mutable binder accesses across the driver and the two
@@ -290,10 +328,22 @@ def check(verus, compiler, out, lean=None):
         )
     audits = [
         (
-            "share_cache_across_drives",
-            "let mut inferred_types = InferredTypes::under(&context);",
-            "let mut inferred_types = shared_cache;",
-            "Expected one occurrence",
+            "share_cache_across_ordinary_queries",
+            "&mut InferredTypes::under(context),",
+            "&mut shared_cache,",
+            "Unreviewed ordinary driver",
+        ),
+        (
+            "discard_certificate_binding",
+            "context.bindings.push(binding);",
+            "context.bindings.clear();",
+            "Unreviewed certificate context driver",
+        ),
+        (
+            "reuse_cache_from_another_certificate",
+            "let mut inferred = InferredTypes::under(&context);\n        for &binding in bindings {",
+            "let mut inferred = shared_cache;\n        for &binding in bindings {",
+            "Unreviewed certificate context driver",
         ),
         (
             "replace_signature",
@@ -318,14 +368,21 @@ def check(verus, compiler, out, lean=None):
         else:
             raise RuntimeError(f"Source audit accepted {label}")
     cases = [
-        "only_binders_introduced_during_inference_receive_scope_keys",
-        "shared_variables_keep_their_exact_binding_scope",
-        "failed_inference_and_checking_do_not_supply_reusable_success",
-        "public_retaining_conversion_checks_operands_and_keeps_opaque_heads",
+        (
+            ["--test", "certificate_strict"],
+            "a_certificate_binding_is_checked_under_its_own_prefix",
+        ),
+        (["--lib"], "only_binders_introduced_during_inference_receive_scope_keys"),
+        (["--lib"], "shared_variables_keep_their_exact_binding_scope"),
+        (["--lib"], "failed_inference_and_checking_do_not_supply_reusable_success"),
+        (
+            ["--lib"],
+            "public_retaining_conversion_checks_operands_and_keeps_opaque_heads",
+        ),
     ]
-    for name in cases:
+    for target, name in cases:
         proc = subprocess.run(
-            ["mbx", "test", "--locked", "-p", "mathematical-kernel", "--lib", name],
+            ["mbx", "test", "--locked", "-p", "mathematical-kernel", *target, name],
             cwd=compiler,
             check=False,
             capture_output=True,
@@ -336,7 +393,11 @@ def check(verus, compiler, out, lean=None):
         (out / (name + ".log")).write_text(report, encoding="utf-8")
         if (
             proc.returncode
-            or f"::{name} ... ok" not in report
+            or not re.search(
+                rf"^test (?:[\w:]+::)?{re.escape(name)} \.\.\. ok$",
+                report,
+                re.MULTILINE,
+            )
             or "1 passed; 0 failed" not in report
         ):
             raise RuntimeError(report)
