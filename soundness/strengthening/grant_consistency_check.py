@@ -100,6 +100,8 @@ def module_runner(lean, out, module_dirs):
             "PhysicalApplicationMiss",
             "BinderProgram",
             "BinderExecution",
+            "LeafCacheProgram",
+            "LeafCacheExecution",
             "RuntimePiComparison",
             "RuntimeHeadMachine",
             "RuntimeHeadBound",

@@ -1,6 +1,6 @@
 import RuntimePiComparison
 import SignatureEntries
-import OrdinaryInference
+import LeafCacheExecution
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -66,9 +66,7 @@ def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin
     (limit : Nat) (scopes : Nat → Option Locals) (hist : List (Write Locals Key)) : Prop :=
   ∀ z ∈ hist, RecordedRequest v ds limit scopes z.request ∧
     match read z.request.term with
-    | some (.variable index) => VariableWrites.FreshVariable (read:=read) v ds z index
-    | some (.sort l) => sortResult ids read l z.child = true
-    | some (.constant i) => nameResult ids ds i z.child = true
+    | some (.variable _) | some (.sort _) | some (.constant _) => Nonempty (LeafCache.Miss read v pre ds z)
     | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
       z.child ∈ ids ∧ ∃ hs, readBindings (v.graph ds) hs = some z.request.context ∧
         OrdinaryInference.Observation read v pre ds hs z.request.term z.child
@@ -80,31 +78,16 @@ private theorem recorded_write (live : reindex read ids = some v) (packed : proj
       RecordedTyping ids read (signature (v.graph ds)) z.request.context z.request.term z.child := by
   obtain ⟨request,event⟩ := writes z member
   refine ⟨request,?_⟩
+  have submitted : z.request.term ∈ ids := by
+    obtain ⟨i,ranked,_⟩ := request
+    rw [← rank_sound ranked]
+    exact List.getElem_mem _
   split at event
-  · rename_i idx row
-    obtain ⟨hs,i,j,stored,subject,out,ctx,bound,position,⟨ret⟩⟩ := event
-    rw [← subject] at row
-    rw [← out] at ret
-    exact (recorded_ordinary_write live ds ⟨request,i,j,subject,out,VariableWrites.variable_write live ds hs i j ctx row bound position ret⟩).2
-  · rename_i l row
-    simp only [sortResult,Bool.and_eq_true,decide_eq_true_eq,List.contains_iff_mem] at event
-    refine ⟨event.1.2,.univ l,.univ (l+1),?_,?_,.sort⟩
-    · exact .univ row
-    · exact BetaReadback.follows_iff.mp event.2
-  · rename_i ordinal row
-    cases found : ds[ordinal]? with
-    | none => simp [nameResult,found] at event
-    | some r =>
-      have child : ids[r.type.val] = z.child := by simpa [nameResult,found] using event
-      have total := List.all_eq_true.mp (projected_declarations packed).2 r (List.mem_of_getElem? found)
-      obtain ⟨d,decoded⟩ := Option.isSome_iff_exists.mp total
-      obtain ⟨i,ranked,_⟩ := (show RecordedRequest v ds limit scopes z.request from request)
-      have subject := rank_sound ranked
-      have source : Reads read ids[i.val] (erase (Tm.const (n:=0) ordinal)) := .const (subject ▸ row)
-      cases read_exact.mp ((physical_readback live ds i _).mp source)
-      exact (recorded_ordinary_write live ds ⟨request,i,r.type,subject,child,.leaf (.constant ordinal r d (by assumption) found decoded rfl)⟩).2
   all_goals first
-    | obtain ⟨tracked,hs,context,tree⟩ := event; exact ⟨tracked,OrdinaryInference.typed live packed tree context⟩
+    | obtain ⟨miss⟩ := event
+      obtain ⟨mem,tree⟩ := LeafCache.miss_observed packed submitted miss
+      exact ⟨mem,OrdinaryInference.typed live packed tree miss.context⟩
+    | obtain ⟨mem,hs,context,tree⟩ := event; exact ⟨mem,OrdinaryInference.typed live packed tree context⟩
     | contradiction
 
 def Inferred (read : Reader) (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (subject out : Key) : Prop :=
@@ -184,16 +167,21 @@ theorem leaf_return {calls : Calls σ} {ops : HeadMachine.Operations σ} (prim :
           · simp [leaf,hit,valid] at ok
   | _ => simp [leaf] at ok
 
-private theorem leaf_typed (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (prim : HeadMachine.PrimitiveReads read ops) (ev : Evidence read v ops calls B)
-    (source : read h = some row) (ok : leaf ops calls pre row budget s = (some out,last)) :
-    PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
-  cases leaf_return prim ev.inserted ok with
+private theorem leaf_effect_typed (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (ctx : Locals) (source : read h = some row) (effect : LeafReturn read pre row out) :
+    PhysicalTyping read (signature (v.graph ds)) ctx h out := by
+  cases effect with
   | @successor l _ _ next =>
     refine ⟨.univ l,.univ (l+1),?_,?_,.sort⟩
     · exact .univ source
     · exact .univ next
   | name hit result => exact named_result live packed hit (.const source) _ (fun _ rd => result ▸ rd)
+
+private theorem leaf_typed (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (prim : HeadMachine.PrimitiveReads read ops) (ev : Evidence read v ops calls B)
+    (source : read h = some row) (ok : leaf ops calls pre row budget s = (some out,last)) :
+    PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
+  exact leaf_effect_typed live packed _ source (leaf_return prim ev.inserted ok)
 
 -- The miss and the later hit use the physical key returned by the leaf. The
 -- receiving request can have different binders when the compiled cache key is shared.
@@ -204,24 +192,15 @@ theorem leaf_miss_then_hit (live : reindex read ids = some v) (packed : projectD
     ∃ table, Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer a,[],fun _ => none⟩ ⟨.inferred out,[],table⟩ [⟨a,out⟩] ∧
       Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer b,[],table⟩ ⟨.inferred out,[],table⟩ [] ∧
       PhysicalTyping read (signature (v.graph ds)) b.context b.term out := by
-  have writes : Writes v pre ds read limit scopes [⟨a,out⟩] := by
-    intro w mem
-    simp only [List.mem_singleton] at mem
-    subst w
-    refine ⟨src,?_⟩
-    simp only [source]
-    cases effect with
-    | successor room next =>
-      simp only [sortResult,Bool.and_eq_true,decide_eq_true_eq,List.contains_iff_mem]
-      exact ⟨⟨room,tracked⟩,BetaReadback.follows_iff.mpr (.univ next)⟩
-    | name hit same =>
-      obtain ⟨r,slot,ty⟩ := projected_entry packed hit
-      simp [nameResult,slot,ty,same]
+  have typed := leaf_effect_typed live packed a.context source effect
   have miss := Compiled.miss_path (tail:=[]) (q:=a) (initial:=fun _ => none) rfl out
   have found : put (fun _ => none) a.key out b.key = some out := by simp [put,key]
   have hit := Compiled.hit_path (tail:=[]) (q:=b) found
-  have past := PhysicalHistory.run PhysicalHistory.empty miss (fun z hz =>
-    recorded_write live packed writes z hz)
+  have past : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read (put (fun _ => none) a.key out) := by
+    apply PhysicalHistory.run PhysicalHistory.empty miss
+    intro z hz
+    obtain rfl := List.mem_singleton.mp hz
+    exact ⟨src,tracked,typed⟩
   exact ⟨_,miss,hit,arena_handle_return live past dst hit (by intro _ h; contradiction)⟩
 
 theorem public_inference (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
