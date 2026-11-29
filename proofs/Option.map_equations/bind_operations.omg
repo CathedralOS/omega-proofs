@@ -1,0 +1,25 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+
+public let bind<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: A -> |opt|::Option<B>, x: |opt|::Option<A>
+): |opt|::Option<B> =
+    match x {
+        |opt|::Option::None -> |opt|::Option::None,
+        |opt|::Option::Some { value } -> f(value)
+    };
+
+public let join<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<|opt|::Option<A>>): |opt|::Option<A> =
+    match x {
+        |opt|::Option::None -> |opt|::Option::None,
+        |opt|::Option::Some { value } -> value
+    };
+
+public let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(
+    g: B -> C, f: A -> B, x: A
+): C = g(f(x));
+
+public let ignore_and_return_none<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: A): |opt|::Option<B> = |opt|::Option::None;

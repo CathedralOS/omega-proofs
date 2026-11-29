@@ -1,0 +1,23 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let bind_none_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(): |proof|::Type<max(u, v)> =
+    (f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::bind::<A, B>(f, |opt|::none::<A>()),
+        |opt|::none::<B>());
+
+public machine bind_none<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>()
+ensures bind_none_statement::<A, B>() {}
+
+let bind_some_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<max(u, v)> =
+    (f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::bind::<A, B>(f, |opt|::some::<A>(a)),
+        f(a));
+
+public machine bind_some<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures bind_some_statement::<A, B>(a) {}
