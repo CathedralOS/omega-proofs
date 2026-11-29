@@ -21,6 +21,32 @@ def Log.valid (l : Log) : Bool :=
   let keys := l.imported.map Prod.fst
   decide (keys.map Key.slot).Nodup && available keys l.writes
 
+private theorem checked_slots (live : List Key) (ws : List Insertion)
+    (valid : (live.map Key.slot).Nodup) (fits : available live ws = true) :
+    (live.map Key.slot ++ ws.map (fun w => w.key.slot)).Nodup := by
+  induction ws generalizing live with
+  | nil => simpa using valid
+  | cons w ws ih =>
+    obtain ⟨free,tail⟩ := Bool.and_eq_true_iff.mp fits
+    have fresh : w.key.slot ∉ live.map Key.slot := of_decide_eq_true free
+    have next := ih (w.key :: live) (List.nodup_cons.mpr ⟨fresh,valid⟩) tail
+    simp only [List.map_cons,List.cons_append,List.nodup_cons,List.mem_append,not_or] at next
+    obtain ⟨_,later⟩ := next.1
+    obtain ⟨_,suffix,separate⟩ := List.nodup_append.mp next.2
+    apply List.nodup_append.mpr
+    refine ⟨valid,List.nodup_cons.mpr ⟨later,suffix⟩,?_⟩
+    intro a ha b hb eq
+    rcases List.mem_cons.mp hb with rfl | hb
+    · apply fresh
+      change a = w.key.slot at eq
+      rwa [← eq]
+    · exact separate a ha b hb eq
+
+theorem Log.distinct_slots {l : Log} (valid : l.valid = true) :
+    ((l.imported.map Prod.fst).map Key.slot ++ l.writes.map (fun w => w.key.slot)).Nodup := by
+  obtain ⟨initial,steps⟩ := Bool.and_eq_true_iff.mp valid
+  exact checked_slots _ _ (of_decide_eq_true initial) steps
+
 def Log.listed (l : Log) (ids : List Key) : Bool :=
   (l.imported.map Prod.fst ++ l.writes.map Insertion.key).all (fun k => decide (k ∈ ids))
 
@@ -102,6 +128,16 @@ private theorem full_covered (ws : List Insertion) (old : Covered p keys) :
     · exact Or.inr (Or.inl e)
     · exact Or.inl m
     · exact Or.inr (Or.inr t)
+
+-- A query can read only an imported row or a row inserted by this prefix.
+theorem Log.read_key {l : Log} {limit n : Nat} {h : Key} {r : TermRow Key}
+    (found : (l.atHeap limit n).read h = some r) :
+    h ∈ l.imported.map Prod.fst ++ l.writes.map Insertion.key := by
+  have earlier := full_covered (l.writes.take n) (initialCovered _) found
+  rcases List.mem_append.mp earlier with imported | added
+  · exact List.mem_append_left _ imported
+  · obtain ⟨w,member,same⟩ := List.mem_map.mp added
+    exact List.mem_append_right _ (List.mem_map.mpr ⟨w,List.mem_of_mem_take member,same⟩)
 
 structure Receipt (a : ArenaOperations σ) (limit : Nat) (read : Reader) (ids : List Key) where
   log : Log
@@ -188,6 +224,8 @@ theorem occupied_slot :
     (Log.mk [(w.key,w.row),(later.key,later.row)] []).valid = false := by
   repeat' constructor
 
+#print axioms Log.distinct_slots
+#print axioms Log.read_key
 #print axioms Receipt.chains
 #print axioms Receipt.summary
 #print axioms Receipt.covered

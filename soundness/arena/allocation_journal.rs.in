@@ -1,0 +1,278 @@
+verus! {
+spec fn next_key(a:&Arena)->Handle {
+    if a.metadata.free_indices.len()>0 {
+        let slot=a.metadata.free_indices@.last();
+        Handle{arena_index:slot,generation:a.metadata.generations@[slot-1]}
+    } else {Handle{arena_index:(a.items.len()+1) as u32,generation:a.fresh_generation}}
+}
+struct SavedCell { tag:Label, children:Seq<Edge>, summary:Option<Summary> }
+spec fn cell(a:&TermArena,h:Handle)->Option<SavedCell> {
+    match read(&a.terms,h) {
+        None=>None,
+        Some(r)=>Some(SavedCell{tag:label(&r),children:edges(&r),summary:a.entry(h)}),
+    }
+}
+spec fn same_cells(a:&TermArena,b:&TermArena)->bool {
+    forall|q:Handle| #[trigger] cell(a,q)==#[trigger] cell(b,q)
+}
+
+spec fn copied_row(a:Term,b:Term)->bool {label(&a)==label(&b) && edges(&a)==edges(&b)}
+spec fn copied_rows(a:Seq<Term>,b:Seq<Term>)->bool {
+    a.len()==b.len() && forall|i:int| 0<=i<a.len() ==> #[trigger] copied_row(a[i],b[i])
+}
+
+fn copy_items(xs:&Vec<Term>)->(out:Vec<Term>)
+    ensures copied_rows(xs@,out@),
+{
+    let mut out=Vec::with_capacity(xs.len());
+    for i in it:0..xs.len() invariant
+        out.len()==it.index(),
+        forall|j:int| 0<=j<it.index()==> #[trigger] copied_row(xs@[j],out@[j]),
+    {
+        let ghost prev=out@;
+        out.push(clone_for_entry(&xs[i]));
+        assert forall|j:int| 0<=j<=i implies #[trigger] copied_row(xs@[j],out@[j]) by {
+            if j<i {assert(copied_row(xs@[j],prev[j]));}
+        }
+    }
+    out
+}
+fn copy_summaries(xs:&Vec<Option<Summary>>)->(out:Vec<Option<Summary>>)
+    ensures out@==xs@,
+{
+    let mut out=Vec::with_capacity(xs.len());
+    for i in it:0..xs.len() invariant out@==xs@.take(it.index() as int) {
+        out.push(xs[i]);
+        assert(out@ =~= xs@.take((i+1) as int));
+    }
+    assert(out@ =~= xs@);
+    out
+}
+impl Metadata {
+    fn copy_fields(&self)->(r:Self)
+        ensures r.generations@==self.generations@,r.occupied@==self.occupied@,
+                r.free_indices@==self.free_indices@,
+    { @@META@@ }
+}
+impl Arena {
+    fn copy_fields(&self)->(r:Self)
+        requires self.valid_metadata(),
+        ensures r.valid_metadata(),next_key(&r)==next_key(self),r.items.len()==self.items.len(),
+            forall|h:Handle| #[trigger] r.live(h)==self.live(h),
+            copied_rows(self.items@,r.items@),
+            r.active_count==self.active_count,r.rewrite_revision==self.rewrite_revision,
+            r.metadata.free_indices@==self.metadata.free_indices@,
+    { @@FIELDS@@ }
+}
+impl TermArena {
+    fn copy_for_journal(&self)->(out:Self)
+        requires self.terms.valid_metadata(),
+        ensures out.terms.valid_metadata(),same_cells(self,&out),next_key(&out.terms)==next_key(&self.terms),
+            out.terms.metadata.free_indices@==self.terms.metadata.free_indices@,
+            out.terms.items.len()==self.terms.items.len(),
+    {
+        let out=TermArena{terms:self.terms.copy_fields(),binding_requirements:copy_summaries(&self.binding_requirements)};
+        assert(out.binding_requirements@==self.binding_requirements@);
+        assert forall|q:Handle| #[trigger] cell(self,q)==#[trigger] cell(&out,q) by {
+            assert(self.terms.live(q)==out.terms.live(q));
+            if self.terms.live(q) {
+                assert(copied_row(self.terms.items@[q.arena_index-1],out.terms.items@[q.arena_index-1]));
+                assert(label(&out.terms.items@[q.arena_index-1])==label(&self.terms.items@[q.arena_index-1]));
+                assert(edges(&out.terms.items@[q.arena_index-1])==edges(&self.terms.items@[q.arena_index-1]));
+            }
+        }
+        out
+    }
+}
+
+proof fn same_entry(a:&TermArena,b:&TermArena,h:Handle)
+    requires same_cells(a,b),
+    ensures a.entry(h)==b.entry(h),a.bound_at(h)==b.bound_at(h),a.flag_at(h)==b.flag_at(h),
+{
+    assert(cell(a,h)==cell(b,h));
+    if a.terms.live(h) {assert(cell(a,h).is_some());}
+    if b.terms.live(h) {assert(cell(b,h).is_some());}
+}
+proof fn same_folds(a:&TermArena,b:&TermArena,es:Seq<Edge>,i:int,n:u32,f:bool)
+    requires same_cells(a,b),0<=i,
+    ensures a.fold_bounds(es,i,n)==b.fold_bounds(es,i,n),
+            a.fold_flags(es,i,f)==b.fold_flags(es,i,f),
+    decreases es.len()-i,
+{
+    if i<es.len() {
+        let (h,depth)=es[i];
+        same_entry(a,b,h);
+        let bound=match a.bound_at(h) {Some(d) if d>=depth => (d-depth) as u32,_=>0};
+        let flag=match a.flag_at(h) {Some(x)=>x,None=>false};
+        same_folds(a,b,es,i+1,if bound>n {bound} else {n},f||flag);
+    }
+}
+proof fn same_inputs(a:&TermArena,b:&TermArena,r:&Term)
+    requires same_cells(a,b),
+    ensures a.insert_bound(r)==b.insert_bound(r),a.insert_flag(r)==b.insert_flag(r),
+{
+    same_folds(a,b,edges(r),0,0,false);
+    match r {_=>{}}
+}
+
+struct Write { key:Handle, row:Term, bound:Option<u32>, params:Option<bool> }
+spec fn publish(w:Write)->SavedCell {
+    SavedCell{tag:label(&w.row),children:edges(&w.row),summary:match (w.bound,w.params) {
+        (Some(n),Some(f))=>Some((w.key.generation,n,f)),_=>None,
+    }}
+}
+spec fn recorded(before:&TermArena,after:&TermArena,w:Write)->bool {
+    &&& w.bound==before.insert_bound(&w.row)
+    &&& w.params==before.insert_flag(&w.row)
+    &&& forall|q:Handle| q.arena_index==w.key.arena_index ==> #[trigger] cell(before,q).is_none()
+    &&& forall|q:Handle| #[trigger] cell(after,q)==
+            if q==w.key {Some(publish(w))} else {cell(before,q)}
+}
+spec fn transition_at(states:Seq<TermArena>,writes:Seq<Write>,i:int)->bool {
+    recorded(&states[i],&states[i+1],writes[i])
+}
+spec fn journal(states:Seq<TermArena>,writes:Seq<Write>)->bool {
+    &&& states.len()==writes.len()+1
+    &&& forall|i:int| 0<=i<writes.len() ==> #[trigger] transition_at(states,writes,i)
+}
+
+fn record_insert(a:&mut TermArena,r:Term,Ghost(states):Ghost<Seq<TermArena>>,Ghost(ws):Ghost<Seq<Write>>)
+    ->(result:(Handle,Ghost<Write>))
+    requires journal(states,ws),same_cells(&states.last(),old(a)),
+        old(a).terms.valid_metadata(),old(a).terms.active_count<usize::MAX,old(a).terms.items.len()+2<=usize::MAX,
+        old(a).terms.metadata.free_indices.len()==0 ==> old(a).terms.items.len()<u32::MAX,
+        old(a).terms.metadata.free_indices.len()>0 ==> old(a).terms.rewrite_revision<u64::MAX,
+    ensures result.1@.key==result.0,result.0==next_key(&old(a).terms),result.1@.row==r,
+        final(a).terms.grew_by_at_most_one(&old(a).terms),
+        final(a).terms.valid_metadata(),journal(states.push(*final(a)),ws.push(result.1@)),
+{
+    let ghost before=*a;
+    let ghost oldrow=r;
+    let h=a.insert_row(r);
+    let ghost w=Write{key:h,row:oldrow,bound:before.insert_bound(&oldrow),params:before.insert_flag(&oldrow)};
+    assert(recorded(&before,a,w));
+    proof {
+        same_inputs(&states.last(),&before,&oldrow);
+        assert forall|q:Handle| q.arena_index==h.arena_index implies #[trigger] cell(&states.last(),q).is_none() by {
+            assert(cell(&states.last(),q)==cell(&before,q));
+        }
+        assert forall|q:Handle| #[trigger] cell(a,q)==(if q==h {Some(publish(w))} else {cell(&states.last(),q)}) by {
+            assert(cell(&states.last(),q)==cell(&before,q));
+        }
+        assert(recorded(&states.last(),a,w));
+    }
+    assert forall|i:int| 0<=i<ws.push(w).len() implies
+        #[trigger] transition_at(states.push(*a),ws.push(w),i) by {
+        if i==ws.len() {assert(states[i]==states.last());}
+        else {assert(transition_at(states,ws,i));}
+    }
+    (h,Ghost(w))
+}
+
+// Verification client for any finite list of constructors. Its executable
+// outputs are the handles returned by insert_row in the caller's order. The
+// history is ghost data. The size bounds give the whole batch room to succeed.
+struct Batch { states:Seq<TermArena>, writes:Seq<Write> }
+fn record_rows(a:&mut TermArena,rows:&Vec<Term>)->(r:(Vec<Handle>,Ghost<Batch>))
+    requires old(a).terms.valid_metadata(),old(a).terms.items.len()+rows.len()+2<=usize::MAX,
+        old(a).terms.items.len()+rows.len()<=u32::MAX,
+        old(a).terms.active_count+rows.len()<=usize::MAX,
+        old(a).terms.rewrite_revision+rows.len()<=u64::MAX,
+    ensures journal(r.1@.states,r.1@.writes),r.1@.states.first()==*old(a),r.1@.states.last()==*final(a),
+        r.0.len()==rows.len(),r.1@.writes.len()==rows.len(),
+        forall|i:int| 0<=i<rows.len() ==> #[trigger] copied_row(rows@[i],r.1@.writes[i].row) &&
+            r.1@.writes[i].key==r.0@[i] && r.0@[i]==next_key(&r.1@.states[i].terms),
+{
+    let ghost first=*a;
+    let ghost mut states=seq![first];
+    let ghost mut ws:Seq<Write>=Seq::empty();
+    let mut handles=Vec::with_capacity(rows.len());
+    for i in it:0..rows.len() invariant
+        a.terms.valid_metadata(),journal(states,ws),states.first()==first,states.last()==*a,
+        ws.len()==it.index(),handles.len()==it.index(),
+        a.terms.items.len()<=first.terms.items.len()+it.index(),
+        a.terms.active_count<=first.terms.active_count+it.index(),
+        a.terms.rewrite_revision<=first.terms.rewrite_revision+it.index(),
+        first.terms.items.len()+rows.len()+2<=usize::MAX,first.terms.items.len()+rows.len()<=u32::MAX,
+        first.terms.active_count+rows.len()<=usize::MAX,first.terms.rewrite_revision+rows.len()<=u64::MAX,
+        forall|j:int| 0<=j<it.index() ==> #[trigger] copied_row(rows@[j],ws[j].row) &&
+            ws[j].key==handles@[j] && handles@[j]==next_key(&states[j].terms),
+    {
+        let item=clone_for_entry(&rows[i]);
+        let (h,Ghost(w))=record_insert(a,item,Ghost(states),Ghost(ws));
+        let ghost oldws=ws;
+        let ghost oldstates=states;
+        let ghost oldhandles=handles@;
+        handles.push(h);
+        proof {
+            ws=ws.push(w);
+            states=states.push(*a);
+            assert forall|j:int| 0<=j<=i implies #[trigger] copied_row(rows@[j],ws[j].row) &&
+                ws[j].key==handles@[j] && handles@[j]==next_key(&states[j].terms) by {
+                if j<i {assert(copied_row(rows@[j],oldws[j].row));}
+                else {assert(oldstates[j]==oldstates.last());}
+            }
+        }
+    }
+    (handles,Ghost(Batch{states,writes:ws}))
+}
+
+// Suffixes start at any observed position. This fold is portable: it reads
+// only the checkpoint's answers and the ordered certificates that follow it.
+spec fn after_prefix(start:Option<SavedCell>,ws:Seq<Write>,lo:int,hi:int,h:Handle)->Option<SavedCell>
+    decreases hi-lo,
+{
+    if hi<=lo {start} else if ws[hi-1].key==h {Some(publish(ws[hi-1]))}
+    else {after_prefix(start,ws,lo,hi-1,h)}
+}
+proof fn transfer_cut(states:Seq<TermArena>,ws:Seq<Write>,checkpoint:&TermArena,lo:int,hi:int,h:Handle)
+    requires journal(states,ws),0<=lo<=hi<=ws.len(),same_cells(&states[lo],checkpoint),
+    ensures cell(&states[hi],h)==after_prefix(cell(checkpoint,h),ws,lo,hi,h),
+    decreases hi-lo,
+{
+    if lo<hi {
+        assert(transition_at(states,ws,hi-1));
+        transfer_cut(states,ws,checkpoint,lo,hi-1,h);
+    }
+}
+// Clone any checkpoint and keep its entire prefix certificate. Either arena
+// can now extend that prefix with record_insert. Replaying the original suffix
+// answers every query at every later cut, including stale generations.
+fn copy_checkpoint(a:&TermArena,Ghost(states):Ghost<Seq<TermArena>>,Ghost(ws):Ghost<Seq<Write>>,Ghost(i):Ghost<int>)
+    ->(out:TermArena)
+    requires journal(states,ws),0<=i<=ws.len(),*a==states[i],a.terms.valid_metadata(),
+    ensures journal(states.take(i+1),ws.take(i)),same_cells(&states.take(i+1).last(),&out),
+        out.terms.valid_metadata(),next_key(&a.terms)==next_key(&out.terms),
+        forall|j:int,h:Handle| i<=j<=ws.len() ==> cell(&states[j],h)==
+            #[trigger] after_prefix(cell(&out,h),ws,i,j,h),
+{
+    let out=a.copy_for_journal();
+    assert forall|n:int| 0<=n<i implies #[trigger] transition_at(states.take(i+1),ws.take(i),n) by {
+        assert(transition_at(states,ws,n));
+    }
+    assert(states.take(i+1).last()==states[i]);
+    assert forall|j:int,h:Handle| i<=j<=ws.len() implies cell(&states[j],h)==
+            #[trigger] after_prefix(cell(&out,h),ws,i,j,h) by {transfer_cut(states,ws,&out,i,j,h);}
+    out
+}
+proof fn existing_cell(states:Seq<TermArena>,ws:Seq<Write>,lo:int,hi:int,h:Handle)
+    requires journal(states,ws),0<=lo<=hi<=ws.len(),cell(&states[lo],h).is_some(),
+    ensures cell(&states[hi],h)==cell(&states[lo],h),
+    decreases hi-lo,
+{
+    if lo<hi {
+        existing_cell(states,ws,lo,hi-1,h);
+        assert(transition_at(states,ws,hi-1));
+        if ws[hi-1].key.arena_index==h.arena_index {assert(cell(&states[hi-1],h).is_none());}
+    }
+}
+proof fn distinct_slots(states:Seq<TermArena>,ws:Seq<Write>,i:int,j:int)
+    requires journal(states,ws),0<=i<j<ws.len(),
+    ensures ws[i].key.arena_index!=ws[j].key.arena_index,
+        cell(&states[j],ws[i].key)==Some(publish(ws[i])),
+{
+    assert(transition_at(states,ws,i));
+    existing_cell(states,ws,i+1,j,ws[i].key);
+    assert(transition_at(states,ws,j));
+}
+}

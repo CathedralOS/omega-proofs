@@ -1,0 +1,33 @@
+namespace Omega.Strengthening.Runtime.Example.AllocationEdges
+open ArenaGrants RecursiveInference ArenaSummary ArenaAllocationLog OrdinaryAllocation
+
+private abbrev limit := 2^32-1
+private def rows : List Origin := [@@ROWS@@]
+private def log := build [] rows limit
+private def last := rows.foldl (advance limit) (State.empty [])
+
+-- The allocator's inputs, the returned rows and the paired summary fields
+-- come from three observations. The stale handle appears only among the reads.
+theorem measured :
+    log.writes.map Insertion.hasLevelParams = [@@FLAGS@@] ∧
+    ((List.finRange log.writes.length).map fun i =>
+      CacheScope.rowBound (log.atHeap limit i.val).required limit log.writes[i].row) = [@@BOUNDS@@] ∧
+    ([ @@PREFIX@@ ] : List (Nat × Key × Option Nat)).all (fun (n,h,b) =>
+      (log.atHeap limit n).required h == b) = true ∧
+    ([ @@CELLS@@ ] : List (Key × Option (TermRow Key) × Option Nat × Option Bool)).all
+      (fun (h,row,bound,flag) =>
+        decide ((log.atHeap limit rows.length).read h = row) &&
+        (log.atHeap limit rows.length).required h == bound && last.flag h == flag) = true := by
+  decide
+
+-- An overflowing variable has a false parameter fold but no stored flag.
+-- The stale and live applications use the same slot with different generations.
+theorem missing_and_false :
+    (log.writes[0]?).bind Insertion.hasLevelParams = some false ∧
+    last.flag @@OVERFLOW@@ = none ∧ last.flag @@CHILD@@ = some false ∧
+    last.flag @@BROKEN@@ = none ∧ last.flag @@GOOD@@ = some false ∧
+    last.flag @@STALE@@ = none ∧ last.arena.required @@GOOD@@ = some 3 := by decide
+
+#print axioms measured
+#print axioms missing_and_false
+end Omega.Strengthening.Runtime.Example.AllocationEdges

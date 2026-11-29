@@ -8,6 +8,7 @@ import verify
 from soundness.admission.check import checked_admission
 from soundness.application.check import check as check_application
 from soundness.arena.allocation import check as check_arena_allocation
+from soundness.arena.allocation_journal import check as check_allocation_journal
 from soundness.arena.check import (
     check as check_arena_lookup, check_bound as check_arena_bound,
     check_insert as check_arena_insert, check_store as check_arena_store,
@@ -162,6 +163,7 @@ def checks():
     check_arena_insert(verus, verify.COMPILER, out / "arena")
     check_arena_store(verus, verify.COMPILER, out / "arena")
     check_arena_allocation(verus, verify.COMPILER, out / "arena")
+    check_allocation_journal(verus, verify.COMPILER, out / "arena")
     check_arena_tree(verus, verify.COMPILER, out / "arena-tree")
     check_arena_bound(verus, verify.COMPILER, out / "arena")
     check_parameter_arity(verus, verify.COMPILER, out / "arena")

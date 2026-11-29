@@ -14,6 +14,7 @@ def instrument_kernel(kernel, once):
     anchor = "    pub fn observe_summary_fixture(enabled: bool) {"
     source = once(source, anchor, """
     pub fn observe_named_level_flag(&self, h: TermHandle) -> Option<bool> { self.has_level_params(h) }
+    pub fn observe_named_live(&self, h: TermHandle) -> bool { self.try_node(h).is_some() }
     pub fn named_budget(active: Option<bool>) -> bool {
         std::thread_local! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
         ACTIVE.with(|value| { if let Some(active) = active { value.set(active) }; value.get() })
@@ -35,7 +36,7 @@ def mark_client(name, source, once):
         return source
     head = "fn cached_leaf_case() {"
     source = once(source, head, (HERE / "named_heap.rs.in").read_text(encoding="utf8") +
-        "\n" + head + '\n    println!("named-heap begin");\n    TermArena::observe_summary_fixture(true);')
+        "\n" + head + '\n    observe_allocation_edges();\n    println!("named-heap begin");\n    TermArena::observe_summary_fixture(true);')
     call = """mathematical_kernel::check_type(&mut arena, &context, named, ty, &mut Budget::default())
         .unwrap();"""
     return once(source, call, """let mut measured_budget = Budget::default();
@@ -57,6 +58,16 @@ def parse_row(fields):
     if tag in {"lam", "pi", "app"} and len(xs) == 4:
         return tag, (journal.handle(":".join(xs[:2])), journal.handle(":".join(xs[2:])))
     raise ValueError("invalid ordinary constructor in named Check")
+
+
+def insertion(line):
+    _, _, slot, gen, count, flag, cell = line.split()
+    h = journal.handle(f"{slot}:{gen}")
+    d, p = summaries.optional(count), summaries.optional(flag)
+    actual = None if cell == "-" else tuple(map(summaries.u32, cell.split(":")))
+    want = None if d is None or p is None else (h[1], d, p)
+    journal.require(p in (0, 1, None) and actual == want, "wrong stored allocation tuple")
+    return h, d, p, actual
 
 
 def read_capture(raw, baseline):
@@ -94,12 +105,8 @@ def read_capture(raw, baseline):
             require(requested is None, "overlapping term insertion")
             requested = parse_row(line.split()[2:])
         elif line.startswith(summaries.MARK + "insert "):
-            _, _, slot, gen, count, flag, cell = line.split()
-            h = journal.handle(f"{slot}:{gen}")
-            d, p = summaries.optional(count), summaries.optional(flag)
-            actual = None if cell == "-" else tuple(map(summaries.u32, cell.split(":")))
-            want = None if d is None or p is None else (h[1], d, p)
-            require(requested is not None and p in (0,1,None) and actual == want, "wrong inserted tuple")
+            h, d, p, actual = insertion(line)
+            require(requested is not None, "missing allocation request")
             inserts.append((h, requested, None if actual is None else d, p))
             requested = None
         elif line.startswith(summaries.MARK + "read "):
@@ -119,7 +126,7 @@ def read_capture(raw, baseline):
     require(requested is None and pending_state is None and list(snapshots) == ["entry","exit"], "unfinished Check")
     left, right = snapshots["entry"], snapshots["exit"]
     for n, _, _, _, cells in snapshots.values():
-        require(len(cells) == n and {h:(r,d,p) for h,r,d,p in inserts[:n]} == cells,
+        require(len(cells) == n and {h:(r,d,p if d is not None else None) for h,r,d,p in inserts[:n]} == cells,
                 "raw insertions disagree with public rows or authenticated summaries")
     require(left[2:4] == right[2:4] and left[0] < right[0], "changed root or empty Check")
     plain = "\n".join(lines[:start] + cleaned + lines[stop+1:])
@@ -170,7 +177,8 @@ def render(inserts, reads, left, right, callbacks, states, queries):
     text = (HERE / "NamedCheckHeap.lean.in").read_text(encoding="utf8")
     for tag, value in {
         "COMPARISONS": seq(f"({key(l)},{key(r)},{key(c)})" for l,r,c in queries),
-        "WRITES": ",\n".join(f"⟨{key(h)},{row(right[4][h][0])},{flag[p]}⟩" for h,_,_,p in inserts),
+        "ORIGINS": ",\n".join(f"({key(h)},{row(right[4][h][0])})" for h,_,_,_ in inserts),
+        "OBSERVED_FLAGS": ", ".join(flag[p] for _,_,_,p in inserts),
         "REQUESTS": ", ".join(row(r) for _,r,_,_ in inserts),
         "STAMPS": ", ".join(stamps),
         "READS": ", ".join(f"⟨{n},{key(h)},{opt(d)}⟩" for n,h,d in reads),
@@ -181,6 +189,61 @@ def render(inserts, reads, left, right, callbacks, states, queries):
     return text
 
 
+
+
+def allocation_edges(raw):
+    lines = raw.splitlines()
+    (start,) = (i for i, l in enumerate(lines) if l == "allocation-edge begin")
+    (end,) = (i for i, l in enumerate(lines) if l == "allocation-edge end")
+    journal.require(start < end, "unordered edge capture")
+    requests, writes, reads, cells = [], [], [], []
+    it = iter(lines[start+1:end])
+    for line in it:
+        parts = line.split()
+        if parts[:2] == ["arena-summary", "request"]:
+            journal.require(len(requests) == len(writes), "overlapping allocation requests")
+            requests.append(parse_row(parts[2:]))
+        elif parts[:2] == ["arena-summary", "insert"]:
+            journal.require(len(requests) == len(writes)+1, "missing allocation request")
+            writes.append(insertion(line))
+        elif parts[:2] == ["arena-summary", "read"]:
+            _, _, slot, gen, bound = parts
+            reads.append((len(writes), journal.handle(f"{slot}:{gen}"), summaries.optional(bound)))
+        elif parts[:2] == ["allocation-edge", "cell"]:
+            _, _, slot, gen, live, bound, flag = parts
+            journal.require(live in ("0", "1"), "invalid allocation liveness")
+            r = None
+            if live == "1":
+                fields = next(it).split()
+                journal.require(fields[:4] == ["physical", "row", slot, gen], "changed allocation row handle")
+                r = parse_row(fields[4:])
+            cells.append((journal.handle(f"{slot}:{gen}"), r, summaries.optional(bound), summaries.optional(flag)))
+        else:
+            raise ValueError(f"unexpected allocation edge event {line!r}")
+    journal.require(len(writes) == len(requests) == 4 and len(cells) == 5 and reads, "missing allocation edge")
+    overflow, child, broken, good = (h for h, _, _, _ in writes)
+    stale = (child[0], child[1]+1)
+    journal.require(requests == [("var", (2**32-1,)), ("var", (2,)), ("app", (child, stale)),
+                                 ("app", (child, child))] and
+                    [c[0] for c in cells] == [overflow, child, broken, good, stale], "changed allocation edge inputs")
+    key, render_row, opt = journal.lean_key, summaries.render_row, summaries.opt
+    flags = {None: "none", 0: "(some false)", 1: "(some true)"}
+    fields = {
+        "ROWS": ", ".join(f"({key(h)},{render_row(row)})" for (h,_,_,_), row in zip(writes,requests,strict=True)),
+        "FLAGS": ", ".join(flags[f] for _,_,f,_ in writes),
+        "BOUNDS": ", ".join(opt(b) for _,b,_,_ in writes),
+        "PREFIX": ", ".join(f"({n},{key(h)},{opt(b)})" for n,h,b in reads),
+        "CELLS": ", ".join(f"({key(h)},{'some '+render_row(r) if r is not None else 'none'},{opt(b)},{flags[f]})"
+                           for h,r,b,f in cells),
+        **{name:key(h) for name,h in zip(("OVERFLOW","CHILD","BROKEN","GOOD","STALE"),
+                                          (overflow,child,broken,good,stale),strict=True)},
+    }
+    template = (HERE / "AllocationEdges.lean.in").read_text(encoding="utf8")
+    for name, value in fields.items():
+        template = template.replace("@@" + name + "@@", value)
+    return "\n".join(lines[:start] + lines[end+1:]), template
+
 def process(raw, baseline):
+    raw, edges = allocation_edges(raw)
     cleaned, *capture = read_capture(raw, baseline)
-    return cleaned, render(*capture)
+    return cleaned, render(*capture) + "\n" + edges

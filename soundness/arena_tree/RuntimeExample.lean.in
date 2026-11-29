@@ -1,3 +1,6 @@
+import RecordedAllocation
+import RecordedHistory
+import OrdinaryAllocation
 import RecordedInsert
 import AcceptedCheckGrants
 import ObservedInvocation
