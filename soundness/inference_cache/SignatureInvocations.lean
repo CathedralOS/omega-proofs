@@ -1,6 +1,6 @@
 import RuntimePiComparison
 import SignatureEntries
-import LeafCacheExecution
+import RecursiveInference
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -68,8 +68,7 @@ def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin
     match read z.request.term with
     | some (.variable _) | some (.sort _) | some (.constant _) => Nonempty (LeafCache.Miss read v pre ds z)
     | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
-      z.child ∈ ids ∧ ∃ hs, readBindings (v.graph ds) hs = some z.request.context ∧
-        OrdinaryInference.Observation read v pre ds hs z.request.term z.child
+      z.child ∈ ids ∧ Nonempty (RecursiveInference.Miss read v pre ds z)
     | none => False
 
 private theorem recorded_write (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
@@ -87,7 +86,8 @@ private theorem recorded_write (live : reindex read ids = some v) (packed : proj
     | obtain ⟨miss⟩ := event
       obtain ⟨mem,tree⟩ := LeafCache.miss_observed packed submitted miss
       exact ⟨mem,OrdinaryInference.typed live packed tree miss.context⟩
-    | obtain ⟨mem,hs,context,tree⟩ := event; exact ⟨mem,OrdinaryInference.typed live packed tree context⟩
+    | obtain ⟨mem,⟨miss⟩⟩ := event
+      exact ⟨mem,OrdinaryInference.typed live packed (RecursiveInference.miss_observed packed miss) miss.context⟩
     | contradiction
 
 def Inferred (read : Reader) (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (subject out : Key) : Prop :=

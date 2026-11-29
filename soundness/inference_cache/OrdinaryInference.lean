@@ -47,6 +47,11 @@ structure ApplicationReturn (read : Reader) (v : View ids) (pre : List Declarati
 -- consume a child with the physical subject and result required by their rule.
 inductive Observation (read : Reader) (v : View ids) (pre : List DeclarationEntry)
     (ds : List (DeclRow (Fin ids.length))) : List (Fin ids.length) → Key → Key → Prop where
+  | reused {q : Omega.DriverFlow.Handles.Request Locals Key} :
+      readBindings (v.graph ds) hs = some q.context →
+      PhysicalHistory v ds (signature (v.graph ds)) limit scopes read table →
+      RecordedRequest v ds limit scopes q → table q.key = some k →
+      Observation read v pre ds hs q.term k
   | literal : read h = some (.sort l) → l < 2^32-1 → read k = some (.sort (l+1)) → Observation read v pre ds hs h k
   | name {ordinal : Nat} {e : DeclarationEntry} : read h = some (.constant ordinal) → pre[ordinal]? = some e →
       Observation read v pre ds hs h e.type
@@ -103,6 +108,10 @@ theorem typed (live : reindex read ids = some v) (packed : projectDeclarations v
     (event : Observation read v pre ds hs h k) (outer : readBindings (v.graph ds) hs = some ctx) :
     PhysicalTyping read (signature (v.graph ds)) ctx h k := by
   induction event generalizing ctx with
+  | @reused hs limit scopes table k q bound history request hit =>
+    have same : q.context = ctx := Option.some.inj (bound.symm.trans outer)
+    exact same ▸ arena_handle_return live history request (Omega.DriverFlow.Handles.Compiled.hit_path hit)
+      (by intro _ member; contradiction)
   | @literal h l k _ source room result =>
     refine ⟨.univ l,.univ (l+1),?_,?_,.sort⟩
     · exact .univ source
