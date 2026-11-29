@@ -2,6 +2,8 @@
 
 The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises twenty-nine closed certificate decisions and forty-nine typed conversion comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
 
+Each closed certificate also runs through the checker justified by the independent semantic model. This comparison uses the same witness, attached type and caller request as the Rust test. The Lean check compares the two requested roots structurally and accepts only if the raw recursive decision verifies the witness. Rust continues to exercise its public encoded-certificate receiver. [Shared cases](Cases.lean) · [Semantic checker](../consistency/SemanticCertificate.lean)
+
 ## Inference
 
 | Input | Observation |

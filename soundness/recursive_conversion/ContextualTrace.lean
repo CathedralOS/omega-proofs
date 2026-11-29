@@ -130,14 +130,14 @@ private theorem binder (inv : ProductInversion u) (formed : Declarative.Formed u
   exact p.symm.equality (.trans (expand l aPi leftBody)
     (.trans (.lambdaEq (DependentRules.of_typing dom) (DependentRules.of_typing cod) inside) (.symm (expand r bPi rightBody))))
 
-private def Start : Trace u Γ a b T → Prop
+def Start : Trace u Γ a b T → Prop
   | .application .. => Inert a ∧ Inert b
   | _ => True
 
-private theorem call_start (tr : Trace u Γ a b T) (h : tr.startsWithApplication = false) : Start tr := by
+theorem call_start (tr : Trace u Γ a b T) (h : tr.startsWithApplication = false) : Start tr := by
   cases tr <;> first | trivial | contradiction
 
-private theorem after_heads (tr : Trace u Γ h j T) (lh : Head.run fl a [] = some (h,mid))
+theorem after_heads (tr : Trace u Γ h j T) (lh : Head.run fl a [] = some (h,mid))
     (rh : Head.run mid b [] = some (j,last)) : Start tr := by
   cases tr with
   | application => exact ⟨normalized_inert lh,normalized_inert rh⟩

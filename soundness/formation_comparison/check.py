@@ -116,7 +116,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         os.environ,
         LEAN_PATH=os.pathsep.join(
             str(p.resolve())
-            for p in (formation_typing, levels, index_typing, substitution)
+            for p in (formation_typing / "consistency", formation_typing, levels, index_typing, substitution)
         ),
     )
     observed = verify.run([lean, "-DwarningAsError=true", HERE / "Cases.lean"], env=env)

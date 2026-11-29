@@ -9,7 +9,11 @@ from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection", "TypingShape", "OpenContext", "ProductHeads")
+MODULES = (
+    "UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection",
+    "TypingShape", "OpenContext", "ProductHeads", "SemanticTyping", "SemanticReduction",
+    "SemanticComparison", "SemanticCertificate", "SemanticCertificateKeys",
+)
 AXIOMS = {
     "fundamental": "propext, Classical.choice, Quot.sound",
     "universe_shape": "propext, Quot.sound",
@@ -26,6 +30,22 @@ AXIOMS = {
 }
 REPORTS = {
     "Consistency": AXIOMS,
+    "SemanticTyping": {
+        "SemanticTyping.Change.products": "propext, Quot.sound",
+        **{f"SemanticTyping.Typed.{name}": AXIOMS["fundamental"]
+           for name in ("interpret", "of_contextual", "substitute")},
+    },
+    "SemanticReduction": {
+        f"SemanticTyping.{name}": AXIOMS["fundamental"] for name in ("reduce_head", "Checked.app", "Checked.index")
+    },
+    "SemanticComparison": {
+        f"SemanticComparison.{name}": AXIOMS["fundamental"] for name in ("run_checked", "run_sound")
+    },
+    "SemanticCertificate": {
+        f"SemanticCertificate.{name}": AXIOMS["fundamental"]
+        for name in ("checked_witness", "refuses_bottom")
+    },
+    "SemanticCertificateKeys": {"SemanticCertificate.packet_sound": AXIOMS["fundamental"]},
     "ProductHeads": {
         f"ProductHeads.{name}": AXIOMS["fundamental"]
         for name in ("product_head", "universe_head", "components_or_exposed_application")
@@ -100,6 +120,10 @@ def check(lean, out, module_dirs):
         if not code or len(failed) != 1 or "sorryAx" not in failed[0]:
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
     for module, name, old, new, theorem in (
+        ("SemanticComparison", "ReverseSemanticEta",
+         "st child b a)", "st child a b)", "run_sound"),
+        ("SemanticCertificate", "AcceptCompletedInequality",
+         "| some (true,left) =>", "| some (false,left) =>", "checked_witness"),
         ("ProductHeads", "ReturnApplicationInsteadOfProduct",
          "∃ A B, Steps t (.pi A B)", "∃ f x, Steps t (.app f x)", "product_head"),
         ("OpenContext", "UseEmptyForOpenVariables",
@@ -116,7 +140,8 @@ def check(lean, out, module_dirs):
         target = re.escape("Omega.Consistency." + module + "." + theorem)
         if not code or not re.search(rf"'{target}' depends on axioms: \[[^\]]*\bsorryAx\b", report):
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
-    print("Verified full dependent interpretation, closed consistency, receiver refusal, product reflection, and typing shape separation in every formed context. All six changes failed their stated conclusions.", flush=True)
+    print("Verified dependent interpretation, closed consistency, product reflection, typing separation, "
+          "recursive comparison and caller-keyed semantic certificates. All eight changes failed their stated conclusions.", flush=True)
 
 
 if __name__ == "__main__":

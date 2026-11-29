@@ -1,3 +1,4 @@
+import SemanticCertificate
 import FunctionCertificate
 import FunctionEta
 import FunctionEtaCertificate
@@ -81,6 +82,10 @@ private def writeCertificate (name : String) (request attached witness : Tm 0) (
 
 private def reportCertificate (name : String) (request attached witness : Tm 0)
     (decision : Option Nat) (want : Receipt) : IO Unit := do
+  let semantic := SpineInference.sameTerm request attached &&
+    (Consistency.SemanticCertificate.checkClosed 32 32 32 32 256 witness attached).isSome
+  unless semantic == decision.isSome do
+    throw (IO.userError s!"{name}: semantic and syntactic certificate checks disagree")
   let observed ← match decision, want with
     | some _, .accepted => pure "accepted"
     | none, .changedKey => pure "carrier"
