@@ -141,6 +141,19 @@ def generate(src):
     return text
 
 
+def wrapped_body(src):
+    helper = one(src, r"fn instantiate_under\(.*?-> TermHandle \{(.*?)^\}")
+    compact = " ".join(helper.split())
+    return one(
+        compact,
+        r"^if arguments.is_empty\(\) \{ return term; \} if depth == 0 \{ return instantiate\(arena, term, arguments\); \} "
+        r"let dummy = arena.insert\(Term::Two\); let mut wrapped = term; for _ in 0\.\.depth \{ wrapped = arena.insert\(Term::Lambda "
+        r"\{ domain: dummy, body: (wrapped|dummy), \}\); \} let mut result = instantiate\(arena, wrapped, arguments\); "
+        r"for _ in 0\.\.depth \{ let Term::Lambda \{ body, \.\. \} = arena.get\(result\) else \{ "
+        r'unreachable!\("instantiate preserves outer lambda binders"\); \}; result = body; \} result$',
+    )
+
+
 def check(lean, compiler, out):
     version = (ROOT / "lean-toolchain").read_text().strip().split(":v")[1]
     if f"version {version}," not in subprocess.check_output(
@@ -182,16 +195,7 @@ def check(lean, compiler, out):
         return report
 
     def under(src):
-        helper = one(src, r"fn instantiate_under\(.*?-> TermHandle \{(.*?)^\}")
-        compact = " ".join(helper.split())
-        body = one(
-            compact,
-            r"^if arguments.is_empty\(\) \{ return term; \} if depth == 0 \{ return instantiate\(arena, term, arguments\); \} "
-            r"let dummy = arena.insert\(Term::Two\); let mut wrapped = term; for _ in 0\.\.depth \{ wrapped = arena.insert\(Term::Lambda "
-            r"\{ domain: dummy, body: (wrapped|dummy), \}\); \} let mut result = instantiate\(arena, wrapped, arguments\); "
-            r"for _ in 0\.\.depth \{ let Term::Lambda \{ body, \.\. \} = arena.get\(result\) else \{ "
-            r'unreachable!\("instantiate preserves outer lambda binders"\); \}; result = body; \} result$',
-        )
+        body = wrapped_body(src)
         tmpl = (HERE / "Under.lean.in").read_text(encoding="utf8")
         return replace(
             replace(tmpl, "@@WRAP_BODY@@", {"wrapped": "t", "dummy": "dummy"}[body]),
