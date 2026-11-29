@@ -90,6 +90,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimeCheck",
             "RuntimeHeadCheck",
             "RuntimeHeadMachine",
+            "RuntimeHeadBound",
             "SortProgram",
             "RuntimeHeadReduction",
             "RuntimeSortCallback",
