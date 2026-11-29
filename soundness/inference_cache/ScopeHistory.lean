@@ -104,7 +104,7 @@ private theorem path_append (edges : Edges) (edge : Nat × Key) (id : Nat) (lt :
   unfold pathTable at index
   rw [List.getElem?_append_left index]
 
-private theorem path_kept (edges tail : Edges) {id : Nat} {prefixKeys : List Key}
+theorem path_kept (edges tail : Edges) {id : Nat} {prefixKeys : List Key}
     (old : path edges id = some prefixKeys) : path (edges ++ tail) id = some prefixKeys := by
   have fit : id ≤ edges.length := by
     apply Nat.le_of_not_gt
