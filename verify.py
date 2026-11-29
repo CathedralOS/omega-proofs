@@ -745,6 +745,57 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def natural_unit_ports():
+    zero, one = "|nat|::Nat::Zero", "one()"
+    def equal(x, y):
+        return f"|proof|::Identity::<|nat|::Nat>({x}, {y})"
+    def port(name, wrapper, controls):
+        return Port(f"Nat.{name}", "MathlibNatUnits", f"NatUnits.{wrapper}", controls,
+                    source_directory="Nat.multiplication", source_name="units.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "add_cancel.omg"),
+                    mathlib_module="Mathlib.Algebra.Group.Nat.Units", axiom_dependencies=("propext",), replay=False)
+    def refusal(machine, old, new, reason="no available equality proves the stated Identity"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+
+    for bundled, wrapper, machine, iff, iff_wrapper, reverse, op, unit, wrong in [
+        ("units_eq_one", "unitsEqOne", "units_eq_one", "isUnit_iff", "isUnitIff",
+         "one_has_inverse", "|nat|::mul", one, zero),
+        ("addUnits_eq_zero", "addUnitsEqZero", "add_units_eq_zero", "isAddUnit_iff", "isAddUnitIff",
+         "zero_has_add_inverse", "|nat|::add", zero, one),
+    ]:
+        def products(inverse):
+            return [f"{op}(n, {inverse})", f"{op}({inverse}, n)"]
+        inverse_equations = ", ".join(equal(value, unit) for value in products("inverse"))
+        fields = ", ".join(equal(value, unit) for value in ("n", "inverse"))
+        premise, conclusion = f"requires {inverse_equations}", f"ensures {fields}"
+        forward = [refusal(machine, premise + "\n", "", "a cited law's premise is not established")]
+        # The canonical unit supplies a counterexample to either wrong component.
+        for field in ("n", "inverse"):
+            false = conclusion.replace(equal(field, unit), equal(field, wrong))
+            forward.append(refusal(machine, premise + "\n" + conclusion, f"requires {fields}\n{false}"))
+        yield port(bundled, wrapper, forward)
+        witness = ", ".join(equal(value, unit) for value in products(unit))
+        reverse_controls = [refusal(reverse, f"requires {equal('n', unit)}\nensures {witness}", f"ensures {witness}")]
+        for good, bad in zip(products(unit), products(wrong)):
+            reverse_controls.append(refusal(reverse, f"ensures {witness}", "ensures " + witness.replace(good, bad)))
+        yield port(iff, iff_wrapper, forward + reverse_controls)
+
+
+def natural_type_tag_ports():
+    module = "Mathlib.Algebra.Group.Nat.TypeTags"
+    for name, wrapper, machine, original, false, citation in [
+        ("toAdd_pow", "toAddPow", "to_add_pow", "to_add(power(x, n)), |nat|::mul(to_add(x), n)",
+         "to_add(power(x, n)), |nat|::add(to_add(x), n)", "|nat|::mul_comm(n, to_add(x));"),
+        ("ofAdd_mul", "ofAddMul", "of_add_mul", "of_add(|nat|::mul(a, b)), power(of_add(a), b)",
+         "of_add(|nat|::mul(a, b)), |nat|::pow(of_add(a), b)", "to_add_pow(of_add(a), b);"),
+    ]:
+        why = (f"cannot prove ensures contract for `{machine}`", "no available equality proves the stated Identity")
+        yield Port(f"Nat.{name}", "MathlibNatTypeTags", f"NatTypeTags.{wrapper}", [
+            NegativeControl(original, false, why), NegativeControl(citation, "", why),
+        ], source_name="type_tags.omg", source_directory="Nat.multiplication",
+           source_dependencies=("law.omg",), mathlib_module=module, axiom_dependencies=("propext", "Quot.sound"), replay=False)
+
+
 def superfactorial_ports():
     zero, one, two = "|nat|::Nat::Zero", "one()", "two()"
     succ = "|nat|::Nat::Succ { prev: n }"
@@ -1666,6 +1717,8 @@ PORTS = (
     *natural_distance_scale_ports(),
     *private_distance_ports(),
     *superfactorial_ports(),
+    *natural_unit_ports(),
+    *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),
