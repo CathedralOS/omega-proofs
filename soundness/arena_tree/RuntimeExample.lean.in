@@ -46,6 +46,7 @@ example : readRoot reused @@PARENT@@ 0 = some (.pi (.univ 3) (.var 0)) := by dec
 example : readRoot reused @@STALE@@ 0 = none := by decide
 example : (reindex (fun key => dangling.lookup key) (dangling.map Prod.fst)).isNone := by decide
 private def declarations : List DeclarationEntry := @@DECLS@@
+private def reported : List Nat := @@GRANTS@@
 
 private def declarationsMatch : Bool := Id.run do
   let ids := names.map Prod.fst
@@ -54,12 +55,16 @@ private def declarationsMatch : Bool := Id.run do
   let g := v.graph ds
   let some h := rank ids @@ALIAS@@ | return false
   let some e := rank ids @@GOAL@@ | return false
-  let some seen := walk (next (StoredGraph.get g) (rows g)) 50 [] (heapRoots [] h e) | return false
-  let found := seen.val.filterMap (onlyOpaque (rows g))
-  match signature g 0, signature g 1, signature g 2, signature g 3 with
-  | some ⟨.univ 0,none⟩, some ⟨.const 0,none⟩, some ⟨.const 0,some (.const 1)⟩, none =>
-    return found.length == 2 && found.contains 0 && found.contains 1
-  | _,_,_,_ => return false
+  let agrees := fun starts (expected : List Nat) => ((walk (next (StoredGraph.get g) (rows g)) 50 [] starts).map
+    fun seen =>
+      let found := seen.val.filterMap (onlyOpaque (rows g))
+      found.length == expected.length && expected.all found.contains) == some true
+  match signature g 0, signature g 1, signature g 2, signature g 3, signature g 4, signature g 5 with
+  | some ⟨.univ 0,none⟩, some ⟨.const 0,none⟩, some ⟨.const 0,some (.const 1)⟩,
+    some ⟨.const 0,none⟩, some ⟨.const 0,none⟩, none =>
+    return agrees [.term h] [0,1] && agrees [.term e] [0,3] &&
+      agrees (heapRoots [] h e) reported && reported == [0,1,3]
+  | _,_,_,_,_,_ => return false
 
 example : declarationsMatch = true := by decide
 
