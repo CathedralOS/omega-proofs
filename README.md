@@ -141,10 +141,6 @@ commutative. The proof uses associativity twice and commutativity once.
 Removing any one of those citations makes Omega reject the proof. The
 separate `mul_assoc` port checks that the caller supplied associativity
 for the same multiplication. Lean reports zero axioms for both theorems.
-Both checks exercise the generic theorem. When a caller supplied Boolean
-conjunction through an inline conformance, Omega refused the inherited
-equality contract on the concrete commutativity method at both
-`67cc23a6d86e` and `023c2f7760a9`. That concrete use remains open.
 [mathlib associativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Semigroup.lean#L166-L167) · [mathlib left commutativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Basic.lean#L117-L118)
 
 **Boolean conjunction as a semigroup.** Lean applies the same mathlib theorem
@@ -156,7 +152,9 @@ use these guarantees to establish equality before the concrete caller cites
 the generic theorem. Substituting first projection preserves associativity
 but fails the commutativity guarantee. On `false, true`, swapping the inputs
 changes the projection from false to true. The verifier also refuses the
-concrete caller with one factor changed. [Conjunction implementation](proofs/Mathlib.mul_left_comm/and.omg) · [Rejected projection](proofs/Mathlib.mul_left_comm/left_projection.omg)
+concrete caller with one factor changed. The verifier then publishes the caller
+to Psi, loads the saved file and executes the law with both orderings of
+false and true. [Conjunction implementation](proofs/Mathlib.mul_left_comm/and.omg) · [Rejected projection](proofs/Mathlib.mul_left_comm/left_projection.omg)
 
 **Splitting a repeated list.** Mathlib proves that making `m + n` copies
 of a value gives the same list as appending `m` copies to `n` copies.

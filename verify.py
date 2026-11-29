@@ -38,6 +38,7 @@ class Port:
     compiled_boolean_form: str = ""
     source_dependencies: tuple[str, ...] = ()
     lean_type: str = ""
+    run_source: bool = False
 
 
 def product_ports():
@@ -957,7 +958,7 @@ PORTS = (
         ],
         source_directory="Mathlib.mul_left_comm", source_name="boolean.omg",
         source_dependencies=("law.omg", "and.omg", "left_projection.omg"),
-        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False, run_source=True,
     ),
     Port(
         "mul_right_comm", "MathlibSemigroup", "mulRightComm",
@@ -1940,16 +1941,20 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         (negative / "omega-refusal.log").write_text(refusal, encoding="utf-8")
         if not all(fragment in refusal for fragment in control.refusal):
             raise RuntimeError(f"Unexpected negative-control diagnostic for {twin}.\n{refusal}")
-    if not port.replay:
+    if not (port.replay or port.run_source):
         print(f"{port.name} passed Lean and Omega source checks and its negative controls. "
               f"Evidence: {out}", flush=True)
         return
     artifact = out / "theorem.psi"
-    compiler("--emit-psi", str(artifact), "main.omg")
+    compiler("--emit-psi", str(artifact), source.name if port.run_source else "main.omg")
     execution = compiler("run", str(artifact))
     (out / "omega-run.log").write_text(execution, encoding="utf-8")
     if "Psi exit 0" not in execution.splitlines():
         raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
+    if not port.replay:
+        print(f"{port.name} passed Lean, Omega and its negative controls. Its saved caller returned Psi exit 0. "
+              f"Evidence: {out}", flush=True)
+        return
     if receiver is None:
         receiver = prepare_receiver()
     replay = run(["mbx", "exec", receiver, port.name, artifact], cwd=COMPILER, env=env)
