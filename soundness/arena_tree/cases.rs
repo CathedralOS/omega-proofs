@@ -1,5 +1,7 @@
 use arena::Arena;
-use mathematical_kernel::{Level, Sort, Term, TermArena, TermHandle};
+use mathematical_kernel::{
+    Budget, Level, Signature, Sort, Term, TermArena, TermHandle, weak_head_normalize,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Syntax {
@@ -56,7 +58,47 @@ fn check_sharing_keys(original: TermHandle, replacement: TermHandle) {
     assert_eq!(intern(constant(1, 3)), 4);
 }
 
+fn check_application_rebuild() {
+    let mut arena = TermArena::new();
+    let signature = Signature::new();
+    let domain = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let bound = arena.insert(Term::Variable(0));
+    let function = arena.insert(Term::Variable(1));
+    let argument = arena.insert(Term::Variable(1));
+    assert_ne!(function, argument);
+    let identity = arena.insert(Term::Lambda {
+        domain,
+        body: bound,
+    });
+    let redex = arena.insert(Term::Apply {
+        function: identity,
+        argument: function,
+    });
+    let parent = arena.insert(Term::Apply {
+        function: redex,
+        argument,
+    });
+
+    let rebuilt =
+        weak_head_normalize(&mut arena, &signature, parent, &mut Budget::default()).unwrap();
+    assert_ne!(rebuilt, parent);
+    assert_eq!(arena.get(rebuilt), Term::Apply { function, argument });
+    assert_eq!(
+        arena.get(parent),
+        Term::Apply {
+            function: redex,
+            argument
+        }
+    );
+    let size = arena.len();
+    let reused = weak_head_normalize(&mut arena, &signature, rebuilt, &mut Budget::new(0)).unwrap();
+    assert_eq!(reused, rebuilt);
+    assert_eq!(arena.len(), size);
+    println!("normalizing rebuilt the saved application and then reused its exact handle");
+}
+
 fn main() {
+    check_application_rebuild();
     let mut kernel = TermArena::new();
     let local = kernel.insert(Term::Variable(0));
     let args = vec![

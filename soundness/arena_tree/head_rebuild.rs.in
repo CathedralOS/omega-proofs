@@ -1,0 +1,47 @@
+verus! {
+impl Handle {
+    fn same_focus(&self, other: &Self) -> (same: bool)
+        ensures same == (*self == *other),
+    { @@EQUALITY@@ }
+}
+
+fn application_focus(node: &Term, Ghost(function): Ghost<Handle>, Ghost(argument): Ghost<Handle>)
+    -> (result: Option<(TermHandle, usize)>)
+    requires *node == (Term::Apply {function, argument}),
+    ensures result == Some((function, 0usize)),
+@@FOCUS@@
+
+// The application arm of with_children consumes successive handles from the slice.
+fn rebuild_apply(node: &Term, children: &[Handle]) -> (row: Term)
+    requires *node is Apply, children.len() == 2,
+    ensures row == (Term::Apply {function: children@[0], argument: children@[1]}),
+{
+    let mut next = children.iter();
+    match node { @@APPLY_ARM@@ _ => unreachable!(), }
+}
+
+spec fn insertion_room(arena: &Arena) -> bool {
+    &&& arena.active_count < usize::MAX
+    &&& arena.items.len() + 2 <= usize::MAX
+    &&& arena.metadata.free_indices.len() == 0 ==> arena.items.len() < u32::MAX
+    &&& arena.metadata.free_indices.len() > 0 ==> arena.rewrite_revision < u64::MAX
+}
+
+// The parent is live. The helper only moves its child keys, so this statement
+// also covers shared arguments and keys with the same slot but distinct generations.
+fn replace_application_focus(arena: &mut TermArena, parent: Handle, slot: usize, head: Handle,
+    required: Option<u32>, flag: Option<bool>, Ghost(function): Ghost<Handle>, Ghost(argument): Ghost<Handle>)
+    -> (result: Handle)
+    requires
+        old(arena).terms.valid_metadata(), slot == 0,
+        read(&old(arena).terms, parent) == Some(Term::Apply {function, argument}),
+        function != head ==> insertion_room(&old(arena).terms),
+    ensures
+        final(arena).terms.keeps(&old(arena).terms), final(arena).terms.valid_metadata(),
+        if function == head {result == parent && *final(arena) == *old(arena)}
+        else {!old(arena).terms.live(result) && final(arena).terms.live(result)},
+        read(&final(arena).terms, result) == Some(Term::Apply {function:head, argument}),
+{
+    @@BODY@@
+}
+}

@@ -143,7 +143,11 @@ path="{filename}"
 
 def public_case(compiler, out):
     output = run_public(compiler, out, "cases.rs")
-    if "stale generation and Dummy have no tree" not in output:
+    if (
+        "stale generation and Dummy have no tree" not in output
+        or "normalizing rebuilt the saved application and then reused its exact handle"
+        not in output
+    ):
         raise RuntimeError(output)
 
 
@@ -160,8 +164,10 @@ def check(verus, compiler, out):
         raise ValueError("Expected pinned Omega checkout")
     code = model(compiler)
     verify_case(verus, out, "trees", code)
+    from soundness.arena_tree import head_rebuild
     from soundness.arena_tree.ordinary_readback import check_physical_readback
 
+    head_rebuild.check(verus, compiler, out, code)
     check_physical_readback(verus, out, code)
     controls = [
         (
@@ -209,7 +215,9 @@ def check(verus, compiler, out):
         verify_case(verus, out, name, replace_once(code, old, new), diagnostic)
     public_case(compiler, out)
     print(
-        f"Generational arena insertion preserves finite unfolded terms. Verus refused {len(controls)} mutations; public append, reuse and dangling-child cases passed.",
+        f"Generational arena insertion preserved finite unfolded terms. Verus refused {len(controls)} arena mutations, "
+        "three ordinary row mutations and three application reconstruction mutations. "
+        "Public append, reuse, dangling-child and application reconstruction cases passed.",
         flush=True,
     )
 
