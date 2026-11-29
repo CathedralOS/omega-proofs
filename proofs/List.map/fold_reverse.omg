@@ -1,0 +1,39 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as seq;
+use folds.omg as folds;
+
+let prepend<u: |proof|::Level, A: |proof|::Type<u>>(xs: |seq|::List<A>, h: A): |seq|::List<A> =
+    |seq|::cons::<A>(h,xs);
+
+let unchanged<u: |proof|::Level, A: |proof|::Type<u>>(xs: |seq|::List<A>): |seq|::List<A> = xs;
+
+let push<u: |proof|::Level, A: |proof|::Type<u>>(h: A, rest: |seq|::List<A> -> |seq|::List<A>, xs: |seq|::List<A>): |seq|::List<A> =
+    rest(|seq|::cons::<A>(h,xs));
+
+// The empty suffix returns its accumulator, and every other suffix prepends its head.
+let reverse_from<u: |proof|::Level, A: |proof|::Type<u>>(xs: |seq|::List<A>): |seq|::List<A> -> |seq|::List<A> =
+    match xs {
+        |seq|::List::Nil -> unchanged::<A>(),
+        |seq|::List::Cons { head, tail } -> push::<A>(head, reverse_from::<A>(tail))
+    };
+
+let reverse_goal<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    eq: |seq|::List<A> -> |seq|::List<A> -> |proof|::Type<q>, xs: |seq|::List<A>
+): |proof|::Type<max(u,q)> =
+    (b: |seq|::List<A>) -> eq(|folds|::foldl::<A,|seq|::List<A>>(prepend::<A>(),b,xs), reverse_from::<A>(xs,b));
+
+let reverse_step<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    eq: |seq|::List<A> -> |seq|::List<A> -> |proof|::Type<q>, h: A, xs: |seq|::List<A>,
+    ih: (b: |seq|::List<A>) -> eq(|folds|::foldl::<A,|seq|::List<A>>(prepend::<A>(),b,xs), reverse_from::<A>(xs,b)),
+    b: |seq|::List<A>
+): eq(|folds|::foldl::<A,|seq|::List<A>>(prepend::<A>(),|seq|::cons::<A>(h,b),xs), reverse_from::<A>(xs,|seq|::cons::<A>(h,b))) =
+    ih(|seq|::cons::<A>(h,b));
+
+public let reverse_fold<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    eq: |seq|::List<A> -> |seq|::List<A> -> |proof|::Type<q>,
+    refl: (b: |seq|::List<A>) -> eq(b,b),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,q)>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs), xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,|seq|::List<A>>(prepend::<A>(),|seq|::nil::<A>(),xs), reverse_from::<A>(xs,|seq|::nil::<A>())) =
+    induction(reverse_goal::<u,q,A>(eq), refl, reverse_step::<u,q,A>(eq), xs, |seq|::nil::<A>());

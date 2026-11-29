@@ -1,0 +1,128 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as seq;
+use folds.omg as folds;
+
+// A fixed suffix is a function of its incoming accumulator.
+let apply_suffix<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B, xs: |seq|::List<A>, b: B): B = |folds|::foldl::<A,B>(L,b,xs);
+
+let slide_goal<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    xs: |seq|::List<A>
+): |proof|::Type<max(u,max(v,q))> =
+    (a: A) -> (b: B) -> eq(|folds|::foldl::<A,B>(L,R(a,b),xs), R(a,|folds|::foldl::<A,B>(L,b,xs)));
+
+let slide_base<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    a: A,
+    b: B
+): eq(R(a,b),R(a,b)) =
+    refl(R(a,b));
+
+let slide_step<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    actions: (a: A) -> (b: B) -> (h: A) -> eq(L(R(a,b),h), R(a,L(b,h))),
+    h: A,
+    xs: |seq|::List<A>,
+    ih: (a: A) -> (b: B) -> eq(|folds|::foldl::<A,B>(L,R(a,b),xs), R(a,|folds|::foldl::<A,B>(L,b,xs))),
+    a: A,
+    b: B
+): eq(|folds|::foldl::<A,B>(L,L(R(a,b),h),xs), R(a,|folds|::foldl::<A,B>(L,L(b,h),xs))) =
+    trans(|folds|::foldl::<A,B>(L,L(R(a,b),h),xs), |folds|::foldl::<A,B>(L,R(a,L(b,h)),xs), R(a,|folds|::foldl::<A,B>(L,L(b,h),xs)),
+          cong(apply_suffix::<A,B>(L,xs), L(R(a,b),h), R(a,L(b,h)), actions(a,b,h)),
+          ih(a,L(b,h)));
+
+// Commuting the two actions lets R(a,_) pass through the entire left fold.
+public let slide<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    actions: (a: A) -> (b: B) -> (h: A) -> eq(L(R(a,b),h), R(a,L(b,h))),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    xs: |seq|::List<A>,
+    a: A,
+    b: B
+): eq(|folds|::foldl::<A,B>(L,R(a,b),xs), R(a,|folds|::foldl::<A,B>(L,b,xs))) =
+    induction(slide_goal::<u,v,q,A,B>(L,R,eq), slide_base::<u,v,q,A,B>(R,eq,refl),
+              slide_step::<u,v,q,A,B>(L,R,eq,trans,cong,actions), xs, a, b);
+
+let dual_goal<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    xs: |seq|::List<A>
+): |proof|::Type<max(u,max(v,q))> =
+    (b: B) -> (start: (a: A) -> eq(L(b,a), R(a,b))) -> eq(|folds|::foldl::<A,B>(L,b,xs), |folds|::foldr::<A,B>(R,b,xs));
+
+let dual_base<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    b: B,
+    start: (a: A) -> eq(L(b,a), R(a,b))
+): eq(b,b) =
+    refl(b);
+
+let dual_step<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    actions: (a: A) -> (b: B) -> (h: A) -> eq(L(R(a,b),h), R(a,L(b,h))),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    h: A,
+    xs: |seq|::List<A>,
+    ih: (b: B) -> (start: (a: A) -> eq(L(b,a), R(a,b))) -> eq(|folds|::foldl::<A,B>(L,b,xs), |folds|::foldr::<A,B>(R,b,xs)),
+    b: B,
+    start: (a: A) -> eq(L(b,a), R(a,b))
+): eq(|folds|::foldl::<A,B>(L,L(b,h),xs), R(h,|folds|::foldr::<A,B>(R,b,xs))) =
+    trans(|folds|::foldl::<A,B>(L,L(b,h),xs), |folds|::foldl::<A,B>(L,R(h,b),xs), R(h,|folds|::foldr::<A,B>(R,b,xs)),
+          cong(apply_suffix::<A,B>(L,xs), L(b,h), R(h,b), start(h)),
+          trans(|folds|::foldl::<A,B>(L,R(h,b),xs), R(h,|folds|::foldl::<A,B>(L,b,xs)), R(h,|folds|::foldr::<A,B>(R,b,xs)),
+                slide::<u,v,q,A,B>(L,R,eq,refl,trans,cong,actions,induction,xs,h,b),
+                cong(R(h), |folds|::foldl::<A,B>(L,b,xs), |folds|::foldr::<A,B>(R,b,xs), ih(b,start))));
+
+// Only the initial accumulator must make the two actions agree.
+public let dual<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    actions: (a: A) -> (b: B) -> (h: A) -> eq(L(R(a,b),h), R(a,L(b,h))),
+    b: B,
+    start: (a: A) -> eq(L(b,a), R(a,b)),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,B>(L,b,xs), |folds|::foldr::<A,B>(R,b,xs)) =
+    induction(dual_goal::<u,v,q,A,B>(L,R,eq), dual_base::<u,v,q,A,B>(L,R,eq,refl),
+              dual_step::<u,v,q,A,B>(L,R,eq,refl,trans,cong,actions,induction), xs, b, start);
