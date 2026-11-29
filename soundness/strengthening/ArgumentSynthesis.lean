@@ -36,8 +36,7 @@ private theorem useHead {v T H : Dependent.Tm n} {Δ : Dependent.Ctx n}
 
 -- Each application records the function, its Pi exposure, the argument,
 -- the inferred domain and its exposed universe, then the actual comparison.
--- The auxiliary argument-type formation derivation has its own fuel; it
--- establishes a metatheory premise and consumes none of the caller's fuel.
+-- Formation of the argument's native type comes from its own inference.
 inductive Events (s : Sig) (u : Nat) (cfg : Limits) :
     {n : Nat} → (Δ : Dependent.Ctx n) → Values n → Dependent.Tm n → Dependent.Tm n → Nat → Nat → Prop where
   | basic : Ordinary.engine u (ConversionDecision.decision cfg.steps) cfg.depth Δ t start = some (I,last) →
@@ -56,7 +55,6 @@ inductive Events (s : Sig) (u : Nat) (cfg : Limits) :
   | app : Events s u cfg Δ g f F start a → Head.run a F [] = some (.pi A B,b) →
       Events s u cfg Δ g x C b c → Events s u cfg Δ g A X c d →
       Head.run d X [] = some (.univ k l,e) →
-      Events s u cfg Δ g C S aux r → Head.run r S [] = some (.univ k l,checked) →
       RecursiveDecision.run u cfg.steps cfg.depth cfg.comparison Δ C A (.univ k l) e = some (true,last) →
       Events s u cfg Δ g (.app f x) (Dependent.plug x B) start last
   | level : Events s u cfg Δ g t (.univ k l) start last → j.Scoped u → (∀ ρ, FormationLevels.denote ρ l = FormationLevels.denote ρ j) →
@@ -80,12 +78,12 @@ theorem replay (events : Events s u cfg Δ g t I start last) (world : Realizes u
     have t := it (world.wk _) (.ext ctx ann)
     obtain ⟨_,_,B⟩ := t.sorted
     exact ⟨.lam A B t.typed,_,_,.pi A B⟩
-  | app _ expose _ _ domain _ shared compare ifn ix idom iC =>
+  | app _ expose _ _ domain compare ifn ix idom =>
     have fn := ifn world ctx
     have arg := ix world ctx
     have A := useHead (idom world ctx).typed domain
-    have C := useHead (iC world ctx).typed shared
-    have change := SemanticComparison.change_at_sort ctx C A compare
+    obtain ⟨_,_,C⟩ := arg.sorted
+    have change := SemanticComparison.change_at_native_sort ctx C A compare
     have value := Typed.convert arg.typed change
     obtain ⟨_,_,sF⟩ := fn.sorted
     obtain ⟨k,l,B⟩ := parts (SemanticTyping.reduce_head expose sF)
@@ -103,13 +101,11 @@ theorem source_application {A F C : Strengthening.Tm n} {B : Strengthening.Tm (n
     (head : Head.run a (lower g v F) [] = some (lower g v (.pi A B),b))
     (argument : Events s u cfg Δ g (lower g v arg) (lower g v C) b c)
     (domain : Events s u cfg Δ g (lower g v A) X c d) (sort : Head.run d X [] = some (.univ k l,e))
-    (actual : Events s u cfg Δ g (lower g v C) S aux next)
-    (shared : Head.run next S [] = some (.univ k l,checked))
     (comparison : RecursiveDecision.run u cfg.steps cfg.depth cfg.comparison Δ
       (lower g v C) (lower g v A) (.univ k l) e = some (true,last)) :
     Result u Δ (lower g v (.app fn arg)) (lower g v (Strengthening.plug arg B)) := by
   rw [lower_plug]
-  exact replay (.app function head argument domain sort actual shared comparison) world ctx
+  exact replay (.app function head argument domain sort comparison) world ctx
 
 open ArenaGrants StoredGraph OrdinaryWire in
 theorem wire_synthesis {x : Input} {r : Reconstructed} (layout : b = bytes x)
@@ -120,10 +116,8 @@ theorem wire_synthesis {x : Input} {r : Reconstructed} (layout : b = bytes x)
     let q := restrict s (Needed s .empty r.witness r.expected)
     ∃ w : Telescope u q r.graph.declarations.length,
       (∀ i, w.name i ∈ grants) ∧ Declarative.Formed u w.ctx ∧ Realizes u w.ctx q w.values ∧
-      ∀ cfg I S start middle last aux next,
+      ∀ cfg I start middle last,
         Events q u cfg w.ctx w.values (closed w.values r.witness) I start middle →
-        Events q u cfg w.ctx w.values I S aux next →
-        ∀ afterSort, Head.run next S [] = some (.univ .relevant (.lit level),afterSort) →
         RecursiveDecision.run u cfg.steps cfg.depth cfg.comparison w.ctx I (closed w.values r.expected)
           (.univ .relevant (.lit level)) middle = some (true,last) →
         Typed u w.ctx (closed w.values r.witness) (closed w.values r.expected) := by
@@ -137,9 +131,10 @@ theorem wire_synthesis {x : Input} {r : Reconstructed} (layout : b = bytes x)
     authorized_context (signature_bounded _) wf GoodCtx.empty goal permit u
   cases ext
   refine ⟨w,auth,formed,world,?_⟩
-  intro cfg I S start middle last aux next trace typeTrace afterSort atSort comparison
-  exact .convert (replay trace world formed).typed (SemanticComparison.change_at_sort formed
-    (useHead (replay typeTrace world formed).typed atSort) (.of_ordinary sorted) comparison)
+  intro cfg I start middle last trace comparison
+  have inferred := replay trace world formed
+  obtain ⟨_,_,native⟩ := inferred.sorted
+  exact .convert inferred.typed (SemanticComparison.change_at_native_sort formed native (.of_ordinary sorted) comparison)
 
 #print axioms source_application
 #print axioms replay

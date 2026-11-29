@@ -74,17 +74,40 @@ private theorem prefix_sound (formed : Declarative.Formed u Γ) (tr : Trace u Γ
 
 -- Strictness at an inner function prefix determines the result sort even
 -- if only contextual typing is available for the last argument.
-private theorem strict_app (formed : Declarative.Formed u Γ) (nf : Neutral f)
+private theorem strict_result (formed : Declarative.Formed u Γ) (nf : Neutral f)
     (fn : Declarative.Derives u Γ f F) (s : Declarative.Derives u Γ F (.univ .strict l))
-    (e : Head.run fuel F [] = some (.pi A B,left)) (ta : Typed u Γ (.app f x) T) (tb : Typed u Γ (.app g y) T) :
-    Checked u Γ (.app f x) (.app g y) T := by
+    (e : Head.run fuel F [] = some (.pi A B,left)) (ta : Typed u Γ (.app f x) T) :
+    ∃ P q, Typed u Γ P (.univ .strict q) ∧ Change Γ P T := by
   have sorted := Declarative.head_preserves formed s e
   obtain ⟨⟨_,_,dom⟩,⟨_,_,cod⟩⟩ := Declarative.pi_parts sorted
   have kind := (PiEquality.univ_injective (Declarative.type_unique (.pi dom cod) sorted)).1
   cases kind
   obtain ⟨xA,result⟩  := left_parts nf ta (Typed.of_ordinary (Declarative.at_exposed_type formed fn e))
   have strict := (Typed.of_ordinary cod).substitute (single xA)
-  exact (Checked.strict strict (.convert ta result.symm) (.convert tb result.symm)).cast result
+  exact ⟨_,_,strict,result⟩
+
+-- A strict function prefix makes its result a proof. Otherwise the
+-- variable-headed prefix and its arguments yield equality at the left type.
+private theorem application_cases (formed : Declarative.Formed u Γ) (fn : Declarative.Derives u Γ f F)
+    (e : Head.run fuel F [] = some (.pi A B,left)) (fns : Trace u Γ f g F)
+    (args : Compare u Γ x y A) (earlier : Arguments fns) (entry : Inert (.app f x) ∧ Inert (.app g y))
+    (ta : Typed u Γ (.app f x) T) (rb : Typed u Γ (.app g y) V) :
+    (∃ P q, Typed u Γ P (.univ .strict q) ∧ Change Γ P T) ∨ Checked u Γ (.app f x) (.app g y) T := by
+  obtain ⟨ha,hb⟩ := entry
+  cases ha with | app fi =>
+   cases hb with | app gi =>
+    have nf := fi.at_pi formed (Declarative.at_exposed_type formed fn e)
+    have route := route_with_inert_right fns nf gi
+    cases stop : stopsStrict fns with
+    | true =>
+      rw [stop] at route
+      obtain ⟨_,s⟩ := route.strict_result formed fn
+      exact .inl (strict_result formed nf fn s e ta)
+    | false =>
+      rw [stop] at route
+      obtain ⟨_,_,gPi,_,_⟩ := application_origin rb
+      have fs := prefix_sound formed fns nf gi stop fn gPi earlier
+      exact .inr (application formed nf (route.right_neutral nf) fn e fs args ta rb)
 
 -- The recorded binder may discard a written lambda annotation. Apply the
 -- contextually typed function to the fresh variable, then contract that redex.
@@ -153,21 +176,9 @@ private theorem interpret (tr : Trace u Γ a b T) (formed : Declarative.Formed u
     have args : Compare u Γ x y A := (ihArg formed af).2 (call_start arg noApp)
     have earlier := (ihFn formed ff).1
     refine ⟨⟨args,earlier⟩,fun h a b => ?_⟩
-    obtain ⟨ha,hb⟩ := h
-    cases ha with | app fi =>
-     cases hb with | app gi =>
-      have nf := fi.at_pi formed (Declarative.at_exposed_type formed fn e)
-      have route := route_with_inert_right fns nf gi
-      cases stop : stopsStrict fns with
-      | true =>
-        rw [stop] at route
-        obtain ⟨_,strict⟩ := route.strict_result formed fn
-        exact strict_app formed nf fn strict e a b
-      | false =>
-        rw [stop] at route
-        obtain ⟨_,_,gPi,_,_⟩ := application_origin b
-        have fs := prefix_sound formed fns nf gi stop fn gPi earlier
-        exact application formed nf (route.right_neutral nf) fn e fs args a b
+    rcases application_cases formed fn e fns args earlier h a b with ⟨_,_,strict,path⟩ | eq
+    · exact (Checked.strict strict (.convert a path.symm) (.convert b path.symm)).cast path
+    · exact eq
 
 theorem run_checked (formed : Declarative.Formed u Γ) (ta : Typed u Γ a T) (tb : Typed u Γ b T)
     (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) : Checked u Γ a b T := by
@@ -184,6 +195,64 @@ theorem change_at_sort (formed : Declarative.Formed u Γ)
   obtain ⟨r,code⟩ := at_universe.mp ((run_checked formed actual target ok).value ρ env.left)
   exact .inr ⟨_,_,r,code⟩
 
+-- A strictly sorted code can never denote a universe, even in a world where
+-- some neutral constants stand for codes of either kind.
+private theorem strict_not_sort (c : Meaning ρ rank .strict P Q r) (e : Declarative.Equal P (.univ k l)) : False := by
+  rw [unfold_meaning] at c
+  cases c with
+  | atom _ h _ => exact w.noSort (w.move h e)
+  | sigma _ h _ _ _ _ => exact PairTerms.sum_not_sort (h.symm.trans e)
+  | pi h _ _ _ _ => exact no_sort_pi (e.symm.trans h)
+
+private theorem compatible_sort (c : Compatible ρ P (.univ k l)) : Declarative.Equal P (.univ k l) := by
+  rcases c with ordinary | ⟨_,_,_,code⟩
+  · exact ordinary
+  · rw [unfold_meaning] at code
+    cases code with
+    | atom _ _ h => exact False.elim (w.noSort h)
+    | sigma _ _ h _ _ _ => exact False.elim (PairTerms.sum_not_sort h.symm)
+    | pi _ h _ _ _ => exact False.elim (no_sort_pi h)
+    | univ h q _ => exact h.trans q.symm
+
+-- A comparison at a universe cannot choose a lambda or a proof-irrelevant
+-- root. Its application arm can derive the shared result from both native
+-- typings, even when their types were obtained independently.
+private theorem compare_types (tr : Trace u Γ a b T) (formed : Declarative.Formed u Γ)
+    (framed : tr.framedArguments = true) (entry : Start tr) (atSort : T = .univ j h)
+    (actual : Typed u Γ a (.univ ka la)) (target : Typed u Γ b R) : Change Γ a b := by
+  induction tr with
+  | strict s =>
+    cases atSort
+    intro ρ σ τ env
+    obtain ⟨_,p⟩ := at_universe.mp ((Typed.of_ordinary s).interpret ρ env.left)
+    exact False.elim (strict_not_sort p (.beta .refl))
+  | identical e | «variable» e => cases e; exact .refl
+  | heads lh rh child ih =>
+    exact .trans (.core (.beta (ParamAgreement.run_compatible lh)))
+      ((ih formed framed (after_heads child lh rh) atSort (reduce_head lh actual) (reduce_head rh target)).trans
+        (.core (.beta (ParamAgreement.run_compatible rh).symm)))
+  | bothLambda e _ _ _ | etaLeft e _ _ _ | etaRight e _ _ _ =>
+    cases atSort
+    exact False.elim (PiEquality.universe_not_product (.beta (ParamAgreement.run_compatible e)))
+  | @application _ Γ f F fuel left A B x y g T fn e arg fns _ _ =>
+    obtain ⟨noApp,af,ff⟩ : arg.startsWithApplication = false ∧ arg.framedArguments = true ∧ fns.framedArguments = true := by
+      simpa only [Trace.framedArguments,Bool.and_eq_true,Bool.not_eq_true'] using framed
+    have args := (interpret arg formed af).2 (call_start arg noApp)
+    rcases application_cases formed fn e fns args (interpret fns formed ff).1 entry actual target with
+      ⟨_,_,p,path⟩ | eq
+    · intro ρ σ τ env
+      obtain ⟨_,code⟩ := at_universe.mp (p.interpret ρ env.left)
+      exact False.elim (strict_not_sort code (compatible_sort (path ρ env)))
+    · intro ρ σ τ env
+      obtain ⟨r,code⟩ := at_universe.mp (eq.value ρ env.left)
+      exact .inr ⟨_,_,r,code⟩
+
+theorem change_at_native_sort (formed : Declarative.Formed u Γ)
+    (actual : Typed u Γ A (.univ ka la)) (target : Typed u Γ B R)
+    (ok : run u steps inferDepth depth Γ A B (.univ k l) fuel = some (true,left)) : Change Γ A B := by
+  obtain ⟨framed,entry⟩ := run_framed_arguments formed ok
+  exact compare_types (run_trace formed ok) formed framed (call_start _ entry) rfl actual target
+
 -- The comparator can use arbitrary nested application, eta, strict equality
 -- and reductions. Its successful result holds in every paired interpretation.
 theorem run_sound (formed : Declarative.Formed u Γ) (ta : HasD u Γ a T) (tb : HasD u Γ b T)
@@ -191,6 +260,7 @@ theorem run_sound (formed : Declarative.Formed u Γ) (ta : HasD u Γ a T) (tb : 
     Omega.Consistency.At ρ (sub σ T) (sub τ T) (sub σ a) (sub τ b) :=
   (run_checked formed (.of_contextual ta) (.of_contextual tb) ok).value ρ env
 
+#print axioms change_at_native_sort
 #print axioms run_checked
 #print axioms run_sound
 end Omega.Consistency.SemanticComparison

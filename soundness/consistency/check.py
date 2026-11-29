@@ -39,7 +39,7 @@ REPORTS = {
         f"SemanticTyping.{name}": AXIOMS["fundamental"] for name in ("reduce_head", "Checked.app", "Checked.index")
     },
     "SemanticComparison": {
-        f"SemanticComparison.{name}": AXIOMS["fundamental"] for name in ("run_checked", "run_sound")
+        f"SemanticComparison.{name}": AXIOMS["fundamental"] for name in ("change_at_native_sort", "run_checked", "run_sound")
     },
     "SemanticCertificate": {
         f"SemanticCertificate.{name}": AXIOMS["fundamental"]
@@ -122,6 +122,8 @@ def check(lean, out, module_dirs):
     for module, name, old, new, theorem in (
         ("SemanticComparison", "ReverseSemanticEta",
          "st child b a)", "st child a b)", "run_sound"),
+        ("SemanticComparison", "UseFailedTypeComparison",
+         "fuel = some (true,left)) : Change Γ A B", "fuel = some (false,left)) : Change Γ A B", "change_at_native_sort"),
         ("SemanticComparison", "UseNativeArgumentAtChangedDomain",
          "have yA := Typed.convert yD dom.symm", "have yA := yD", "run_sound"),
         ("SemanticCertificate", "AcceptCompletedInequality",
@@ -143,7 +145,7 @@ def check(lean, out, module_dirs):
         if not code or not re.search(rf"'{target}' depends on axioms: \[[^\]]*\bsorryAx\b", report):
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
     print("Verified dependent interpretation, closed consistency, product reflection, typing separation, "
-          "recursive comparison and caller-keyed semantic certificates. All nine changes failed their stated conclusions.", flush=True)
+          "recursive comparison and caller-keyed semantic certificates. All ten changes failed their stated conclusions.", flush=True)
 
 
 if __name__ == "__main__":
