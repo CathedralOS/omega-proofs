@@ -59,6 +59,8 @@ def region(graph, state, start, boundaries):
                 break
             elif command == "return":
                 return state.env["_0"]
+            elif command.startswith("drop(") and hasattr(state, "drop_place"):
+                state.drop_place(command[5:-1])
             elif command != "goto" and not re.fullmatch(r"drop\(_\d+\)", command):
                 raise ValueError(f"unmodeled ordinary head MIR statement: {command}")
         else:

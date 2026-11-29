@@ -56,6 +56,8 @@ example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR
 
 @@LEAF_CACHE_PROOF@@
 
+@@CACHE_EXECUTION@@
+
 @@INFERENCE_TREE@@
 
 -- The same open argument occurs at two binder depths. The result comes from

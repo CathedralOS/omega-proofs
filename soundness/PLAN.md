@@ -58,6 +58,8 @@ A checked example rules out rerunning the same comparison after substituting the
 
 The missing function-type inversion can be pursued independently of the production scheduler. Define a typed relation on pairs of types and terms that survives extending a context and substituting related values. For two related function types the relation must recover related domains and codomains; relating the codomains must permit two different related arguments. Prove that Omega's declarative rules preserve the relation, including strict proof irrelevance and function eta, then instantiate the existing trace theorem. Abel and Scherer use this strategy for their predicative calculus in sections 4 and 5. Omega needs its own proof for its universe and strictness rules. [Reference proof](https://www2.tcs.ifi.lmu.de/~abel/types10.pdf) · [Omega's exact obligation](formation_typing/ContextualReduction.lean)
 
+For scheduled inference of variables, literal universes and constants with no universe arguments, the receiver now takes a run of the extracted cache program. Lean derives typing at the handle that the child returned and the cache stored. A failed lookup or computation preserves the previous cache table. The theorem still requires a faithful view of the arena, correct scope selection and local contracts for allocation, binder shifting and instantiation. [Cache execution theorem](inference_cache/LeafCacheExecution.lean)
+
 ## Extending the theorem
 
 Once the shared judgment can express the hard dependent comparison, develop these families concurrently. Attach each family to the same driver theorem and prove that its successful operations preserve the same arena, cache and context invariants.

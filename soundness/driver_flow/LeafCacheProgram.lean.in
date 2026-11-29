@@ -1,0 +1,78 @@
+import RuntimeSignature
+namespace Omega.Strengthening.Runtime.LeafCache
+open ArenaGrants Omega.DriverFlow.Handles
+
+inductive Fault
+  | unbound (index depth : Nat)
+  | overflow
+  | unknown (ordinal length : Nat)
+  | arity (ordinal expected supplied : Nat)
+  | parameter (index arity : Nat)
+  deriving DecidableEq
+
+structure Primitives (σ : Type) where
+  required : Key → σ → Option Nat
+  scope : List Key → σ → Nat × σ
+  read : Key → σ → Option (TermRow Key)
+  shift : Key → Nat → σ → Option (Key × σ)
+  insertSort : Nat → σ → Option (Key × σ)
+  instantiate : Key → σ → Except Nat Key × σ
+
+-- The two successful scalar writers allocate the successor or instantiate the
+-- selected declaration type. A variable reads and shifts its stored binder.
+def compute (ops : Primitives σ) (pre : List DeclarationEntry) (hs : List Key)
+    (row : TermRow Key) (s : σ) : Option (Except Fault Key × σ) := do
+  match row with
+  | .variable i =>
+    if i < 2^32-1 ∧ i < hs.length then
+      let b ← hs[hs.length-1-i]?
+      let (lifted,next) ← ops.shift b (i+@INDEX_STEP@) s
+      return (.ok @VAR_OK@,next)
+    else return (.error @VAR_ERR@,s)
+  | .sort l =>
+    if l < 2^32-1 then
+      let (allocated,next) ← ops.insertSort (l+@SORT_STEP@) s
+      return (.ok @SORT_OK@,next)
+    else return (.error @SORT_ERR@,s)
+  | .constant i =>
+    match pre[i]? with
+    | none => return (.error @MISSING@,s)
+    | some e =>
+      if e.levelArity != 0 then return (.error @ARITY@,s)
+      else
+        let (answer,next) := ops.instantiate e.type s
+        match answer with
+        | .ok instantiated => return (.ok @NAME_OK@,next)
+        | .error p => return (.error @PARAM@,next)
+  | _ => none
+
+inductive Event | hit (out : Key) | stored (out : Key) | refused (error : Fault)
+  deriving DecidableEq
+
+structure Result (σ : Type) where
+  scope : Nat
+  heap : σ
+  table : Table Key
+  event : Event
+
+def selectedScope (ops : Primitives σ) (hs : List Key) (h : Key) (s : σ) : Nat × σ :=
+  match ops.required h s with
+  | none => @UNKNOWN_SCOPE@
+  | some 0 => @CLOSED_SCOPE@
+  | some (_+1) => @OPEN_SCOPE@
+
+-- The outer option describes the represented fragment. An error returned by
+-- the kernel has its own event and retains the effects of the attempted call.
+def run (ops : Primitives σ) (pre : List DeclarationEntry) (hs : List Key) (subject : Key)
+    (table : Table Key) (initial : σ) : Option (Result σ) := do
+  let (scope,afterScope) := selectedScope ops hs subject initial
+  match table (scope,subject) with
+  | some cached => return ⟨scope,afterScope,table,.hit @HIT@⟩
+  | none =>
+    let row ← ops.read subject afterScope
+    let (answer,next) ← compute ops pre hs row afterScope
+    match answer with
+    | .ok child => return ⟨scope,next,put table (scope,@STORE_KEY@) @STORE_VALUE@,.stored @RETURN@⟩
+    | .error error => return ⟨scope,next,table,.refused error⟩
+
+end Omega.Strengthening.Runtime.LeafCache

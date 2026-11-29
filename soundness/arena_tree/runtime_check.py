@@ -8,6 +8,7 @@ from soundness.driver_flow import (
     application_map,
     beta_readback,
     binder_program,
+    leaf_cache,
     variable_write,
     public_entries,
     signature_check,
@@ -131,6 +132,7 @@ def fixture(output):
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@CACHE_EXECUTION@@", (HERE / "CacheExecutionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SIGNATURE_PROOF@@", (HERE / "SignatureExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
@@ -425,6 +427,7 @@ def check(lean, compiler, out, modules):
         ns + "OrdinaryInference.Application.typed_result": usual,
     }, CACHE)
     binder_program.check(run, compiler, CACHE, mir)
+    leaf_cache.check(run, compiler, CACHE, mir)
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
