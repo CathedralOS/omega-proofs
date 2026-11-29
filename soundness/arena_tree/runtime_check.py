@@ -25,6 +25,7 @@ CASES = {
 def fixture(output):
     physical_decls = []
     grants = None
+    prefix = None
     rows = {}
     roots = {}
     current = None
@@ -53,6 +54,8 @@ def fixture(output):
 
         if tag == "roots" and len(args) == 2 * len(CASES[current]):
             roots[current] = [key(args[i : i + 2]) for i in range(0, len(args), 2)]
+        elif tag == "prefix" and current == "names" and prefix is None and len(args) == 8:
+            prefix = [key(args[i : i + 2]) for i in range(0, 8, 2)]
         elif tag == "grants" and current == "names" and grants is None:
             grants = numbers(args)
         elif tag == "declaration" and current == "names":
@@ -80,6 +83,8 @@ def fixture(output):
         raise ValueError("Missing physical arena case or root")
     if grants is None:
         raise ValueError("Missing compiled assumption report")
+    if prefix is None:
+        raise ValueError("Missing declaration type and body inference results")
     declarations = [
         f"private def {name} : Rows := [{','.join(values)}]"
         for name, values in rows.items()
@@ -93,6 +98,8 @@ def fixture(output):
     for name, labels in CASES.items():
         for label, value in zip(labels, roots[name], strict=True):
             src = src.replace("@@" + label + "@@", value)
+    for label, value in zip(("TYPE", "BODY", "TYPE_RESULT", "BODY_RESULT"), prefix, strict=True):
+        src = src.replace("@@PREFIX_" + label + "@@", value)
     return src.replace("@@DECLS@@", "[" + ",".join(physical_decls) + "]")
 
 
@@ -209,6 +216,26 @@ def check(lean, compiler, out, modules):
         "heapRoots [] q.term q.term",
         "authorized_key_result",
     )
+    prefix = check_module(
+        run,
+        "RuntimePrefix",
+        {
+            ns + "checked_from_result": ("propext", "Quot.sound"),
+            **{
+                ns + name: usual
+                for name in ("prefix_signature", "project_prefix", "prefix_checks_form_signature")
+            },
+        },
+        CACHE,
+    )
+    reject_in_theorem(
+        run, prefix, "UseNextDeclaration", "actual.take i", "actual.take (i+1)",
+        "prefix_checks_form_signature",
+    )
+    reject_in_theorem(
+        run, prefix, "ReturnWrongDeclaredType",
+        "Checks s .empty t T :=", "Checks s .empty t (.univ 0) :=", "checked_from_result",
+    )
     application_map.check(run)
     app = check_module(
         run,
@@ -238,6 +265,13 @@ def check(lean, compiler, out, modules):
         "q.context q.term k :=",
         "q.context q.term q.term :=",
         "arena_application_return",
+    )
+    receiver = check_module(
+        run, "RuntimeReceiver", {ns + "authorized_ordinary_writes": usual}, CACHE
+    )
+    reject_in_theorem(
+        run, receiver, "ForgetRequestedRoot", "heapRoots [] q.term ids[e.val]",
+        "heapRoots [] q.term q.term", "authorized_ordinary_writes",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
     status, log = run("RuntimeExample", fixture(output))

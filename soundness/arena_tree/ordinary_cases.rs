@@ -1,7 +1,8 @@
 use arena::Arena;
 use mathematical_kernel::{Budget, Context, Level, Sort, Term, TermArena, TermHandle, infer_type};
 use mathematical_kernel::{
-    Declaration, DeclarationKind, MathematicalCertificate, certificate_assumption_closure,
+    CoreError, Declaration, DeclarationKind, MathematicalCertificate,
+    certificate_assumption_closure, check_signature, check_signature_with_attribution,
     verify_mathematical_certificate,
 };
 
@@ -68,7 +69,27 @@ fn declaration_case() {
     let ordinals: Vec<_> = grants.iter().map(u32::to_string).collect();
     println!("physical grants {}", ordinals.join(" "));
     let mut seen = Vec::new();
-    for h in [sort, ty, value, alias, goal] {
+    let prefix = check_signature(&mut arena, &rows[..2], &mut Budget::default()).unwrap();
+    let context = Context::empty().with_signature(prefix);
+    let alias_type_result = infer_type(&mut arena, &context, ty, &mut Budget::default()).unwrap();
+    let alias_body_result =
+        infer_type(&mut arena, &context, value, &mut Budget::default()).unwrap();
+    println!(
+        "physical prefix {} {} {} {}",
+        key(ty),
+        key(value),
+        key(alias_type_result),
+        key(alias_body_result)
+    );
+    for h in [
+        sort,
+        ty,
+        value,
+        alias,
+        goal,
+        alias_type_result,
+        alias_body_result,
+    ] {
         emit(&arena, h, &mut seen);
     }
     for d in &rows {
@@ -81,6 +102,18 @@ fn declaration_case() {
         );
     }
     println!("physical roots {} {}", key(alias), key(goal));
+    // A declaration body cannot use itself or a later assumption of the same type.
+    for (ordinal, handle) in [(2, alias), (3, goal_argument)] {
+        let mut forward = rows.clone();
+        forward[2].body = Some(handle);
+        let failure =
+            check_signature_with_attribution(&mut arena, &forward, &mut Budget::default())
+                .expect_err("the body must be checked before its declaration is appended");
+        assert_eq!(failure.declaration, 2);
+        assert!(
+            matches!(failure.error, CoreError::UnknownDeclaration { declaration, signature_len: 2 } if declaration == ordinal)
+        );
+    }
     let mut wrong = rows;
     wrong[2].body = Some(ty);
     let changed = MathematicalCertificate::with_signature(wrong, vec![], alias, goal);
