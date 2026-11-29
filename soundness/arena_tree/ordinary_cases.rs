@@ -249,6 +249,31 @@ fn sort_case() {
         matches!(infer_sort(&mut arena, &context, non_type, &mut Budget::default()),
         Err(CoreError::NotASort { term, actual_type }) if term == non_type && actual_type == subject)
     );
+    // An empty-level unfold must return the selected body's key, even when a
+    // different live key denotes exactly the same compound lambda.
+    let same_tree = arena.insert(Term::Lambda {
+        domain: u3,
+        body: variable,
+    });
+    assert_ne!(lambda, same_tree);
+    let function_type = arena.insert(Term::Pi {
+        domain: u3,
+        codomain: u3,
+    });
+    let functions = [
+        Declaration::definition(0, function_type, same_tree),
+        Declaration::definition(0, function_type, lambda),
+    ];
+    let functions = check_signature(&mut arena, &functions, &mut Budget::default()).unwrap();
+    let unfolded =
+        weak_head_normalize(&mut arena, &functions, subject, &mut Budget::default()).unwrap();
+    assert_eq!(unfolded, lambda);
+    let open = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
+    assert_eq!(
+        mathematical_kernel::instantiate_levels(&mut arena, open, &[]),
+        Err(0)
+    );
+
     println!("physical case exposure");
     println!("physical level {level}");
     let mut seen = Vec::new();

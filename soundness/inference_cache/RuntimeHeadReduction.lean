@@ -6,28 +6,6 @@ open ArenaGrants StoredGraph
 
 variable {read : Reader} {ids : List Key} {v : View ids}
 
--- Empty universe instantiation does not change the ordinary tree. A physical
--- remap may return the input handle or rebuild a row with remapped children.
-inductive LevelCopy (read : Reader) : Key → Key → Prop where
-  | same : LevelCopy read h h
-  | var : read h = some (.variable i) → read out = some (.variable i) → LevelCopy read h out
-  | const : read h = some (.constant i) → read out = some (.constant i) → LevelCopy read h out
-  | sort : read h = some (.sort l) → read out = some (.sort l) → LevelCopy read h out
-  | pi : read h = some (.pi a b) → read out = some (.pi x y) →
-      LevelCopy read a x → LevelCopy read b y → LevelCopy read h out
-  | lam : read h = some (.lambda a b) → read out = some (.lambda x y) →
-      LevelCopy read a x → LevelCopy read b y → LevelCopy read h out
-  | app : read h = some (.apply a b) → read out = some (.apply x y) →
-      LevelCopy read a x → LevelCopy read b y → LevelCopy read h out
-
-theorem LevelCopy.preserves (copy : LevelCopy read h out) (src : Reads read h tree) : Reads read out tree := by
-  induction copy generalizing tree with
-  | same => exact src
-  | var l r | const l r | sort l r =>
-    cases src <;> simp_all <;> first | exact .var r | exact .const r | exact .univ r
-  | pi l r _ _ i j | lam l r _ _ i j | app l r _ _ i j =>
-    cases src <;> simp_all <;> first | exact .pi r (i ‹_›) (j ‹_›) | exact .lam r (i ‹_›) (j ‹_›) | exact .app r (i ‹_›) (j ‹_›)
-
 inductive Mode | descend | unwind
 structure State where
   phase : Mode
@@ -50,8 +28,9 @@ inductive Move (read : Reader) (declarations : List DeclarationEntry) : State �
   | down : read parent = some (.apply f arg) →
       Move read declarations ⟨.descend,parent,stack⟩ ⟨.descend,f,parent::stack⟩
   | stop : Idle read declarations h → Move read declarations ⟨.descend,h,stack⟩ ⟨.unwind,h,stack⟩
+  -- The verified empty-level walk returns the very same body handle.
   | delta : read h = some (.constant i) → declarations[i]? = some e → e.body = some body →
-      LevelCopy read body out → Move read declarations ⟨.descend,h,stack⟩ ⟨.descend,out,stack⟩
+      Move read declarations ⟨.descend,h,stack⟩ ⟨.descend,body,stack⟩
   | beta : read parent = some (.apply old arg) → read focus = some (.lambda a body) →
       PhysicalReplace read body arg out → Move read declarations ⟨.unwind,focus,parent::stack⟩ ⟨.descend,out,stack⟩
   | reuse : read parent = some (.apply focus arg) → (∀ a b, read focus ≠ some (.lambda a b)) →
@@ -105,7 +84,7 @@ private theorem move_steps (live : reindex read ids = some v) (packed : projectD
     obtain ⟨f,x,rfl,rf,rx⟩ := app_parts h row
     exact ⟨_,⟨_,rf,.push row rx frames⟩,.refl⟩
   | stop => exact ⟨_,⟨_,h,frames⟩,.refl⟩
-  | @delta key i e body out stack row hit defn copied =>
+  | @delta key i e body stack row hit defn =>
     have isConst : focus = .const i := keep_tree h (.const row)
     subst focus
     obtain ⟨d,decl,_,_,_,readsBody⟩ := Runtime.physical_declaration live packed hit
@@ -114,9 +93,8 @@ private theorem move_steps (live : reindex read ids = some v) (packed : projectD
     | none => simp [de] at readsBody
     | some b =>
       simp [de] at readsBody
-      have same := copied.preserves readsBody
       obtain ⟨u,remaining,step⟩ := frames.contract (.delta decl de)
-      exact ⟨u,⟨_,by simpa only [erase_weaken] using same,remaining⟩,.cons step .refl⟩
+      exact ⟨u,⟨_,by simpa only [erase_weaken] using readsBody,remaining⟩,.cons step .refl⟩
   | beta parent lam sub =>
     cases frames with
     | @push _ _ _ _ x _ _ _ stored args tail =>
@@ -181,7 +159,6 @@ theorem agreement (live : reindex read ids = some v) (packed : projectDeclaratio
   cases keep_tree rx ry
   exact .reduces ((physical_readback live ds k a).mp ra) ((physical_readback live ds j b).mp rb) ⟨_,sx,sy⟩
 
-#print axioms LevelCopy.preserves
 #print axioms returns_steps
 #print axioms sort_checked
 #print axioms exposure

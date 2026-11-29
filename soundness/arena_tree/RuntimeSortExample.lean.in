@@ -18,7 +18,7 @@ private theorem sortHistory : HeadReduction.Returned sortRead sortDeclarations @
     cases unique_read supplied argument
     exact result
   exact .cons (.delta (i:=0) (e:=sortDeclarations[0]) (body:=@@SORT_BETA@@)
-      rfl rfl rfl .same)
+      rfl rfl rfl)
     (.cons (.down (f:=@@SORT_LAMBDA@@) (arg:=@@SORT_ARGUMENT@@) rfl)
       (.cons (.stop (.lambda (a:=@@SORT_DOMAIN@@) (b:=@@SORT_BODY@@) rfl))
         (.cons (.beta (old:=@@SORT_LAMBDA@@) (a:=@@SORT_DOMAIN@@) (body:=@@SORT_BODY@@)
