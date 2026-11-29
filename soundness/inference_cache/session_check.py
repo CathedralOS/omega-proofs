@@ -42,6 +42,39 @@ def check_session_cache(lean, out, module_dirs):
         "inferred_result",
     )
 
+    bindings = check_module(
+        run,
+        "SessionBindings",
+        dict.fromkeys(
+            (
+                namespace + name
+                for name in (
+                    "read_bindings_exact",
+                    "observed_scope",
+                    "inferred_under_stored_bindings",
+                )
+            ),
+            ("propext", "Classical.choice", "Quot.sound"),
+        ),
+        Path(__file__).resolve().parent,
+    )
+    reject_in_theorem(
+        run,
+        bindings,
+        "DropInitialBindings",
+        "scopeContexts g base paths",
+        "scopeContexts g [] paths",
+        "observed_scope",
+    )
+    reject_in_theorem(
+        run,
+        bindings,
+        "ReverseBindingRows",
+        "(hs.map Vertex.term)",
+        "(hs.reverse.map Vertex.term)",
+        "read_bindings_exact",
+    )
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
