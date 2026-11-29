@@ -13,7 +13,7 @@ from soundness.verus_run import verify_case
 HERE = Path(__file__).resolve().parent
 
 
-def module(roles):
+def module(roles, beta=('body', 'argument')):
     code = (HERE / "application_substitution.rs.in").read_text(encoding="utf8")
     fields = {
         "domain": "domain",
@@ -27,7 +27,7 @@ def module(roles):
         + "\n"
         + code.replace("@@BODY@@", fields[roles[0]]).replace(
             "@@ARG@@", fields[roles[1]]
-        )
+        ).replace("@@BETA_BODY@@", beta[0]).replace("@@BETA_ARG@@", beta[1])
         + "\n}\n"
     )
 
@@ -37,7 +37,14 @@ def attach(program, compiler):
         (compiler / KERNEL / f).read_text(encoding="utf8")
         for f in ("typing.rs", "term.rs")
     ]
-    s = Schedule(Graph(driver_body(compile_mir(compiler))), typing, term)
+    from soundness.driver_flow import head_operands
+    from soundness.ground.product_frames import exact
+
+    mir = compile_mir(compiler)
+    head_operands.check(mir)
+    exact((compiler / KERNEL / 'substitution.rs').read_text(encoding='utf8'),
+          'remap(arena, body, 0, Remapping::Substitute { argument })')
+    s = Schedule(Graph(driver_body(mir)), typing, term)
     roles, _ = routing(s)
     return program + module(roles)
 
@@ -47,18 +54,22 @@ def controls(verus, compiler, out, code):
 
     changed = replace_once(
         code,
-        "super::physical_remap::replace(s,q.codomain,0,q.argument)?",
-        "super::physical_remap::replace(s,q.domain,0,q.argument)?",
+        "ordinary_substitute(s,q.codomain,q.argument)",
+        "ordinary_substitute(s,q.domain,q.argument)",
     )
     verify_case(
         verus,
         out,
         "substitute_domain_for_fiber",
         changed,
-        "precondition not satisfied",
+        "postcondition not satisfied",
         function="application_substitute",
         module="application_result",
     )
+    wrong_beta = replace_once(code, "let h=ordinary_substitute(s,body,argument)?;",
+                              "let h=ordinary_substitute(s,body,body)?;")
+    verify_case(verus, out, "beta_substitutes_body_as_argument", wrong_beta, "postcondition not satisfied",
+                function="beta_substitute", module="application_result")
     result = run_example(compiler, out, "applied_result")
     if not {
         "Dependent application: 14 public receiver decisions matched.",

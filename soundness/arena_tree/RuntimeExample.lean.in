@@ -1,5 +1,6 @@
 import RuntimeGrantPaths
 import RuntimeSortCallback
+import BetaReadback
 import RuntimePrefix
 import RuntimeCheck
 import RuntimeHeadCheck
@@ -15,6 +16,34 @@ private def readRoot (rows : Rows) (h : Key) (n : Nat) : Option Tree :=
     (handle ids.length (ids.idxOf h)).bind fun i => (readTerm (v.graph []) ids.length n i).map erase
 
 @@ROWS@@
+
+-- The same open argument occurs at two binder depths. The result comes from
+-- the compiled normalizer; every older row is read again after it returns.
+private def openBody : Tree := .lam (.var 0) (.app (.var 1) (.var 0))
+private def openArgument : Tree := .app (.var 0) (.var 1)
+private def betaIn : Reader := fun k => betabefore.lookup k
+private def betaOut : Reader := fun k => betaafter.lookup k
+
+private def openEvent (s : Unit) : Option (BetaReadback.Event × Unit) :=
+  some (⟨@@BETA_BODY@@,@@BETA_ARG@@,@@BETA_RESULT@@⟩,s)
+private def openOps : HeadMachine.Operations Unit :=
+  BetaReadback.operations (fun _ s => (none,s)) openEvent (fun _ _ _ => none)
+
+private theorem openPrimitives : HeadMachine.PrimitiveReads betaOut openOps := by
+  apply BetaReadback.primitives
+  · intro _ _ _ _ hit; cases hit
+  · intro s e next hit
+    cases hit
+    exact ⟨betaIn,betaOut,openBody,openArgument,BetaReadback.rows_kept (by rfl),fun _ _ h => h,by decide⟩
+  · intro _ _ _ _ _ hit; cases hit
+
+example : HeadReduction.Returned betaOut [] @@BETA_PARENT@@ @@BETA_RESULT@@ :=
+  HeadMachine.finite_returned (ids:=betaafter.map Prod.fst) openPrimitives (budget:=1) (s:=())
+    (left:=0) (last:=()) (by decide)
+
+example : BetaReadback.checked betaIn betaOut @@BETA_BODY@@ @@BETA_ARG@@ @@BETA_ARG@@
+    openBody openArgument = false := by decide
+
 
 private def compareRoots (a b : Key) : Option Bool := do
   let v ← reindex (fun key => rootcheck.lookup key) (rootcheck.map Prod.fst)

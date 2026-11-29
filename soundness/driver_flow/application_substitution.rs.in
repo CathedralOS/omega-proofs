@@ -78,6 +78,29 @@ spec fn substituted(a:&Arena,q:Arguments,k:Handle)->bool {
         ==> fits(body,Action::Replace(x),0) && follows(a,k,map_raw(body,Action::Replace(x),0))
 }
 
+fn ordinary_substitute(s:&mut TermArena, body:Handle, arg:Handle)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms), variable_bounds(old(s)), known(&old(s).terms,body), known(&old(s).terms,arg),
+    ensures final(s).terms.keeps(&old(s).terms), r matches Ok(h) ==> known(&final(s).terms,h) &&
+        forall|b:Raw,x:Raw| #[trigger] follows(&final(s).terms,body,b) && #[trigger] follows(&final(s).terms,arg,x)
+        ==> fits(b,Action::Replace(x),0) && follows(&final(s).terms,h,map_raw(b,Action::Replace(x),0))
+{
+    let ghost before=s.terms;
+    let k=super::physical_remap::replace(s,body,0,arg)?;
+    proof {
+        old_witness(&before,&s.terms,body);
+        old_witness(&before,&s.terms,arg);
+        assert forall|b:Raw,x:Raw| #[trigger] follows(&s.terms,body,b) &&
+            #[trigger] follows(&s.terms,arg,x) implies
+                fits(b,Action::Replace(x),0) && follows(&s.terms,k,map_raw(b,Action::Replace(x),0)) by {
+            raw_tree_exact(&s.terms,body,b);
+            raw_tree_exact(&s.terms,arg,x);
+            mapped_raw(b,Action::Replace(x),0);
+            raw_tree_exact(&s.terms,k,map_raw(b,Action::Replace(x),0));
+        }
+    }
+    Ok(k)
+}
+
 fn application_substitute(s:&mut TermArena, q:Arguments)
     -> (r:Result<Handle,()>)
     requires allocation_ready(&old(s).terms), variable_bounds(old(s)),
@@ -86,20 +109,51 @@ fn application_substitute(s:&mut TermArena, q:Arguments)
     ensures final(s).terms.keeps(&old(s).terms), r matches Ok(h) ==> known(&final(s).terms,h) &&
         substituted(&final(s).terms,q,h),
 {
-    let ghost before=s.terms;
-    let k=super::physical_remap::replace(s,q.@@BODY@@,0,q.@@ARG@@)?;
-    proof {
-        old_witness(&before,&s.terms,q.codomain);
-        old_witness(&before,&s.terms,q.argument);
-        assert forall|body:Raw,x:Raw| #[trigger] follows(&s.terms,q.codomain,body) &&
-            #[trigger] follows(&s.terms,q.argument,x) implies
-                fits(body,Action::Replace(x),0) && follows(&s.terms,k,map_raw(body,Action::Replace(x),0)) by {
-            raw_tree_exact(&s.terms,q.codomain,body);
-            raw_tree_exact(&s.terms,q.argument,x);
-            mapped_raw(body,Action::Replace(x),0);
-            raw_tree_exact(&s.terms,k,map_raw(body,Action::Replace(x),0));
-        }
-    }
-    Ok(k)
+    ordinary_substitute(s,q.@@BODY@@,q.@@ARG@@)
 }
+spec fn ordinary_at(a:&Arena,h:Handle)->Option<PhysicalRow> {
+    match read(a,h) {Some(t)=>project(&t), None=>None}
+}
+
+spec fn keeps_ordinary(a:&Arena,later:&Arena)->bool {
+    forall|h:Handle| #[trigger] ordinary_at(a,h).is_some() ==> ordinary_at(later,h)==ordinary_at(a,h)
+}
+
+proof fn retained_rows(a:&Arena,later:&Arena)
+    requires later.keeps(a)
+    ensures keeps_ordinary(a,later)
+{
+    assert forall|h:Handle| #[trigger] ordinary_at(a,h).is_some() implies ordinary_at(later,h)==ordinary_at(a,h) by {
+        assert(a.live(h));assert(later.live(h));
+    }
+}
+
+// The normalizer pops an application parent and inspects a lambda focus. The
+// saved parent's argument can differ from both the lambda domain and its body.
+fn beta_substitute(s:&mut TermArena,parent:Handle,focus:Handle,Ghost(b):Ghost<Raw>,Ghost(x):Ghost<Raw>)
+    ->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms), variable_bounds(old(s)), known(&old(s).terms,parent), known(&old(s).terms,focus),
+        read(&old(s).terms,parent) matches Some(Term::Apply{argument,..}) && follows(&old(s).terms,argument,x),
+        read(&old(s).terms,focus) matches Some(Term::Lambda{body,..}) && follows(&old(s).terms,body,b),
+    ensures final(s).terms.keeps(&old(s).terms), r matches Ok(h) ==> known(&final(s).terms,h)
+        && keeps_ordinary(&old(s).terms,&final(s).terms) && fits(b,Action::Replace(x),0)
+        && follows(&final(s).terms,h,map_raw(b,Action::Replace(x),0))
+{
+    let ghost start=s.terms;
+    let Term::Apply{function,argument}=*s.represented_row(parent) else {return Err(());};
+    let Term::Lambda{domain,body}=*s.represented_row(focus) else {return Err(());};
+    proof {
+        root_equation(&start,parent);root_equation(&start,focus);reveal(edges);
+        assert(known(&start,argument));assert(known(&start,body));
+        raw_tree_exact(&start,body,b);raw_tree_exact(&start,argument,x);
+    }
+    let h=ordinary_substitute(s,@@BETA_BODY@@,@@BETA_ARG@@)?;
+    proof {
+        retained_rows(&start,&s.terms);
+        old_witness(&start,&s.terms,body);old_witness(&start,&s.terms,argument);
+        raw_tree_exact(&s.terms,body,b);raw_tree_exact(&s.terms,argument,x);
+    }
+    Ok(h)
+}
+
 }

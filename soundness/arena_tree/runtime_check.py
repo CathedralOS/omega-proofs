@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from soundness.arena_tree.check import run_public
-from soundness.driver_flow import application_map, signature_check, sort_calls
+from soundness.driver_flow import application_map, beta_readback, signature_check, sort_calls
 from soundness.driver_flow.mir import compile_mir
 from soundness.strengthening.grant_consistency_check import (
     check_module,
@@ -18,6 +18,8 @@ CASES = {
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
+    "betabefore": ("BETA_BODY", "BETA_ARG", "BETA_PARENT"),
+    "betaafter": ("BETA_RESULT",),
     "rootcheck": ("ROOT_INFERRED", "ROOT_GOAL", "ROOT_OTHER"),
     "dangling": ("DANGLING",),
     "names": ("ALIAS", "GOAL"),
@@ -354,6 +356,7 @@ def check(lean, compiler, out, modules):
         "Reads read q.carrier t := by",
         "equalRows_read",
     )
+    beta_readback.check(run)
     heads = check_module(
         run, "RuntimeHeadCheck",
         {ns + "Root.signature_sorts": ("propext",), **{ns + "Root." + t: usual for t in (
