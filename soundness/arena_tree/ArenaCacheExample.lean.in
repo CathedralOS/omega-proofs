@@ -1,0 +1,178 @@
+namespace Omega.Strengthening.Runtime.Example.InferenceTree.ArenaCache
+open ArenaGrants StoredGraph CacheScope.Session RecursiveInference Omega.DriverFlow.Handles
+
+private abbrev domain : Key := @@domain@@
+private abbrev variableKey : Key := @@variableKey@@
+private abbrev appKey : Key := @@appKey@@
+private abbrev lambdaKey : Key := @@lambdaKey@@
+private abbrev piResult : Key := @@piResult@@
+private abbrev carrier : Key := @@carrier@@
+private abbrev successor : Key := @@successor@@
+private abbrev empty : Table Key := fun _ => none
+private abbrev beforeCompare : Table Key := @@before@@
+private abbrev afterCompare : Table Key := @@returned@@
+private abbrev afterApplication : Table Key := @@appReturn@@
+private abbrev finalTable : Table Key := @@final@@
+
+-- The public run allocates the comparison carrier, its successor, then the
+-- result Pi. The allocator consumes these handles only when the emitted
+-- physical row matches the requested constructor and fields.
+private abbrev Heap := List Key
+private abbrev initialHeap : Heap := [carrier,successor,piResult]
+private abbrev State := Nat × Heap × Table Key
+private def available (h : Key) (heap : Heap) := if h ∈ heap then none else reader h
+
+private def insertSort (l : Nat) : Heap → Option (Key × Heap)
+  | [] => none
+  | h::rest => do
+    let .sort level ← reader h | none
+    guard (level = l)
+    return (h,rest)
+
+private def primitive (compare : List Key → State → Key → Key → Key → Option (Bool × State)) :
+    ArenaOperations Heap where
+  leaves := {
+    required := fun h s => (available h s).map fun _ => if h = appKey ∨ h = variableKey then 1 else 0
+    scope := fun xs s => (if xs = [domain] then 1 else 0,s)
+    read := available
+    shift := fun h d s => do
+      let .constant _ ← available h s | none
+      guard (d = 1)
+      return (h,s)
+    insertSort := insertSort
+    instantiate := fun h s => if (available h s).isSome then (.ok h,s) else (.error 0,s) }
+  insertApply := fun _ _ _ => none
+  insertPi := fun d b s => do
+    let h::rest := s | none
+    let .pi dom cod ← reader h | none
+    guard (dom = d ∧ cod = b)
+    return (h,rest)
+  replace := fun b x s => do
+    let .constant _ ← available b s | none
+    let .variable _ ← available x s | none
+    return (b,s)
+  compare := compare
+
+private abbrev child := primitive (fun _ _ _ _ _ => none)
+private def inferCarrier (st : State) (xs : List Key) (k : Key) := do
+  guard (xs = [domain])
+  memoized reader ids pre child.core child.cache 1 [a] k st
+
+private def compare (xs : List Key) (st : State) (left right k : Key) : Option (Bool × State) := do
+  let (ty,after) ← inferCarrier st xs k
+  let (some last,.ok (.complete verdict)) :=
+    Root.compareQuery reader pre v ds child.core.heads (ArenaComparison.shared ids reader pre child xs)
+      ⟨left,right,k⟩ ty (some after) | none
+  return (verdict,last)
+
+private abbrev arena := primitive compare
+private def run (ops : ArenaOperations Heap) :=
+  memoized reader ids pre ops.core ops.cache 3 [] lambdaKey (2,initialHeap,empty)
+
+theorem carrier_formation :
+    memoized reader ids pre child.core child.cache 1 [a] carrier (0,[successor,piResult],beforeCompare) =
+      some (successor,0,[piResult],afterCompare) ∧
+    ArenaComparison.shared ids reader pre child [domain] (some (0,[piResult],afterCompare)) carrier successor =
+      (some (0,[piResult],afterCompare),.ok false) := ⟨rfl,rfl⟩
+
+private abbrev startCarrier : State := (0,[successor,piResult],beforeCompare)
+private abbrev endCarrier : State := (0,[piResult],afterCompare)
+private abbrev ctx : Locals := ⟨1,.ext .empty (.const 1)⟩
+private abbrev carrierRequest : Request Locals Key := ⟨ctx,carrier,true,0⟩
+private abbrev parents : List (Slot Locals Key) :=
+  [.memo ⟨ctx,appKey,false,1⟩,.pending ⟨"LambdaBody",some .inferred,.inferred⟩,
+   .memo ⟨⟨0,.empty⟩,lambdaKey,true,0⟩]
+private abbrev argumentFrame : Omega.DriverFlow.Frame := ⟨"Compared.Argument",some .converted,.inferred⟩
+private abbrev savedFrame : Omega.DriverFlow.Frame := ⟨"ConversionScope",some .converted,.converted⟩
+private abbrev conversionFrame : Omega.DriverFlow.Frame := ⟨"Conversion",none,.converted⟩
+private abbrev waiting := push [savedFrame,conversionFrame] (.pending argumentFrame :: parents)
+private abbrev program := Omega.DriverFlow.Compiled.program
+private abbrev wiring := Omega.DriverFlow.Handles.Compiled.operands
+
+-- The completed argument-domain inference schedules conversion. Its shared
+-- sort continuation then requests the carrier while both parent misses wait.
+theorem carrier_scheduled :
+    Run wiring program
+      ⟨.inferred @@domainType@@,.pending ⟨"ApplyDomain",some .inferred,.inferred⟩ :: parents,beforeCompare⟩
+      ⟨.infer carrierRequest,waiting,beforeCompare⟩ [] := by
+  let domainFrame : Omega.DriverFlow.Frame := ⟨"ApplyDomain",some .inferred,.inferred⟩
+  have argumentReturned : Run wiring program
+      ⟨.inferred @@domainType@@,.pending domainFrame :: parents,beforeCompare⟩
+      ⟨.run "Convert" .converted,.pending argumentFrame :: parents,beforeCompare⟩ [] :=
+    .next .start (.parent ⟨.frame domainFrame,[argumentFrame],.run "Convert" .converted⟩
+      (by decide) rfl (by decide) rfl rfl)
+  exact .next argumentReturned (.fresh ⟨.op "Convert" .converted,[savedFrame,conversionFrame],.run "Infer" .inferred⟩
+    (by decide) rfl (by decide) rfl)
+
+private def carrierChild : ArenaComparison.Child reader v pre ds child [] startCarrier [domain] carrier successor endCarrier where
+  ranked := [a]
+  query := carrierRequest
+  stack := waiting
+  writes := [⟨carrierRequest,successor⟩]
+  locals := rfl
+  context := rfl
+  term := rfl
+  run := by
+    have suspended : Invocation wiring program waiting carrierRequest beforeCompare
+        ⟨.inferred successor,.memo carrierRequest :: waiting,beforeCompare⟩ [] :=
+      .next .start (by intro h impossible; cases impossible)
+        (.miss ⟨.op "Infer" .inferred,[remember],.delivered .inferred⟩ (by decide) rfl
+          (fs:=[]) rfl rfl rfl)
+    exact .next suspended (by intro h _ eq; cases eq)
+      (.record ⟨.frame remember,[],.delivered .inferred⟩ (by decide) rfl)
+  fresh := by
+    intro w member
+    obtain rfl := List.mem_singleton.mp member
+    refine ⟨[a],(0,[successor,piResult]),rfl,?_,rfl,.literal (l:=0) rfl (by decide) rfl⟩
+    intro impossible
+    contradiction
+
+private abbrev physicalCalls := ArenaComparison.calls reader v pre ds child inferCarrier []
+
+theorem carrier_callback :
+    physicalCalls.infer (some startCarrier) [domain] carrier successor (some endCarrier) :=
+  ⟨startCarrier,endCarrier,rfl,rfl,carrier_formation.1,⟨carrierChild⟩⟩
+
+theorem carrier_comparison_receipt :
+    Root.PiReceipt reader pre v ds child.core.heads (ArenaComparison.shared ids reader pre child)
+      physicalCalls 1 (some startCarrier) [domain] domain domain carrier true (some endCarrier) :=
+  ⟨successor,some endCarrier,0,endCarrier.2,0,endCarrier.2,.complete true,carrier_callback,rfl,rfl,rfl,rfl⟩
+
+-- Rust records the application's incoming and outgoing tables around its
+-- own write. The substitution returns the domain unchanged. Pi allocation
+-- subsequently consumes the final recorded row with that same entry live.
+theorem after_comparison :
+    compare [domain] (0,[successor,piResult],beforeCompare) domain domain carrier =
+      some (true,0,[piResult],afterCompare) ∧
+    arena.core.replace domain variableKey ([piResult],afterCompare) =
+      some (domain,[piResult],afterCompare) ∧
+    arena.core.insertPi domain domain ([piResult],afterApplication) =
+      some (piResult,[],afterApplication) ∧
+    beforeCompare (0,carrier) = none ∧ afterCompare (0,carrier) = some successor :=
+  ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+theorem observed_result : run arena = some (piResult,0,[],finalTable) := by cbv
+
+-- Keep the comparison verdict and heap, but replay its incoming table in
+-- place of the table returned by its nested inference. The lambda still
+-- synthesizes the same Pi, and the private carrier write is missing.
+private def losesWrite := primitive (fun xs st x d c => do
+  let (eq,budget,s,_) ← compare xs st x d c
+  return (eq,budget,s,st.2.2))
+
+theorem lost_carrier :
+    (run losesWrite).map (fun (k,_,_,m) => (k,m (0,carrier))) = some (piResult,none) ∧
+    finalTable (0,carrier) = some successor := by cbv
+
+theorem wrong_substitution :
+    run {arena with replace := fun _ x s => some (x,s)} = none := by cbv
+
+#print axioms after_comparison
+#print axioms carrier_formation
+#print axioms carrier_scheduled
+#print axioms carrier_callback
+#print axioms carrier_comparison_receipt
+#print axioms observed_result
+#print axioms lost_carrier
+#print axioms wrong_substitution
+end Omega.Strengthening.Runtime.Example.InferenceTree.ArenaCache

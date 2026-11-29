@@ -5,6 +5,7 @@ from pathlib import Path
 
 from soundness.inference_cache import transcript_check
 from soundness.arena_tree import scope_observer
+from soundness.driver_flow import arena_cache_access
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
     application_map,
@@ -356,6 +357,7 @@ def check(lean, compiler, out, modules):
         "arena_application_return",
     )
     mir = compile_mir(compiler)
+    arena_cache_access.check(mir)
     signature_check.check(run, compiler, CACHE, mir)
     sort_calls.check(run, compiler, CACHE, mir)
     machine = check_module(
@@ -566,12 +568,25 @@ def check(lean, compiler, out, modules):
         "RecursiveCacheExample.measured_physical_execution": usual,
         "RecursiveCacheExample.swapped_siblings_refused": usual,
         "RecursiveCacheExample.changed_input_refused": usual,
+        "InferenceTree.ArenaCache.carrier_scheduled": ("propext",),
+        "SummaryTrace.physical_summary_trace": usual,
+        "SummaryTrace.incorrect_summary_refused": (),
+        "SummaryTrace.altered_insertion_refused": (),
+        "SummaryTrace.measured_domain_closed": usual,
+        "SummaryTrace.allocation_roster": usual,
+        "SummaryTrace.allocation_receipt": usual,
+        "SummaryTrace.returned_pi_allocated": usual,
         "CheckJournal.checked_callbacks": ("propext",),
         "CheckJournal.ordered_positions": ("propext",),
         "CheckJournal.direct_callbacks": ("propext",),
+        **{"InferenceTree.ArenaCache." + name: usual for name in
+           ("carrier_formation", "after_comparison", "observed_result", "lost_carrier", "wrong_substitution",
+            "carrier_callback", "carrier_comparison_receipt")},
     }
     for name, axioms in transcript_reports.items():
         expected = f"'{ns}Example.{name}' depends on axioms: [{', '.join(axioms)}]"
+        if not axioms:
+            expected = f"'{ns}Example.{name}' does not depend on any axioms"
         if expected not in " ".join(log.split()):
             raise RuntimeError(f"Missing axiom report for {name}:\n{log}")
     shared_check = f"'{ns}Example.CheckSessionExample.shared_check' depends on axioms: [propext, Quot.sound]"

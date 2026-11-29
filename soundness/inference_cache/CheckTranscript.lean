@@ -2,6 +2,7 @@ import CheckCallLog
 import CallAlignment
 import CheckSession
 import PhysicalScopeDriver
+import ArenaComparison
 
 namespace Omega.Strengthening.Runtime.CheckTranscript
 open ArenaGrants StoredGraph CacheScope.Session RecursiveInference Omega.DriverFlow.Handles
@@ -10,9 +11,11 @@ open Omega.DriverFlow Omega.DriverFlow.RootCheck
 -- The raw Check executes its supplied physical inference operation on the
 -- same state as normalization and comparison. It does not take a replay depth.
 structure Operations (σ : Type) where
-  core : RecursiveInference.Operations (σ × Table Key)
-  cache : LeafCache.Primitives (Nat × σ)
+  arena : ArenaOperations σ
   infer : CheckFormedEffects.Infer (σ × Table Key)
+
+abbrev Operations.core (p : Operations σ) := p.arena.core
+abbrev Operations.cache (p : Operations σ) := p.arena.cache
 
 abbrev Select (σ : Type) := List DeclarationEntry → Key → Key → (Nat × σ) → Operations σ
 
@@ -36,6 +39,9 @@ abbrev Events := List (CallTrace.Event Key Locals Key)
 def session (p : Operations σ) (log : Events) (f : CallAlignment.Calls) : CheckSession.Session σ :=
   ⟨p.core,p.cache,RecordedScopes.calls log,f.height⟩
 
+-- Rust stores the largest required binder count in a u32.
+abbrev bindingLimit : Nat := 2^32 - 1
+
 structure Capture (read : Reader) (v : View ids) (pre : List DeclarationEntry)
     (ds : List (DeclRow (Fin ids.length))) (p : Operations σ) (w goal : Key) where
   host : Host Key Locals Key
@@ -45,18 +51,28 @@ structure Capture (read : Reader) (v : View ids) (pre : List DeclarationEntry)
   steps : PhysicalScopeDriver.Execution [] host (.ready (publicCheck w goal) [] (fun _ => none)) finalTable writes log
   edges : ScopeHistory.Edges
   scopeReturns : log.scopes [] edges
-  limit : Nat
-  primitives : RecursiveInference.Effects read v pre ds p.core
-  changes : CacheChanges read v ds limit (ScopeHistory.registry v ds [] edges) p.core p.cache
+  arenaCalls : ArenaComparison.Evidence read v pre ds p.arena p.infer bindingLimit (RecordedScopes.calls log.events)
 
 variable {read : Reader} {ids : List Key} {v : View ids} {pre : List DeclarationEntry}
     {ds : List (DeclRow (Fin ids.length))} {p : Operations σ}
 
 abbrev Capture.journal (c : Capture read v pre ds p w goal) := c.log.events
 
-def Capture.evidence (c : Capture read v pre ds p w goal) (f : CallAlignment.Calls) :
+theorem Capture.changes (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds) (c : Capture read v pre ds p w goal) :
+    CacheChanges read v ds bindingLimit (ScopeHistory.registry v ds [] c.edges) p.core p.cache where
+  covered := c.arenaCalls.allocations.covered
+  row := fun found => c.arenaCalls.allocations.row found
+  closed := fun ranked => c.arenaCalls.allocations.summary.closed live ranked
+  heads := p.arena.heads_table
+  allocation := p.arena.allocation_table
+  shift := p.arena.shift_table
+  instantiate := p.arena.instantiate_table
+  substitute := p.arena.substitute_table
+  comparison := fun _ ok => c.arenaCalls.writes live packed (PhysicalScopeDriver.completed c.steps c.scopeReturns) ok
+
+def Capture.evidence (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds) (c : Capture read v pre ds p w goal) (f : CallAlignment.Calls) :
     CheckSession.Evidence read v pre ds (session p c.journal f) :=
-  ⟨c.limit,c.edges,PhysicalScopeDriver.completed c.steps c.scopeReturns,c.primitives,c.changes⟩
+  ⟨bindingLimit,c.edges,PhysicalScopeDriver.completed c.steps c.scopeReturns,c.arenaCalls.effects,c.changes live packed⟩
 
 theorem Capture.forest (c : Capture read v pre ds p w goal) :
     ∃ f, CallNesting.callForest (fun _ => none) c.journal = some f ∧
@@ -117,7 +133,7 @@ theorem body_checked (live : reindex read ids = some v) (packed : projectDeclara
         have again := repeatAll (CheckSession.operations read pre v ds
           (session (choose pre w goal (budget,heap)) capture.journal forest)).infer
           (fun _ h => localRuns.replay h)
-        exact (CheckSession.checked live packed (capture.evidence forest)
+        exact (CheckSession.checked live packed (capture.evidence live packed forest)
           CheckFormedSound.Bound.empty PhysicalHistory.empty again).1
 
 theorem authorized (live : reindex read ids = some v) (decls : projectDeclarations v actual = some ds)
@@ -137,6 +153,7 @@ theorem authorized (live : reindex read ids = some v) (decls : projectDeclaratio
 
 #print axioms body_checked
 #print axioms authorized
+#print axioms Capture.changes
 #print axioms Capture.forest
 #print axioms Supported.replay
 end Omega.Strengthening.Runtime.CheckTranscript
