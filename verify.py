@@ -937,6 +937,44 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def positive_natural_ports():
+    zero = "|nat|::Nat::Zero"
+    def control(machine, old, new):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`",
+                                          "no available equality proves"))
+    def port(name, wrapper, controls):
+        equiv = name.startswith("Equiv.")
+        return Port(name, "MathlibPositiveNaturals", "PositiveNaturals." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="positive_naturals.omg",
+                    source_dependencies=("law.omg", "subtraction.omg"),
+                    mathlib_module="Mathlib.Data.PNat.Equiv" if equiv else "Mathlib.Order.SuccPred.PNat",
+                    axiom_dependencies=("Quot.sound",) if equiv else ("propext",), replay=False)
+
+    for name, wrapper, machine, before, after in [
+        ("Equiv.pnatEquivNat_apply", "forward", "forward_is_pred", "forward(k), |difference|::pred(value(k))",
+         "forward(k), value(k)"),
+        ("Equiv.pnatEquivNat_symm_apply", "backward", "backward_is_succ",
+         "backward(n), |nat|::Nat::Succ { prev: n }", "backward(n), n"),
+        ("PNat.succ_eq_add_one", "succAddOne", "succ_eq_add_one", "order_succ(k), plus_one(k)", "order_succ(k), value(k)"),
+        ("PNat.instSuccAddOrder._proof_1", "succReflexive", "successor_reflexive", "order_succ(k), order_succ(k)",
+         "order_succ(k), value(k)"),
+        ("PNat.instSuccOrder._proof_1", "oneNonzero", "one_is_nonzero", f"sub(one(), |nat|::add({zero}, one()))",
+         f"sub(one(), |nat|::add({zero}, {zero}))"),
+        ("PNat.instNoMaxOrder", "noMax", "no_maximum", "value(k) }, value(larger_index(k))",
+         "value(k) }, value(k)"),
+    ]:
+        yield port(name, wrapper, [control(machine, before, after)])
+
+    controls = []
+    for source, target in [("succ_le", "plus_one_le"), ("plus_one_le", "succ_le")]:
+        machine = f"{source}_implies_{target}"
+        claim = f"{target}(a, b), {zero}"
+        controls.extend([control(machine, f"requires |proof|::Identity::<|nat|::Nat>({source}(a, b), {zero})\n", ""),
+                         control(machine, f"ensures |proof|::Identity::<|nat|::Nat>({claim})",
+                                 f"ensures |proof|::Identity::<|nat|::Nat>({target}(b, a), {zero})")])
+    yield port("PNat.instSuccOrder._proof_2", "compareSelf", controls)
+
+
 def first_prime_ports():
     words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"]
     def numeral(i):
@@ -2099,6 +2137,7 @@ PORTS = (
     *natural_unit_ports(),
     *integer_nat_abs_ports(),
     *first_prime_ports(),
+    *positive_natural_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),

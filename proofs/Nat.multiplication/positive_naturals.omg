@@ -1,0 +1,86 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+
+// An arbitrary positive natural has value k+1 for a unique natural k.
+
+machine one() -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: |nat|::Nat::Zero }) }
+}
+
+machine value(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: k }) }
+}
+
+machine forward(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|difference|::sub(value(k), one())) }
+}
+
+machine backward(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (value(n)) }
+}
+
+machine larger_index(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: k }) }
+}
+
+machine order_succ(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (value(larger_index(k))) }
+}
+
+machine plus_one(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::add(value(k), one())) }
+}
+
+machine succ_le(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|difference|::sub(order_succ(a), value(b))) }
+}
+
+machine plus_one_le(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|difference|::sub(plus_one(a), value(b))) }
+}
+
+public machine forward_is_pred(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(forward(k), |difference|::pred(value(k)))
+{}
+
+public machine backward_is_succ(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(backward(n), |nat|::Nat::Succ { prev: n })
+{}
+
+public machine succ_eq_add_one(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(order_succ(k), plus_one(k))
+{}
+
+public machine successor_reflexive(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(order_succ(k), order_succ(k))
+{}
+
+public machine no_maximum(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: value(k) }, value(larger_index(k))), |nat|::Nat::Zero)
+{
+    |difference|::sub_self(order_succ(k));
+}
+
+public machine one_is_nonzero()
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(one(), |nat|::add(|nat|::Nat::Zero, one())), |nat|::Nat::Zero)
+{}
+
+public machine succ_le_implies_plus_one_le(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(succ_le(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(plus_one_le(a, b), |nat|::Nat::Zero)
+{}
+
+public machine plus_one_le_implies_succ_le(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(plus_one_le(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(succ_le(a, b), |nat|::Nat::Zero)
+{}
