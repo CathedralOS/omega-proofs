@@ -1,0 +1,33 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let bind_fun_some_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        |ops|::bind::<A, A>(|opt|::some::<A>(), x),
+        x);
+
+public machine bind_fun_some<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures bind_fun_some_statement::<A>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
+
+let bind_fun_none_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<A>): |proof|::Type<v> =
+    |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::bind::<A, B>(|ops|::ignore_and_return_none::<A, B>(), x),
+        |opt|::none::<B>());
+
+public machine bind_fun_none<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures bind_fun_none_statement::<A, B>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}

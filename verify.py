@@ -38,6 +38,94 @@ class Port:
     source_dependencies: tuple[str, ...] = ()
 
 
+def option_consumer_ports():
+    def equation(name, group, original, replacement, *, case=None, axioms=()):
+        diagnostic = f"cannot prove ensures contract for `{name}`"
+        if case:
+            diagnostic += f" in the case `{case}`"
+        controls = [NegativeControl(original, replacement, (diagnostic, "no available equality proves the stated Identity"))]
+        if name == "bind_assoc":
+            for label, arm in (("None", "None -> {},\n"), ("Some", "Some { value } -> {}\n")):
+                controls.append(NegativeControl(
+                    "        |opt|::Option::" + arm, "",
+                    (f"match over `Option` does not cover `Option::{label}`",),
+                ))
+        return Port(
+            f"Option.{name}", "OptionConsumers", f"OptionConsumers.{name}", controls,
+            source_directory="Option.map_equations", source_name=f"{group}.omg",
+            source_dependencies=("definitions.omg", "bind_operations.omg"),
+            axiom_dependencies=axioms, replay=False,
+        )
+
+    yield equation(
+        "bind_none", "bind_constructors",
+        "(f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(\n"
+        "        |ops|::bind::<A, B>(f, |opt|::none::<A>()),\n"
+        "        |opt|::none::<B>())",
+        "(x: |opt|::Option<A>) -> (f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(\n"
+        "        |ops|::bind::<A, B>(f, x),\n"
+        "        |opt|::none::<B>())",
+    )
+    yield equation(
+        "bind_some", "bind_constructors",
+        "        f(a));",
+        "        |opt|::none::<B>());",
+    )
+    yield equation(
+        "bind_fun_some", "bind_identity",
+        "        x);",
+        "        |opt|::none::<A>());",
+        case="Some",
+    )
+    yield equation(
+        "bind_fun_none", "bind_identity",
+        "|proof|::Type<v> =\n    |proof|::Identity::<|opt|::Option<B>>(\n"
+        "        |ops|::bind::<A, B>(|ops|::ignore_and_return_none::<A, B>(), x),",
+        "|proof|::Type<max(u, v)> =\n"
+        "    (f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(\n"
+        "        |ops|::bind::<A, B>(f, x),",
+        case="Some",
+    )
+    yield equation(
+        "bind_assoc", "bind_assoc",
+        "        |ops|::bind::<A, C>(|ops|::compose::<A, |opt|::Option<B>, |opt|::Option<C>>(|ops|::bind::<B, C>(g), f), x));",
+        "        |opt|::none::<C>());",
+        case="Some",
+    )
+    yield equation(
+        "join_none", "join_constructors",
+        "|proof|::Identity::<|opt|::Option<A>>(\n"
+        "        |ops|::join::<A>(|opt|::none::<|opt|::Option<A>>()),\n"
+        "        |opt|::none::<A>())",
+        "|proof|::Identity::<|opt|::Option<|opt|::Option<A>>>(\n"
+        "        |ops|::join::<|opt|::Option<A>>(|opt|::none::<|opt|::Option<|opt|::Option<A>>>()),\n"
+        "        |opt|::some::<|opt|::Option<A>>(|opt|::none::<A>()))",
+    )
+    yield equation(
+        "join_some", "join_constructors",
+        "        x);",
+        "        |opt|::none::<A>());",
+    )
+    yield equation(
+        "map_eq_bind", "bind_map",
+        "        |ops|::bind::<A, B>(|ops|::compose::<A, B, |opt|::Option<B>>(|opt|::some::<B>(), f), x));",
+        "        |opt|::none::<B>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "bind_map", "bind_map",
+        "        |ops|::bind::<A, C>(|ops|::compose::<A, B, |opt|::Option<C>>(g, f), x));",
+        "        |opt|::none::<C>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "map_bind", "bind_map",
+        "        |ops|::bind::<A, C>(|ops|::compose::<A, |opt|::Option<B>, |opt|::Option<C>>(|opt|::map::<B, C>(g), f), x));",
+        "        |opt|::none::<C>());",
+        case="Some", axioms=("propext",),
+    )
+
+
 def boolean_parameters(arity):
     return ", ".join(f"b{i}: bool" for i in range(arity))
 
@@ -292,6 +380,7 @@ PORTS = (
             )),
         ],
     ),
+    *option_consumer_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(

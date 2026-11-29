@@ -1,0 +1,19 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let join_none_statement<u: |proof|::Level, A: |proof|::Type<u>>(): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        |ops|::join::<A>(|opt|::none::<|opt|::Option<A>>()),
+        |opt|::none::<A>());
+
+public machine join_none<u: |proof|::Level, A: |proof|::Type<u>>()
+ensures join_none_statement::<A>() {}
+
+let join_some_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        |ops|::join::<A>(|opt|::some::<|opt|::Option<A>>(x)),
+        x);
+
+public machine join_some<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures join_some_statement::<A>(x) {}

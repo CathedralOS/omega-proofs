@@ -1,0 +1,51 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let map_eq_bind_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(
+        |opt|::map::<A, B>(f, x),
+        |ops|::bind::<A, B>(|ops|::compose::<A, B, |opt|::Option<B>>(|opt|::some::<B>(), f), x));
+
+public machine map_eq_bind<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures map_eq_bind_statement::<A, B>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
+
+let bind_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x: |opt|::Option<A>): |proof|::Type<max(u, max(v, w))> =
+    (f: A -> B) -> (g: B -> |opt|::Option<C>) -> |proof|::Identity::<|opt|::Option<C>>(
+        |ops|::bind::<B, C>(g, |opt|::map::<A, B>(f, x)),
+        |ops|::bind::<A, C>(|ops|::compose::<A, B, |opt|::Option<C>>(g, f), x));
+
+public machine bind_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x [erased]: |opt|::Option<A>)
+ensures bind_map_statement::<A, B, C>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
+
+let map_bind_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x: |opt|::Option<A>): |proof|::Type<max(u, max(v, w))> =
+    (f: A -> |opt|::Option<B>) -> (g: B -> C) -> |proof|::Identity::<|opt|::Option<C>>(
+        |opt|::map::<B, C>(g, |ops|::bind::<A, B>(f, x)),
+        |ops|::bind::<A, C>(|ops|::compose::<A, |opt|::Option<B>, |opt|::Option<C>>(|opt|::map::<B, C>(g), f), x));
+
+public machine map_bind<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x [erased]: |opt|::Option<A>)
+ensures map_bind_statement::<A, B, C>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
