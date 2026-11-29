@@ -82,6 +82,7 @@ REPORTS = {
     "PairInterpretation": ("Omega.Consistency.Pairs.", "*formation formation_kind +projections +components +extensional +eta"),
     "PairSyntax": ("", ""),
     "PairRules": ("Omega.DependentPairs.", "*fundamental *no_closed_witness"),
+    "PairEmbedding": ("Omega.DependentPairs.Embedding.", "recover +of_core"),
     "PairDispatch": ("Omega.DependentPairs.Dispatch.", "exact_schedule successful_children inferred_projection checked_pair +pair_sound *Trace.sound *complete_pair"),
     "PairExamples": ("Omega.DependentPairs.Examples.", "mixed_values *mixed_distinguishes strict_pairs dependent_eta dependent_frames"),
 }
