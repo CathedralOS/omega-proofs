@@ -225,6 +225,26 @@ fn sort_case() {
     let inferred = infer_type(&mut arena, &context, subject, &mut Budget::default()).unwrap();
     let head =
         weak_head_normalize(&mut arena, &signature, inferred, &mut Budget::default()).unwrap();
+    let pair_budget = 3;
+    let mut shared = Budget::new(pair_budget);
+    let left_head = weak_head_normalize(&mut arena, &signature, inferred, &mut shared).unwrap();
+    assert_eq!(left_head, head);
+    let left_remaining = shared.remaining();
+    let right_head = weak_head_normalize(&mut arena, &signature, beta, &mut shared).unwrap();
+    assert_eq!(right_head, head);
+    let right_remaining = shared.remaining();
+    assert_eq!((left_remaining, right_remaining), (1, 0));
+    let mut short = Budget::new(pair_budget - 1);
+    assert_eq!(
+        weak_head_normalize(&mut arena, &signature, inferred, &mut short).unwrap(),
+        left_head
+    );
+    assert!(matches!(
+        weak_head_normalize(&mut arena, &signature, beta, &mut short),
+        Err(CoreError::StepCeiling)
+    ));
+    mathematical_kernel::check_type(&mut arena, &context, subject, beta, &mut Budget::default())
+        .unwrap();
     let Sort::Type(Level::Constant(level)) =
         infer_sort(&mut arena, &context, subject, &mut Budget::default()).unwrap()
     else {
@@ -276,6 +296,7 @@ fn sort_case() {
 
     println!("physical case exposure");
     println!("physical level {level}");
+    println!("physical budget {pair_budget} {left_remaining} {right_remaining}");
     let mut seen = Vec::new();
     for h in [
         u3, beta, alias, subject, non_type, inferred, head, requested,

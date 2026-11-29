@@ -89,6 +89,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimeSignatureLoop",
             "RuntimeCheck",
             "RuntimeHeadCheck",
+            "RuntimeHeadMachine",
             "SortProgram",
             "RuntimeHeadReduction",
             "RuntimeSortCallback",
