@@ -22,6 +22,10 @@ from soundness.arena_tree import scope_observer as scope
 from soundness.ground.driver import matching
 
 REVISION = "cb249322cc95d22f5fe97c40732eda6cf3042f7b"
+RESTORED = "eb0407873f41765f4691feda22b701634b0f685d"
+KERNEL_TREE = "9a0c8407a7c2556922c93dfea067fbd357a4b09a"
+BEFORE_RESTORE = "af290ab696d6833b40938e989ea859a7924296aa"
+BEFORE_RESTORE_TREE = "47204e188fb5a6c9a7a16d6b115694a9a0a97315"
 HERE = Path(__file__).resolve().parent
 require = cache_journal.require
 once = scope.replace_once
@@ -90,15 +94,16 @@ class Capture:
         return {name: case.run for name, case in self.cases.items()}
 
 
-def instrument(source):
+def instrument(source, *, carrier_first=False):
     # Keep the observer's spelling of every physical frame and closure query.
     source = scheduler_observer.instrument(source, once)
     hook = (HERE / "cache_journal.rs.in").read_text(encoding="utf8")
     start = hook.index("            let mut entries:")
     stop = hook.index('            println!("{line}");', start)
-    hook = (
-        hook[:start]
-        + """            let mut entries: Vec<_> = self.types.iter()
+    if not carrier_first:
+        hook = (
+            hook[:start]
+            + """            let mut entries: Vec<_> = self.types.iter()
                 .map(|(&(id,h),&ty)| (id.0,h.arena_index(),h.generation(),ty)).collect();
             for (slot,cell) in self.scope_zero.iter().enumerate() {
                 if let Some((generation,ty)) = cell { entries.push((0,slot.try_into().unwrap(),*generation,*ty)); }
@@ -106,8 +111,8 @@ def instrument(source):
             entries.sort_unstable_by_key(|&(scope,slot,generation,_)| (scope,slot,generation));
             for (id,slot,generation,ty) in entries { write!(line, " {id}:{slot}:{generation}={}",key(ty)).unwrap(); }
 """
-        + hook[stop:]
-    )
+            + hook[stop:]
+        )
     hook = once(hook, "&self, event: &str", "&self, arena: &TermArena, event: &str")
     hook = once(
         hook,
@@ -144,6 +149,9 @@ def instrument(source):
     hit = "if let Some(ty) = inferred_types.get(scope, term) {"
     miss = "pending.push(Pending::RememberInference { scope, term });"
     store = "inferred_types.insert(scope, term, ty);"
+    if carrier_first:
+        hit = "if let Some(&ty) = inferred_types.types.get(&(scope, term)) {"
+        store = "inferred_types.types.insert((scope, term), ty);"
     source = once(
         source, hit, hit + "\n                    " + stamp("hit", "Some(ty)")
     )
@@ -158,6 +166,14 @@ def instrument(source):
     same = """if query.terms.left == query.terms.right {
                         JudgmentValue::Converted(true)
                     } else {"""
+    if carrier_first:
+        route = "                Operation::Convert(query) => {"
+        return once(
+            source,
+            route,
+            route
+            + '\n                    if scheduler_enabled() {println!("current compare delegated {}",scheduler_query(&query));}',
+        )
     return once(
         source,
         same,
@@ -210,12 +226,15 @@ def client(original, observed):
     return source
 
 
-def scratch_kernel(compiler, directory):
+def scratch_kernel(compiler, directory, *, carrier_first):
     original = compiler / scope.KERNEL
     dest = directory / "kernel"
     shutil.copytree(original, dest)
     typing = dest / "typing.rs"
-    typing.write_text(instrument(typing.read_text(encoding="utf8")), encoding="utf8")
+    typing.write_text(
+        instrument(typing.read_text(encoding="utf8"), carrier_first=carrier_first),
+        encoding="utf8",
+    )
     term = dest / "term.rs"
     text = term.read_text(encoding="utf8")
     anchor = "    pub fn get(&self, handle: TermHandle) -> Term {"
@@ -317,7 +336,7 @@ def read_dump(lines, i):
     return phase, Endpoint(witness, goal, budget, rows, summaries, tuple(ds)), at + 2
 
 
-def capture(baseline, observed, grant_output=None):
+def capture(baseline, observed, grant_output=None, *, carrier_first=False):
     intervals = check_journal.intervals(observed)
     runs = scheduler_observer.capture(observed, baseline)
     roots, public_rows = cache_journal.fixture_rows(baseline.splitlines(), "leafcache")
@@ -420,7 +439,8 @@ def capture(baseline, observed, grant_output=None):
                 )
                 if path == "identical":
                     require(
-                        l == r
+                        not carrier_first
+                        and l == r
                         and after.point
                         == scheduler_observer.Atom("converted", ("true",))
                         and before.frames == after.frames
@@ -430,7 +450,7 @@ def capture(baseline, observed, grant_output=None):
                 else:
                     require(
                         path == "delegated"
-                        and l != r
+                        and (carrier_first or l != r)
                         and after.point == scheduler_observer.Atom("Infer", (c,))
                         and after.frames[2:] == before.frames
                         and before.bindings == after.bindings
@@ -543,14 +563,11 @@ def capture(baseline, observed, grant_output=None):
     return Capture(cases, grant)
 
 
-def controls(baseline, observed):
+def controls(baseline, observed, *, carrier_first=False):
     scheduler_observer.controls(observed, baseline)
     branches = [
         line for line in observed.splitlines() if line.startswith("current compare ")
     ]
-    direct = next(
-        line for line in branches if line.startswith("current compare identical ")
-    )
     delegated = next(
         line for line in branches if line.startswith("current compare delegated ")
     )
@@ -599,20 +616,35 @@ def controls(baseline, observed):
             "returned handle absent from cache-time heap",
         ),
         (
-            direct,
-            direct.replace(" identical ", " delegated "),
-            "delegated conversion did not request the observed carrier",
-        ),
-        (
             delegated,
             delegated.replace(" delegated ", " identical "),
             "identical-handle conversion did not return directly",
         ),
         (stored, stored.rsplit(" |", 1)[0] + " |", "wrong post-insertion table"),
     )
+    if not carrier_first:
+        direct = next(
+            line for line in branches if line.startswith("current compare identical ")
+        )
+        altered += (
+            (
+                direct,
+                direct.replace(" identical ", " delegated "),
+                "delegated conversion did not request the observed carrier",
+            ),
+        )
+    else:
+        require(
+            all(line.startswith("current compare delegated ") for line in branches),
+            "unexpected fast comparison before the restore",
+        )
     for original, changed, expected in altered:
         try:
-            capture(baseline, observed.replace(original, changed, 1))
+            capture(
+                baseline,
+                observed.replace(original, changed, 1),
+                carrier_first=carrier_first,
+            )
         except ValueError as error:
             if str(error) != expected:
                 raise
@@ -647,14 +679,17 @@ def save(report):
     }
 
 
-def run(compiler, out):
+def run(compiler, out, *, carrier_first=False):
     compiler, out = Path(compiler).resolve(), Path(out).resolve()
+    revision, kernel_tree = subprocess.check_output(
+        ["git", "-C", compiler, "rev-parse", "HEAD", f"HEAD:{scope.KERNEL.as_posix()}"],
+        text=True,
+    ).splitlines()
     require(
-        subprocess.check_output(
-            ["git", "-C", compiler, "rev-parse", "HEAD"], text=True
-        ).strip()
-        == REVISION,
-        "unexpected optimized kernel revision",
+        (revision, kernel_tree) == (BEFORE_RESTORE, BEFORE_RESTORE_TREE)
+        if carrier_first
+        else revision in (REVISION, RESTORED) and kernel_tree == KERNEL_TREE,
+        "unexpected kernel revision or tree for the selected comparison path",
     )
     subprocess.run(
         [
@@ -677,7 +712,7 @@ def run(compiler, out):
         logs = []
         for name, kernel in (
             ("public", compiler / scope.KERNEL),
-            ("observed", scratch_kernel(compiler, work)),
+            ("observed", scratch_kernel(compiler, work, carrier_first=carrier_first)),
             ("grant", compiler / scope.KERNEL),
         ):
             pkg = work / name
@@ -732,8 +767,8 @@ def run(compiler, out):
             )
             (out / (name + ".log")).write_text(log, encoding="utf8")
             logs.append(log)
-    report = capture(*logs)
-    controls(*logs[:2])
+    report = capture(*logs, carrier_first=carrier_first)
+    controls(*logs[:2], carrier_first=carrier_first)
     (out / "grant.json").write_text(
         json.dumps(asdict(report.grant), indent=2) + "\n", encoding="utf8"
     )
@@ -747,5 +782,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument(
+        "--before-restore",
+        action="store_true",
+        help="Replay the reviewed carrier-first revision",
+    )
     args = p.parse_args()
-    run(args.compiler, args.out)
+    run(args.compiler, args.out, carrier_first=args.before_restore)
