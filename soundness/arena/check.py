@@ -15,7 +15,7 @@ def function(source, signature):
 
 
 def annotated(compiler):
-    storage = reviewed()["arena.rs"]
+    storage = reviewed(compiler)["arena.rs"]
     terms = reviewed_source(compiler)
 
     def accessor(name, result):
@@ -127,7 +127,7 @@ def check(verus, compiler, out):
 
 def insertion_code(compiler):
     code = annotated(compiler)
-    storage = reviewed()["arena.rs"]
+    storage = reviewed(compiler)["arena.rs"]
     body = unique_match(
         storage,
         r"pub fn insert\(&mut self, item: T\) -> Handle<T> \{\s*(self.bump_revision\(\);.*?)^    \}",

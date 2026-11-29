@@ -60,19 +60,22 @@ impl Context {
     fn with_signature(&self,signature:Signature)->(r:Self)
         ensures r.signature==signature,r.level_arity==self.level_arity,r.bindings@==self.bindings@
     @@CONTEXT_SIGNATURE@@
-    fn extend(&self,domain:TermHandle)->(r:Self)
-        ensures r.signature==self.signature,r.level_arity==self.level_arity,r.bindings@==self.bindings@.push(domain)
-    @@CONTEXT_EXTEND@@
+
 }
 trait Kernel {
     fn import(&mut self,source:u64,certificate:&Certificate)->(r:Result<Certificate,()>)
         ensures r is Ok ==> view(&r->Ok_0) == moved(source,certificate);
     fn check_signature(&mut self,declarations:&Vec<Declaration>)->(r:Result<Signature,()>)
         ensures r is Ok ==> (r->Ok_0).key@ == declarations@ && signature_formed(declarations@);
-    fn infer_sort(&mut self,context:&Context,binding:TermHandle)->(r:Result<(),()>)
-        ensures r is Ok ==> sorted(context.signature.key@,context.level_arity,context.bindings@,binding);
-    fn check_type(&mut self,context:&Context,term:TermHandle,expected:TermHandle)->(r:Result<(),()>)
-        ensures r is Ok ==> typed(context.signature.key@,context.level_arity,context.bindings@,term,expected);
+    // The single-certificate proof checks this shared driver over arbitrary
+    // binding lists. It creates one inference cache for this context.
+    fn check_certificate_context(&mut self,context:Context,bindings:&[TermHandle],term:TermHandle,expected:TermHandle)
+        ->(r:Result<(),()>)
+        requires context.bindings@.len()==0, signature_formed(context.signature.key@),
+        ensures r is Ok ==> {
+            &&& forall|i:int| 0<=i<bindings.len() ==> #[trigger] sorted(context.signature.key@,context.level_arity,bindings@.take(i),bindings@[i])
+            &&& typed(context.signature.key@,context.level_arity,bindings@,term,expected)
+        };
 }
 
 type Cache = Vec<(Vec<Declaration>, Signature)>;
@@ -143,24 +146,10 @@ fn check_item<K:Kernel>(k:&mut K,signatures:&mut Cache,source:u64,input:&Certifi
 {
     let certificate=match k.import(source,input){Ok(c)=>c,Err(_)=>return Err(Failure::Import)};
     let signature=match get_signature(k,signatures,&certificate){Ok(s)=>s,Err(_)=>return Err(Failure::Judgment)};
-    let mut context=Context::with_level_arity(@@ARITY@@).with_signature(signature);
-    let mut pos=0usize;
-    while pos<certificate.context.len()
-        invariant pos<=certificate.context.len(),cache_ok(signatures@),
-            context.signature.key@==certificate.signature@,context.level_arity==certificate.level_arity,
-            context.bindings@ == certificate.context@.take(pos as int),
-            forall|i:int| 0<=i<pos ==> #[trigger] sorted(certificate.signature@,certificate.level_arity,
-                certificate.context@.take(i),certificate.context@[i])
-        decreases certificate.context.len()-pos
-    {
-        let binding=certificate.context[pos];
-        match k.infer_sort(&context,binding){Ok(())=>(),Err(_)=>return Err(Failure::Judgment)}
-        context=context.extend(@@BINDING@@);
-        assert(certificate.context@.take(pos+1) =~= certificate.context@.take(pos as int).push(binding));
-        pos+=1;
+    let context=Context::with_level_arity(@@ARITY@@).with_signature(signature);
+    match k.check_certificate_context(context,@@BINDINGS@@,@@TERM@@,@@EXPECTED@@) {
+        Ok(())=>Ok(()),Err(_)=>Err(Failure::Judgment)
     }
-    assert(context.bindings@ =~= certificate.context@);
-    match k.check_type(&context,@@TERM@@,@@EXPECTED@@) {Ok(())=>Ok(()),Err(_)=>Err(Failure::Judgment)}
 }
 spec fn prefix(inputs:Seq<(u64,Certificate)>,n:int)->bool {
     forall|j:int| 0<=j<n ==> #[trigger] checked(moved(inputs[j].0,&inputs[j].1))

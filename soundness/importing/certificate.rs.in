@@ -20,15 +20,15 @@ spec fn view(c:&Certificate,denote:spec_fn(H)->int)->Judgment {
 }
 #[verifier::loop_isolation(false)]
 fn certificate_from(source:Source,c:&Certificate,by_syntax:&mut Intern)->(r:Result<Certificate,()>)
-    requires interns(old(by_syntax).deep_view()),hash_map_inv(&*old(by_syntax)),obeys_key_model::<H>(),syntax_key_laws(),authenticated(source),
-    ensures r matches Ok(result) ==> view(&result,|h:H|dest(h)) == view(c,|h:H|origin(source,h)) &&
+    requires interns(old(by_syntax).deep_view()),hash_map_inv(&*old(by_syntax)),obeys_key_model::<H>(),syntax_key_laws(),
+    ensures r matches Ok(result) ==> view(&result,|h:H|dest(h)) == view(c,|h:H|foreign(source,h)) &&
         interns(final(by_syntax).deep_view()) && hash_map_inv(&*final(by_syntax)),
 {
     broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
     let mut local=Local::new();
     let mut signature=Vec::new();
     let mut context=Vec::new();
-    let ghost from=|h:H|origin(source,h);
+    let ghost from=|h:H|foreign(source,h);
     let ghost to=|h:H|dest(h);
     let mut i=0usize;
     while i<c.signature.len()
@@ -46,7 +46,7 @@ fn certificate_from(source:Source,c:&Certificate,by_syntax:&mut Intern)->(r:Resu
     let mut i=0usize;
     while i<c.context.len()
         invariant i<=c.context.len(),context.len()==i,
-            forall|j:int| 0<=j<i ==> dest(#[trigger] context@[j])==origin(source,c.context@[j]),
+            forall|j:int| 0<=j<i ==> dest(#[trigger] context@[j])==foreign(source,c.context@[j]),
             local_ok(source,local@),interns(by_syntax.deep_view()),hash_map_inv(&local),hash_map_inv(&*by_syntax),
         decreases c.context.len()-i,
     {

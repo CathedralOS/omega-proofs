@@ -5,32 +5,18 @@ from pathlib import Path
 
 import verify
 from soundness.batch.check import reviewed
-from soundness.importing.check import certificate_code, composed_entry, term_code
+from soundness.importing.check import import_code, composed_entry
 from soundness.importing.formation import compose as with_formation
 from soundness.importing.receiver import compose as with_receiver
-from soundness.levels.check_rust import replace_once, unique_match
+from soundness.levels.check_rust import replace_once
 from soundness.verus_run import verify_case
 
 HERE = Path(__file__).resolve().parent
 
 
 def composed_receiver(compiler):
-    # The original exporting check has a local builder. Reuse its checked templates
-    # and public builders at their pinned source, including the generation snapshot.
-    sources = reviewed()
-    source = sources["certificate.rs"]
-    base = certificate_code(source, sources["signature.rs"], term_code(source))
-    snapshot = (HERE.parent / "importing/snapshot.rs.in").read_text(encoding="utf-8")
-    body = unique_match(
-        source,
-        r"fn share_certificate_in_place\(.*?Result<MathematicalCertificate, CoreError> \{(.*?)^    \}",
-    )
-    record = unique_match(
-        body, r"(source_generations\[slot\] = Some\(handle\.generation\(\)\);)"
-    )
-    base += "\n" + replace_once(
-        snapshot, "@@RECORD@@", record.replace("handle.generation()", "handle.1")
-    )
+    sources = reviewed(compiler)
+    base = import_code(sources["certificate.rs"], sources["signature.rs"])
     receiver = with_receiver(compiler, composed_entry(compiler, base))
     start = receiver.index(
         "// To recover a unique independently chosen semantic judgment"

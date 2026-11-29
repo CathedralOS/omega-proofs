@@ -34,9 +34,14 @@ def compose(compiler, kernel):
         "requires btree_set_wf(granted_assumptions)\n    ensures r is Ok ==> authorized",
         "requires btree_set_wf(granted_assumptions), u32::MAX<usize::MAX, obeys_key_model::<H>(),syntax_key_laws(),\n    ensures r is Ok ==> authorized",
     )
+    # Decoding supplies an arena whose currently live handles retain their
+    # meaning during in-place sharing. Carry this storage premise to the kernel.
+    body = replace_once(body, "value(r->Ok_0)==read(bytes@)", "value(r->Ok_0)==read(bytes@) && initial_meanings((r->Ok_0).arena.initial)")
+    body = replace_once(body, "expected_carrier_key@,value(r->Ok_0))", "expected_carrier_key@,value(r->Ok_0)) && initial_meanings((r->Ok_0).arena.initial)")
     # The arena token here represents the original immutable interpretation;
     # allocation/caching inside primitive calls is abstract in this projection.
     kernel = kernel.replace("_arena: &mut TermArena", "_arena: &TermArena")
+    kernel = replace_once(kernel, "arena: &mut TermArena, mut context: Context,", "arena: &TermArena, mut context: Context,")
     kernel = replace_once(
         kernel,
         "ensures r.is_ok() ==> {\n        let j=view(certificate,",

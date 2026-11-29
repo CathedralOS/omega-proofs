@@ -1,0 +1,100 @@
+verus! {
+spec fn has_roots(c:&Certificate, roots:Seq<H>)->bool {
+    &&& roots.contains(c.term) && roots.contains(c.expected)
+    &&& forall|i:int| 0<=i<c.context.len() ==> roots.contains(#[trigger] c.context@[i])
+    &&& forall|i:int| 0<=i<c.signature.len() ==> {
+        let d=#[trigger] c.signature@[i];
+        roots.contains(d.ty) && (d.body matches Some(h) ==> roots.contains(h))
+    }
+}
+
+fn push_root(roots:&mut Vec<H>,h:H)
+    ensures final(roots)@.contains(h),forall|q:H| old(roots)@.contains(q) ==> final(roots)@.contains(q),
+{
+    let ghost before=roots@;
+    roots.push(h);
+    assert forall|q:H| before.contains(q) implies roots@.contains(q) by {
+        let i=choose|i:int| 0<=i<before.len() && before[i]==q;
+        assert(roots@[i]==q);
+    }
+    assert(roots@[before.len() as int]==h);
+}
+
+#[verifier::loop_isolation(false)]
+fn roots(c:&Certificate)->(roots:Vec<H>) ensures has_roots(c,roots@) {
+    broadcast use vstd::seq::group_seq_axioms;
+    let mut roots=Vec::new();
+    for i in pos: 0..c.signature.len()
+        invariant forall|j:int| 0<=j<pos.index() ==> {
+            let d=#[trigger] c.signature@[j];
+            roots@.contains(d.ty) && (d.body matches Some(h) ==> roots@.contains(h))
+        }
+    {
+        let d=&c.signature[i];
+        push_root(&mut roots,@@ROOT_TY@@);
+        if let Some(body)=@@ROOT_BODY@@ {push_root(&mut roots,body);}
+    }
+    for i in pos: 0..c.context.len()
+        invariant
+            forall|j:int| 0<=j<c.signature.len() ==> {
+                let d=#[trigger] c.signature@[j]; roots@.contains(d.ty) && (d.body matches Some(h) ==> roots@.contains(h))
+            },
+            forall|j:int| 0<=j<pos.index() ==> roots@.contains(#[trigger] c.context@[j])
+    {
+        push_root(&mut roots,c.context[i]);
+    }
+    push_root(&mut roots,@@ROOT_LEFT@@);
+    push_root(&mut roots,@@ROOT_RIGHT@@);
+    roots
+}
+
+fn shared(id:Ghost<u64>,order:Ghost<Seq<H>>,table:&Vec<H>,h:H)->(r:H)
+    requires order@.contains(h),forall|j:int| 0<=j<order@.len() ==> {
+        let original=#[trigger] order@[j]; original.0<table.len() &&
+            dest(table@[original.0 as int])==foreign(id@,original)
+    },
+    ensures dest(r)==foreign(id@,h)
+{
+    proof {let j=choose|j:int| 0<=j<order@.len() && order@[j]==h;}
+    table[h.0 as usize]
+}
+
+#[verifier::loop_isolation(false)]
+fn share(initial:u64,c:&Certificate)->(r:Result<Certificate,()>)
+    requires initial_meanings(initial),u32::MAX < usize::MAX,obeys_key_model::<H>(),syntax_key_laws(),
+    ensures r matches Ok(result) ==> view(&result,|h:H|dest(h))==view(c,|h:H|foreign(initial,h)),
+{
+    let roots=roots(c);
+    assert(live_generations(initial));
+    let (order,slots)=postorder(initial,&roots)?;
+    let table=canonicalize(initial,&order,slots)?;
+    let id=Ghost(initial);
+    let rows=Ghost(order@);
+    let ghost from=|h:H|foreign(initial,h);
+    let ghost to=|h:H|dest(h);
+    let mut signature=Vec::new();
+    for i in pos: 0..c.signature.len()
+        invariant signature.len()==pos.index(),
+            forall|j:int| 0<=j<pos.index() ==> declaration(#[trigger] signature@[j],to)==declaration(c.signature@[j],from)
+    {
+        let d=&c.signature[i];
+        let ty=shared(id,rows,&table,@@MAP_TY@@);
+        let body=match d.body {None=>None,Some(b)=>Some(shared(id,rows,&table,@@MAP_BODY@@))};
+        signature.push(Declaration{ty,body,level_arity:d.level_arity,kind:d.kind});
+    }
+    let mut context=Vec::new();
+    for i in pos: 0..c.context.len()
+        invariant context.len()==pos.index(),
+            forall|j:int| 0<=j<pos.index() ==> dest(#[trigger] context@[j])==foreign(initial,c.context@[j])
+    {
+        let binding=c.context[i];
+        context.push(shared(id,rows,&table,@@MAP_BINDING@@));
+    }
+    let proof=shared(id,rows,&table,@@MAP_PROOF@@);
+    let expected=shared(id,rows,&table,@@MAP_EXPECTED@@);
+    let result=Certificate{signature,level_arity:c.level_arity,context,term:proof,expected};
+    assert(view(&result,to).signature =~= view(c,from).signature);
+    assert(view(&result,to).context =~= view(c,from).context);
+    Ok(result)
+}
+}

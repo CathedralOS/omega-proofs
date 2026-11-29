@@ -1,0 +1,225 @@
+// A handle is reachable when every child-closed set containing the roots contains it.
+verus! {
+spec fn reachable(id:u64, roots:Seq<H>, h:H)->bool {
+    forall|s:Set<H>| (roots.to_set().subset_of(s) &&
+        (forall|a:H,k:int| s.contains(a) && 0<=k<children_of(id,a).len() ==> s.contains(#[trigger] children_of(id,a)[k]))) ==> s.contains(h)
+}
+
+spec fn live_generations(id:u64)->bool {
+    forall|a:H,b:H| initial_live(id,a) && initial_live(id,b) && a.0==b.0 ==> a==b
+}
+
+spec fn live_within(id:u64,v:Seq<H>,n:int)->bool {
+    forall|i:int| 0<=i<v.len() ==> initial_live(id,#[trigger] v[i]) && v[i].0<n
+}
+spec fn child_before(v:Seq<H>,i:int,h:H)->bool { exists|j:int| 0<=j<i && #[trigger] v[j]==h }
+spec fn has_slot(v:Seq<H>,k:int)->bool { exists|i:int| 0<=i<v.len() && (#[trigger] v[i]).0==k }
+spec fn children_earlier(id:u64,v:Seq<H>)->bool {
+    forall|i:int,k:int| #![trigger children_of(id,v[i])[k]] 0<=i<v.len() && 0<=k<children_of(id,v[i]).len() ==>
+        child_before(v,i,children_of(id,v[i])[k])
+}
+spec fn distinct_slots(v:Seq<H>)->bool {
+    forall|i:int,j:int| 0<=i<j<v.len() ==> (#[trigger] v[i]).0!=(#[trigger] v[j]).0
+}
+spec fn ordered(id:u64,v:Seq<H>,n:int)->bool {
+    live_within(id,v,n) && children_earlier(id,v) && distinct_slots(v)
+}
+// The postorder, visited colours and pending leave markers describe the same traversal.
+// A scheduled child may already have finished, or an occurrence still on the stack will supply it.
+spec fn covered(v:Seq<H>,p:Seq<(H,bool)>,b:int,h:H)->bool {
+    v.contains(h) || exists|j:int| b<=j<p.len() && (#[trigger] p[j]).0==h
+}
+spec fn waiting(id:u64,v:Seq<H>,p:Seq<(H,bool)>,i:int)->bool {
+    p[i].1 ==> forall|k:int| 0<=k<children_of(id,p[i].0).len()
+        ==> covered(v,p,i+1,#[trigger] children_of(id,p[i].0)[k])
+}
+// Popping the top marker preserves an outstanding request for a handle if the
+// same handle is finished or rescheduled after the surviving prefix.
+proof fn carry(v:Seq<H>,p:Seq<(H,bool)>,w:Seq<H>,q:Seq<(H,bool)>,b:int,h:H)
+    requires p.len()>0, 0<=b<p.len(), covered(v,p,b,h), q.len()>=p.len()-1,
+        forall|j:int| 0<=j<p.len()-1 ==> #[trigger] q[j]==p[j],
+        forall|a:H| v.contains(a) ==> w.contains(a),
+        covered(w,q,p.len()-1,p.last().0)
+    ensures covered(w,q,b,h)
+{
+    if !v.contains(h) {
+        let j=choose|j:int| b<=j<p.len() && (#[trigger] p[j]).0==h;
+        if j==p.len()-1 && !w.contains(h) {
+            let x=choose|x:int| p.len()-1<=x<q.len() && (#[trigger] q[x]).0==p.last().0;
+            assert(q[x].0==h);
+        } else if j<p.len()-1 {assert(q[j].0==h);}
+    }
+}
+// Apply that fact to all roots and to the earlier pending parents.
+proof fn retain(id:u64,roots:Seq<H>,v:Seq<H>,p:Seq<(H,bool)>,w:Seq<H>,q:Seq<(H,bool)>)
+    requires p.len()>0, q.len()>=p.len()-1,
+        forall|j:int| 0<=j<p.len()-1 ==> #[trigger] q[j]==p[j],
+        forall|a:H| v.contains(a) ==> w.contains(a),
+        covered(w,q,p.len()-1,p.last().0),
+        forall|i:int| 0<=i<p.len() ==> waiting(id,v,p,i),
+        forall|h:H| roots.contains(h) ==> covered(v,p,0,h),
+    ensures forall|i:int| 0<=i<p.len()-1 ==> waiting(id,w,q,i),
+            forall|h:H| roots.contains(h) ==> covered(w,q,0,h)
+{
+    assert forall|h:H| roots.contains(h) implies covered(w,q,0,h) by {carry(v,p,w,q,0,h);}
+    assert forall|i:int| 0<=i<p.len()-1 implies waiting(id,w,q,i) by {
+        if q[i].1 {
+            assert(waiting(id,v,p,i));
+            assert forall|k:int| 0<=k<children_of(id,q[i].0).len()
+                implies covered(w,q,i+1,#[trigger] children_of(id,q[i].0)[k]) by {
+                carry(v,p,w,q,i+1,children_of(id,p[i].0)[k]);
+            }
+        }
+    }
+}
+#[verifier::loop_isolation(false)]
+#[verifier::exec_allows_no_decreases_clause]
+fn postorder(id:u64,roots:&[H])->(r:Result<(Vec<H>,usize),()>)
+    requires u32::MAX<usize::MAX, live_generations(id),
+    ensures r matches Ok((v,n)) ==> ordered(id,v@,n as int)
+        && (forall|h:H| roots@.contains(h) ==> v@.contains(h))
+        && (forall|h:H| v@.contains(h) ==> reachable(id,roots@,h))
+{
+    let mut pending=Vec::<(H,bool)>::new();
+    for i in 0..roots.len()
+        invariant pending.len()==i, forall|k:int| 0<=k<i ==> #[trigger] pending@[k]==(roots@[k],false)
+    {pending.push((roots[i],false));}
+    assert forall|h:H| roots@.contains(h) implies covered(Seq::empty(),pending@,0,h) by {
+        let k=choose|k:int| 0<=k<roots.len() && roots@[k]==h; assert(pending@[k].0==h);
+    }
+    assert forall|k:int| 0<=k<pending.len() implies reachable(id,roots@,(#[trigger] pending@[k]).0) by {
+        assert(roots@.contains(roots@[k])); assert(roots@.to_set().contains(roots@[k]));
+    }
+    let mut visited=Vec::<u8>::new();
+    let mut postorder=Vec::<H>::new();
+    loop
+        invariant ordered(id,postorder@,visited.len() as int),
+            forall|h:H| postorder@.contains(h) ==> reachable(id,roots@,h),
+            forall|k:int| 0<=k<pending.len() ==> reachable(id,roots@,(#[trigger] pending@[k]).0),
+            forall|h:H| roots@.contains(h) ==> covered(postorder@,pending@,0,h),
+            forall|k:int| 0<=k<pending.len() ==> waiting(id,postorder@,pending@,k),
+            forall|k:int| 0<=k<pending.len() && (#[trigger] pending@[k]).1 ==> pending@[k].0.0<visited.len() && visited@[pending@[k].0.0 as int]==1,
+            forall|i:int,j:int| 0<=i<j<pending.len() && (#[trigger] pending@[i]).1 && (#[trigger] pending@[j]).1 ==> pending@[i].0.0!=pending@[j].0.0,
+            forall|k:int| 0<=k<postorder.len() ==> visited@[(#[trigger] postorder@[k]).0 as int]==2,
+            forall|k:int| 0<=k<visited.len() && #[trigger] visited@[k]==2 ==> has_slot(postorder@,k),
+    {
+        let ghost p=pending@;
+        let ghost v=postorder@;
+        let ghost n=visited.len() as int;
+        let ghost colors=visited@;
+        let Some((handle,leaving))=pending.pop() else { return Ok((postorder,visited.len())); };
+        assert(p.last()==(handle,leaving));
+        let node=foreign_row(id,handle).ok_or(())?;
+        let slot=handle.0 as usize;
+        if leaving {
+            proof {
+                assert(waiting(id,v,p,p.len()-1));
+                assert forall|k:int| 0<=k<children_of(id,handle).len() implies v.contains(#[trigger] children_of(id,handle)[k]) by {
+                    assert(covered(v,p,p.len() as int,children_of(id,handle)[k]));
+                }
+            }
+            assert forall|k:int| 0<=k<v.len() implies (#[trigger] v[k]).0!=handle.0 by {assert(visited@[v[k].0 as int]==2); assert(visited@[slot as int]==1);}
+            visited.set(slot,@@DONE@@);
+            postorder.push(handle);
+            proof {
+                assert forall|a:H| v.contains(a) implies postorder@.contains(a) by { let x=choose|x:int| 0<=x<v.len() && #[trigger] v[x]==a; assert(postorder@[x]==a); }
+                assert(postorder@[v.len() as int]==handle); assert(postorder@.contains(handle));
+                retain(id,roots@,v,p,postorder@,pending@);
+                assert forall|i:int,k:int| #![trigger children_of(id,postorder@[i])[k]] 0<=i<postorder.len() && 0<=k<children_of(id,postorder@[i]).len()
+                    implies child_before(postorder@,i,children_of(id,postorder@[i])[k]) by {
+                    if i<v.len() {
+                        assert(child_before(v,i,children_of(id,v[i])[k]));
+                        let j=choose|j:int| 0<=j<i && #[trigger] v[j]==children_of(id,v[i])[k];
+                        assert(postorder@[j]==v[j]);
+                    } else {
+                        let j=choose|j:int| 0<=j<v.len() && #[trigger] v[j]==children_of(id,handle)[k];
+                        assert(postorder@[j]==v[j]);
+                    }
+                }
+            }
+            assert forall|k:int| 0<=k<visited.len() && #[trigger] visited@[k]==2 implies has_slot(postorder@,k) by {
+                if k==slot {assert(postorder@[v.len() as int].0==k);}
+                else { assert(has_slot(v,k)); let i=choose|i:int| 0<=i<v.len() && (#[trigger] v[i]).0==k; assert(postorder@[i]==v[i]);}
+            }
+            assert forall|i:int| 0<=i<postorder.len() implies initial_live(id,#[trigger] postorder@[i]) && postorder@[i].0<visited.len() by {
+                if i<v.len() {assert(v[i]==postorder@[i]); assert(initial_live(id,v[i]));}
+            }
+            assert forall|i:int,j:int| 0<=i<j<postorder.len() implies (#[trigger] postorder@[i]).0!=(#[trigger] postorder@[j]).0 by {
+                assert(v[i]==postorder@[i]); if j<v.len(){assert(v[j]==postorder@[j]);}
+            }
+            assert forall|h:H| postorder@.contains(h) implies reachable(id,roots@,h) by {
+                let j=choose|j:int| 0<=j<postorder.len() && #[trigger] postorder@[j]==h;
+                if j<v.len(){assert(v[j]==h);assert(v.contains(h));} else {assert(h==handle);assert(reachable(id,roots@,p[p.len()-1].0));}
+            }
+            assert(live_within(id,postorder@,visited.len() as int)); assert(children_earlier(id,postorder@)); assert(distinct_slots(postorder@));
+            assert(ordered(id,postorder@,visited.len() as int));
+            continue;
+        }
+        if slot>=visited.len() {visited.resize(slot+1,0);}
+        assert forall|k:int| 0<=k<visited.len() && #[trigger] visited@[k]==2 implies has_slot(v,k) by {
+            if k<n {assert(visited@[k]==colors[k]);assert(has_slot(v,k));} else { assert(visited@[k]==0); }
+        }
+        assert(visited.len()>=n);
+        assert(ordered(id,v,n));
+        assert forall|i:int| 0<=i<v.len() implies initial_live(id,#[trigger] v[i]) && v[i].0<visited.len() by {assert(v[i].0<n);}
+        assert(live_within(id,v,visited.len() as int)); assert(children_earlier(id,v)); assert(distinct_slots(v));
+        assert(ordered(id,v,visited.len() as int));
+        match visited[slot] {
+            @@SKIP@@ => {
+                proof {
+                    assert(has_slot(v,slot as int));
+                    let i=choose|i:int| 0<=i<v.len() && (#[trigger] v[i]).0==slot;
+                    assert(v[i]==handle); assert(v.contains(handle));
+                    retain(id,roots@,v,p,v,pending@);
+                }
+                assert(ordered(id,postorder@,visited.len() as int));
+                continue;
+            },
+            @@CYCLE@@ => return Err(()),
+            _ => (),
+        }
+        visited.set(slot,@@ACTIVE@@);
+        pending.push((handle,@@LEAVE@@));
+        let ghost first=pending@;
+        for k in 0..node.children.len()
+            invariant pending.len()==first.len()+k,
+                forall|j:int| 0<=j<first.len() ==> #[trigger] pending@[j]==first[j],
+                forall|j:int| 0<=j<k ==> #[trigger] pending@[first.len()+j]==(node.children@[j],false),
+        {pending.push((node.children[k],@@CHILD@@));}
+        proof {
+            assert(pending@[p.len()-1].0==handle);
+            retain(id,roots@,v,p,v,pending@);
+            assert(ordered(id,postorder@,visited.len() as int));
+            assert forall|k:int| 0<=k<node.children.len() implies covered(v,pending@,p.len() as int,#[trigger] children_of(id,handle)[k]) by {
+                assert(pending@[first.len()+k].0==node.children@[k]);
+            }
+            // A first visit must schedule the matching leave, even if the input is a leaf.
+            assert(pending@[p.len()-1]==(handle,true));
+            assert(waiting(id,v,pending@,p.len()-1));
+            assert forall|j:int| 0<=j<pending.len() && (#[trigger] pending@[j]).1 implies pending@[j].0.0<visited.len() && visited@[pending@[j].0.0 as int]==1 by {
+                if j>=p.len() {assert(pending@[first.len()+(j-first.len())].1==false);}
+                else if j<p.len()-1 {assert(pending@[j]==p[j]);}
+            }
+            assert forall|i:int,j:int| 0<=i<j<pending.len() && (#[trigger] pending@[i]).1 && (#[trigger] pending@[j]).1 implies pending@[i].0.0!=pending@[j].0.0 by {
+                if j>=p.len(){assert(pending@[first.len()+(j-first.len())].1==false);}
+                else if j<p.len()-1 {assert(p[i]==pending@[i]); assert(p[j]==pending@[j]);}
+                else {assert(p[i]==pending@[i]);}
+            }
+            assert forall|j:int| 0<=j<pending.len() implies waiting(id,v,pending@,j) by {
+                if j>=p.len() {assert(pending@[first.len()+(j-first.len())].1==false);}
+            }
+            assert forall|j:int| 0<=j<pending.len() implies reachable(id,roots@,(#[trigger] pending@[j]).0) by {
+                if j>=first.len() {
+                    let k=j-first.len();
+                    assert(pending@[first.len()+k]==(node.children@[k],false));
+                    assert(pending@[j].0==children_of(id,handle)[k]);
+                    assert(reachable(id,roots@,handle));
+                    assert forall|s:Set<H>| (roots@.to_set().subset_of(s) &&
+                        (forall|a:H,k:int| s.contains(a) && 0<=k<children_of(id,a).len() ==> s.contains(#[trigger] children_of(id,a)[k])))
+                        implies s.contains(pending@[j].0) by {assert(s.contains(handle)); assert(s.contains(children_of(id,handle)[k]));}
+                }
+            }
+        }
+    }
+}
+}

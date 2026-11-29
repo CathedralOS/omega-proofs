@@ -8,10 +8,7 @@ from soundness.verus_run import verify_case
 
 def program(compiler, sources):
     base = bound_receiver(compiler)
-    # The full declaration includes its two handle components, kind, arity and body.
-    dispatch = "self.certificate_from(ImportSource::AnotherArena(source), certificate)"
-    if sources["certificate.rs"].count(dispatch) != 1:
-        raise ValueError("Review batch import's source arena selection")
+    # certificate_code audits the source selection of each import in certificate().
     frame = generate(sources)
     equality = frame[
         frame.index("impl PartialEqSpecImpl for Declaration") : frame.index(
@@ -52,7 +49,7 @@ def program(compiler, sources):
     )
     suffix = suffix.replace(
         "check_item<K:Kernel>(k:&mut K,",
-        "check_item(arena:&TermArena,budget:&mut Budget,by_syntax:&mut Intern,",
+        "check_item(arena:&mut TermArena,budget:&mut Budget,by_syntax:&mut Intern,",
     )
     inv = "hash_map_inv(&by_syntax) && interns(by_syntax.deep_view())"
     pre = "obeys_key_model::<H>(),syntax_key_laws(),hash_map_inv(&*old(by_syntax)),interns(old(by_syntax).deep_view())"
@@ -64,46 +61,16 @@ def program(compiler, sources):
     suffix = replace_once(
         suffix,
         "k.import(source,input)",
-        "certificate_from(Source::AnotherArena(source),input,by_syntax)",
+        "certificate_from(source,input,by_syntax)",
     )
     suffix = replace_once(
         suffix, "get_signature(k,signatures,", "get_signature(arena,budget,signatures,"
     )
-    a = suffix.index("            context.signature.key@")
-    b = suffix.index("        decreases certificate.context.len()-pos", a)
-    suffix = (
-        suffix[:a]
-        + """            context.sig@==signature_meanings(certificate.signature@),
-            context.level_arity==certificate.level_arity,formed_signature(context.sig@),
-            formed_context(context.sig@,context.level_arity,context.bindings@),
-            context.bindings@==meanings(certificate.context@.take(pos as int)),
-"""
-        + suffix[b:]
-    )
     suffix = replace_once(
         suffix,
-        "match k.infer_sort(&context,binding)",
-        "match infer_sort(arena,&context,binding,budget)",
-    )
-    suffix = replace_once(
-        suffix,
-        "        context=context.extend(",
-        """        proof {
-            extend_formed(context.sig@,context.level_arity,context.bindings@,meaning(binding));
-            assert(context.bindings@.push(meaning(binding)) =~= meanings(certificate.context@.take(pos+1)));
-        }
-        context=context.extend(""",
-    )
-    suffix = replace_once(
-        suffix,
-        "assert(context.bindings@ =~= certificate.context@);",
-        """assert(context.bindings@ =~= meanings(certificate.context@));
-    assert(view(&certificate,|h:H|dest(h))==original(source,input));""",
-    )
-    suffix = replace_once(
-        suffix,
-        "match k.check_type(&context,certificate.term,certificate.expected)",
-        "match check_type(arena,&context,certificate.term,certificate.expected,budget)",
+        "match k.check_certificate_context(context,&certificate.context,certificate.term,certificate.expected)",
+        """assert(view(&certificate,|h:H|dest(h))==original(source,input));
+    match typing::check_certificate_context(arena,context,&certificate.context,certificate.term,certificate.expected,budget)""",
     )
     suffix = suffix.replace(
         "checked(moved(inputs[j].0,&inputs[j].1))",
@@ -123,6 +90,9 @@ def program(compiler, sources):
         suffix,
         "    let mut signatures: Cache=",
         """    broadcast use group_hash_axioms;
+    // The physical destination is private to this batch. Its semantic
+    // arena identity is an arbitrary parameter of the model.
+    let mut destination=TermArena{initial:arena.initial};
     let mut by_syntax=Intern::new();
     proof {reveal(vstd::std_specs::hash::hash_map_deep_view_impl); assert(by_syntax.deep_view() =~= Map::empty());}
     let mut signatures: Cache=""",
@@ -135,7 +105,7 @@ def program(compiler, sources):
     suffix = replace_once(
         suffix,
         "check_item(k,&mut signatures,",
-        "check_item(arena,budget,&mut by_syntax,&mut signatures,",
+        "check_item(&mut destination,budget,&mut by_syntax,&mut signatures,",
     )
     suffix = suffix.replace(
         "fn check_item(arena:",
@@ -143,14 +113,6 @@ def program(compiler, sources):
     )
     suffix = suffix.replace(
         "fn batch(arena:", "#[verifier::loop_isolation(false)]\nfn batch(arena:"
-    )
-    suffix = replace_once(
-        suffix,
-        "    let mut pos=0usize;",
-        """    assert((|h:H|origin(Source::AnotherArena(source),h)) =~= (|h:H|foreign(source,h)));
-    assert(view(&certificate,|h:H|dest(h))==original(source,input));
-    assert(meanings(certificate.context@.take(0)) =~= Seq::<int>::empty());
-    let mut pos=0usize;""",
     )
     return (
         base
@@ -165,15 +127,15 @@ spec fn original(source:u64,c:&Certificate)->Judgment {view(c,|h:H|foreign(sourc
 
 
 def check(verus, compiler, out):
-    sources = reviewed()
+    sources = reviewed(compiler)
     model = program(compiler, sources)
     verify_case(verus, out, "batch_import", model)
 
     for name, before, after, diagnostic in [
         (
             "read_another_arena",
-            "certificate_from(Source::AnotherArena(source),input",
-            "certificate_from(Source::AnotherArena(0),input",
+            "certificate_from(source,input",
+            "certificate_from(0,input",
             "assertion failed",
         ),
         (
@@ -184,8 +146,8 @@ def check(verus, compiler, out):
         ),
         (
             "proof_as_expected",
-            "check_type(arena,&context,certificate.term,certificate.expected,budget)",
-            "check_type(arena,&context,certificate.term,certificate.term,budget)",
+            "typing::check_certificate_context(arena,context,&certificate.context,certificate.term,certificate.expected,budget)",
+            "typing::check_certificate_context(arena,context,&certificate.context,certificate.term,certificate.term,budget)",
             "postcondition not satisfied",
         ),
         (

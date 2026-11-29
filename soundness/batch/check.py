@@ -3,16 +3,17 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 KERNEL = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/"
 BLOBS = {
-    KERNEL + "certificate.rs": "001a3ddd670950531ed1c2ea213851efa1436b73",
+    KERNEL + "certificate.rs": "c87e097be133743b92571bdf87d2ecb0296716d6",
     KERNEL + "signature.rs": "3e79e7eb1e5c432b467c3dc456dc9bc4522cc1a1",
 }
-BLOBS[KERNEL + "typing.rs"] = "2d3033af1165a8de3eb9eae58c91b1d8c476c823"
+BLOBS[KERNEL + "typing.rs"] = "99ef6a0c808e3b5e069b835c683835b50e700ef7"
 BLOBS["source-rust/foundation/arena/src/arena.rs"] = (
     "a165454b5fa3f405799fc521a409fb2db5f2a99d"
 )
@@ -26,8 +27,8 @@ def unique(s, pattern):
     return hits[0]
 
 
-def reviewed():
-    root = ROOT / ".omega"
+def reviewed(compiler=None):
+    root = compiler if compiler is not None else ROOT / ".omega"
 
     def git(*args):
         return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
@@ -47,6 +48,9 @@ def reviewed():
 
 
 def generate(src):
+    from soundness.inference_cache.check import certificate_driver
+
+    certificate_driver(src["typing.rs"])
     raw = src["certificate.rs"]
     source = unique(
         raw,
@@ -66,12 +70,9 @@ def generate(src):
                 let signature = check_signature(imported.arena, &certificate.signature, budget)?;
                 signatures.push((PUSH, signature.clone())); signature
             };
-            let mut context = Context::with_level_arity(ARITY).with_signature(signature);
-            for binding in certificate.context {
-                infer_sort(imported.arena, &context, binding, budget)?;
-                context = context.extend(BIND);
-            }
-            check_type(imported.arena, &context, TERM, EXPECT, budget,)
+            crate::typing::check_certificate_context(imported.arena,
+                Context::with_level_arity(ARITY).with_signature(signature),
+                BIND, TERM, EXPECT, budget,)
         })();
         result.map_err(|error| MathematicalCertificateBatchError { JUDGORD, error })?;
     }
@@ -89,7 +90,7 @@ def generate(src):
         ],
         "PUSH": ["certificate.signature.clone()", "Vec::new()"],
         "ARITY": ["certificate.level_arity", "0"],
-        "BIND": ["binding", "certificate.term"],
+        "BIND": ["&certificate.context", "&[]"],
         "TERM": ["certificate.term", "certificate.expected"],
         "EXPECT": ["certificate.expected", "certificate.term"],
         "IMPORTORD": ["ordinal", "ordinal:0"],
@@ -122,7 +123,7 @@ def generate(src):
         "CACHE_PUSH_KEY": val["PUSH"],
         "ARITY": val["ARITY"],
         "LOOKUP": "i<signatures.len()" if ".take(0)" not in val["LOOK"] else "false",
-        "BINDING": val["BIND"],
+        "BINDINGS": val["BIND"],
         "TERM": val["TERM"],
         "EXPECTED": val["EXPECT"],
         "CONTINUE": "ordinal<certificates.len()"
@@ -130,10 +131,10 @@ def generate(src):
         else "false",
     }
     typing = src["typing.rs"]
+    certificate_driver(typing)
     for tag, method in (
         ("CONTEXT_INIT", "with_level_arity"),
         ("CONTEXT_SIGNATURE", "with_signature"),
-        ("CONTEXT_EXTEND", "extend"),
     ):
         tags[tag] = unique(
             typing,
@@ -169,13 +170,13 @@ def run_verus(verus, out, label, code, negative=False):
         if line.startswith("verification results::")
     ]
     if not negative:
-        if p.returncode or lines != ["verification results:: 16 verified, 0 errors"]:
+        if p.returncode or lines != ["verification results:: 14 verified, 0 errors"]:
             raise RuntimeError(report)
     elif (
         p.returncode == 0
         or not lines
         or not re.fullmatch(
-            r"verification results:: 15 verified, 1 errors",
+            r"verification results:: 13 verified, 1 errors",
             lines[0],
         )
     ):
@@ -186,9 +187,11 @@ def run_verus(verus, out, label, code, negative=False):
         "same_length_cache_hit": "assert(yes == (declarations@ =~= certificate.signature@))",
         "always_miss_cache": "assert(!cached(signatures@,certificate.signature@))",
         "wrong_cache_key": "signatures@[j]).0@==signatures@[j].1.key@",
-        "wrong_context_binding": "context.bindings@ == certificate.context@.take(pos as int)",
+        "drop_context": "r is Ok ==> checked(moved(source,input))",
         "wrong_expected": "r is Ok ==> checked(moved(source,input))",
-        "zero_arity": "context.level_arity==certificate.level_arity",
+        "wrong_witness": "r is Ok ==> checked(moved(source,input))",
+        "wrong_import_blame": "Err(Failure::Import)=>return Err(Rejection{ordinal:0",
+        "zero_arity": "r is Ok ==> checked(moved(source,input))",
         "skip_batch": "at the end of the function body",
         "wrong_blame": "Err(Failure::Judgment)=>return Err(Rejection{ordinal:0",
     }
@@ -197,12 +200,13 @@ def run_verus(verus, out, label, code, negative=False):
     print(label, lines[0], flush=True)
 
 
-def check(verus, out):
+def check(verus, out, compiler=None):
+    compiler = compiler or ROOT / ".omega"
     version = subprocess.check_output([verus, "--version"], text=True)
     if "Version: " + VERUS not in (s.strip() for s in version.splitlines()):
         raise ValueError("unexpected Verus version")
     out.mkdir(parents=True, exist_ok=True)
-    sources = reviewed()
+    sources = reviewed(compiler)
     run_verus(verus, out, "batch", generate(sources))
     mutations = [
         (
@@ -221,14 +225,24 @@ def check(verus, out):
             "signatures.push((Vec::new(),",
         ),
         (
-            "wrong_context_binding",
-            "context = context.extend(binding);",
-            "context = context.extend(certificate.term);",
+            "drop_context",
+            "&certificate.context,",
+            "&[],",
         ),
         (
             "wrong_expected",
             "certificate.expected,\n                    budget,",
             "certificate.term,\n                    budget,",
+        ),
+        (
+            "wrong_witness",
+            "certificate.term,\n                    certificate.expected,",
+            "certificate.expected,\n                    certificate.expected,",
+        ),
+        (
+            "wrong_import_blame",
+            ".certificate(source, certificate)\n                .map_err(|error| MathematicalCertificateBatchError { ordinal, error })",
+            ".certificate(source, certificate)\n                .map_err(|error| MathematicalCertificateBatchError { ordinal: 0, error })",
         ),
         (
             "zero_arity",
@@ -267,7 +281,7 @@ def check(verus, out):
     for name in tests:
         p = subprocess.run(
             ["mbx", "test", "--locked", "-p", "mathematical-kernel", "--lib", name],
-            cwd=ROOT / ".omega",
+            cwd=compiler,
             check=False,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -285,6 +299,8 @@ def check(verus, out):
 
 
 if __name__ == "__main__":
+    if not __package__:
+        sys.path.insert(0, str(ROOT))
     fallback = ROOT / "soundness/levels/target/verus-release/verus-x86-win/verus.exe"
     check(
         os.environ.get("VERUS") or (str(fallback) if fallback.exists() else "verus"),

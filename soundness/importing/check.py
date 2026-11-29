@@ -1,4 +1,5 @@
 import re
+import subprocess
 from pathlib import Path
 
 from soundness.batch.check import reviewed
@@ -16,18 +17,14 @@ def term_code(raw):
         raw, r"        fn term\(\n.*?Result<TermHandle, CoreError> \{(.*?)^        \}"
     )
     flat = " ".join(body.split())
-    guard = unique_match(
-        flat,
-        r"if source_generations \.get\(original.arena_index\(\) as usize\) \.copied\(\) \.flatten\(\) (!=|==) Some\(original.generation\(\)\)",
-    )
-    generation = (
-        "(match table.get(original.0 as usize) {Some(x)=>*x,None=>None}) "
-        + guard
-        + " Some(original.1)"
-    )
-    code = replace_once(
-        (HERE / "term.rs.in").read_text(encoding="utf-8"), "@@GENERATION@@", generation
-    )
+    if (
+        flat.count(
+            "let node = source .try_node(original) .cloned() .ok_or(CoreError::DummyTerm)?;"
+        )
+        != 1
+    ):
+        raise ValueError("Review the checked source-arena lookup")
+    code = (HERE / "term.rs.in").read_text(encoding="utf-8")
     expressions = [
         (
             r"let mut pending = (vec!\[Pending::Enter\(\w+\)\]);",
@@ -74,7 +71,7 @@ def term_code(raw):
 def certificate_code(raw, signature, base):
     body = unique_match(
         raw,
-        r"fn certificate_from\(.*?Result<MathematicalCertificate, CoreError> \{(.*?)^        \}",
+        r"fn certificate\(.*?Result<MathematicalCertificate, CoreError> \{(.*?)^        \}",
     )
     actual = " ".join(body.split())
     # These two iter().map().collect() calls visit every row in order and
@@ -140,7 +137,7 @@ def composed_entry(compiler, code):
         + frame[signature:entry]
         + """
 fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget)->(r:Result<(),CoreError>)
-    requires u32::MAX<usize::MAX,obeys_key_model::<H>(),syntax_key_laws(),
+    requires initial_meanings(old(arena).initial),u32::MAX<usize::MAX,obeys_key_model::<H>(),syntax_key_laws(),
     ensures r.is_ok() ==> {
         let j=view(certificate,|h:H|foreign(old(arena).initial,h));
         &&& formed_signature(j.signature)
@@ -184,37 +181,104 @@ spec fn signature_meanings(ds:Seq<Declaration>)->Seq<DeclView> {
     return code + "\n" + prefix + frame
 
 
+def share_code(raw):
+    body = unique_match(
+        raw,
+        r"fn share_certificate_in_place\(.*?Result<MathematicalCertificate, CoreError> \{(.*?)^    \}",
+    )
+    # The postorder and canonical-table adapters check the two intervening loops.
+    # Check the complete root iterator and remapping tail, including assignments.
+    head, rest = body.split("let mut visited =", 1)
+    _, tail = rest.split("let shared = |handle: TermHandle|", 1)
+
+    def words(text):
+        return re.findall(r"\w+|[^\w\s]", re.sub(r"//[^\n]*", "", text))
+
+    def bind(actual, pattern, fields):
+        a, p = words(actual), words(pattern)
+        if len(a) != len(p):
+            raise ValueError("Unreviewed certificate sharing statements")
+        values = {}
+        for token, expected in zip(a, p, strict=True):
+            if expected in fields and token in fields[expected]:
+                values[expected] = fields[expected][token]
+            elif token != expected:
+                raise ValueError("Unreviewed certificate sharing operand: " + token)
+        return values
+
+    roots = bind(
+        head,
+        """let mut pending: Vec<_> = certificate.signature.iter()
+        .flat_map(|declaration| std::iter::once(declaration.ROOT_TY).chain(declaration.ROOT_BODY))
+        .chain(certificate.context.iter().copied()).chain([certificate.ROOT_LEFT, certificate.ROOT_RIGHT])
+        .map(|root| (root, false)).collect();""",
+        {
+            "ROOT_TY": {"ty": "d.ty"},
+            "ROOT_BODY": {"body": "d.body"},
+            "ROOT_LEFT": {"term": "c.term", "expected": "c.expected"},
+            "ROOT_RIGHT": {"term": "c.term", "expected": "c.expected"},
+        },
+    )
+    mapping = bind(
+        tail,
+        """canonical[handle.arena_index() as usize];
+        let mut certificate = certificate.clone();
+        for declaration in &mut certificate.signature {
+            declaration.ty = shared(declaration.MAP_TY);
+            declaration.body = declaration.body.map(shared);
+        }
+        for binding in &mut certificate.context { *binding = shared(*binding); }
+        certificate.term = shared(certificate.MAP_PROOF);
+        certificate.expected = shared(certificate.MAP_EXPECTED);
+        Ok(certificate)""",
+        {
+            "MAP_TY": {"ty": "d.ty"},
+            "MAP_PROOF": {"term": "c.term", "expected": "c.expected"},
+            "MAP_EXPECTED": {"expected": "c.expected"},
+        },
+    )
+    code = (HERE / "share.rs.in").read_text(encoding="utf-8")
+    for key, value in (
+        roots | mapping | {"MAP_BINDING": "binding", "MAP_BODY": "b"}
+    ).items():
+        code = replace_once(code, "@@" + key + "@@", value)
+    return code
+
+
+def import_code(raw, signature):
+    from soundness.importing.canonical import canonical_code
+    from soundness.importing.postorder import postorder_code
+
+    return "\n".join(
+        (
+            certificate_code(raw, signature, term_code(raw)),
+            postorder_code(raw),
+            canonical_code(raw),
+            share_code(raw),
+        )
+    )
+
+
+def checked_receiver(compiler, source):
+    return with_formation(
+        source["signature.rs"],
+        with_receiver(
+            compiler,
+            composed_entry(
+                compiler, import_code(source["certificate.rs"], source["signature.rs"])
+            ),
+        ),
+    )
+
+
 def check(verus, compiler, out):
-    source = reviewed()
+    source = reviewed(compiler)
     raw = source["certificate.rs"]
 
     def build(text):
-        base = certificate_code(text, source["signature.rs"], term_code(text))
-        body = unique_match(
-            text,
-            r"fn share_certificate_in_place\(.*?Result<MathematicalCertificate, CoreError> \{(.*?)^    \}",
-        )
-        flat = " ".join(body.split())
-        for code in [
-            ".flat_map(|declaration| std::iter::once(declaration.ty).chain(declaration.body)) .chain(certificate.context.iter().copied()) .chain([certificate.term, certificate.expected])",
-            "let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;",
-            "if slot >= source_generations.len() { source_generations.resize(slot + 1, None); }",
-            "pending.extend(node.subterms().iter().map(|(child, _)| child));",
-            "let mut imported = ImportedTerms::new(arena); imported.certificate_from(ImportSource::Destination(&source_generations), certificate)",
-        ]:
-            if flat.count(code) != 1:
-                raise ValueError(
-                    "Review the certificate roots, snapshot and in-place import"
-                )
-        record = unique_match(body, r"(source_generations\[slot\] = Some\(.*?\);)")
-        record = record.replace("handle.generation()", "handle.1")
-        snapshot = (HERE / "snapshot.rs.in").read_text(encoding="utf-8")
-        return base + "\n" + replace_once(snapshot, "@@RECORD@@", record)
+        return import_code(text, source["signature.rs"])
 
-    code = with_formation(
-        source["signature.rs"],
-        with_receiver(compiler, composed_entry(compiler, build(raw))),
-    )
+    code = checked_receiver(compiler, source)
     code += "\n" + (HERE / "requested.rs.in").read_text(encoding="utf-8")
     verify_case(verus, out, "certificate_import", code)
     verify_case(
@@ -245,6 +309,24 @@ def check(verus, compiler, out):
             if name == "drop_constructor_payload"
             else "assertion failed",
         )
+    from soundness.importing.arena_order import check_arena_order
+    from soundness.importing.canonical import (
+        canonical_code,
+        canonical_mutants,
+        source_controls,
+    )
+    from soundness.importing.postorder import check_postorder
+
+    check_arena_order(verus, compiler, out / "concrete-arena")
+    source_controls(raw)
+    base = certificate_code(raw, source["signature.rs"], term_code(raw))
+    check_postorder(verus, out, raw, lambda fragment: base + "\n" + fragment)
+    full = build(raw)
+    for label, mutant, error in canonical_mutants(raw):
+        verify_case(
+            verus, out, label, replace_once(full, canonical_code(raw), mutant), error
+        )
+
     controls = [
         (
             "read_proof_as_expected",
@@ -277,17 +359,44 @@ def check(verus, compiler, out):
             "precondition not satisfied",
         ),
         (
-            "accept_wrong_generation",
-            "!= Some(original.generation())",
-            "== Some(original.generation())",
-            "precondition not satisfied",
+            "omit_witness_root",
+            ".chain(certificate.context.iter().copied())\n            .chain([certificate.term, certificate.expected])",
+            ".chain(certificate.context.iter().copied())\n            .chain([certificate.expected, certificate.expected])",
+            "postcondition not satisfied",
         ),
         (
-            "record_unseen_generation",
-            "source_generations[slot] = Some(handle.generation());",
-            "source_generations[slot] = Some(0);",
-            "invariant not satisfied",
+            "remap_proof_from_expected",
+            "certificate.term = shared(certificate.term);",
+            "certificate.term = shared(certificate.expected);",
+            "postcondition not satisfied",
         ),
     ]
     for name, old, new, diagnostic in controls:
         verify_case(verus, out, name, build(replace_once(raw, old, new)), diagnostic)
+
+    # The public Rust path checks both sharing results and its pre-allocation refusals.
+    group = "certificate::batch::tests::single_"
+    result = subprocess.run(
+        ["mbx", "test", "--locked", "-p", "mathematical-kernel", "--lib", group],
+        cwd=compiler,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    log = result.stdout + result.stderr
+    (out / "public-import.log").write_text(log, encoding="utf-8")
+    expected = (
+        "and_batch_share_repeated_closed_applications",
+        "failure_terms_stay_in_the_callers_arena",
+        "import_refuses_handles_born_during_its_own_copy",
+        "import_refuses_a_source_cycle",
+    )
+    if result.returncode or any(
+        "test " + group + case + " ... ok" not in log for case in expected
+    ):
+        raise RuntimeError(log)
+    print(
+        "Verified import through the original caller request and four public Omega sharing cases.",
+        flush=True,
+    )

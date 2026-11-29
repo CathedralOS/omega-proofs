@@ -1,0 +1,83 @@
+verus! {
+spec fn initial_meanings(id:u64)->bool {
+    forall|h:H| #[trigger] initial_live(id,h) ==> dest(h)==foreign(id,h)
+}
+
+// The first pass checked this handle, and arena insertion preserves live rows.
+#[verifier::external_body]
+fn live_node(id:u64,h:H)->(r:Node)
+    requires initial_live(id,h),
+    ensures represents(id,h,&r), r.children@==children_of(id,h),
+{unimplemented!()}
+
+spec fn mapped(id:u64,order:Seq<H>,limit:int,table:Seq<H>)->bool {
+    forall|i:int| 0<=i<limit ==> dest(#[trigger] table[order[i].0 as int])==foreign(id,order[i])
+}
+
+#[verifier::loop_isolation(false)]
+fn canonicalize(id:u64,order:&[H],slots:usize)->(r:Result<Vec<H>,()>)
+    requires ordered(id,order@,slots as int), initial_meanings(id), syntax_key_laws(),
+    ensures r matches Ok(v) ==> v.len()==slots && mapped(id,order@,order.len() as int,v@) &&
+        forall|h:H| order@.contains(h) ==> dest(#[trigger] v@[h.0 as int])==foreign(id,h),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let mut canonical=vec![(0u32,0u32);slots];
+    let mut syntax=Intern::with_capacity(order.len());
+    proof { reveal(vstd::std_specs::hash::hash_map_deep_view_impl); assert(syntax.deep_view() =~= Map::empty()); }
+    for pos in iter: 0..order.len()
+        invariant canonical.len()==slots, hash_map_inv(&syntax), interns(syntax.deep_view()),
+            mapped(id,order@,iter.index() as int,canonical@),
+    {
+        let handle=order[pos];
+        assert(initial_live(id,handle));
+        let node=live_node(id,handle);
+        let mut children=[handle;4];
+        let mut changed=false;
+        for index in child_iter: 0..node.children.len()
+            invariant
+                forall|i:int| 0<=i<child_iter.index() ==> dest(#[trigger] children@[i])==foreign(id,node.children@[i]),
+                !changed ==> forall|i:int| 0<=i<child_iter.index() ==> #[trigger] children@[i]==node.children@[i],
+        {
+            let child=node.children[index];
+            assert(exists|j:int| 0<=j<pos && order@[j]==child);
+            let ghost earlier=choose|j:int| 0<=j<pos && order@[j]==child;
+            assert(order@[earlier].0<slots);
+            assert(dest(canonical@[child.0 as int])==foreign(id,child));
+            children[index]=canonical[@@CHILD_SLOT@@.0 as usize];
+            changed |= children[index] != child;
+        }
+        let kids=&children[..node.children.len()];
+        assert(kids@.map_values(|h:H|dest(h)) =~= node.children@.map_values(|h:H|foreign(id,h)));
+        // A term cloned without rebuilding has the same ordered children as
+        // the canonical key. Both branches consult one syntax table.
+        let key=if changed { rebuild(&node,kids) } else {
+            assert(kids@ =~= node.children@);
+            rebuild(&node,&node.children)
+        };
+        assert(key.0@==node.tag@ && key.1@==kids@);
+        assert(key.deep_view().0 =~= key.0@);
+        assert(key.deep_view().1 =~= key.1@);
+        assert(key_meaning(key.deep_view())==foreign(id,handle));
+        let shared=if let Some(h)=syntax.get(&key) {
+            assert(syntax.deep_view().contains_key(key.deep_view()));
+            assert(syntax.deep_view()[key.deep_view()]==*h);
+            *h
+        } else {
+            let h=if changed {insert(&key)?} else {@@ORIGINAL@@};
+            proof {interned(syntax.deep_view(),key.deep_view(),h);}
+            syntax.insert(key,h);
+            h
+        };
+        canonical[handle.0 as usize]=shared;
+        assert forall|i:int| 0<=i<=pos implies
+            dest(#[trigger] canonical@[order@[i].0 as int])==foreign(id,order@[i]) by {
+            if i<pos { assert(order@[i].0!=handle.0); }
+        }
+    }
+    assert forall|h:H| order@.contains(h) implies dest(#[trigger] canonical@[h.0 as int])==foreign(id,h) by {
+        let ghost i=choose|i:int| 0<=i<order.len() && order@[i]==h;
+        assert(dest(canonical@[order@[i].0 as int])==foreign(id,order@[i]));
+    }
+    Ok(canonical)
+}
+}
