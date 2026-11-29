@@ -98,7 +98,7 @@ def Observed (g : Graph) (limit : Nat) (base : List (Fin g.size))
 theorem observed_scope (ok : Observed g limit base paths q) :
     Seen g limit (scopeContexts g base paths) q := by
   obtain ⟨suffix,rows,flag,path⟩ := ok
-  exact ⟨flag,fun openTerm => by simp [scopeContexts,path openTerm,(read_bindings_exact ..).mpr rows]⟩
+  exact ⟨closed_flag_of_exact flag,fun openTerm => by simp [scopeContexts,path openTerm,(read_bindings_exact ..).mpr rows]⟩
 
 theorem inferred_under_stored_bindings (wanted : Observed g limit base paths q)
     (past : History g s limit (scopeContexts g base paths) initial)
