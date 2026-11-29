@@ -281,7 +281,26 @@ REPORTS = {
     ),
     "CertificateKeys": (
         "CertificateKeys.",
-        "tree_injective *roots_read *write_closed *read_closed *checked_packet_at_requested_key *Example.identity_packet *Example.changed_key_refused Example.scoped_nodes",
+        "tree_injective *roots_read *write_closed *read_closed *checked_original_roots *checked_packet_at_requested_key *Example.identity_packet *Example.changed_key_refused Example.scoped_nodes",
+    ),
+    "TypeUniqueness": ("Declarative.", "+type_unique +application_parts"),
+    "TypedEta": (
+        "FunctionEta.",
+        "Converts.typed +cancel_fresh +fresh_typed +body_typed +expand +from_bodies",
+    ),
+    "FunctionEta": (
+        "FunctionEta.",
+        "*public_sound *refuses_untyped +relevant_type_cannot_trigger_strict",
+    ),
+    "FunctionEtaCertificate": (
+        "FunctionEtaCertificate.",
+        "*check_closed_sound *exact_closed_request",
+    ),
+    "FunctionEtaKeys": ("FunctionEtaCertificate.", "*packet_sound"),
+    "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
+    "TypedSubstitution": (
+        "",
+        "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +FunctionEtaCertificate.Checked.regularity +FunctionEtaCertificate.Checked.substitute",
     ),
 }
 
@@ -290,6 +309,18 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
         raise ValueError("Unexpected Lean version")
     _, typing = source(compiler)
+    exact(
+        typing,
+        """(Term::Apply { function: lf, argument: la, }, Term::Apply { function: rf, argument: ra, },)
+        => infer(lf, Work::FunctionType { functions: terms(lf, rf), arguments: terms(la, ra), retained, },),""",
+    )
+    exact(
+        typing,
+        """let function_type = value.require_inferred();
+        let type_head = head(arena, context, function_type, budget, retained)?;
+        match arena.get(type_head) { Term::Pi { domain, .. } => compare(arguments.at(domain, retained),
+        Some(Self::ThenCompare(functions.at(function_type, retained))),), _ => Step::Complete(false), }""",
+    )
     inductive = inductive_source(compiler)
     exact(inductive, "infer_sort(arena, &ctx, ctor_decl.ty, budget)?;")
     wire_blob = "28f37f812b8ffa50423f5a3af51187543a498b80"
@@ -437,6 +468,16 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "CertificateKeys.checked_packet_at_requested_key",
     )
     equality = (HERE / "PiEquality.lean").read_text(encoding="utf8")
+    lift = (HERE / "EtaShift.lean").read_text(encoding="utf8")
+    run(
+        "UnchangedLambdaCutoff",
+        replace(
+            lift,
+            "| lam : Lift d a a' → Lift (d+1) b b'",
+            "| lam : Lift d a a' → Lift d b b'",
+        ),
+        "EtaShift.weakening",
+    )
     run(
         "DemandIdenticalPiDomains",
         replace(equality, ": Equal A C ∧ Equal B D := by", ": A = C ∧ Equal B D := by"),
@@ -456,7 +497,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference and closed certificate soundness through the caller's key. Eight targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nine targeted changes failed their named proofs.",
         flush=True,
     )
 

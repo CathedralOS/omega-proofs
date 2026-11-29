@@ -1,6 +1,6 @@
 use mathematical_kernel::{
     Budget, Context, CoreError, Level, MathematicalCertificate, Sort, Term, TermArena, TermHandle,
-    infer_sort, infer_type, verify_mathematical_certificate, weak_head_normalize,
+    convertible, infer_sort, infer_type, verify_mathematical_certificate, weak_head_normalize,
 };
 use semantic_vocabulary::ProofTerm;
 use std::{collections::BTreeSet, env, fs, str::SplitWhitespace};
@@ -95,18 +95,22 @@ fn show(arena: &TermArena, t: TermHandle) -> String {
     }
 }
 
-fn compare([name, arity, context, subject, expected]: [&str; 5]) {
-    let arity = arity.parse::<u32>().unwrap();
-    let mut arena = TermArena::new();
-    let mut ctx = Context::with_level_arity(arity);
+fn import_context(arena: &mut TermArena, arity: &str, context: &str) -> (Context, u32) {
+    let mut ctx = Context::with_level_arity(arity.parse().expect("universe arity"));
     let mut depth = 0;
     for text in context.split('|').filter(|text| !text.is_empty()) {
-        let domain = import(text, &mut arena, depth);
-        assert_eq!(show(&arena, domain), text);
-        infer_sort(&mut arena, &ctx, domain, &mut Budget::default()).expect("sorted prefix");
+        let domain = import(text, arena, depth);
+        assert_eq!(show(arena, domain), text);
+        infer_sort(arena, &ctx, domain, &mut Budget::default()).expect("sorted prefix");
         ctx = ctx.extend(domain);
         depth += 1;
     }
+    (ctx, depth)
+}
+
+fn compare([name, arity, context, subject, expected]: [&str; 5]) {
+    let mut arena = TermArena::new();
+    let (ctx, depth) = import_context(&mut arena, arity, context);
     let term = import(subject, &mut arena, depth);
     assert_eq!(show(&arena, term), subject);
     let actual = match infer_type(&mut arena, &ctx, term, &mut Budget::default()) {
@@ -133,7 +137,7 @@ fn compare([name, arity, context, subject, expected]: [&str; 5]) {
             index,
             arity: reported,
         }) => {
-            assert_eq!(reported, arity);
+            assert_eq!(reported.to_string(), arity);
             format!("level {index}")
         }
         other => panic!("{name}: unexpected {other:?}"),
@@ -220,19 +224,42 @@ fn compare_certificate([name, request, attached, witness, expected]: [&str; 5]) 
     println!("{name}\t{actual}");
 }
 
+fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
+    let mut arena = TermArena::new();
+    let (ctx, depth) = import_context(&mut arena, arity, context);
+    let [left, right, ty] = [lhs, rhs, shared].map(|text| {
+        let node = import(text, &mut arena, depth);
+        assert_eq!(show(&arena, node), text);
+        node
+    });
+    let actual = match convertible(&mut arena, &ctx, left, right, ty, &mut Budget::default()) {
+        Ok(true) => "equal".to_owned(),
+        Ok(false) => "different".to_owned(),
+        Err(CoreError::TypeMismatch { expected, actual }) => format!(
+            "ill-typed {} {}",
+            show(&arena, expected),
+            show(&arena, actual)
+        ),
+        other => panic!("{name}: unexpected public conversion result {other:?}"),
+    };
+    assert_eq!(actual, expected, "{name}: public conversion differs");
+    println!("{name}\t{actual}");
+}
+
 fn main() {
     let path = env::args_os().nth(1).expect("Lean observation file");
     let source = fs::read_to_string(path).unwrap();
     for row in source.lines() {
-        let fields: [&str; 5] = row
-            .split('\t')
-            .collect::<Vec<_>>()
-            .try_into()
-            .expect("five fields");
-        if fields[0].starts_with("cert-") {
-            compare_certificate(fields);
+        let fields: Vec<_> = row.split('\t').collect();
+        if fields[0].starts_with("eta-") {
+            compare_eta(fields.try_into().expect("seven conversion fields"));
         } else {
-            compare(fields);
+            let fields: [&str; 5] = fields.try_into().expect("five fields");
+            if fields[0].starts_with("cert-") {
+                compare_certificate(fields);
+            } else {
+                compare(fields);
+            }
         }
     }
 }

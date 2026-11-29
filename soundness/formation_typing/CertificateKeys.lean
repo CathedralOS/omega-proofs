@@ -90,16 +90,43 @@ theorem read_closed {codec : RowCodec Payload Bytes} (pr : Prefix codec) (api : 
     KeyBinding.structuralRead pr api start e.bytes = some (statement w T) :=
   (KeyBinding.read_after_write pr api start e written.1 room).trans written.2
 
-def receiveBytes {codec : RowCodec Payload Bytes} (pr : Prefix codec) (api : Arena Payload A K)
-    (start : A) (packet suppliedKey callerKey : Bytes) (limit steps depth rounds fuel : Nat) :
+def readAndCheck {codec : RowCodec Payload Bytes} (pr : Prefix codec) (api : Arena Payload A K)
+    (start : A) (packet suppliedKey callerKey : Bytes) (limit : Nat) (finish : Tm 0 → Tm 0 → Option Nat) :
     Option Nat := do
   if suppliedKey ≠ callerKey then none else
     let j ← KeyBinding.structuralRead pr api start packet
     let (w,T) ← readClosed limit j
-    Certificate.checkType 0 steps depth rounds .empty w T fuel
+    finish w T
+
+def receiveBytes {codec : RowCodec Payload Bytes} (pr : Prefix codec) (api : Arena Payload A K)
+    (start : A) (packet suppliedKey callerKey : Bytes) (limit steps depth rounds fuel : Nat) : Option Nat :=
+  readAndCheck pr api start packet suppliedKey callerKey limit
+    (fun w T => Certificate.checkType 0 steps depth rounds .empty w T fuel)
 
 -- Reading the transmitted packet identifies both roots. Two independently
 -- written carriers bind the attached type to the caller's original goal.
+theorem checked_original_roots {codec : RowCodec Payload Bytes} (pr : Prefix codec)
+    (api : Arena Payload A K) (start : A) (packet suppliedKey callerKey : Encoding Payload)
+    (input : Written codec packet witness attached)
+    (key : Written codec suppliedKey attached attached)
+    (caller : Written codec callerKey requested requested)
+    (roomPacket : packet.rows.length ≤ api.room start) (roomKey : suppliedKey.rows.length ≤ api.room start)
+    (roomCaller : callerKey.rows.length ≤ api.room start)
+    (finish : Tm 0 → Tm 0 → Option Nat)
+    (ok : readAndCheck pr api start packet.bytes suppliedKey.bytes callerKey.bytes limit finish = some left) :
+    attached = requested ∧ finish witness requested = some left := by
+  by_cases sameBytes : suppliedKey.bytes = callerKey.bytes
+  case neg => simp [readAndCheck,sameBytes] at ok
+  have keys := read_closed pr api start suppliedKey key roomKey
+  rw [sameBytes,read_closed pr api start callerKey caller roomCaller] at keys
+  have target := tree_injective _ _ (congrArg (fun x : Statement (Tree Payload) => x.2.2.2.2) (Option.some.inj keys).symm)
+  subst requested
+  cases parsed : readClosed limit (statement witness attached) with
+  | none => simp [readAndCheck,sameBytes,read_closed pr api start packet input roomPacket,parsed] at ok
+  | some roots =>
+    obtain rfl := roots_read parsed
+    exact ⟨rfl,by simpa [readAndCheck,sameBytes,read_closed pr api start packet input roomPacket,parsed] using ok⟩
+
 theorem checked_packet_at_requested_key {codec : RowCodec Payload Bytes} (pr : Prefix codec)
     (api : Arena Payload A K) (start : A) (packet suppliedKey callerKey : Encoding Payload)
     (input : Written codec packet witness attached)
@@ -110,18 +137,9 @@ theorem checked_packet_at_requested_key {codec : RowCodec Payload Bytes} (pr : P
     (ok : receiveBytes pr api start packet.bytes suppliedKey.bytes callerKey.bytes limit steps depth rounds fuel = some left) :
     attached = requested ∧ Declarative.Derives 0 .empty witness requested ∧
       Declarative.Sorted 0 .empty requested := by
-  by_cases sameBytes : suppliedKey.bytes = callerKey.bytes
-  case neg => simp [receiveBytes,sameBytes] at ok
-  have keys := read_closed pr api start suppliedKey key roomKey
-  rw [sameBytes,read_closed pr api start callerKey caller roomCaller] at keys
-  have target := tree_injective _ _ (congrArg (fun x : Statement (Tree Payload) => x.2.2.2.2) (Option.some.inj keys).symm)
-  subst requested
-  cases parsed : readClosed limit (statement witness attached) with
-  | none => simp [receiveBytes,sameBytes,read_closed pr api start packet input roomPacket,parsed] at ok
-  | some roots =>
-    obtain rfl := roots_read parsed
-    exact ⟨rfl,Certificate.check_sound 0 _ _ _ _ _ _ _ _ .empty (by
-      simpa [receiveBytes,sameBytes,read_closed pr api start packet input roomPacket,parsed] using ok)⟩
+  obtain ⟨target,accepted⟩ := checked_original_roots pr api start packet suppliedKey callerKey input key caller
+    roomPacket roomKey roomCaller _ ok
+  exact ⟨target,Certificate.check_sound 0 _ _ _ _ _ _ _ _ .empty accepted⟩
 
 namespace Example
 private abbrev V : Tm n := .univ .relevant (.lit 1)
@@ -132,14 +150,14 @@ theorem identity_packet {codec : RowCodec Payload Bytes} (pr : Prefix codec)
     (api : Arena Payload A K) (start : A) (packet : Encoding Payload) (key : Bytes)
     (input : Written codec packet witness goal) (room : packet.rows.length ≤ api.room start) :
     receiveBytes pr api start packet.bytes key key 8 12 12 8 0 = some 0 := by
-  simp only [receiveBytes,ne_eq,not_true_eq_false,ite_false,read_closed pr api start packet input room,
+  simp only [receiveBytes,readAndCheck,ne_eq,not_true_eq_false,ite_false,read_closed pr api start packet input room,
     Option.bind_eq_bind,Option.bind_some]
   rfl
 
 theorem changed_key_refused {codec : RowCodec Payload Bytes} (pr : Prefix codec)
     (api : Arena Payload A K) (start : A) (different : a ≠ b) :
     receiveBytes pr api start payload a b limit steps depth rounds fuel = none := by
-  simp [receiveBytes,different]
+  simp [receiveBytes,readAndCheck,different]
 
 theorem scoped_nodes :
     (readTerm 2 0 (.node (4,.empty) [.node (2,.universe .relevant (.lit 1)) [],.node (1,.index 0) []])).isSome ∧
@@ -151,6 +169,7 @@ end Example
 #print axioms roots_read
 #print axioms write_closed
 #print axioms read_closed
+#print axioms checked_original_roots
 #print axioms checked_packet_at_requested_key
 #print axioms Example.identity_packet
 #print axioms Example.changed_key_refused

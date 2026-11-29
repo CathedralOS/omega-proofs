@@ -24,6 +24,21 @@ CASES = (
     "cert-matched-false",
     "cert-valid-annotation",
     "cert-bad-annotation",
+    "eta-left",
+    "eta-right",
+    "eta-other-left",
+    "eta-other-right",
+    "eta-under-lambda",
+    "eta-ill-left",
+    "eta-ill-right",
+    "cert-family-eta",
+    "cert-family-changed-request",
+    "cert-family-matched-false",
+    "cert-strict-family",
+    "cert-relevant-family",
+    "cert-strict-changed-key",
+    "cert-relevant-p-strict-output",
+    "cert-strict-invalid-operand",
 )
 
 
@@ -48,8 +63,28 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
     )
     observed = verify.run([lean, "-DwarningAsError=true", HERE / "Cases.lean"], env=env)
     rows = [line.split("\t") for line in observed.splitlines()]
-    if tuple(row[0] for row in rows) != CASES or any(len(row) != 5 for row in rows):
+    if tuple(row[0] for row in rows) != CASES or any(
+        len(row) != (7 if row[0].startswith("eta-") else 5) for row in rows
+    ):
         raise ValueError(f"Unexpected Lean observations:\n{observed}")
+    strict, relevant, changed = rows[-5:-2]
+    if [row[-1] for row in rows[-5:]] != [
+        "accepted",
+        "type A v 3 v 1 A v 3 v 2",
+        "carrier",
+        "type A v 3 v 1 A v 3 v 2",
+        "argument v 3 P v 3 T l 0",
+    ]:
+        raise ValueError("Unexpected strict-family outcomes or error operands")
+    if any(
+        a.replace("S l 0", "T l 0", 1) != b
+        for a, b in zip(strict[1:4], relevant[1:4], strict=True)
+    ):
+        raise ValueError("The paired certificates must differ only in P's sort")
+    if strict[2:4] != changed[2:4] or strict[1] == changed[1]:
+        raise ValueError(
+            "The changed request must reuse the exact accepted certificate"
+        )
     inputs = out / "observations.tsv"
     inputs.write_text(observed, encoding="utf8")
     source = compiler / "source-rust/subsystems/compiler"
@@ -98,8 +133,18 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
             "Changed codomain did not fail at result comparison:\n" + refusal
         )
     (out / "wrong-codomain.log").write_text(refusal, encoding="utf8")
+    wrong = relevant.copy()
+    wrong[-1] = "type A v 3 v 2 A v 3 v 1"
+    changed = out / "swapped-error.tsv"
+    changed.write_text("\t".join(wrong) + "\n", encoding="utf8")
+    refusal = verify.run(["mbx", "run", *flags, "--", changed], expected=(101,))
+    if "cert-relevant-family: closed certificate differs" not in refusal:
+        raise ValueError(
+            "Swapping expected and actual types must fail at receiver comparison"
+        )
+    (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries and five closed certificate decisions.",
+        "Lean and Rust agree on seven inference queries, thirteen certificates and seven function eta comparisons.",
         flush=True,
     )
 

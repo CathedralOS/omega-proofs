@@ -71,6 +71,11 @@ private theorem Env.under {Γ : Ctx m} {Δ : Ctx n} {σ : Sub m n} (h : Env u Γ
   · change Derives u _ (wk (σ j)) (sub (upS σ) (wk (Γ.get j)))
     rw [shift]; exact rename (h _) Fin.succ _ (fun _ => rfl)
 
+theorem under_substitution {Γ : Ctx m} {Δ : Ctx n} {σ : Sub m n}
+    (h : ∀ i, Derives u Δ (σ i) (sub σ (Γ.get i))) (A : Tm m) :
+    ∀ i, Derives u (.ext Δ (sub σ A)) (upS σ i) (sub (upS σ) ((Ctx.ext Γ A).get i)) :=
+  Env.under h A
+
 theorem substitute {Γ : Ctx m} (typed : Derives u Γ t A) (σ : Sub m n) (Δ : Ctx n)
     (h : ∀ i, Derives u Δ (σ i) (sub σ (Γ.get i))) : Derives u Δ (sub σ t) (sub σ A) := by
   change Env u Γ Δ σ at h

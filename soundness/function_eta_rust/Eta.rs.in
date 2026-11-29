@@ -1,0 +1,138 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle=u64;
+type Policy=u64;
+struct Budget {}
+struct CoreError {}
+#[derive(Clone,Copy)]
+@@TERM@@
+#[derive(Clone,Copy)]
+struct Terms {left:TermHandle,right:TermHandle}
+#[derive(Clone,Copy)]
+struct Query {terms:Terms,shared_type:TermHandle,retained:Policy}
+enum Step {Complete(bool),Compare{query:Query,next:Option<u64>},Other}
+struct Context {sg:u64,arity:u32,bindings:Vec<TermHandle>}
+impl Context {fn signature(&self)->(s:u64) ensures s==self.sg {self.sg}}
+struct TermArena {}
+uninterp spec fn node(h:TermHandle)->Term;
+uninterp spec fn whnf(sg:u64,t:TermHandle,policy:Policy)->TermHandle;
+uninterp spec fn shifted(a:TermHandle,b:TermHandle,cut:u32,amount:u32)->bool;
+impl TermArena {
+    #[verifier::external_body]
+    fn get(&self,h:TermHandle)->(t:Term) ensures t==node(h) {unimplemented!()}
+    #[verifier::external_body]
+    fn insert(&mut self,t:Term)->(h:TermHandle) ensures node(h)==t {unimplemented!()}
+}
+#[verifier::external_body]
+fn weak_head_normalize_retaining(_:&mut TermArena,s:u64,t:TermHandle,_:&mut Budget,p:Policy)
+    ->(r:Result<TermHandle,CoreError>) ensures r is Ok ==> r->Ok_0==whnf(s,t,p) {unimplemented!()}
+#[verifier::external_body]
+fn shift(_:&mut TermArena,h:TermHandle,c:u32,n:u32)->(r:TermHandle) ensures shifted(h,r,c,n) {unimplemented!()}
+fn head(arena:&mut TermArena,context:&Context,term:TermHandle,budget:&mut Budget,retained:Policy)
+    ->(r:Result<TermHandle,CoreError>) ensures r is Ok ==> r->Ok_0==whnf(context.sg,term,retained)
+@@HEAD@@
+fn terms(left:TermHandle,right:TermHandle)->(t:Terms) ensures t.left==left && t.right==right
+@@TERMS@@
+impl Terms {
+    fn at(self,shared_type:TermHandle,retained:Policy)->(q:Query)
+        ensures q.terms==self && q.shared_type==shared_type && q.retained==retained
+    @@AT@@
+}
+fn compare(query:Query,next:Option<u64>)->(r:Step) ensures r==(Step::Compare{query,next})
+@@COMPARE@@
+
+spec fn pair_blocks(l:Term,r:Term)->bool {l is Pair || r is Pair}
+spec fn eligible(l:Term,r:Term)->bool {(l is Lambda || r is Lambda) && !pair_blocks(l,r)}
+spec fn operands(q:Query,k:Query,codomain:TermHandle)->bool {
+    &&& k.retained==q.retained && k.shared_type==codomain
+    &&& match (node(q.terms.left),node(q.terms.right)) {
+        (Term::Lambda{body:a,..},Term::Lambda{body:b,..})=>k.terms.left==a && k.terms.right==b,
+        (Term::Lambda{body,..},_)=>eta_child(k,body,q.terms.right),
+        (_,Term::Lambda{body,..})=>eta_child(k,body,q.terms.left),_=>false}
+}
+spec fn child_ok(c:Context,q:Query,step:Step,after:Context)->bool {
+    let l=node(q.terms.left); let r=node(q.terms.right);
+    let shared=node(whnf(c.sg,q.shared_type,q.retained));
+    if !eligible(l,r) {step is Other && after==c} else {match shared {
+        Term::Pi{domain,codomain}=>{
+            &&& after.sg==c.sg && after.arity==c.arity && after.bindings@==c.bindings@.push(domain)
+            &&& match step {
+                Step::Compare{query:k,next} => {
+                    &&& next is None
+                    &&& operands(q,k,codomain)
+                },_=>false}
+        },
+        _=>step==Step::Complete(false) && after==c,
+    }}
+}
+spec fn eta_child(q:Query,body:TermHandle,other:TermHandle)->bool {
+    &&& q.terms.left==body
+    &&& match node(q.terms.right) {
+        Term::Apply{function,argument}=> shifted(other,function,0,1) && node(argument)==Term::Variable(0),
+        _=>false}
+}
+fn enter(arena:&mut TermArena,context:&mut Context,query:Query,budget:&mut Budget)->(r:Result<Step,CoreError>)
+    ensures r is Ok ==> child_ok(*old(context),query,r->Ok_0,*final(context))
+{
+    let Query{terms:Terms{left,right},shared_type,retained}=query;
+    Ok(match (arena.get(left),arena.get(right)) {
+        @@ARMS@@
+    })
+}
+
+enum Pending {ConversionScope{prefix:usize},Conversion(u64),Other}
+enum Operation {Convert(Query)}
+enum JudgmentValue {Converted(bool)}
+impl JudgmentValue {fn require_converted(self)->(b:bool) ensures (self matches JudgmentValue::Converted(v) && v==b)
+    {match self {Self::Converted(b)=>b}}}
+fn scope_result(context:&mut Context,prefix:usize,value:JudgmentValue)->(r:JudgmentValue)
+    ensures final(context).sg==old(context).sg,
+        final(context).arity==old(context).arity,
+        final(context).bindings@==old(context).bindings@.take(if prefix<old(context).bindings.len() {prefix as int}else{old(context).bindings@.len() as int}),
+        r==value
+{ let mut value=value; @@POP_SCOPE@@ value }
+fn drive_child(pending:&mut Vec<Pending>,query:Query,next:Option<u64>)->(r:Operation)
+    ensures r==Operation::Convert(query), final(pending)@==match next {None=>old(pending)@,Some(v)=>old(pending)@.push(Pending::Conversion(v))}
+{let current; @@DISPATCH@@ current}
+#[verifier::external_body]
+fn child(_:&mut TermArena,ctx:&mut Context,q:Query,_:&mut Budget)->(r:Result<bool,CoreError>)
+    ensures r is Ok ==> final(ctx).sg==old(ctx).sg && final(ctx).arity==old(ctx).arity &&
+        final(ctx).bindings@==old(ctx).bindings@ && child_decision(old(ctx).sg,old(ctx).arity,old(ctx).bindings@,q,r->Ok_0)
+{unimplemented!()}
+uninterp spec fn child_decision(sg:u64,arity:u32,bindings:Seq<TermHandle>,q:Query,result:bool)->bool;
+spec fn forwarded(c:Context,q:Query,k:Query,result:bool)->bool {
+    match node(whnf(c.sg,q.shared_type,q.retained)) {
+        Term::Pi{domain,codomain}=>operands(q,k,codomain) && child_decision(c.sg,c.arity,c.bindings@.push(domain),k,result),
+        _=>false}
+}
+
+// The previous operand checks have completed. The caller records its prefix,
+// runs the eta arm, evaluates exactly its nested request, and restores the prefix.
+fn scoped(arena:&mut TermArena,context:&mut Context,query:Query,budget:&mut Budget,pending:&mut Vec<Pending>)
+    ->(r:Result<bool,CoreError>)
+    requires eligible(node(query.terms.left),node(query.terms.right))
+    ensures r is Ok ==> final(context).bindings@==old(context).bindings@ && final(context).sg==old(context).sg &&
+        final(context).arity==old(context).arity && final(pending)@==old(pending)@ &&
+        (if node(whnf(old(context).sg,query.shared_type,query.retained)) is Pi {
+            exists|k:Query| #[trigger] forwarded(*old(context),query,k,r->Ok_0)
+        } else { !r->Ok_0 })
+{
+    @@PUSH_SCOPE@@
+    let equal=match enter(arena,context,query,budget)? {
+        Step::Complete(equal)=>equal,
+        Step::Compare{query:sub,next}=>{
+            let current=drive_child(pending,sub,next);
+            let Operation::Convert(subquery)=current;
+            let equal=child(arena,context,subquery,budget)?;
+            assert(forwarded(*old(context),query,subquery,equal));
+            equal
+        },
+        Step::Other=>unreachable!(),
+    };
+    let Some(Pending::ConversionScope{prefix})=pending.pop() else {unreachable!()};
+    let value=JudgmentValue::Converted(equal);
+    let value=scope_result(context,prefix,value);
+    assert(context.bindings@=~=old(context).bindings@);
+    Ok(value.require_converted())
+}
+}

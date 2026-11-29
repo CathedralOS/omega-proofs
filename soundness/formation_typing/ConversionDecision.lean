@@ -91,6 +91,9 @@ private def checked : Nat → Checked
 def decision (limit : Nat) : Comparison :=
   ⟨fun _ a b _ fuel => ((checked limit) a b fuel).map Subtype.val⟩
 
+def termEquality (steps : Nat) (a b : Tm n) (fuel : Nat) : Option { _left : Nat // Equal a b } :=
+  (checked steps a b fuel).map fun p => ⟨p.val,p.property.equal⟩
+
 theorem decision_trace (ok : (decision limit).run Γ a b sort fuel = some left) :
     Trace a b fuel left := by
   change ((checked limit) a b fuel).map Subtype.val = some left at ok

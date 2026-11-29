@@ -1,0 +1,13 @@
+// The eta frame and the worklist use the same stable handle identifiers.
+pub(super) closed spec fn ready(h:u64)->bool {
+    arena_shape() && obeys_key_model::<Key>() && fits(meaning(h),0,1)
+}
+
+pub(super) closed spec fn shifted(h:u64,out:u64,cut:u32,amount:u32)->bool {
+    meaning(out)==lift(meaning(h),cut as nat,amount as nat)
+}
+
+pub(super) fn run(h:u64,cut:u32,amount:u32)->(r:u64)
+    requires ready(h),cut==0,amount==1
+    ensures shifted(h,r,cut,amount)
+{ shift(h,cut,amount) }

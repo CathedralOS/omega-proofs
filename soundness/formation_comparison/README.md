@@ -1,6 +1,6 @@
-# Comparing inference and closed certificates in Lean and Omega
+# Comparing inference, closed certificates and function eta in Lean and Omega
 
-The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The two receivers also agree on five closed certificate decisions. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
+The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises eight closed certificate decisions and seven function eta comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
 
 ## Inference
 
@@ -34,4 +34,29 @@ Lean runs `Certificate.receive` on three separate closed terms: the caller’s r
 
 Lean and Rust separately check that both annotations reduce to the requested domain `Type 0`. The difference is whether the discarded operand type-checks. The Lean model reports acceptance or refusal. For both Rust kernel errors, the fixture also decodes the submitted bytes and reruns the public kernel verifier to examine the expected and actual types in the arena that owns them.
 
-The integration entry is `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)`, after the formation typing suite. It checks the tool pins, runs Lean with warnings as errors, builds and lints through `mbx`, and writes `observations.tsv`, `rust.log`, and the changed-codomain control to the output directory.
+## Function eta
+
+The conversion queries use two distinct local functions `f, g : Π X : Type 1, Π x : X, X`. Eta expansion adds two binders, giving `λ X, λ x, f X x`. The result type depends on the newly bound type `X`. Under both binders, variable three denotes `f`, while the adjacent variable two denotes `g`.
+
+| Comparison | Public Rust result |
+| --- | --- |
+| `f` and its full eta expansion, in both orientations | `Ok(true)` |
+| `f` and the expansion of `g`, in both orientations | `Ok(false)` |
+| `λ X, f X` and the full expansion of `f` | `Ok(true)` |
+| Put `Type 0` in place of either operand | `TypeMismatch`, expected the shared dependent Pi, actual `Type 1` |
+
+The Lean fixture calls `FunctionEta.publicCompare` on each pair. It also runs `Certificate.checkType` on the operands individually, since `publicCompare` represents both an unequal comparison and a failed typing check by `none`. The Rust fixture imports the same context, left operand, right operand and shared type, then calls public `convertible` directly. It checks the full expected and actual types for both errors.
+
+## A closed certificate requiring eta inside a type
+
+Take `U = Type 0` and `D = Π (_ : U), U`. The witness `λ (F : D → U) (f g : D) (p : F f), p` returns the supplied evidence. Its requested result is `F (λ x, f x)`. Checking the witness at this result requires comparing the arguments of `F` by function eta.
+
+The fixture holds the signature, context, universe arity and grant set empty. The same witness serves all three public receiver queries. The original statement passes. Changing only the caller’s request to `F (λ x, g x)` yields `KernelCarrierMismatch`. Attaching that new statement to the witness as well yields `Kernel(TypeMismatch)`, with expected type `F (λ x, g x)` and actual type `F f`. The beta-only Lean checker accepts the direct result `F f` and rejects the valid eta-expanded result. These controls keep the telescope and witness fixed.
+
+## A closed certificate requiring strict proof irrelevance
+
+For a family `F : P → Type 0`, evidence `w : F p` is checked against `F q`. Only the sort of `P` changes between the first two cases. With `P : Strict 0`, both receivers accept. With `P : Type 0`, the public Rust receiver reports `TypeMismatch` with expected type `F q` and actual type `F p`. It reports the same mismatch if `P` is relevant and `F` returns a strict type. These cases distinguish irrelevance of the arguments `p` and `q` from strictness of the family result.
+
+Changing only the caller's request to `F p` gives `KernelCarrierMismatch` for the unchanged strict certificate. An annotation `F F` also fails with strict `P`. Its argument must have type `P` but has type `Π (_ : P), Type 0`. A control keeps the error class and swaps its expected and actual types. The receiver comparison must detect the swap. Lean checks all five caller statements for formation and runs the strict-aware closed receiver on the same term rows as Rust.
+
+The integration entry is `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)`, after the formation typing suite. It checks the tool pins, runs Lean with warnings as errors, builds and lints through `mbx`, and writes `observations.tsv`, `rust.log`, and the changed-codomain and swapped-operands controls to the output directory.
