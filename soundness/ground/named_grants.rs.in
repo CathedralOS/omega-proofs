@@ -27,3 +27,48 @@ proof fn requested_named_witness(actual:ProofTerm,source:Seq<char>,wanted:Judgme
         }
     }
 }
+
+fn verify_empty_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+    grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+        atomic_signature(judgment(chosen.arena,chosen.certificate).signature),
+        atom_of(judgment(chosen.arena,chosen.certificate).expected)==Some(Atom::Empty),
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=>match structural_read(certificate@) {
+            None=>false,Some(j)=>{
+                &&& atom_of(j.term).is_none()
+                &&& match name_of(j.term) {
+                    None=>true,Some(i)=>{
+                        let sig=judgment(chosen.arena,chosen.certificate).signature;
+                        &&& (i as int)<sig.len()
+                        &&& sig[i as int].kind is Ordinary
+                        &&& sig[i as int].arity==0
+                        &&& atom_of(sig[i as int].ty)==Some(Atom::Empty)
+                        &&& sig[i as int].body.is_none()
+                        &&& grants@.contains(i)
+                    }
+                }
+            }
+        }
+    }
+{
+    verify_atomic_request(actual,source,chosen,grants,budget)?;
+    proof {
+        let wanted=carrier(judgment(chosen.arena,chosen.certificate));
+        requested_named_witness(*actual,source@,wanted,grants@);
+        if let ProofTerm::Mathematical{certificate,..}=actual {
+            let j=structural_read(certificate@).unwrap();
+            if let Some(i)=name_of(j.term) {
+                let row=wanted.signature[i as int];
+                assert(atomic_row_formed(wanted.signature.take(i as int),row));
+                if let Some(body)=row.body {
+                    let t=atom_of(body).unwrap();
+                    assert(proves_atom(t,Atom::Empty));
+                    match t {Atom::Two|Atom::TwoZero|Atom::TwoOne|Atom::Empty|Atom::Universe(_,_)=>{}}
+                }
+            }
+        }
+    }
+    Ok(())
+}

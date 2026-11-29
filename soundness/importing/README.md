@@ -29,3 +29,9 @@ The runner checks changes to the Rust source projection and changes that must fa
 ## Reproduce the combined proof
 
 Run `python -B -m soundness.importing.concrete_pass --compiler PATH/TO/PINNED/OMEGA --verus PATH/TO/verus` from the proof repository. It checks the full single-certificate module and the full atomic specialization. It then verifies deliberate changes at the decoder, sharing, grant and typing functions they alter. The generated Rust, complete verifier decisions and targeted failures are in `.out/concrete-receiver/`. The compiled receiver and Lean comparisons are documented alongside the corresponding proof families.
+
+Run the combined receiver proof and its refusal controls with both paths set explicitly. The output directory retains the generated Rust, Verus diagnostics and compiled fixture results.
+
+```sh
+python -B -m soundness.importing.concrete_pass --compiler /path/to/pinned/Omega --verus /path/to/verus --out .out/concrete-receiver
+```

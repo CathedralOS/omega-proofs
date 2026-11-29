@@ -414,6 +414,7 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
 
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
+    from soundness.ground import named
     from soundness.ground.declarations import check_controls as declaration_controls
 
     kernel = read(compiler)
@@ -429,7 +430,9 @@ def check(verus, compiler, out, receiver=None):
         stored = store_program(compiler, sources["certificate.rs"])
         receiver = concrete_program(compiler, sources, stored)
     composed = specialize(receiver, kernel, compiler)
-    verify_case(verus, out, "atomic_receiver", composed)
+    with_names = named.attach(composed, compiler)
+    verify_case(verus, out, "atomic_receiver", with_names)
+    named.check_controls(verus, compiler, with_names, out / "names")
     declaration_controls(verus, compiler, composed, out / "declarations")
     for name, old, new, diagnostic in (
         (
