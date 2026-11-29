@@ -13,3 +13,19 @@ example : 2 * (3 * 5) ≠ 3 * (3 * 5) := by decide
 
 #print axioms OmegaProofs.mathlibMulAssoc
 #print axioms OmegaProofs.mathlibMulLeftComm
+
+variable {G : Type u} [CommSemigroup G]
+
+theorem OmegaProofs.mulRightComm (a b c : G) : a * b * c = a * c * b := mul_right_comm a b c
+
+theorem OmegaProofs.mulRotate (a b c : G) : a * b * c = b * c * a := mul_rotate a b c
+
+theorem OmegaProofs.mulRotateRight (a b c : G) : a * (b * c) = b * (c * a) := mul_rotate' a b c
+
+theorem OmegaProofs.mulMulMulCommLeft (a b c d : G) : a * b * c * d = a * c * b * d :=
+  mul_mul_mul_comm' a b c d
+
+#print axioms OmegaProofs.mulRightComm
+#print axioms OmegaProofs.mulRotate
+#print axioms OmegaProofs.mulRotateRight
+#print axioms OmegaProofs.mulMulMulCommLeft

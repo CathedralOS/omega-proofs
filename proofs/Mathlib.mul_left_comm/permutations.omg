@@ -1,0 +1,36 @@
+use law.omg as algebra;
+use {omega}/language/core/foundation.omg as proof;
+
+public machine mul_right_comm<T, const Ops: |algebra|::CommutativeSemigroup<T>>(a: @T, b: @T, c: @T)
+ensures |proof|::Identity::<T>(Ops::mul(Ops::mul($a, $b), $c), Ops::mul(Ops::mul($a, $c), $b))
+{
+    Ops::mul_assoc(a, b, c);
+    Ops::mul_comm(b, c);
+    Ops::mul_assoc(a, c, b);
+}
+
+public machine mul_rotate<T, const Ops: |algebra|::CommutativeSemigroup<T>>(a: @T, b: @T, c: @T)
+ensures |proof|::Identity::<T>(Ops::mul(Ops::mul($a, $b), $c), Ops::mul(Ops::mul($b, $c), $a))
+{
+    Ops::mul_comm(a, b);
+    Ops::mul_assoc(b, a, c);
+    Ops::mul_comm(a, c);
+    Ops::mul_assoc(b, c, a);
+}
+
+public machine mul_rotate_right<T, const Ops: |algebra|::CommutativeSemigroup<T>>(a: @T, b: @T, c: @T)
+ensures |proof|::Identity::<T>(Ops::mul($a, Ops::mul($b, $c)), Ops::mul($b, Ops::mul($c, $a)))
+{
+    Ops::mul_assoc(a, b, c);
+    Ops::mul_comm(a, b);
+    Ops::mul_assoc(b, a, c);
+    Ops::mul_comm(a, c);
+}
+
+public machine mul_mul_mul_comm_left<T, const Ops: |algebra|::CommutativeSemigroup<T>>(a: @T, b: @T, c: @T, d: @T)
+ensures |proof|::Identity::<T>(Ops::mul(Ops::mul(Ops::mul($a, $b), $c), $d), Ops::mul(Ops::mul(Ops::mul($a, $c), $b), $d))
+{
+    Ops::mul_assoc(a, b, c);
+    Ops::mul_comm(b, c);
+    Ops::mul_assoc(a, c, b);
+}
