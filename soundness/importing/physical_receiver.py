@@ -4,6 +4,7 @@ from pathlib import Path
 
 from soundness.decoding.check import writer_header, writer_trailer
 from soundness.decoding.general_writer import general_fragment
+from soundness.decoding.read_certificate import project as complete_reader
 from soundness.decoding.read_written import augment
 from soundness.key_framing.source import reviewed_sources
 from soundness.levels.check_rust import replace_once
@@ -19,10 +20,12 @@ def attach(compiler, receiver):
     before, after = receiver.split(decoder)
     envelope = reviewed_sources(compiler)["envelope"]
     codec = augment(before + writer_header(compiler) + "\n" + writer_trailer(envelope), compiler)
-    # The nested level-reader invariants exceed the default solver budget
-    # when the receiver also includes named definitions.
+    # The nested universe proofs exceed the default solver budget in the
+    # combined module with the complete reader and named definitions.
     codec = replace_once(codec, "    fn level(&mut self)->", "    #[verifier::rlimit(30)]\n    fn level(&mut self)->")
-    code = codec + "\n" + general_fragment(compiler) + "\n" + decoder + after
+    codec = replace_once(codec, "proof fn level_prefix(", "#[verifier::rlimit(30)]\nproof fn level_prefix(")
+    codec = complete_reader(codec + "\n" + general_fragment(compiler) + "\n}\n")
+    code = codec.removesuffix("}\n") + decoder + after
     abstract = """#[verifier::external_body]
 fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u8>,CodecError>)
     ensures r is Ok ==> structural_read((r->Ok_0)@)==Some(judgment(*a,*c))
@@ -83,5 +86,7 @@ def check(verus, compiler, out, receiver):
         ("skip_empty_raw_key", "verify_mathematical_proof_actual(actual,source,key,grants,budget)?;",
          "if !key.is_empty() {verify_mathematical_proof_actual(actual,source,key,grants,budget)?;}",
          "assert(physical_statement(key@)==Some(carrier(j)))", "verify_physical_key"),
+        ("read_receipt_instead_of_key", "parse_written_certificate(key,wanted)",
+         "parse_written_certificate(certificate,wanted)", "precondition not satisfied", "read_verified_key"),
     ):
         verify_case(verus, out, name, replace_once(code, before, after), diagnostic, function=function)

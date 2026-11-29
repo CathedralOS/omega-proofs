@@ -51,3 +51,22 @@ fn verify_physical_key(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<
     }}
     Ok(())
 }
+
+// This observer runs the ordinary receiver first. Once accepted, the physical
+// key reader consumes the full caller buffer and returns the verified statement.
+fn read_verified_key(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet<u32>,budget:&mut Budget)
+    ->(r:Result<DecodedCertificate,MathematicalProofActualError>)
+    requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures r matches Ok(d) ==> {
+        &&& read_certificate_bytes(d,key@,key.len() as int)
+        &&& d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms))
+        &&& requested(*actual,source@,parsed_judgment(d),grants@)
+    },
+{
+    verify_physical_key(actual,source,key.as_slice(),grants,budget)?;
+    let ProofTerm::Mathematical{certificate,..}=actual else {unreachable!()};
+    let wanted=Ghost(physical_statement(key@).unwrap());
+    let d=parse_written_certificate(key,wanted);
+    proof {assert(carrier(physical_statement(certificate@).unwrap())==parsed_judgment(d));}
+    Ok(d)
+}
