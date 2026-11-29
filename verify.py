@@ -683,6 +683,32 @@ def padded_prefix_ports():
     ], ())
 
 
+def list_boolean_quantifier_ports():
+    def change(machine, old, new):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`",
+                                          "no available equality proves the stated Identity"))
+    scan = change("test_cons", "stamp::<A>(decide(a), a, test::<A>(decide, xs)))",
+                  "stamp::<A>(negate::<A>(decide(a)), a, test::<A>(decide, xs)))")
+    witness = change("find_pass", "head_pass::<A>(first_pass::<A>(xs))", "head_pass::<A>(xs)")
+    original_list = change("recover_input", "append::<A>(before_pass::<A>(xs), first_pass::<A>(xs)), xs",
+                           "first_pass::<A>(xs), xs")
+    found = change("pass_found", "some_pass::<A>(passed_at::<A>(p)), yes::<A>()",
+                   "some_pass::<A>(failed_at::<A>(p)), yes::<A>()")
+    missed = change("failed_member", "all_pass::<A>(failed_at::<A>(p)), no::<A>()",
+                    "all_pass::<A>(passed_at::<A>(p)), no::<A>()")
+    no_failure = change("all_without_failure", "negate::<A>(some_pass::<A>(invert::<A>(xs)))",
+                 "some_pass::<A>(invert::<A>(xs))")
+    for name, wrapper, controls in [
+        ("all_iff_forall_prop", "allForall", [scan, no_failure, missed, witness, original_list]),
+        ("any_iff_exists_prop", "anyExists", [scan, witness, original_list, found]),
+        ("any_of_mem", "anyOfMember", [scan, found]),
+    ]:
+        yield Port("List." + name, "MathlibListBooleanQuantifiers", "ListBooleanQuantifiers." + wrapper,
+                   controls, mathlib_module="Mathlib.Data.Bool.AllAny", source_directory="List.map",
+                   source_name="quantifiers.omg", source_dependencies=("law.omg",),
+                   axiom_dependencies=("propext", "Quot.sound"), replay=False)
+
+
 def list_map_ports():
     def equation(name, original, replacement, axioms=(), case=None, arguments=None):
         refusal = f"cannot prove ensures contract for `{name}`"
@@ -2844,6 +2870,7 @@ PORTS = (
     *padded_prefix_ports(),
     *list_slice_ports(),
     *list_flatten_ports(),
+    *list_boolean_quantifier_ports(),
     *list_map_ports(),
     *list_map_consumer_ports(),
     Port(

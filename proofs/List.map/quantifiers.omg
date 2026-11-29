@@ -1,0 +1,194 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as seq;
+
+// Mark each actual input value with the result of its predicate.
+public data Answer<A> { case No; case Yes; }
+public data Tested<A> { case End; case Passed(value: A, rest: Tested<A>); case Failed(value: A, rest: Tested<A>); }
+
+let stamp<u: |proof|::Level, A: |proof|::Type<u>>(b: Answer<A>, a: A, xs: Tested<A>): Tested<A> =
+    match b {
+        Answer::Yes -> Tested::Passed { value: a, rest: xs },
+        Answer::No -> Tested::Failed { value: a, rest: xs }
+    };
+
+public let test<u: |proof|::Level, A: |proof|::Type<u>>(decide: A -> Answer<A>, xs: |seq|::List<A>): Tested<A> =
+    match xs {
+        |seq|::List::Nil -> Tested::End,
+        |seq|::List::Cons { head, tail } -> stamp::<A>(decide(head), head, test::<A>(decide, tail))
+    };
+
+let some_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Answer<A> =
+    match xs {
+        Tested::End -> Answer::No,
+        Tested::Passed { value, rest } -> Answer::Yes,
+        Tested::Failed { value, rest } -> some_pass::<A>(rest)
+    };
+
+let all_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Answer<A> =
+    match xs {
+        Tested::End -> Answer::Yes,
+        Tested::Passed { value, rest } -> all_pass::<A>(rest),
+        Tested::Failed { value, rest } -> Answer::No
+    };
+
+// Return the complete suffix beginning at the first passing element.
+let first_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Tested<A> =
+    match xs {
+        Tested::End -> Tested::End,
+        Tested::Passed { value, rest } -> Tested::Passed { value: value, rest: rest },
+        Tested::Failed { value, rest } -> first_pass::<A>(rest)
+    };
+
+// Save the skipped prefix so the witness reconstructs the original list.
+let before_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Tested<A> =
+    match xs {
+        Tested::End -> Tested::End,
+        Tested::Passed { value, rest } -> Tested::End,
+        Tested::Failed { value, rest } -> Tested::Failed { value: value, rest: before_pass::<A>(rest) }
+    };
+
+let append<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>, ys: Tested<A>): Tested<A> =
+    match xs {
+        Tested::End -> ys,
+        Tested::Passed { value, rest } -> Tested::Passed { value: value, rest: append::<A>(rest, ys) },
+        Tested::Failed { value, rest } -> Tested::Failed { value: value, rest: append::<A>(rest, ys) }
+    };
+
+let invert<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Tested<A> =
+    match xs {
+        Tested::End -> Tested::End,
+        Tested::Passed { value, rest } -> Tested::Failed { value: value, rest: invert::<A>(rest) },
+        Tested::Failed { value, rest } -> Tested::Passed { value: value, rest: invert::<A>(rest) }
+    };
+
+let head_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): Answer<A> =
+    match xs {
+        Tested::End -> Answer::No,
+        Tested::Passed { value, rest } -> Answer::Yes,
+        Tested::Failed { value, rest } -> Answer::No
+    };
+
+let negate<u: |proof|::Level, A: |proof|::Type<u>>(b: Answer<A>): Answer<A> =
+    match b { Answer::No -> Answer::Yes, Answer::Yes -> Answer::No };
+
+let find_pass_statement<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): |proof|::Type<u> =
+    |proof|::Identity::<Answer<A>>(head_pass::<A>(first_pass::<A>(xs)), some_pass::<A>(xs));
+
+public machine find_pass<u: |proof|::Level, A: |proof|::Type<u>>(xs [erased]: Tested<A>)
+terminates by xs
+ensures find_pass_statement::<A>(xs)
+{
+    transition xs {
+        Tested::End -> {},
+        Tested::Passed { value, rest } -> {},
+        Tested::Failed { value, rest } -> { find_pass::<u,A>(rest); }
+    }
+}
+
+let recover_input_statement<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): |proof|::Type<u> =
+    |proof|::Identity::<Tested<A>>(append::<A>(before_pass::<A>(xs), first_pass::<A>(xs)), xs);
+
+public machine recover_input<u: |proof|::Level, A: |proof|::Type<u>>(xs [erased]: Tested<A>)
+terminates by xs
+ensures recover_input_statement::<A>(xs)
+{
+    transition xs {
+        Tested::End -> {},
+        Tested::Passed { value, rest } -> {},
+        Tested::Failed { value, rest } -> { recover_input::<u,A>(rest); }
+    }
+}
+
+// A position contains the selected element, the unexamined suffix and its entire prefix.
+public data Position<A,S> { case Here(value: A, rest: S); case AfterPassed(value: A, previous: Position<A,S>); case AfterFailed(value: A, previous: Position<A,S>); }
+
+let passed_at<u: |proof|::Level, A: |proof|::Type<u>>(position: Position<A,Tested<A>>): Tested<A> =
+    match position {
+        Position::Here { value, rest } -> Tested::Passed { value: value, rest: rest },
+        Position::AfterPassed { value, previous } -> Tested::Passed { value: value, rest: passed_at::<A>(previous) },
+        Position::AfterFailed { value, previous } -> Tested::Failed { value: value, rest: passed_at::<A>(previous) }
+    };
+
+let yes<u: |proof|::Level, A: |proof|::Type<u>>(): Answer<A> = Answer::Yes;
+
+let pass_found_statement<u: |proof|::Level, A: |proof|::Type<u>>(p: Position<A,Tested<A>>): |proof|::Type<u> =
+    |proof|::Identity::<Answer<A>>(some_pass::<A>(passed_at::<A>(p)), yes::<A>());
+
+public machine pass_found<u: |proof|::Level, A: |proof|::Type<u>>(p [erased]: Position<A,Tested<A>>)
+terminates by p
+ensures pass_found_statement::<A>(p)
+{
+    transition p {
+        Position::Here { value, rest } -> {},
+        Position::AfterPassed { value, previous } -> {},
+        Position::AfterFailed { value, previous } -> { pass_found::<u,A>(previous); }
+    }
+}
+
+let failed_at<u: |proof|::Level, A: |proof|::Type<u>>(position: Position<A,Tested<A>>): Tested<A> =
+    match position {
+        Position::Here { value, rest } -> Tested::Failed { value: value, rest: rest },
+        Position::AfterPassed { value, previous } -> Tested::Passed { value: value, rest: failed_at::<A>(previous) },
+        Position::AfterFailed { value, previous } -> Tested::Failed { value: value, rest: failed_at::<A>(previous) }
+    };
+
+let no<u: |proof|::Level, A: |proof|::Type<u>>(): Answer<A> = Answer::No;
+
+let failed_member_statement<u: |proof|::Level, A: |proof|::Type<u>>(p: Position<A,Tested<A>>): |proof|::Type<u> =
+    |proof|::Identity::<Answer<A>>(all_pass::<A>(failed_at::<A>(p)), no::<A>());
+
+public machine failed_member<u: |proof|::Level, A: |proof|::Type<u>>(p [erased]: Position<A,Tested<A>>)
+terminates by p
+ensures failed_member_statement::<A>(p)
+{
+    transition p {
+        Position::Here { value, rest } -> {},
+        Position::AfterPassed { value, previous } -> { failed_member::<u,A>(previous); },
+        Position::AfterFailed { value, previous } -> {}
+    }
+}
+
+// A failing element is a passing witness after reversing the labels.
+let all_without_failure_statement<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): |proof|::Type<u> =
+    |proof|::Identity::<Answer<A>>(all_pass::<A>(xs), negate::<A>(some_pass::<A>(invert::<A>(xs))));
+
+public machine all_without_failure<u: |proof|::Level, A: |proof|::Type<u>>(xs [erased]: Tested<A>)
+terminates by xs
+ensures all_without_failure_statement::<A>(xs)
+{
+    transition xs {
+        Tested::End -> {},
+        Tested::Passed { value, rest } -> { all_without_failure::<u,A>(rest); },
+        Tested::Failed { value, rest } -> {}
+    }
+}
+
+let restore_labels_statement<u: |proof|::Level, A: |proof|::Type<u>>(xs: Tested<A>): |proof|::Type<u> =
+    |proof|::Identity::<Tested<A>>(invert::<A>(invert::<A>(xs)), xs);
+
+public machine restore_labels<u: |proof|::Level, A: |proof|::Type<u>>(xs [erased]: Tested<A>)
+terminates by xs
+ensures restore_labels_statement::<A>(xs)
+{
+    transition xs {
+        Tested::End -> {},
+        Tested::Passed { value, rest } -> { restore_labels::<u,A>(rest); },
+        Tested::Failed { value, rest } -> { restore_labels::<u,A>(rest); }
+    }
+}
+
+let empty<u: |proof|::Level, A: |proof|::Type<u>>(): Tested<A> = Tested::End;
+
+let test_nil_statement<u: |proof|::Level, A: |proof|::Type<u>>(): |proof|::Type<u> =
+    (decide: A -> Answer<A>) -> |proof|::Identity::<Tested<A>>(
+        test::<A>(decide, |seq|::nil::<A>()), empty::<A>());
+
+public machine test_nil<u: |proof|::Level, A: |proof|::Type<u>>()
+ensures test_nil_statement::<A>() {}
+
+let test_cons_statement<u: |proof|::Level, A: |proof|::Type<u>>(): |proof|::Type<u> =
+    (decide: A -> Answer<A>) -> (a: A) -> (xs: |seq|::List<A>) -> |proof|::Identity::<Tested<A>>(
+        test::<A>(decide, |seq|::cons::<A>(a, xs)), stamp::<A>(decide(a), a, test::<A>(decide, xs)));
+
+public machine test_cons<u: |proof|::Level, A: |proof|::Type<u>>()
+ensures test_cons_statement::<A>() {}
