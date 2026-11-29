@@ -218,12 +218,12 @@ private theorem heads_keep (table : Table Key) : HeadMachine.History (fun s => s
   · intro _ _ _ _ _ _ ok; cases ok
   · intro _ _ _ _ _ _ ok; cases ok
 
-private theorem callbacks : RecursiveCallbacks operations_ok childOps cache 1 limit scopes where
+private theorem callbacks : RecursiveCallbacks operations_ok childOps cache 1 limit scopes (fun _ _ => true) where
   inferred := by
     intro s ks h k f _ yes
     obtain ⟨_,last,same,rfl,rfl,rfl,done,rfl⟩ := yes
     cases same
-    exact ⟨binders,ctx,last,rfl,rfl,rfl,done⟩
+    exact ⟨binders,ctx,last,rfl,rfl,rfl,scoped_all 1 ▸ done⟩
   sorted := by intro _ _ _ _ _ _ yes; contradiction
   inserted := by intro _ _ _ _ yes; contradiction
   shared := by
@@ -271,7 +271,7 @@ private theorem childCache : CacheEffects reader v ds limit scopes childOps cach
 
 private theorem cache_ok : CacheEffects reader v ds limit scopes operations cache :=
   cache_for (recursive_comparison_writes (v:=v) (ds:=ds) (read:=reader) rfl rfl
-    operations_ok childEffects childCache callbacks)
+    operations_ok childEffects childCache.toCacheChanges childCache.allScopes callbacks)
 
 private abbrev initialTable : Table Key := fun _ => none
 private abbrev start : State := (2,0,initialTable)

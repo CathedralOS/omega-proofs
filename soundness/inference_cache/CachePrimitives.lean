@@ -35,7 +35,7 @@ theorem WritesFrom.trans (first : WritesFrom read v ds limit scopes start middle
 
 -- Arena operations have no inference-table operand in Rust. A comparison
 -- may make nested judgments, whose table changes are recorded separately.
-structure CacheEffects (read : Reader) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
+structure CacheChanges (read : Reader) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (limit : Nat) (scopes : Nat → Option Locals) (ops : Operations (σ × Table Key))
     (cache : LeafCache.Primitives (Nat × σ)) : Prop where
   covered : ∀ {h r}, read h = some r → h ∈ ids
@@ -43,32 +43,43 @@ structure CacheEffects (read : Reader) (v : View ids) (ds : List (DeclRow (Fin i
   closed : ∀ {h i s}, rank ids h = some i →
     (cache.required h s == some 0) =
       ((cache.required h s == some 0) && (CacheScope.graphBound (v.graph ds) limit i == some 0))
-  opened : ∀ {hs ctx h i s}, rank ids h = some i → readBindings (v.graph ds) hs = some ctx →
-    (cache.required h s == some 0) = false →
-    scopes (cache.scope (hs.map (fun i => ids[i.val])) s).1 = some ctx
   heads : ∀ table, HeadMachine.History (fun st => st.2 = table) ops.heads
   allocation : ∀ {r s k after}, allocate ops r s = some (k,after) → after.2 = s.2
   shift : ∀ {h d s k after}, ops.leaves.shift h d s = some (k,after) → after.2 = s.2
   instantiate : ∀ {h s k after}, ops.leaves.instantiate h s = (.ok k,after) → after.2 = s.2
   substitute : ∀ {b a s k after}, ops.replace b a s = some (k,after) → after.2 = s.2
-  comparison : ∀ {hs s x d c after}, ops.compare hs s x d c = some (true,after) →
+  comparison : ∀ {hs s x d c after}, PhysicalHistory v ds (signature (v.graph ds)) limit scopes read s.2.2 →
+    ops.compare hs s x d c = some (true,after) →
     WritesFrom read v ds limit scopes s.2.2 after.2.2
+
+structure CacheEffects (read : Reader) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
+    (limit : Nat) (scopes : Nat → Option Locals) (ops : Operations (σ × Table Key))
+    (cache : LeafCache.Primitives (Nat × σ)) : Prop extends CacheChanges read v ds limit scopes ops cache where
+  opened : ∀ {hs ctx h i s}, rank ids h = some i → readBindings (v.graph ds) hs = some ctx →
+    (cache.required h s == some 0) = false →
+    scopes (cache.scope (hs.map (fun i => ids[i.val])) s).1 = some ctx
 
 variable {ops : Operations (σ × Table Key)} {cache : LeafCache.Primitives (Nat × σ)}
 
-theorem CacheEffects.request (f : CacheEffects read v ds limit scopes ops cache)
-    (ranked : rank ids h = some i) (bound : readBindings (v.graph ds) hs = some ctx) :
+theorem CacheChanges.request {hs : List (Fin ids.length)} (f : CacheChanges read v ds limit scopes ops cache)
+    (ranked : rank ids h = some i) (opened : (cache.required h s == some 0) = false →
+      scopes (cache.scope (hs.map (fun i : Fin ids.length => ids[i.val])) s).1 = some ctx) :
     RecordedRequest v ds limit scopes (LeafCache.request cache (hs.map (fun i => ids[i.val])) ctx h s) := by
   refine ⟨i,ranked,f.closed ranked,?_⟩
   intro flag
   change (cache.required h s == some 0) = false at flag
-  have openScope := f.opened ranked bound flag
+  have openScope := opened flag
   change scopes (LeafCache.selectedScope cache _ h s).1 = some ctx
   cases req : cache.required h s with
   | none => simpa [LeafCache.selectedScope,req] using openScope
   | some n => cases n with
     | zero => simp [req] at flag
     | succ n => simpa [LeafCache.selectedScope,req] using openScope
+
+theorem CacheEffects.request (f : CacheEffects read v ds limit scopes ops cache)
+    (ranked : rank ids h = some i) (bound : readBindings (v.graph ds) hs = some ctx) :
+    RecordedRequest v ds limit scopes (LeafCache.request cache (hs.map (fun i => ids[i.val])) ctx h s) :=
+  f.toCacheChanges.request ranked (f.opened ranked bound)
 
 theorem read_mem (covered : ∀ {h r}, read h = some r → h ∈ ids)
     (known : Reads read h tree) : h ∈ ids := by

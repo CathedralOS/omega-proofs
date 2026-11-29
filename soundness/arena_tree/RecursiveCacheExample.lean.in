@@ -125,23 +125,31 @@ example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩
 private def parentWrite : Write CacheScope.Session.Locals Key :=
   ⟨LeafCache.request arenaCache [] ⟨0,.empty⟩ input (0,0),output⟩
 
-private def parentMiss : RecursiveInference.StoredRun leafRead leafView [] [] 4294967295 (fun _ => none) parentWrite where
+private abbrev globalRegistry := ScopeHistory.registry leafView [] [] []
+
+private def parentMiss : SessionInference.StoredRun leafRead leafView [] [] 4294967295 globalRegistry parentWrite where
+  base := []
+  session := ScopeSession.initial []
+  events := []
+  trace := .start
+  registry := rfl
   State := Nat
   ops := ops
   cache := arenaCache
   effects := effects
-  primitives := arenaEffects
+  primitives := arenaEffects.toCacheChanges
   hs := []
   context := rfl
   initial := (0,0,empty)
   history := .empty
   submitted := rfl
   depth := 1
+  scopeChecked := rfl
   result := ⟨0,(0,2),afterLambda,.stored output⟩
   ran := rfl
   stored := rfl
 
-example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 (fun _ => none) [parentWrite] := by
+example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 globalRegistry [parentWrite] := by
   intro w hw
   obtain rfl := List.mem_singleton.mp hw
   let p : Fin leafIds.length := ⟨leafIds.idxOf input,by decide⟩
@@ -149,11 +157,13 @@ example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 (fun _ 
   have row : (leafView.graph []).sourceRow p = .lambda d d := by rfl
   have childBound : CacheScope.graphBound (leafView.graph []) 4294967295 (widen p d) = some 0 := by
     rw [CacheScope.graphBound]; rfl
-  refine ⟨⟨p,rfl,?_,by decide⟩,?_⟩
+  refine ⟨⟨p,rfl,?_,fun closed => ?_⟩,?_⟩
   · change true = (CacheScope.graphBound (leafView.graph []) 4294967295 p == some 0)
     rw [CacheScope.graphBound,row]
     simp only [CacheScope.rowBound,childBound]
     rfl
+  · change true = false at closed
+    contradiction
   · exact ⟨parentMiss⟩
 -- The public compiler call begins with an empty inference table and returns
 -- the two allocations on the same arena carried by its caller.
@@ -163,8 +173,10 @@ private def publicCall : SignatureInvocations.InferenceCall leafRead leafView []
   cache := arenaCache
   effects := effects
   limit := 4294967295
-  scopes := fun _ => none
-  primitives := arenaEffects
+  session := ScopeSession.initial []
+  events := []
+  trace := .start
+  primitives := arenaEffects.toCacheChanges
   depth := 2
   budget := 0
   heap := 0
@@ -172,7 +184,7 @@ private def publicCall : SignatureInvocations.InferenceCall leafRead leafView []
   remaining := 0
   afterHeap := 2
   table := afterLambda
-  ran := independent_run
+  ran := rfl
   returned := rfl
 
 example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩ input output :=

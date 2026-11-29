@@ -1,3 +1,4 @@
+import ScopedInference
 import CachePrimitives
 import ApplicationHistory
 import BinderHistory
@@ -9,7 +10,7 @@ variable {read : Reader} {ids : List Key} {v : View ids} {pre : List Declaration
   {ds : List (DeclRow (Fin ids.length))} {limit : Nat} {scopes : Nat → Option Locals}
   {ops : Operations (σ × Table Key)} {cache : LeafCache.Primitives (Nat × σ)}
 
-private theorem compute_table (f : CacheEffects read v ds limit scopes ops cache)
+private theorem compute_table (f : CacheChanges read v ds limit scopes ops cache)
     (ok : LeafCache.compute ops.leaves pre hs r s = some (.ok k,last)) : last.2 = s.2 := by
   cases r with
   | «variable» i =>
@@ -39,7 +40,7 @@ private theorem compute_table (f : CacheEffects read v ds limit scopes ops cache
       · simp [LeafCache.compute,found,mono] at ok
   | _ => simp [LeafCache.compute] at ok
 
-private theorem leaf_table (f : CacheEffects read v ds limit scopes ops cache)
+private theorem leaf_table (f : CacheChanges read v ds limit scopes ops cache)
     (done : leaf ops pre ids hs h st = some (k,last)) : last.2.2 = st.2.2 := by
   obtain ⟨r,_,rest⟩ := Option.bind_eq_some_iff.mp done
   obtain ⟨⟨answer,after⟩,computed,ret⟩ := Option.bind_eq_some_iff.mp rest
@@ -48,8 +49,9 @@ private theorem leaf_table (f : CacheEffects read v ds limit scopes ops cache)
   | ok result => cases ret; exact compute_table f computed
 
 private theorem dispatch_history (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (effects : Effects read v pre ds ops) (f : CacheEffects read v ds limit scopes ops cache)
+    (effects : Effects read v pre ds ops) (f : CacheChanges read v ds limit scopes ops cache)
     (P : Table Key → Prop)
+    (validTable : ∀ {table}, P table → PhysicalHistory v ds (signature (v.graph ds)) limit scopes read table)
     (append : ∀ {a b}, P a → WritesFrom read v ds limit scopes a b → P b)
     (children : ∀ {xs h st k last ctx}, readBindings (v.graph ds) xs = some ctx →
       P st.2.2 → child xs h st = some (k,last) →
@@ -76,23 +78,43 @@ private theorem dispatch_history (live : reindex read ids = some v) (packed : pr
   | apply =>
     apply application_history G effects bound past children (@heads) _ _ _ step
     · intro l s k next valid ok; exact alloc (r:=.sort l) valid ok
-    · intro bs s x d c next valid ok; exact append valid (f.comparison ok)
+    · intro bs s x d c next valid ok; exact append valid (f.comparison (validTable valid) ok)
     · intro B a s k next valid ok; exact same (f.substitute ok) valid
   | «variable» | constant | sort =>
     exact ⟨leafObserved packed effects hmem step,same (leaf_table f step) past⟩
 
-theorem memoized_writes (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (effects : Effects read v pre ds ops) (f : CacheEffects read v ds limit scopes ops cache)
+-- Only successful open lookups need a context in this cache session.
+structure ScopeEvidence (v : View ids) (ds : List (DeclRow (Fin ids.length)))
+    (scopes : Nat → Option Locals) (cache : LeafCache.Primitives (Nat × σ)) where
+  seen : ScopeLookup
+  opened : ∀ {hs ctx h i s}, rank ids h = some i → readBindings (v.graph ds) hs = some ctx →
+      (cache.required h s == some 0) = false →
+      seen (hs.map (fun j => ids[j.val])) (cache.scope (hs.map (fun j => ids[j.val])) s).1 = true →
+      scopes (cache.scope (hs.map (fun j => ids[j.val])) s).1 = some ctx
+
+def CacheEffects.allScopes (f : CacheEffects read v ds limit scopes ops cache) :
+    ScopeEvidence v ds scopes cache :=
+  ⟨fun _ _ => true,fun ranked bound flag _ => f.opened ranked bound flag⟩
+
+theorem scoped_writes (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (effects : Effects read v pre ds ops) (f : CacheChanges read v ds limit scopes ops cache)
+    (log : ScopeEvidence v ds scopes cache)
     (depth : Nat) {hs h st k last ctx} (bound : readBindings (v.graph ds) hs = some ctx)
     (past : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read st.2.2)
-    (done : memoized read ids pre ops cache depth hs h st = some (k,last)) :
+    (done : scopeReplay read ids pre ops cache log.seen depth hs h st = some (k,last)) :
     Observation read v pre ds hs h k ∧ WritesFrom read v ds limit scopes st.2.2 last.2.2 := by
   induction depth generalizing hs h st k last ctx with
   | zero => contradiction
   | succ n ih =>
-    obtain ⟨result,ran,returned⟩ := Option.bind_eq_some_iff.mp done
+    obtain ⟨result,ran,tail⟩ := Option.bind_eq_some_iff.mp done
+    obtain ⟨_,passed,returned⟩ := Option.bind_eq_some_iff.mp tail
     let keys := hs.map (fun i => ids[i.val])
     let q := LeafCache.request cache keys ctx h (st.1,st.2.1)
+    have validRequest {i} (ranked : rank ids h = some i) : RecordedRequest v ds limit scopes q := by
+      apply f.request ranked
+      intro flag
+      apply log.opened ranked bound flag
+      simpa [guard,flag,keys,open_scope ran flag] using passed
     cases sel : LeafCache.selectedScope cache keys h (st.1,st.2.1) with
     | mk scope start =>
       have key : q.key = (scope,h) := by simpa [q,sel] using LeafCache.selected_key cache keys ctx h (st.1,st.2.1)
@@ -100,7 +122,7 @@ theorem memoized_writes (live : reindex read ids = some v) (packed : projectDecl
       | hit found =>
         cases returned
         obtain ⟨i,ranked⟩ := history_rank past found
-        exact ⟨.reused (q:=q) bound past (f.request ranked bound) (key ▸ found),.same⟩
+        exact ⟨.reused (q:=q) bound past (validRequest ranked) (key ▸ found),.same⟩
       | @stored r childTable out after _ row computed =>
         obtain ⟨_,_,tail⟩ := Option.bind_eq_some_iff.mp computed
         obtain ⟨⟨ch,budget,s',tbl⟩,dispatched,ret⟩ := Option.bind_eq_some_iff.mp tail
@@ -108,19 +130,28 @@ theorem memoized_writes (live : reindex read ids = some v) (packed : projectDecl
         cases returned
         let P := WritesFrom read v ds limit scopes st.2.2
         have children {xs h s k last ctx} (bound : readBindings (v.graph ds) xs = some ctx)
-            (prior : P s.2.2) (done : memoized read ids pre ops cache n xs h s = some (k,last)) :
+            (prior : P s.2.2) (done : scopeReplay read ids pre ops cache log.seen n xs h s = some (k,last)) :
             Observation read v pre ds xs h k ∧ P last.2.2 := by
           obtain ⟨obs,writes⟩ := ih bound (prior.history past) done
           exact ⟨obs,prior.trans writes⟩
         obtain ⟨⟨i,ranked⟩,obs,childWrites⟩ := dispatch_history (st:=(start.1,start.2,st.2.2)) live packed effects f
-          P (fun a b => a.trans b) (@children) bound .same dispatched
+          P (fun earlier => earlier.history past) (fun a b => a.trans b) (@children) bound .same dispatched
         have typed := OrdinaryInference.typed live packed obs bound
         obtain ⟨_,_,_,outRead,_⟩ := typed
         have mem := read_mem f.covered outRead
         refine ⟨obs,?_⟩
         rw [← key]
-        exact childWrites.store (f.request ranked bound) ⟨mem,OrdinaryInference.typed live packed obs bound⟩
+        exact childWrites.store (validRequest ranked) ⟨mem,OrdinaryInference.typed live packed obs bound⟩
       | refused _ _ _ => contradiction
+
+theorem memoized_writes (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (effects : Effects read v pre ds ops) (f : CacheEffects read v ds limit scopes ops cache)
+    (depth : Nat) {hs h st k last ctx} (bound : readBindings (v.graph ds) hs = some ctx)
+    (past : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read st.2.2)
+    (done : memoized read ids pre ops cache depth hs h st = some (k,last)) :
+    Observation read v pre ds hs h k ∧ WritesFrom read v ds limit scopes st.2.2 last.2.2 := by
+  rw [← scoped_all] at done
+  exact scoped_writes live packed effects f.toCacheChanges f.allScopes depth bound past done
 
 theorem memoized_history (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
     (effects : Effects read v pre ds ops) (f : CacheEffects read v ds limit scopes ops cache)
@@ -140,41 +171,19 @@ theorem from_empty (live : reindex read ids = some v) (packed : projectDeclarati
   obtain ⟨obs,history⟩ := memoized_history live packed effects f depth bound .empty done
   exact ⟨OrdinaryInference.typed live packed obs bound,history⟩
 
--- A pending outer judgment consumes this stored result. The earlier history
--- belongs to its incoming table; all hits inside the call follow from it.
-structure StoredRun (read : Reader) (v : View ids) (pre : List DeclarationEntry)
-    (ds : List (DeclRow (Fin ids.length))) (limit : Nat) (scopes : Nat → Option Locals) (w : Write Locals Key) where
-  State : Type
-  ops : Operations (State × Table Key)
-  cache : LeafCache.Primitives (Nat × State)
-  effects : Effects read v pre ds ops
-  primitives : CacheEffects read v ds limit scopes ops cache
-  hs : List (Fin ids.length)
-  context : readBindings (v.graph ds) hs = some w.request.context
-  initial : Nat × (State × Table Key)
-  history : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read initial.2.2
-  submitted : LeafCache.request cache (hs.map (fun i => ids[i.val])) w.request.context w.request.term
-    (initial.1,initial.2.1) = w.request
-  depth : Nat
-  result : SharedCache.Result (Nat × State) Unit
-  ran : cachedStep read ids pre ops cache (memoized read ids pre ops cache depth)
-    hs w.request.term initial = some result
-  stored : result.event = .stored w.child
+theorem scoped_from_empty (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (effects : Effects read v pre ds ops) (f : CacheChanges read v ds limit scopes ops cache)
+    (log : ScopeEvidence v ds scopes cache) (bound : readBindings (v.graph ds) hs = some ctx)
+    (done : scopeReplay read ids pre ops cache log.seen depth hs h (budget,s,fun _ => none) = some (k,last)) :
+    memoized read ids pre ops cache depth hs h (budget,s,fun _ => none) = some (k,last) ∧
+    PhysicalTyping read (signature (v.graph ds)) ctx h k ∧
+    PhysicalHistory v ds (signature (v.graph ds)) limit scopes read last.2.2 := by
+  obtain ⟨obs,writes⟩ := scoped_writes live packed effects f log depth bound .empty done
+  exact ⟨scoped_agrees depth done,OrdinaryInference.typed live packed obs bound,writes.history .empty⟩
 
-theorem stored_typing (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (m : StoredRun read v pre ds limit scopes w) :
-    RecordedTyping ids read (signature (v.graph ds)) w.request.context w.request.term w.child := by
-  have done : memoized read ids pre m.ops m.cache (m.depth+1) m.hs w.request.term m.initial =
-      some (w.child,m.result.heap.1,m.result.heap.2,m.result.table) := by
-    apply Option.bind_eq_some_iff.mpr
-    exact ⟨m.result,m.ran,by simp [m.stored]⟩
-  obtain ⟨obs,_⟩ := memoized_history live packed m.effects m.primitives _ m.context m.history done
-  have typed := OrdinaryInference.typed live packed obs m.context
-  obtain ⟨_,_,_,readOut,_⟩ := typed
-  exact ⟨read_mem m.primitives.covered readOut,OrdinaryInference.typed live packed obs m.context⟩
-
+#print axioms scoped_writes
+#print axioms scoped_from_empty
 #print axioms memoized_writes
-#print axioms stored_typing
 #print axioms memoized_history
 #print axioms from_empty
 end Omega.Strengthening.Runtime.RecursiveInference

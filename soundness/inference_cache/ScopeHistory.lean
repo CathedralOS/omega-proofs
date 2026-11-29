@@ -118,7 +118,7 @@ theorem path_kept (edges tail : Edges) {id : Nat} {prefixKeys : List Key}
 
 -- The recorded suffix at a nonzero ID is its parent's suffix followed by the
 -- one binding that created that ID. The (parent,key) list is physical data.
-private theorem path_edge (edges : Edges) (found : edges[i]? = some (p,h))
+theorem path_edge (edges : Edges) (found : edges[i]? = some (p,h))
     (prior : path edges p = some keys) (earlier : p ≤ i) :
     path edges (i+1) = some (keys ++ [h]) := by
   induction edges using snoc_induction generalizing i with

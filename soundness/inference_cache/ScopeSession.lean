@@ -91,6 +91,7 @@ structure State where
 structure Event where
   bindings : List Key
   scope : Nat
+  deriving DecidableEq
 
 def initial (base : List Key) : State := ⟨base,[],[],[]⟩
 
@@ -98,6 +99,60 @@ def initial (base : List Key) : State := ⟨base,[],[],[]⟩
 -- following that fixed prefix enter the interner on a scoped cache request.
 def observe (base : List Key) (s : State) : Lookup :=
   lookup s.edges 0 s.active (s.bindings.drop base.length)
+
+-- Rust's map assigns a positive scope ID to each (parent ID, binding).
+-- Number the snapshot's rows from one, as the map does.
+abbrev Entries := (Nat × Key) → Option Nat
+
+def activeParent (p : Nat) : List (Key × Nat) → Nat
+  | [] => p
+  | (_,i)::rest => activeParent i rest
+
+def activeKeys (p : Nat) : List (Key × Nat) → Edges
+  | [] => []
+  | (h,i)::rest => (p,h)::activeKeys i rest
+
+def ActiveEdges (entries : Entries) (p : Nat) : List (Key × Nat) → Prop
+  | [] => True
+  | (h,i)::rest => entries (p,h) = some i ∧ ActiveEdges entries i rest
+
+structure PhysicalReturn (before : Edges) (bindings : List Key) (r : Lookup) where
+  entries : Entries
+  ordered : OrderedEdges r.edges
+  indexed : ∀ {i key}, r.edges[i]? = some key → entries key = some (i+1)
+  inverse : ∀ {key id}, entries key = some id → ∃ i, id = i+1 ∧ r.edges[i]? = some key
+  retained : r.edges.take before.length = before
+  appended : ∀ key ∈ r.edges.drop before.length, key ∈ activeKeys 0 r.active
+  links : ActiveEdges entries 0 r.active
+  bindingsMatch : r.active.map Prod.fst = bindings
+  lastId : activeParent 0 r.active = r.number
+
+private theorem physical_edge {before : Edges} {id : Nat} (ret : PhysicalReturn before bs r)
+    (prior : path r.edges p = some kept) (entry : ret.entries (p,h) = some id) :
+    path r.edges id = some (kept ++ [h]) := by
+  obtain ⟨j,rfl,row⟩ := ret.inverse entry
+  exact path_edge r.edges row prior (ret.ordered j _ row)
+
+private theorem active_paths {before : Edges} (ret : PhysicalReturn before bs r)
+    (prior : path r.edges p = some kept) (links : ActiveEdges ret.entries p live) :
+    Chain r.edges kept live ∧ path r.edges (activeParent p live) = some (kept ++ live.map Prod.fst) := by
+  induction live generalizing p kept with
+  | nil => exact ⟨trivial,by simpa [activeParent] using prior⟩
+  | cons a rest ih =>
+    obtain ⟨h,i⟩ := a
+    have next := physical_edge ret prior links.1
+    obtain ⟨chain,finish⟩ := ih next links.2
+    exact ⟨⟨next,chain⟩,by simpa [activeParent] using finish⟩
+
+private theorem physical_lookup {before : Edges} (ret : PhysicalReturn before bs r) :
+    ValidLookup before [] bs r := by
+  have root : path r.edges 0 = some [] := by
+    simpa using path_kept [] r.edges (id:=0) (prefixKeys:=[]) rfl
+  obtain ⟨chain,finish⟩ := active_paths ret root ret.links
+  refine ⟨ret.ordered,⟨r.edges.drop before.length,?_⟩,?_,chain⟩
+  · exact (List.take_append_drop before.length r.edges).symm.trans
+      (congrArg (· ++ r.edges.drop before.length) ret.retained)
+  · simpa [ret.lastId,ret.bindingsMatch] using finish
 
 inductive Run (base : List Key) : State → List Event → Prop where
   | start : Run base (initial base) []
@@ -107,6 +162,10 @@ inductive Run (base : List Key) : State → List Event → Prop where
   | scopedCall : Run base s events →
       Run base {s with edges := (observe base s).edges,active := (observe base s).active}
         (⟨s.bindings,(observe base s).number⟩::events)
+
+  | physicalCall : Run base s events →
+      PhysicalReturn s.edges (s.bindings.drop base.length) r →
+      Run base {s with edges := r.edges,active := r.active} (⟨s.bindings,r.number⟩::events)
 
 private theorem fit_prefix {frames : List (Slot Key)} (fit : Fits base bindings frames) :
     Prefix base bindings := by
@@ -130,6 +189,18 @@ private structure Valid (base : List Key) (s : State) (events : List Event) : Pr
 private theorem root_path (e : Edges) : path e 0 = some [] := by
   simpa using path_kept [] e (id:=0) (prefixKeys:=[]) rfl
 
+private theorem Valid.withReturn (ih : Valid base s events)
+    (visit : ValidLookup s.edges [] (s.bindings.drop base.length) r) :
+    Valid base {s with edges := r.edges,active := r.active} (⟨s.bindings,r.number⟩ :: events) := by
+  obtain ⟨ordered,⟨newer,extension⟩,returned,chain⟩ := visit
+  refine ⟨ih.fit,ordered,chain,?_⟩
+  intro ev member
+  rcases List.mem_cons.mp member with rfl | old
+  · obtain ⟨suffix,full⟩ := fit_prefix ih.fit
+    exact ⟨suffix,full,by simpa [full] using returned⟩
+  · obtain ⟨suffix,full,earlier⟩ := ih.calls ev old
+    exact ⟨suffix,full,extension ▸ path_kept s.edges newer earlier⟩
+
 private theorem valid (run : Run base s events) : Valid base s events := by
   induction run with
   | start =>
@@ -143,14 +214,8 @@ private theorem valid (run : Run base s events) : Valid base s events := by
   | @scopedCall s events _ ih =>
     have visit := looked (hs:=s.bindings.drop base.length) ih.ordered (root_path s.edges) ih.active
     change ValidLookup _ _ _ (observe base s) at visit
-    obtain ⟨ordered,⟨newer,extension⟩,returned,chain⟩ := visit
-    refine ⟨ih.fit,ordered,chain,?_⟩
-    intro ev member
-    rcases List.mem_cons.mp member with rfl | old
-    · obtain ⟨suffix,full⟩ := fit_prefix ih.fit
-      exact ⟨suffix,full,by simpa [full] using returned⟩
-    · obtain ⟨suffix,full,earlier⟩ := ih.calls ev old
-      exact ⟨suffix,full,extension ▸ path_kept s.edges newer earlier⟩
+    exact ih.withReturn visit
+  | physicalCall _ ret ih => exact ih.withReturn (physical_lookup ret)
 
 theorem final_path (run : Run base s events) (seen : ev ∈ events) :
     ∃ suffix, ev.bindings = base ++ suffix ∧ path s.edges ev.scope = some suffix :=
@@ -166,16 +231,16 @@ theorem final_lookup {read : Reader} {v : View ids} {hs : List (Fin ids.length)}
 
 -- A plain continuation saves the current length before appending its binder.
 -- Its saved continuation restores that precise length after the nested call.
-private theorem enter (before : List Key) (h : Key) :
+theorem enter (before : List Key) (h : Key) :
     DriverScope.Step Compiled.program (before,[.plain]) (before ++ [h],[.saved before]) :=
   .plain ⟨some .plain,false,[.push .saved,.write [.append]]⟩ (by decide) rfl rfl
     (.save (.write (.append h .done) .done))
 
-private theorem dispatch (before : List Key) :
+theorem dispatch (before : List Key) :
     DriverScope.Step Compiled.program (before,[]) (before,[.plain]) :=
   .run ⟨none,false,[.push .plain]⟩ (by decide) rfl rfl (.plain .done)
 
-private theorem leave (before : List Key) (h : Key) :
+theorem leave (before : List Key) (h : Key) :
     DriverScope.Step Compiled.program (before ++ [h],[.saved before]) (before,[]) := by
   apply DriverScope.Step.restore ⟨some .saved,false,[]⟩ (by decide) rfl rfl
   simpa using (Effects.done (ctx:=before) (stack:=[]) : Effects [] before [] before [])
@@ -199,6 +264,84 @@ theorem restored_siblings :
   · exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
   · exact List.mem_cons_self ..
 
+-- A concrete snapshot can replay the map by its numeric IDs. Index zero in
+-- the vector denotes scope one. Duplicate edges would make that inverse
+-- ambiguous, so require uniqueness when replaying without the map itself.
+def snapshotEntries (edges : Edges) : Entries := fun key =>
+  if key ∈ edges then some (edges.idxOf key + 1) else none
+
+def PhysicalReturn.ofSnapshot {before : Edges} {r : Lookup}
+    (unique : r.edges.Nodup) (order : ∀ i : Fin r.edges.length, r.edges[i.val].1 ≤ i.val)
+    (kept : r.edges.take before.length = before)
+    (adds : ∀ key ∈ r.edges.drop before.length, key ∈ activeKeys 0 r.active)
+    (links : ActiveEdges (snapshotEntries r.edges) 0 r.active)
+    (binds : r.active.map Prod.fst = bs) (last : activeParent 0 r.active = r.number) :
+    PhysicalReturn before bs r where
+  entries := snapshotEntries r.edges
+  ordered := by
+    intro i key row
+    obtain ⟨bound,rfl⟩ := List.getElem?_eq_some_iff.mp row
+    exact order ⟨i,bound⟩
+  indexed := by
+    intro i key row
+    obtain ⟨bound,rfl⟩ := List.getElem?_eq_some_iff.mp row
+    simp only [snapshotEntries,List.getElem_mem,↓reduceIte,unique.idxOf_getElem]
+  inverse := by
+    intro key id cell
+    by_cases mem : key ∈ r.edges
+    · simp only [snapshotEntries,mem,↓reduceIte,Option.some.injEq] at cell
+      exact ⟨_,cell.symm,by rw [List.getElem?_eq_getElem (List.idxOf_lt_length_iff.mpr mem),List.getElem_idxOf]⟩
+    · simp [snapshotEntries,mem] at cell
+  retained := kept
+  appended := adds
+  links := links
+  bindingsMatch := binds
+  lastId := last
+
+private abbrev firstBinder : Key := ⟨5,2⟩
+private abbrev nextBinder : Key := ⟨5,3⟩
+private abbrev firstEdges : Edges := [(0,firstBinder)]
+private abbrev siblingEdges : Edges := [(0,firstBinder),(0,nextBinder)]
+private abbrev firstReturn : Lookup := ⟨firstEdges,[(firstBinder,1)],1⟩
+private abbrev siblingReturn : Lookup := ⟨siblingEdges,[(nextBinder,2)],2⟩
+
+-- Both calls supply their physical map snapshots. Restoring the first
+-- binding and entering a different generation keeps the old numeric ID.
+theorem physical_siblings :
+    ∃ s events, Run [] s events ∧ s.edges = siblingEdges ∧
+      (⟨[firstBinder],1⟩ : Event) ∈ events ∧ (⟨[nextBinder],2⟩ : Event) ∈ events ∧
+      path s.edges 1 = some [firstBinder] ∧ path s.edges 2 = some [nextBinder] := by
+  have first : PhysicalReturn [] [firstBinder] firstReturn :=
+    .ofSnapshot (by decide) (by decide) rfl (by decide) ⟨rfl,trivial⟩ rfl rfl
+  have second : PhysicalReturn firstEdges [nextBinder] siblingReturn :=
+    .ofSnapshot (by decide) (by decide) rfl (by decide) ⟨rfl,trivial⟩ rfl rfl
+  have emptyRun := Run.start (base:=[])
+  have initialCall := ((emptyRun.driver (dispatch [])).driver (enter [] firstBinder)).physicalCall first
+  have restored := initialCall.driver (leave [] firstBinder)
+  have observed := ((restored.driver (dispatch [])).driver (enter [] nextBinder)).physicalCall second
+  let calls : List Event := [⟨[nextBinder],2⟩,⟨[firstBinder],1⟩]
+  have stop : Run [] ⟨[],[],siblingEdges,[(nextBinder,2)]⟩ calls := observed.driver (leave [] nextBinder)
+  have earlier : (⟨[firstBinder],1⟩ : Event) ∈ calls := by decide
+  have later : (⟨[nextBinder],2⟩ : Event) ∈ calls := by decide
+  obtain ⟨x,eq₁,p₁⟩ := final_path stop earlier
+  obtain ⟨y,eq₂,p₂⟩ := final_path stop later
+  obtain rfl : [firstBinder] = x := by simpa using eq₁
+  obtain rfl : [nextBinder] = y := by simpa using eq₂
+  exact ⟨_,_,stop,rfl,earlier,later,p₁,p₂⟩
+
+-- These bindings and the returned number agree with the active vector. The
+-- physical map assigns ID two to a sibling of ID one, not to its child.
+theorem wrong_parent_refused :
+    ¬ Nonempty (PhysicalReturn firstEdges [firstBinder,nextBinder]
+      ⟨siblingEdges,[(firstBinder,1),(nextBinder,2)],2⟩) := by
+  rintro ⟨bad⟩
+  obtain ⟨i,number,row⟩ := bad.inverse bad.links.2.1
+  have eq : i = 1 := by omega
+  subst i
+  contradiction
+
+#print axioms physical_siblings
+#print axioms wrong_parent_refused
 #print axioms final_path
 #print axioms final_lookup
 #print axioms restored_siblings

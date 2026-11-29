@@ -16,7 +16,7 @@ private theorem fresh_extends
   obtain ⟨⟨k,last⟩,computed,ret⟩ := Option.bind_eq_some_iff.mp tail
   exact Option.bind_eq_some_iff.mpr ⟨(k,last),dispatch_extends extendsChild computed,ret⟩
 
-private theorem cached_extends
+theorem cached_extends
     (extendsChild : ∀ {xs h st k next}, small xs h st = some (k,next) → big xs h st = some (k,next))
     (done : cachedStep read ids pre ops cache small hs h st = some result) :
     cachedStep read ids pre ops cache big hs h st = some result := by
