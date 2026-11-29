@@ -23,9 +23,14 @@ CHECK = PIPE + "06_lowered-program-to-checked-program/src/"
 PSI = "source-rust/subsystems/compiler/psi/"
 POINTS = [
     (
-        "production publish",
+        "judge before publication",
         SOURCE + "driver.rs",
-        "let checked = product.judge(continuation, entry, accounting, timings)?;",
+        "product.judge(continuation, entry, accounting, timings)",
+    ),
+    (
+        "publish checked source",
+        SOURCE + "driver.rs",
+        "product.publish(&checked, timings)",
     ),
     (
         "parse",

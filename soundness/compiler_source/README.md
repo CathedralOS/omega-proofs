@@ -2,9 +2,11 @@
 
 For the Boolean specialization of equality transitivity, Omega checks the source machine's exit guarantee. When another machine cites it through a logical parameter, the compiler also builds a closed proof of that parameter's contract and saves it in Psi. These checks can succeed for different propositions. Replacing the named theorem's conclusion `x == z` with `x == y` still produced Psi for the original transitivity alias. The independent receiver refused the changed named source. [Authored theorem](../../proofs/Eq.trans.Bool/law.omg) · [Alias and citation](../../proofs/Eq.trans.Bool/main.omg)
 
+At Omega revision `0dedd5515`, all 16 expected decisions across seven programs reproduced. The authored Boolean transitivity theorem compiled, emitted Psi and passed independent replay. Changing only the named conclusion from `x == z` to `x == y` still let the compiler emit Psi for the caller's invocation contract. Replay against the original named theorem refused it. The source trace records the call that judges the product and the call that passes the resulting checked value to publication. [Production driver at this revision](https://github.com/CathedralOS/Omega/blob/0dedd5515d0bd2310f44c17ae36b74f9556ae6b2/source-rust/subsystems/compiler/source-to-psi/driver.rs#L38) · [Reproduction](check.py)
+
 ## From source text to a kernel judgment
 
-All source locations below refer to Omega revision `67cc23a6d86eb0a2c88f6bdc08e139ab9367dddd`. The runner records the path, Git blob, matching text and line number at the actual checkout in `source-locations.json`. This table traces the reviewed calls and their data. The executable tests exercise the public compiler and receiver.
+The line numbers in the table below refer to Omega revision `67cc23a6d86eb0a2c88f6bdc08e139ab9367dddd`. The runner records the path, Git blob, matching text and line number at the actual checkout in `source-locations.json`. This table traces the reviewed calls and their data. The executable tests exercise the public compiler and receiver.
 
 | Stage | What happens to this theorem |
 | --- | --- |
