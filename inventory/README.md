@@ -68,6 +68,14 @@ print(f"Matched all {len(sources)} tracked Mathlib modules")
 PYTHON
 ```
 
+Mathlib v4.36.0 at `fc4f59e577feb1a4956671bc04ac18aaaf8cd842` contains
+**459,592 theorem declarations in all 8,713 tracked Mathlib modules**, with
+393,288 exported and 66,304 private. The SHA-256 of the JSONL file is
+`c39407dd2cc8b1efd2179d3fbf1430edfdfa752d4329097dede488a213abb458`.
+The scan covered the root `Mathlib.lean` and every tracked Lean source under
+`Mathlib/`. All 26,139 compiled module parts matched their numerical Lake
+content hashes.
+
 The `Mathlib` namespace excludes other source trees in the mathlib4
 repository, including its test suite, `Archive`, `Counterexamples`, and
 `Wanted`. Dependencies in other library roots require separate inventories.
@@ -90,6 +98,10 @@ supply both inventories.
 ```sh
 python3 -B inventory/registered.py .out/lean-theorems.jsonl .out/mathlib-theorems.jsonl
 ```
+
+With 40 entries registered at this measurement, the report resolved 35
+distinct upstream declarations and five entries explicitly marked as
+specializations or applications. Rerun the command as the registry changes.
 
 The JSON report counts registered entries, entries explicitly marked as
 specializations, and distinct referenced upstream declarations. It maps the
