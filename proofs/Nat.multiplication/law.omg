@@ -64,3 +64,53 @@ ensures |proof|::Identity::<Nat>(mul(mul(a, b), c), mul(a, mul(b, c)))
         mul_add(a, mul(b, prev), b);
     }
 }
+
+public machine mul_zero(a: Nat)
+ensures |proof|::Identity::<Nat>(mul(a, Nat::Zero), Nat::Zero)
+{}
+
+public machine mul_succ(a: Nat, b: Nat)
+ensures |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: b }), add(mul(a, b), a))
+{}
+
+public machine zero_mul(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(mul(Nat::Zero, b), Nat::Zero)
+{
+    transition b {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: Nat) { zero_mul(prev); }
+}
+
+public machine one_mul(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(mul(Nat::Succ { prev: Nat::Zero }, b), b)
+{
+    transition b {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: Nat) { one_mul(prev); }
+}
+
+public machine mul_one(a: Nat)
+terminates by a
+ensures |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: Nat::Zero }), a)
+{
+    transition a {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: Nat) { mul_one(prev); }
+}
+
+public machine mul_two(a: Nat)
+ensures |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } }), add(a, a))
+{
+    mul_one(a);
+}
