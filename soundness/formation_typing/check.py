@@ -886,11 +886,14 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     from soundness.primitive_empty.check import check as check_primitive_empty
     from soundness.dependent_pairs.check import check as check_dependent_pairs
     from soundness.strengthening.contextual_check import check as check_contextual_grants
+    from soundness.strengthening.grant_consistency_check import check as check_grant_consistency
 
     module_dirs = [Path(d) for d in env["LEAN_PATH"].split(os.pathsep)]
-    check_contextual_grants(lean, out / "contextual-grants", module_dirs)
+    grants = out / "contextual-grants"
+    check_contextual_grants(lean, grants, module_dirs)
     consistency = out / "consistency"
     check_consistency(lean, consistency, module_dirs)
+    check_grant_consistency(lean, compiler, out / "grant-consistency", [grants, consistency, *module_dirs])
     check_primitive_empty(lean, compiler, out / "primitive-empty", [consistency, *module_dirs])
     check_dependent_pairs(lean, compiler, out / "dependent-pairs", [consistency, *module_dirs])
     print(
