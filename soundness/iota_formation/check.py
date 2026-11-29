@@ -8,7 +8,7 @@ from pathlib import Path
 
 from soundness.conversion.check import replace
 from soundness.iota.check import ROOT, source
-from soundness.iota_formation import methods, sites
+from soundness.iota_formation import methods, raw_instantiation, sites
 from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +33,10 @@ AXIOMS = {
         "ordinary_slots recursive_slots ordinary_template recursive_template append_indices append_lookup packed_under recursive_under ordinary_under closed_template swapped_field_changes",
     ),
     "Specialization": ("Specialization", "field_agreement child_template_agreement"),
+    "RawInstantiation": (
+        "RawInstantiation",
+        "argument_order read_replace run_exact generated_child run_typed",
+    ),
     "MethodReduction": ("Minor", "checked_inputs children_match successful_method"),
     "ChildTyping": (
         "ChildTyping",
@@ -51,6 +55,7 @@ AXIOMS = {
     "StepExample": ("StepExample", "context_formed successor_step"),
 }
 ONLY_PROPEXT = {
+    "RawInstantiation.argument_order",
     "GrantTrees.lift_preserves",
     "Example.successor_requires",
     "Example.context_formed",
@@ -106,7 +111,14 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
                 )
                 continue
             axioms = "propext" if theorem in ONLY_PROPEXT else COMMON
-            if theorem in {"GrantTrees.occurrence", "GrantTrees.sibling_trees"}:
+            if theorem in {
+                "GrantTrees.occurrence",
+                "GrantTrees.sibling_trees",
+                "RawInstantiation.read_replace",
+                "RawInstantiation.run_exact",
+                "RawInstantiation.generated_child",
+                "RawInstantiation.run_typed",
+            }:
                 axioms = "propext, Classical.choice, Quot.sound"
             expected.append(
                 f"'Omega.IotaFormation.{theorem}' depends on axioms: [{axioms}]"
@@ -114,13 +126,27 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
         if result.returncode or report.splitlines() != expected:
             raise RuntimeError(f"Failed to certify {name}:\n{report}")
 
+    substitution_source = raw_instantiation.substitution_source(compiler)
     for name in AXIOMS:
-        run(
-            name,
-            methods.project(src)
-            if name == "Methods"
-            else (HERE / (name + ".lean")).read_text(encoding="utf-8"),
-        )
+        if name == "Methods":
+            code = methods.project(src)
+        elif name == "RawInstantiation":
+            code = raw_instantiation.project(src, substitution_source)
+        else:
+            code = (HERE / (name + ".lean")).read_text(encoding="utf-8")
+        run(name, code)
+    for name, before, after, failed in (
+        (
+            "CaptureLocal", "Ok(shift(arena, argument, 0, scope))",
+            "Ok(shift(arena, argument, 0, 0))", "read_replace",
+        ),
+        (
+            "CaptureOuter", "let lifted = shift(arena, argument, 0, outer);",
+            "let lifted = shift(arena, argument, 0, 0);", "run_exact",
+        ),
+    ):
+        changed = raw_instantiation.project(src, replace(substitution_source, before, after))
+        run(name, changed, "RawInstantiation." + failed)
     run(
         "DiscardShiftedTree",
         replace(

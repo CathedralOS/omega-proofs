@@ -1,0 +1,339 @@
+import Specialization
+
+namespace Omega.IotaFormation.RawInstantiation
+open Omega.Dependent Omega.Telescope Omega.IotaUnder
+open Omega.IotaFormation.Minor Omega.IotaFormation.Transport
+
+-- A constant keeps its declaration and its complete universe vector across a
+-- term substitution. Its interpretation may use variables in the caller.
+def below (g : Globals n) : (r : Nat) → Globals (n+r)
+  | 0 => g
+  | r+1 => weaken (below g r)
+
+private theorem ren_id (t : Tm n) : ren id t = t := by
+  have up : ∀ n, upR (@id (Fin n)) = id := fun _ => funext fun i => Fin.cases rfl (fun _ => rfl) i
+  induction t <;> simp_all [ren]
+
+private theorem below_move (g : Globals n) (r : Nat) :
+    below g r = moveGlobals (embed n r) g := by
+  funext d ls
+  induction r with
+  | zero =>
+    cases h : g d ls <;> simp [below, moveGlobals, embed, h, ren_id]
+  | succ r ih =>
+    change ((below g r d ls).map wk) = (g d ls).map (ren (Fin.succ ∘ embed n r))
+    rw [ih]
+    cases h : g d ls <;> simp [moveGlobals,h,wk,ren_ren]
+
+private theorem embed_value (r : Nat) (i : Fin n) : (embed n r i).val = i.val+r := by
+  induction r with
+  | zero => rfl
+  | succ r ih => simp [embed,ih,Nat.add_assoc]
+
+theorem read_lift (g : Globals n) (arg : decode g a = some x) (r : Nat) :
+    decode (below g r) (shift a 0 r) = some (ren (embed n r) x) := by
+  rw [below_move]
+  exact decode_shift _ _ _ _ _ (fun i => by simp [shiftIndex,embed_value]) arg
+
+def leaf (i r : Nat) (a : Raw) : Raw :=
+  if i = r then shift a 0 @@LOCAL_SHIFT@@ else .var (if i > r then i-1 else i)
+
+def replace (t : Raw) (r : Nat) (a : Raw) : Raw := match t with
+  | .var i => leaf i r a
+  | .global d ls => .global d ls
+  | .univ k l => .univ k l
+  | .app f x => .app (replace f r a) (replace x r a)
+  | .pi A B => .pi (replace A r a) (replace B (r+1) a)
+  | .lam A b => .lam (replace A r a) (replace b (r+1) a)
+
+private theorem leaf_read (g : Globals n) (arg : decode g a = some x)
+    (r : Nat) (i : Fin ((n+1)+r)) :
+    decode (below g r) (leaf i.val r a) = some (liftSub (one x) r i) := by
+  induction r with
+  | zero =>
+    refine Fin.cases ?_ (fun j => ?_) i
+    · simpa [leaf,liftSub,one,below,embed,ren_id] using read_lift g arg 0
+    · simp [leaf,liftSub,one,decode]
+  | succ r ih =>
+    refine Fin.cases ?_ (fun j => ?_) i
+    · simp [leaf,decode,liftSub,upS]
+    · by_cases eq : j.val = r
+      · have prior := ih j
+        simp [leaf,eq] at prior
+        have same := Option.some.inj ((read_lift g arg r).symm.trans prior)
+        simpa [leaf,eq,liftSub,upS,← same,embed,wk,ren_ren] using read_lift g arg (r+1)
+      · have prior := ih j
+        have jBound : j.val < n+1+r := j.isLt
+        by_cases gt : j.val > r
+        · have h : j.val-1 < n+r := by omega
+          simp [leaf,eq,gt,decode,h] at prior
+          simp [leaf,eq,gt,decode,liftSub,upS,← prior,wk,ren]
+          congr 2 <;> omega
+        · have h : j.val < n+r := by omega
+          have h' : j.val+1 < n+(r+1) := by omega
+          simp [leaf,eq,gt,decode,h] at prior
+          simp [leaf,eq,gt,decode,h',liftSub,upS,← prior,wk,ren]
+
+private theorem global_read (g : Globals n) (x : Tm n) (r : Nat) {t : Tm ((n+1)+r)}
+    (h : below (weaken g) r d ls = some t) :
+    below g r d ls = some (sub (liftSub (one x) r) t) := by
+  induction r with
+  | zero =>
+    change (g d ls).map wk = some t at h
+    cases e : g d ls <;> simp [e] at h
+    subst t
+    simp [below,liftSub,e,plug_wk]
+  | succ r ih =>
+    change (below (weaken g) r d ls).map wk = some t at h
+    cases e : below (weaken g) r d ls <;> simp [e] at h
+    subst t
+    change (below g r d ls).map wk = some (sub (upS _) (wk _))
+    rw [ih e]
+    simp [wk, sub_ren, ren_sub]
+    rfl
+
+theorem read_replace (raw : Raw) (g : Globals n) (arg : decode g a = some x) (r : Nat) {t : Tm ((n+1)+r)}
+    (h : decode (below (weaken g) r) raw = some t) :
+    decode (below g r) (replace raw r a) = some (sub (liftSub (one x) r) t) := by
+  induction raw generalizing r with
+  | var i =>
+    unfold decode at h
+    split at h <;> rename_i hi
+    · cases Option.some.inj h
+      exact leaf_read g arg r ⟨i,hi⟩
+    · contradiction
+  | global => exact global_read g x r h
+  | univ => cases Option.some.inj h; rfl
+  | app f v ihf ihv =>
+    cases hf : decode (below (weaken g) r) f <;> cases hv : decode (below (weaken g) r) v <;> simp [decode,hf,hv] at h
+    subst t
+    simp [replace,decode,sub,ihf _ hf,ihv _ hv]
+  | pi d b ihd ihb | lam d b ihd ihb =>
+    cases hd : decode (below (weaken g) r) d <;>
+      cases hb : decode (below (weaken g) (r+1)) b <;> simp [below,decode,hd] at hb h
+    all_goals try simp [hb] at h
+    subst t
+    have body := ihb (r+1) hb
+    simp only [below,liftSub] at body
+    simp [replace,decode,sub,ihd _ hd,body]
+
+-- Rust visits the argument slice from the last entry back to the first.
+-- Its enumerate index is the number of arguments still to substitute.
+def instantiateRev : List Raw → Raw → Raw
+  | [], t => t
+  | a :: rest, t => instantiateRev rest (replace t 0 (shift a 0 @@OUTER_SHIFT@@))
+
+inductive Reads (g : Globals n) : {k : Nat} → Args n k → List Raw → Prop
+  | nil : Reads g .empty []
+  | snoc : Reads g xs as → decode g raw = some x → Reads g (.snoc xs x) (raw :: as)
+
+private theorem count {xs : Args n k} {g : Globals n} (h : Reads g xs as) : as.length = k := by
+  induction h <;> simp_all
+
+-- The physical dummy Two is an inert leaf. The loops only observe Lambda
+-- and its body, so their correctness is independent of every wrapper domain.
+def wrapRaw (dummy : Raw) : Nat → Raw → Raw
+  | 0, t => t
+  | r+1, t => wrapRaw dummy r (.lam dummy @@BODY@@)
+
+def peelRaw : Nat → Raw → Option Raw
+  | 0, t => some t
+  | r+1, t => do
+    match ← peelRaw r t with
+    | .lam _ b => some b
+    | _ => none
+
+private theorem peel_wrap (d t : Raw) (r : Nat) : peelRaw r (wrapRaw d r t) = some t := by
+  induction r generalizing t with
+  | zero => rfl
+  | succ r ih => simp [wrapRaw,peelRaw,ih]
+
+private theorem peel_replace (r : Nat) (t b a : Raw) (cut : Nat)
+    (view : peelRaw r t = some b) :
+    peelRaw r (replace t cut a) = some (replace b (cut+r) a) := by
+  induction r generalizing b with
+  | zero => cases Option.some.inj view; rfl
+  | succ r ih =>
+    cases prev : peelRaw r t with
+    | none => simp [peelRaw,prev] at view
+    | some w =>
+      cases w <;> simp [peelRaw,prev] at view
+      subst b
+      simp [peelRaw,ih _ prev,replace,Nat.add_assoc]
+
+private theorem lifted_composition {f : Sub n m} {s : Sub m p} {h : Sub n p}
+    (agree : sub s ∘ f = h) (r : Nat) :
+    sub (liftSub s r) ∘ liftSub f r = liftSub h r := by
+  induction r with
+  | zero => exact agree
+  | succ r ih =>
+    funext i
+    refine Fin.cases rfl (fun j => ?_) i
+    change sub (upS _) (wk _) = wk (liftSub h r j)
+    rw [← congrFun ih j]
+    simp only [Function.comp_apply,wk,sub_ren,ren_sub]
+    rfl
+
+private theorem retained (xs : Args n k) (i : Fin n) : simultaneous xs (embed n k i) = .var i := by
+  induction xs with
+  | empty => rfl
+  | snoc xs x ih => exact ih
+
+private theorem last_slot (xs : Args n k) (x : Tm n) :
+    sub (simultaneous xs) ∘ one (ren (embed n k) x) = simultaneous (.snoc xs x) := by
+  funext i
+  refine Fin.cases ?_ (fun _ => rfl) i
+  change sub (simultaneous xs) (ren (embed n k) x) = x
+  rw [sub_ren,show simultaneous xs ∘ embed n k = Tm.var from funext (retained xs),sub_vars]
+
+private theorem instantiated_body (g : Globals n) {xs : Args n k} (args : Reads g xs as)
+    (r : Nat) {term : Tm ((n+k)+r)} (view : peelRaw r t = some b)
+    (read : decode (below (below g k) r) b = some term) :
+    ∃ out, peelRaw r (instantiateRev as t) = some out ∧
+      decode (below g r) out = some (sub (liftSub (simultaneous xs) r) term) := by
+  induction args generalizing t b with
+  | nil =>
+    refine ⟨b,view,?_⟩
+    simpa only [below,← under_exact (fun {_} => .univ .strict (.lit 0)) (.empty : Args n 0),runUnder] using read
+  | @snoc k xs as raw x args arg ih =>
+    have len := count args
+    have next := peel_replace r t b (shift raw 0 k) 0 view
+    rw [Nat.zero_add] at next
+    have decoded := read_replace b (below g k) (read_lift g arg k) r read
+    obtain ⟨out,seen,meaning⟩ := ih next decoded
+    refine ⟨out,by simpa only [instantiateRev,len] using seen,?_⟩
+    rw [meaning,sub_sub,lifted_composition (last_slot xs x)]
+
+def run (dummy raw : Raw) (depth : Nat) (args : List Raw) : Option Raw :=
+  match args,depth with
+  | [],_ => some raw
+  | _::_,0 => some (instantiateRev args.reverse raw)
+  | _::_,r+1 => peelRaw (r+1) (instantiateRev args.reverse (wrapRaw dummy (r+1) raw))
+
+theorem run_exact (g : Globals n) {xs : Args n k} (args : Reads g xs actual.reverse)
+    (r : Nat) (dummy raw : Raw) {term : Tm ((n+k)+r)}
+    (read : decode (below (below g k) r) raw = some term) :
+    ∃ out, run dummy raw r actual = some out ∧
+      decode (below g r) out = some (sub (liftSub (simultaneous xs) r) term) := by
+  have result := instantiated_body g args r (peel_wrap dummy raw r) read
+  cases actual with
+  | nil =>
+    obtain ⟨out,seen,meaning⟩ := result
+    simpa only [List.reverse_nil,instantiateRev,peel_wrap,Option.some.injEq] using
+      ⟨out,by simpa [run,instantiateRev,peel_wrap] using seen,meaning⟩
+  | cons a as => cases r <;> exact result
+
+open Omega.IotaFormation.TemplateAgreement Omega.IotaFormation.Specialization
+
+private theorem move_binder (ρ : Ren n m) (g : Globals n) :
+    moveGlobals (upR ρ) (weaken g) = weaken (moveGlobals ρ g) := by
+  funext d ls
+  cases h : g d ls <;> simp [moveGlobals,weaken,h,wk,ren_ren]
+  rfl
+
+private theorem move_depth (ρ : Ren n m) (g : Globals n) (r : Nat) :
+    moveGlobals (underN ρ r) (below g r) = below (moveGlobals ρ g) r := by
+  induction r with
+  | zero => rfl
+  | succ r ih => rw [underN,below,below,move_binder,ih]
+
+private theorem zero_shift (raw : Raw) (cut : Nat) : shift raw cut 0 = raw := by
+  induction raw generalizing cut <;> simp_all [shift]
+
+private theorem no_move (g : Globals n) : moveGlobals id g = g := by
+  funext d ls
+  cases h : g d ls <;> simp [moveGlobals,h,ren_id]
+
+private theorem packed_globals (g : Globals n) (src : Globals m) (v : Packed n m)
+    (base : moveGlobals v.order src = below g v.count) (xs : Args n k) :
+    moveGlobals (v.append xs).order (below src k) = below g (v.append xs).count := by
+  induction xs with
+  | empty => exact base
+  | snoc xs x ih =>
+    change moveGlobals (upR _) (weaken _) = weaken _
+    rw [move_binder,ih]
+
+private theorem appended_reads (g : Globals n) (v : Packed n m) (head : Reads g v.values as)
+    {xs : Args n k} (tail : Reads g xs bs) : Reads g (v.append xs).values (bs++as) := by
+  induction tail with
+  | nil => exact head
+  | snoc _ read ih => exact .snoc ih read
+
+private theorem same_indices (ρ : Ren n m) (h : ∀ i, (ρ i).val = i.val) (r : Nat)
+    (i : Fin (n+r)) : (underN ρ r i).val = i.val := by
+  induction r with
+  | zero => exact h i
+  | succ r ih => exact Fin.cases rfl (fun j => congrArg Nat.succ (ih j)) i
+
+private theorem typed_under {s : Sub n m} {G : Ctx (n+r)} {D : Ctx (m+r)}
+    (h : TypedSub u Γ Δ s) (loc : UnderContexts Γ Δ s r G D) : TypedSub u G D (liftSub s r) := by
+  induction loc with
+  | nil => exact h
+  | snoc _ A ih => exact ih.under A
+
+-- The runtime receives parameters in their original order followed by all
+-- fields before this recursive field. They can themselves be open terms.
+theorem generated_child (g : Globals m) (dummy : Raw) (marker : ∀ {k}, Tm k)
+    (params : Args m p) (extra : Args m (nm+c)) (fields : Args m j) (later : Args m (nf-j+q))
+    (paramRead : Reads g params ps.reverse) (fieldRead : Reads g fields fs.reverse)
+    (r : Nat) (raw : Raw) {t A : Tm (((m+p)+j)+r)}
+    (read : decode (below (below (below g p) j) r) raw = some t)
+    (inside : j ≤ nf) (fits : r+j < 2^32 ∧ nm+c < 2^32 ∧ nf-j+q < 2^32)
+    {Γ : Ctx ((m+p)+j)} {Δ : Ctx m} {G : Ctx (((m+p)+j)+r)} {D : Ctx (m+r)}
+    (valuation : TypedSub u Γ Δ ((pack params).append fields).lookup)
+    (locals : UnderContexts Γ Δ ((pack params).append fields).lookup r G D)
+    (typed : HasType u G t A) :
+    let first := underN (underN (bump (m+p) (nm+c)) j) r
+    let second := underN (bump (((m+p)+(nm+c))+j) (nf-j+q)) r
+    let globals := moveGlobals second (moveGlobals first (below (below (below g p) j) r))
+    ∃ out moved value, run dummy raw r (ps++fs) = some out ∧ decode (below g r) out = some value ∧
+      decode globals (Sites.ih_index move r j nm c nf q raw) = some moved ∧
+      decode globals (Sites.ih_domain move r j nm c nf q raw) = some moved ∧
+      ((((pack params).append extra).append fields).append later).instantiateUnder marker r moved = some value ∧
+      HasType u D value (sub (liftSub ((pack params).append fields).lookup r) A) := by
+  dsimp only
+  let v := (pack params).append fields
+  have order : ∀ i, (v.order i).val = i.val := append_indices _ (fun _ => rfl) fields
+  have align : moveGlobals v.order (below (below g p) j) = below g v.count :=
+    packed_globals g _ (pack params) (no_move _) fields
+  have args : Reads g v.values (ps++fs).reverse := by
+    rw [List.reverse_append]
+    exact appended_reads g (pack params) paramRead fieldRead
+  have lifted := decode_shift raw _ (underN v.order r) 0 0
+    (fun i => by simpa [shiftIndex] using same_indices _ order r i) read
+  rw [zero_shift,move_depth,align] at lifted
+  obtain ⟨out,ran,result⟩ := run_exact g args r dummy raw lifted
+  obtain ⟨moved,idx,dom,equal⟩ :=
+    child_template_agreement marker params extra fields later r _ read inside fits
+  have evaluated := under_exact marker v.values r (ren (underN v.order r) t)
+  refine ⟨out,moved,_,ran,result,idx,dom,equal.trans evaluated,?_⟩
+  rw [sub_ren,protect (rfl : simultaneous v.values ∘ v.order = v.lookup)]
+  exact substitution typed _ _ (typed_under valuation locals)
+
+theorem run_typed (g : Globals n) {xs : Args n k} (args : Reads g xs actual.reverse)
+    (r : Nat) (dummy raw ty : Raw) {term family : Tm ((n+k)+r)}
+    (termRead : decode (below (below g k) r) raw = some term)
+    (typeRead : decode (below (below g k) r) ty = some family)
+    {Γ : Ctx (n+k)} {Δ : Ctx n} {G : Ctx ((n+k)+r)} {D : Ctx (n+r)}
+    (valuation : TypedSub u Γ Δ (simultaneous xs))
+    (loc : UnderContexts Γ Δ (simultaneous xs) r G D) (typed : HasType u G term family) :
+    ∃ out tyOut v A, run dummy raw r actual = some out ∧ run dummy ty r actual = some tyOut ∧
+      decode (below g r) out = some v ∧ decode (below g r) tyOut = some A ∧ HasType u D v A := by
+  obtain ⟨out,ran,res⟩ := run_exact g args r dummy raw termRead
+  obtain ⟨tyOut,ranTy,resTy⟩ := run_exact g args r dummy ty typeRead
+  exact ⟨out,tyOut,_,_,ran,ranTy,res,resTy,substitution typed _ _ (typed_under valuation loc)⟩
+
+theorem argument_order (dummy : Raw) :
+    let body := Raw.app (.var 2) (.app (.var 1) (.var 0))
+    let arg := Raw.univ .relevant (.lit 2)
+    let expected := Raw.app arg (.app (.var 1) (.var 0))
+    run dummy body 1 [arg,.var 0] = some expected ∧
+      run dummy body 1 [.var 0,arg] ≠ some expected := by
+  exact ⟨rfl,fun h => nomatch h⟩
+
+#print axioms argument_order
+#print axioms read_replace
+#print axioms run_exact
+#print axioms generated_child
+#print axioms run_typed
+end Omega.IotaFormation.RawInstantiation
