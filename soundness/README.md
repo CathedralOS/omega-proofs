@@ -16,15 +16,21 @@ and obtain the required verdict before it reports a proof. [Omega's judgments an
 | Component | Evidence | Remaining implication |
 | --- | --- | --- |
 | Head reduction | A source reader translates all eight arms of the pinned Rust frame/constructor match into Lean. Lean proves agreement with the independent rule table for every represented frame, head and assignment of handles. Changing Rust's Boolean-one arm to return the zero branch breaks the correspondence theorem. [Rules](reduction/Rules.lean) · [Source reader](reduction/check.py) | This covers selection and operand order inside the match. The pending frame stack, arena operations, fuel accounting, definition unfolding and native recursor implementation still need refinement proofs. |
+| Head operand selection | Verus checks the extracted Rust `weak_head_focus` body. For each eliminator it selects the operand prescribed by the independent rules and the matching slot in the production term layout. Changing the identity eliminator's slot breaks the proof. [Extraction](reduction/check_focus.py) · [Contracts](reduction/focus.rs.in) | Handles are abstract values represented by integers. This result covers field selection before the normalizer reads or replaces an arena node. |
 | Beta reduction | Lean proves type preservation for simply typed functions over `Two`, including open terms under any number of binders. It proves the depth-based substitution model agrees with capture-avoiding substitution. The compiled Rust certificate checker accepts the free-variable result and rejects the same certificate with a captured variable of the same type. [Preservation proof](reduction/Beta.lean) · [Kernel control](../receiver/examples/beta_capture.rs) | Connect the arena-based Rust traversal, caching and bounded indices to the substitution model, and extend preservation to dependent types. |
-| Universe-level equality | The Lean work-stack model terminates. Successful equality preserves the numerical meaning for every assignment of universe parameters. The public Rust API is also checked on a fixed collection of expressions. [Proof, comparison and scope](levels/README.md) | Establish refinement of Rust storage, arithmetic and the remaining universe judgments. |
+| Binder scope | For every finite binding tree, Lean proves that a recorded bound permits skipping a subtree only when remapping it would leave it unchanged. This includes the running maximum used to accumulate the bound. The Rust check exercises shifting, substitution and free-variable detection at every field of the 18 compound term constructors. [Scope proof](binders/Scope.lean) · [Rust check](../receiver/examples/binder_fields.rs) | Connect abstract tree edges and a recorded summary to the live arena, its generations, rebuilds and import. |
+| Universe parameter scope | Verus verifies the entire pinned Rust `check_level` loop with ghost invariants. For every finite level expression and every `u32` arity it terminates and succeeds exactly when every parameter index is below that arity. Separate mutations at the boundary and in the work stack fail verification. [Extracted loop and controls](binders/check_level.py) · [Independent predicate and contracts](binders/level_scope.rs.in) | This uses Verus's specifications for Rust references, `Box` and `Vec`. Binding a level parameter to a value and checking a complete universe instance remain separate obligations. |
+| Universe-level equality | The Lean work-stack model terminates. Successful equality preserves the numerical meaning for every assignment of universe parameters. Verus also checks the complete Rust `Level::maximum` body and arithmetic from the normalizer. The public Rust API is compared with Lean on 7,921 inputs. [Proof, comparison and scope](levels/README.md) | Establish refinement of Rust storage, arithmetic and the remaining universe judgments. |
+| Assumption dependencies | Lean proves that the graph traversal finds exactly the reachable opaque assumptions. The compiled Rust traversal is compared with the model over 1,024 combinations of signatures and roots. [Closure proof and boundary](closure/README.md) | Connect each Rust term, declaration and worklist transition to that graph for all valid arenas and signatures. |
 | Receiver authorization | The model proves that acceptance enforces the supplied expected key and grants. Its derivability theorem explicitly assumes a sound kernel judgment and a correct dependency closure. The production single and batch APIs are exercised with independent expected judgments. [Proof, receiver paths and controls](admission/README.md) | Prove the key encoders, closure, single and batch implementations meet those premises. Structural artifact loading and source checking are distinct entry points. |
 
 The source reader is trusted for its small Rust pattern and expression
 translation. Its input comes from the clean compiler checkout selected by
 `omega-revision`. The argument uses Lean's kernel and the logical
-dependencies printed per theorem. Differential checks exercise compiled Rust
-and its toolchain on the recorded inputs.
+dependencies printed per theorem. The Rust proofs use the pinned Verus
+verifier, its library specifications and SMT solver. They apply to the
+extracted code under the listed preconditions. Differential checks exercise
+compiled Rust and its toolchain on the recorded inputs.
 
 ## What remains for the full theorem
 
@@ -44,6 +50,8 @@ and its toolchain on the recorded inputs.
    one instance of that source obligation.
 
 Run `python -B verify_soundness.py` from the proof repository with the same
-Lean and mbx setup as the theorem ports. It records pins, generated Lean,
+Lean and mbx setup as the theorem ports, and the pinned Verus executable
+on PATH or specified by `VERUS`. The [universe checks](levels/README.md)
+give its version and scope. The runner records pins, generated Lean,
 axiom reports, Rust decisions and the deliberate failure in a new directory
 under `.out/`. The full kernel and source-compiler guarantees remain open.

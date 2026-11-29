@@ -1,0 +1,93 @@
+use std::collections::BTreeMap;
+use vstd::prelude::*;
+
+verus! {
+@@LEVEL@@
+
+@@NORMAL_LEVEL@@
+
+pub open spec fn denotation(level: &Level, parameters: spec_fn(u32) -> nat) -> nat
+    decreases level,
+{
+    match level {
+        Level::Constant(n) => *n as nat,
+        Level::Parameter(i) => parameters(*i),
+        Level::Successor(inner) => denotation(inner, parameters) + 1,
+        Level::Maximum(left, right) =>
+            nat_max(denotation(left, parameters), denotation(right, parameters)),
+    }
+}
+
+pub open spec fn nat_max(x: nat, y: nat) -> nat { if x > y {x} else {y} }
+
+impl Level {
+    pub fn maximum(self, other: Level) -> (result: Level)
+        ensures forall|p: spec_fn(u32) -> nat| #[trigger] denotation(&result, p) ==
+            nat_max(denotation(&self, p), denotation(&other, p)),
+    @@MAXIMUM_BODY@@
+}
+
+fn closed_successor(value: u32) -> (result: Option<u32>)
+    ensures
+        result.is_none() == (value == u32::MAX),
+        result.is_some() ==> result.unwrap() as nat == value as nat + 1,
+{
+    @@CHECKED_SUCCESSOR@@
+}
+
+fn constant_leaf(form: &mut NormalLevel, value: &u32, offset: u64)
+    requires *value as int + offset as int <= u64::MAX as int,
+    ensures
+        final(form).constant as nat == nat_max(old(form).constant as nat, *value as nat + offset as nat),
+        final(form).offsets == old(form).offsets,
+{
+    @@CONSTANT_UPDATE@@
+}
+
+fn parameter_floor(form: &mut NormalLevel, offset: u64)
+    ensures
+        final(form).constant as nat == nat_max(old(form).constant as nat, offset as nat),
+        final(form).offsets == old(form).offsets,
+{
+    @@PARAMETER_FLOOR@@
+}
+
+fn existing_parameter_offset(entry: &mut u64, offset: u64)
+    ensures *final(entry) as nat == nat_max(*old(entry) as nat, offset as nat),
+{
+    let old = entry;
+    @@MERGE_OFFSET@@
+}
+
+fn absorb_floor(form: &mut NormalLevel, offset: &u64, Ghost(offsets_value): Ghost<nat>)
+    requires *offset as nat <= offsets_value,
+    ensures
+        nat_max(final(form).constant as nat, offsets_value) == nat_max(old(form).constant as nat, offsets_value),
+        final(form).offsets == old(form).offsets,
+{
+    if @@DOMINANCE_TEST@@ {
+        @@CLEAR_FLOOR@@
+    }
+}
+
+fn descend_successor<'a>(inner: &'a Box<Level>, offset: u64) -> (position: (&'a Level, u64))
+    requires offset < u64::MAX,
+    ensures position == (&**inner, (offset + 1) as u64),
+{
+    let current: (&Level, u64);
+    @@SUCCESSOR_ADVANCE@@
+    current
+}
+
+fn descend_maximum<'a>(
+    pending: &mut Vec<(&'a Level, u64)>, left: &'a Box<Level>, right: &'a Box<Level>, offset: u64,
+) -> (position: (&'a Level, u64))
+    ensures
+        final(pending)@ == old(pending)@.push((&**right, offset)),
+        position == (&**left, offset),
+{
+    let current: (&Level, u64);
+    @@MAXIMUM_ADVANCE@@
+    current
+}
+}

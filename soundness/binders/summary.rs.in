@@ -1,0 +1,36 @@
+use vstd::prelude::*;
+
+verus! {
+
+// The input summary is the result of the arena lookup for this child.
+// Proving that the arena returns the right child's summary is a separate obligation.
+struct ChildSummary { value: Option<u32> }
+impl ChildSummary {
+    fn required_bindings(&self, _child: u64) -> (r: Option<u32>)
+        ensures r == self.value,
+    { self.value }
+
+    fn fold_edge(&self, required: u32, child: u64, binders: u32) -> (out: Option<u32>)
+        ensures
+            out.is_none() == self.value.is_none(),
+            forall |depth: u32| out.is_some() ==> (
+                #[trigger] fits(out, depth) ==
+                (required <= depth && self.value.unwrap() as nat <= depth as nat + binders as nat)),
+    {
+        @@EDGE@@
+    }
+}
+
+spec fn fits(summary: Option<u32>, depth: u32) -> bool {
+    summary.is_some() && summary.unwrap() <= depth
+}
+
+fn variable(index: &u32) -> (out: Option<u32>)
+    ensures
+        out.is_none() == (*index == u32::MAX),
+        forall |depth: u32| #[trigger] fits(out, depth) == (*index < depth),
+{
+    @@VAR@@
+}
+
+}

@@ -1,0 +1,52 @@
+use vstd::prelude::*;
+
+verus! {
+@@LEVEL@@
+
+pub enum CoreError {
+    UnboundLevelParameter { index: u32, arity: u32 },
+}
+
+pub open spec fn scoped(l: &Level, arity: u32) -> bool
+    decreases l,
+{
+    match l {
+        Level::Constant(_) => true,
+        Level::Parameter(i) => *i < arity,
+        Level::Successor(inner) => scoped(inner, arity),
+        Level::Maximum(a, b) => scoped(a, arity) && scoped(b, arity),
+    }
+}
+
+spec fn size(l: &Level) -> nat
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => 1,
+        Level::Successor(inner) => 1 + size(inner),
+        Level::Maximum(a, b) => 1 + size(a) + size(b),
+    }
+}
+
+spec fn stack_scoped(todo: Seq<&Level>, arity: u32) -> bool
+    decreases todo.len(),
+{
+    todo.len() == 0 || (scoped(todo.last(), arity) && stack_scoped(todo.drop_last(), arity))
+}
+
+spec fn stack_size(todo: Seq<&Level>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 { 0 } else { size(todo.last()) + stack_size(todo.drop_last()) }
+}
+
+fn check_level(arity: u32, level: &Level) -> (res: Result<(), CoreError>)
+    ensures
+        res.is_ok() == scoped(level, arity),
+        match res {
+            Err(CoreError::UnboundLevelParameter { index, arity: reported }) =>
+                reported == arity && index >= arity,
+            Ok(()) => true,
+        },
+@@BODY@@
+}

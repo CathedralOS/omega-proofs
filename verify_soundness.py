@@ -1,11 +1,17 @@
 """Rebuild and check the mechanized kernel results for the repository's Omega pin."""
 from pathlib import Path
+import os
 import sys
 import tempfile
 
 import verify
 from soundness.admission.check import checked_admission
+from soundness.binders.check_level import check as check_level_scope, check_summaries
+from soundness.closure.check import checked_closure
+from soundness.levels.check_rust import check as check_universe_rust
+from soundness.levels.check_loop import check as check_universe_loop
 from soundness.reduction.check import check as check_reduction
+from soundness.reduction.check_focus import check as check_focus
 
 
 ROOT = verify.ROOT
@@ -41,6 +47,17 @@ def checks():
     (out / "beta-capture.log").write_text(capture, encoding="utf-8")
     print("Reduction dispatch, simple beta preservation and the kernel capture control passed.", flush=True)
 
+    report = verify.run([lean, "-DwarningAsError=true", ROOT / "soundness/binders/Scope.lean"])
+    (out / "scope.log").write_text(report, encoding="utf-8")
+    check_theorems(report, {
+        "Omega.Scope.required_exact": ("propext", "Classical.choice", "Quot.sound"),
+        "Omega.Scope.cached_skip_sound": ("propext", "Classical.choice", "Quot.sound"),
+        "Omega.Scope.accumulate_exact": ("propext",),
+    })
+    binder_cases = verify.run(["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver/Cargo.toml",
+                               "--example", "binder_fields"], cwd=verify.COMPILER)
+    (out / "binder-fields.log").write_text(binder_cases, encoding="utf-8")
+
     levels = ROOT / "soundness/levels"
     matrix = out / "levels.tsv"
     report = verify.run([lean, "-DwarningAsError=true", "--run", levels / "UniverseLevels.lean", matrix])
@@ -53,8 +70,15 @@ def checks():
     comparison = verify.run(["mbx", "run", "--locked", "--manifest-path", levels / "Cargo.toml",
                              "--", matrix], cwd=verify.COMPILER)
     (out / "universe-kernel.log").write_text(comparison, encoding="utf-8")
+    verus = os.environ.get("VERUS", "verus")
+    check_universe_rust(verus, out / "universe-rust")
+    check_universe_loop(verus, out / "universe-loop-rust")
+    check_level_scope(verus, verify.COMPILER, out / "level-scope-rust")
+    check_summaries(verus, verify.COMPILER, out / "scope-summary-rust")
+    check_focus(verus, verify.COMPILER, out / "focus-rust")
     print("Universe-level equality passed its Lean proofs and compiled Rust comparison.", flush=True)
     checked_admission(lean, omega, out / "admission")
+    checked_closure(lean, out / "closure")
 
 
 if __name__ == "__main__":

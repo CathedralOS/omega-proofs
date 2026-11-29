@@ -1,0 +1,41 @@
+use vstd::prelude::*;
+
+verus! {
+// The function only copies handles. Sorts and levels are opaque payloads for
+// this check. The generated enum retains the production field names and order.
+type TermHandle = u64;
+type Sort = u64;
+type Level = u64;
+@@TERM@@
+
+// Which operand must be evaluated before this eliminator can compute?
+spec fn eliminand(node: &Term) -> Option<TermHandle> {
+    match node {
+        Term::Apply { function, .. } => Some(*function),
+        Term::Fst { pair } | Term::Snd { pair } => Some(*pair),
+        Term::CaseTwo { scrutinee, .. } | Term::EmptyElim { scrutinee, .. } |
+        Term::SquashElim { scrutinee, .. } | Term::BoxElim { scrutinee, .. } => Some(*scrutinee),
+        Term::IdElim { proof, .. } => Some(*proof),
+        _ => None,
+    }
+}
+
+// The slots below come from the pinned term_layout! table used by the Rust
+// rebuilder. A field name and its slot must agree for all assignments of handles.
+spec fn slots(node: &Term) -> Seq<TermHandle> {
+    match node {
+        @@SLOTS@@
+        _ => seq![],
+    }
+}
+
+fn weak_head_focus(node: &Term) -> (res: Option<(TermHandle, usize)>)
+    ensures
+        res.is_some() == eliminand(node).is_some(),
+        match res {
+            Some((h, i)) => eliminand(node) == Some(h) && i < slots(node).len()
+                && slots(node)[i as int] == h,
+            None => true,
+        },
+@@FOCUS@@
+}

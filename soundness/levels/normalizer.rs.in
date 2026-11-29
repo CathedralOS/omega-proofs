@@ -1,0 +1,104 @@
+use std::collections::BTreeMap;
+use vstd::prelude::*;
+
+verus! {
+@@LEVEL@@
+@@NORMAL_LEVEL@@
+@@DENOTATION@@
+
+type Assignment = spec_fn(u32) -> nat;
+type Position<'a> = (&'a Level, u64);
+
+spec fn zero() -> Assignment { |_: u32| 0nat }
+
+spec fn under(m: Map<u32, u64>, p: Assignment, b: nat) -> bool {
+    forall|i: u32| m.contains_key(i) ==> p(i) + #[trigger] m[i] <= b
+}
+
+spec fn form_under(f: &NormalLevel, p: Assignment, b: nat) -> bool {
+    f.constant <= b && under(f.offsets@, p, b)
+}
+
+spec fn task_under(item: Position, p: Assignment, b: nat) -> bool {
+    denotation(item.0, p) + item.1 <= b
+}
+
+spec fn stack_under(stack: Seq<Position>, p: Assignment, b: nat) -> bool
+    decreases stack.len(),
+{
+    if stack.len() == 0 { true }
+    else { task_under(stack.last(), p, b) && stack_under(stack.drop_last(), p, b) }
+}
+
+spec fn nodes(l: &Level) -> nat
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => 1,
+        Level::Successor(inner) => 1 + nodes(inner),
+        Level::Maximum(left, right) => 1 + nodes(left) + nodes(right),
+    }
+}
+
+spec fn stack_nodes(stack: Seq<Position>) -> nat
+    decreases stack.len(),
+{
+    if stack.len() == 0 { 0 }
+    else { nodes(stack.last().0) + stack_nodes(stack.drop_last()) }
+}
+
+// These two standard-library call chains are the trusted map contracts.
+#[verifier::external_body]
+fn record_offset(form: &mut NormalLevel, index: &u32, offset: u64)
+    ensures final(form).constant == old(form).constant,
+        final(form).offsets@ == old(form).offsets@.insert(*index,
+            if old(form).offsets@.contains_key(*index) && old(form).offsets@[*index] > offset
+            {old(form).offsets@[*index]} else {offset}),
+{
+    @@MAP_RECORD@@
+}
+
+#[verifier::external_body]
+fn has_dominating_offset(form: &NormalLevel) -> (yes: bool)
+    ensures yes ==> exists|i: u32| form.offsets@.contains_key(i) &&
+        #[trigger] form.offsets@[i] >= form.constant,
+{
+    @@MAP_DOMINANCE@@
+}
+
+proof fn merged_under(m: Map<u32,u64>, i: u32, k: u64, p: Assignment, b: nat)
+    ensures under(m.insert(i, if m.contains_key(i) && m[i] > k {m[i]} else {k}), p, b) ==
+        (under(m, p, b) && p(i) + k <= b),
+{
+    let next = m.insert(i, if m.contains_key(i) && m[i] > k {m[i]} else {k});
+    if under(next, p, b) {
+        assert forall|j: u32| m.contains_key(j) implies p(j) + #[trigger] m[j] <= b by {
+            assert(next.contains_key(j));
+            assert(p(j) + next[j] <= b);
+        }
+        assert(p(i) + next[i] <= b);
+    }
+    if under(m, p, b) && p(i) + k <= b {
+        assert forall|j: u32| next.contains_key(j) implies p(j) + #[trigger] next[j] <= b by {
+            if j != i || m.contains_key(i) { assert(p(j) + m[j] <= b); }
+        }
+    }
+}
+
+fn normal_form(root: &Level, Ghost(p): Ghost<Assignment>, Ghost(b): Ghost<nat>) -> (result: NormalLevel)
+    requires denotation(root, zero()) <= u64::MAX,
+    ensures form_under(&result, p, b) == (denotation(root, p) <= b),
+@@BODY@@
+
+// Picking the smaller denotation distinguishes unequal naturals by one bound.
+fn compare_views(left: &Level, right: &Level, Ghost(p): Ghost<Assignment>) -> (forms: (NormalLevel, NormalLevel))
+    requires denotation(left, zero()) <= u64::MAX, denotation(right, zero()) <= u64::MAX,
+    ensures forms.0.constant == forms.1.constant && forms.0.offsets@ == forms.1.offsets@
+        ==> denotation(left, p) == denotation(right, p),
+{
+    let ghost x = denotation(left, p);
+    let ghost y = denotation(right, p);
+    let ghost b = if x < y {x} else {y};
+    (normal_form(left, Ghost(p), Ghost(b)), normal_form(right, Ghost(p), Ghost(b)))
+}
+}
