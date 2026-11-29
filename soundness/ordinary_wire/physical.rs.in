@@ -1,0 +1,342 @@
+// These ordinals describe the original row table, independently of arena slot numbers.
+enum OrdinaryRow { Var(u32), Univ(u32), Name(u32), Pi(u32,u32), Lam(u32,u32), App(u32,u32) }
+type OrdinaryDecl = (u32,Option<u32>);
+struct OrdinaryRaw { rows:Seq<OrdinaryRow>, declarations:Seq<OrdinaryDecl>, witness:u32, expected:u32 }
+
+spec fn project_row(t:Term,b:Seq<u8>,p:int)->Option<OrdinaryRow> {
+    let left=wire_word(b,p+1);
+    let right=wire_word(b,p+5);
+    match t {
+        Term::Variable(i)=>Some(OrdinaryRow::Var(i)),
+        Term::Sort(Sort::Type(Level::Constant(i)))=>Some(OrdinaryRow::Univ(i)),
+        Term::Constant{declaration,levels} if levels.len()==0=>Some(OrdinaryRow::Name(declaration)),
+        Term::Pi{..}=>Some(OrdinaryRow::Pi(left,right)),
+        Term::Lambda{..}=>Some(OrdinaryRow::Lam(left,right)),
+        Term::Apply{..}=>Some(OrdinaryRow::App(left,right)),
+        _=>None,
+    }
+}
+spec fn at_index(hs:Seq<Handle>,i:u32,h:Handle)->bool { i<hs.len() && hs[i as int]==h }
+spec fn ordinary_row_meaning(q:OrdinaryRow,t:Term,hs:Seq<Handle>)->bool {
+    match (q,t) {
+        (OrdinaryRow::Var(x),Term::Variable(i))=>x==i,
+        (OrdinaryRow::Univ(x),Term::Sort(Sort::Type(Level::Constant(i))))=>x==i,
+        (OrdinaryRow::Name(x),Term::Constant{declaration,levels})=>x==declaration && levels.len()==0,
+        (OrdinaryRow::Pi(x,y),Term::Pi{domain,codomain})=>at_index(hs,x,domain) && at_index(hs,y,codomain),
+        (OrdinaryRow::Lam(x,y),Term::Lambda{domain,body})=>at_index(hs,x,domain) && at_index(hs,y,body),
+        (OrdinaryRow::App(x,y),Term::Apply{function,argument})=>at_index(hs,x,function) && at_index(hs,y,argument),
+        _=>false,
+    }
+}
+
+spec fn ordinary_row_bytes(q:OrdinaryRow)->Seq<u8> {
+    match q {
+        OrdinaryRow::Var(i)=>seq![1u8]+le_word(i),
+        OrdinaryRow::Univ(i)=>seq![2u8,1,1]+le_word(i),
+        OrdinaryRow::Name(i)=>seq![20u8]+le_word(i)+le_word(0),
+        OrdinaryRow::Pi(a,b)=>seq![3u8]+le_word(a)+le_word(b),
+        OrdinaryRow::Lam(a,b)=>seq![4u8]+le_word(a)+le_word(b),
+        OrdinaryRow::App(a,b)=>seq![5u8]+le_word(a)+le_word(b),
+    }
+}
+spec fn ordinary_decl_bytes(d:OrdinaryDecl)->Seq<u8> {
+    le_word(0)+le_word(d.0)+match d.1 {
+        None=>seq![0u8,0], Some(x)=>seq![1u8]+le_word(x)+seq![0u8],
+    }
+}
+
+spec fn row_sequence(q:Seq<OrdinaryRow>)->Seq<u8> decreases q.len() {
+    if q.len()==0 {seq![]} else {row_sequence(q.drop_last())+ordinary_row_bytes(q.last())}
+}
+spec fn decl_sequence(ds:Seq<OrdinaryDecl>)->Seq<u8> decreases ds.len() {
+    if ds.len()==0 {seq![]} else {decl_sequence(ds.drop_last())+ordinary_decl_bytes(ds.last())}
+}
+spec fn ordinary_bytes(q:OrdinaryRaw)->Seq<u8> {
+    seq![80u8,83,73,67,79,82,69,0,5,0]+le_word(0)+le_word(q.rows.len() as u32)+row_sequence(q.rows)
+    +le_word(q.declarations.len() as u32)+decl_sequence(q.declarations)+le_word(0)+le_word(q.witness)+le_word(q.expected)
+}
+
+// The standard-library definition is closed to downstream proofs. Check its
+// published body separately against Lean's division-based byte positions.
+spec fn published_word(x: u32) -> Seq<u8> {
+    #[verusfmt::skip]
+    seq![
+        (x & 0xff) as u8,
+        ((x >> 8) & 0xff) as u8,
+        ((x >> 16) & 0xff) as u8,
+        ((x >> 24) & 0xff) as u8,
+    ]
+}
+proof fn ordinary_word_layout(n:u32)
+    ensures published_word(n)==seq![(n%256u32) as u8,((n/256u32)%256u32) as u8,
+        ((n/65536u32)%256u32) as u8,(n/16777216u32) as u8],
+{
+    assert((n & 0xff) as u8==(n%256u32) as u8) by(bit_vector);
+    assert(((n >> 8) & 0xff) as u8==((n/256u32)%256u32) as u8) by(bit_vector);
+    assert(((n >> 16) & 0xff) as u8==((n/65536u32)%256u32) as u8) by(bit_vector);
+    assert(((n >> 24) & 0xff) as u8==(n/16777216u32) as u8) by(bit_vector);
+}
+
+proof fn ordinary_word(b:Seq<u8>,p:int)
+    requires 0<=p,p+4<=b.len(),
+    ensures b.subrange(p,p+4)==le_word(wire_word(b,p)),
+{
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+}
+
+proof fn ordinary_payload(b:Seq<u8>,p:int,e:int,z:Seq<u8>)
+    requires 0<=p<=e<=b.len(), b.take(e)==b.take(p)+z,
+    ensures b.subrange(p,e)==z,
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    assert(b.take(e).len()==e);
+    assert(b.take(p).len()==p);
+    assert((b.take(p)+z).len()==p+z.len());
+    assert(e==p+z.len());
+    assert(b.subrange(p,e) =~= z) by {
+        assert forall|i:int| 0<=i<z.len() implies b.subrange(p,e)[i]==z[i] by {
+            assert((b.take(p)+z)[p+i]==z[i]);
+            assert(b.take(e)[p+i]==b[p+i]);
+        }
+    }
+}
+proof fn ordinary_row_exact(t:Term,b:Seq<u8>,p:int,e:int,hs:Seq<Handle>)
+    requires row_bytes(t,b,p,e,hs), project_row(t,b,p).is_some(),
+    ensures ordinary_row_meaning(project_row(t,b,p).unwrap(),t,hs),
+        b.subrange(p,e)==ordinary_row_bytes(project_row(t,b,p).unwrap()),
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    let q=project_row(t,b,p).unwrap();
+    match t {
+        Term::Variable(_) => {
+            ordinary_word(b,p+1);
+            assert(b.subrange(p,e) =~= ordinary_row_bytes(q));
+        },
+        Term::Sort(Sort::Type(Level::Constant(i))) => {
+            let sort=Sort::Type(Level::Constant(i));
+            ordinary_payload(b,p+1,e,sort_wire(sort));
+            reveal_with_fuel(level_bytes,2);
+            assert(le_word(i).len()==4);
+            assert(b.subrange(p+1,e).len()==e-p-1);
+            assert(sort_wire(sort).len()==6);
+            assert(e==p+7);
+            assert(b.subrange(p+1,e) =~= seq![1u8,1]+le_word(i));
+            assert(b.subrange(p,e) =~= seq![2u8]+b.subrange(p+1,e));
+            assert(ordinary_row_bytes(q) =~= seq![2u8]+(seq![1u8,1]+le_word(i)));
+            assert(b.subrange(p,e) =~= ordinary_row_bytes(q));
+        },
+        Term::Constant{levels,..} => {
+            ordinary_word(b,p+1);
+            assert(level_list_bytes(levels@)==seq![]);
+            ordinary_payload(b,p+5,e,le_word(0));
+            assert(b.subrange(p,e) =~= ordinary_row_bytes(q));
+        },
+        Term::Pi{..}|Term::Lambda{..}|Term::Apply{..} => {
+            ordinary_word(b,p+1);
+            ordinary_word(b,p+5);
+            assert(b.subrange(p,e) =~= ordinary_row_bytes(q));
+        },
+        _=>{},
+    }
+    assert(b.subrange(p,e) =~= ordinary_row_bytes(q));
+}
+
+spec fn project_decl(d:Declaration,b:Seq<u8>,p:int)->OrdinaryDecl {
+    (wire_word(b,p+4),if d.body.is_some(){Some(wire_word(b,p+9))}else{None})
+}
+spec fn ordinary_decl_meaning(q:OrdinaryDecl,d:Declaration,hs:Seq<Handle>)->bool {
+    d.level_arity==0 && d.kind==DeclarationKind::Ordinary && at_index(hs,q.0,physical(d.ty))
+    && match (q.1,d.body) {
+        (None,None)=>true,(Some(x),Some(h))=>at_index(hs,x,physical(h)),_=>false,
+    }
+}
+proof fn ordinary_decl_exact(d:Declaration,b:Seq<u8>,p:int,e:int,hs:Seq<Handle>)
+    requires declaration_bytes(d,b,hs,p,e), d.kind==DeclarationKind::Ordinary, d.level_arity==0,
+    ensures ordinary_decl_meaning(project_decl(d,b,p),d,hs),
+        b.subrange(p,e)==ordinary_decl_bytes(project_decl(d,b,p)),
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    ordinary_word(b,p);
+    ordinary_word(b,p+4);
+    if d.body.is_some(){ordinary_word(b,p+9);}
+    assert(b.subrange(p,e) =~= ordinary_decl_bytes(project_decl(d,b,p)));
+}
+
+spec fn ordinary_input(d:DecodedCertificate,b:Seq<u8>,hs:Seq<Handle>,ps:Seq<int>)->bool {
+    d.certificate.level_arity==0 && d.certificate.context.len()==0
+    && (forall|i:int| 0<=i<hs.len() ==> #[trigger] project_row(read(&d.arena.terms,hs[i]).unwrap(),b,ps[i]).is_some())
+    && (forall|i:int| 0<=i<d.certificate.signature.len() ==> {
+        let decl=#[trigger] d.certificate.signature@[i];
+        decl.kind==DeclarationKind::Ordinary && decl.level_arity==0
+    })
+}
+spec fn ordinary_project(d:DecodedCertificate,b:Seq<u8>,hs:Seq<Handle>,ps:Seq<int>,ds:Seq<int>)->OrdinaryRaw {
+    OrdinaryRaw{
+        rows:Seq::new(hs.len(),|i:int| project_row(read(&d.arena.terms,hs[i]).unwrap(),b,ps[i]).unwrap()),
+        declarations:Seq::new(d.certificate.signature@.len(),|i:int| project_decl(d.certificate.signature@[i],b,ds[i])),
+        witness:wire_word(b,ds.last()+4),expected:wire_word(b,ds.last()+8),
+    }
+}
+spec fn corresponding_row(q:OrdinaryRaw,d:DecodedCertificate,hs:Seq<Handle>,i:int)->bool {
+    read(&d.arena.terms,hs[i]).is_some() && ordinary_row_meaning(q.rows[i],read(&d.arena.terms,hs[i]).unwrap(),hs.take(i))
+}
+spec fn corresponding_decl(q:OrdinaryRaw,d:DecodedCertificate,hs:Seq<Handle>,i:int)->bool {
+    ordinary_decl_meaning(q.declarations[i],d.certificate.signature@[i],hs)
+}
+spec fn ordinary_correspondence(q:OrdinaryRaw,d:DecodedCertificate,hs:Seq<Handle>)->bool {
+    &&& d.certificate.level_arity==0 && d.certificate.context.len()==0
+    &&& q.rows.len()==hs.len() && q.declarations.len()==d.certificate.signature.len()
+    &&& forall|i:int| 0<=i<hs.len() ==> #[trigger] corresponding_row(q,d,hs,i)
+    &&& forall|i:int| 0<=i<q.declarations.len() ==> #[trigger] corresponding_decl(q,d,hs,i)
+    &&& at_index(hs,q.witness,physical(d.certificate.term))
+    &&& at_index(hs,q.expected,physical(d.certificate.expected))
+}
+spec fn row_chunk(q:Seq<OrdinaryRow>,b:Seq<u8>,ps:Seq<int>,i:int)->bool {
+    0<=ps[i]<=ps[i+1]<=b.len() && b.subrange(ps[i],ps[i+1])==ordinary_row_bytes(q[i])
+}
+spec fn decl_chunk(q:Seq<OrdinaryDecl>,b:Seq<u8>,ps:Seq<int>,i:int)->bool {
+    0<=ps[i]<=ps[i+1]<=b.len() && b.subrange(ps[i],ps[i+1])==ordinary_decl_bytes(q[i])
+}
+spec fn row_chunks(q:Seq<OrdinaryRow>,b:Seq<u8>,ps:Seq<int>)->bool {
+    forall|i:int| 0<=i<q.len() ==> #[trigger] row_chunk(q,b,ps,i)
+}
+spec fn decl_chunks(q:Seq<OrdinaryDecl>,b:Seq<u8>,ps:Seq<int>)->bool {
+    forall|i:int| 0<=i<q.len() ==> #[trigger] decl_chunk(q,b,ps,i)
+}
+proof fn ordinary_row_prefix(q:Seq<OrdinaryRow>,b:Seq<u8>,ps:Seq<int>,n:nat)
+    requires n<=q.len(), ps.len()==q.len()+1, 0<=ps[0]<=b.len(),
+        row_chunks(q,b,ps),
+    ensures b.take(ps[n as int])==b.take(ps[0])+row_sequence(q.take(n as int)),
+    decreases n,
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    if n>0 {
+        assert(row_chunk(q,b,ps,n-1));
+        ordinary_row_prefix(q,b,ps,(n-1) as nat);
+        assert(q.take(n as int).drop_last() =~= q.take(n-1));
+        assert(q.take(n as int).last()==q[n-1]);
+        assert(b.take(ps[n as int]) =~= b.take(ps[n-1])+b.subrange(ps[n-1],ps[n as int]));
+    }
+}
+proof fn ordinary_decl_prefix(q:Seq<OrdinaryDecl>,b:Seq<u8>,ps:Seq<int>,n:nat)
+    requires n<=q.len(),ps.len()==q.len()+1,0<=ps[0]<=b.len(),
+        decl_chunks(q,b,ps),
+    ensures b.take(ps[n as int])==b.take(ps[0])+decl_sequence(q.take(n as int)),
+    decreases n,
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    if n>0 {
+        assert(decl_chunk(q,b,ps,n-1));
+        ordinary_decl_prefix(q,b,ps,(n-1) as nat);
+        assert(q.take(n as int).drop_last() =~= q.take(n-1));
+        assert(q.take(n as int).last()==q[n-1]);
+        assert(b.take(ps[n as int]) =~= b.take(ps[n-1])+b.subrange(ps[n-1],ps[n as int]));
+    }
+}
+proof fn ordinary_receipt(d:DecodedCertificate,b:Seq<u8>,hs:Seq<Handle>,ps:Seq<int>,ds:Seq<int>)
+    requires certificate_bytes(d,b,b.len() as int,hs,ps,ds),ordinary_input(d,b,hs,ps),
+    ensures ({
+        let q=ordinary_project(d,b,hs,ps,ds);
+        ordinary_correspondence(q,d,hs) && ordinary_bytes(q)==b
+        && physical_statement(b)==Some(parsed_judgment(d))
+    }),
+{
+    broadcast use {vstd::seq_lib::group_seq_properties,vstd::seq::group_seq_axioms};
+    let q=ordinary_project(d,b,hs,ps,ds);
+    let sig=ps.last();
+    let tail=ds.last();
+    assert forall|i:int| 0<=i<hs.len() implies
+        #[trigger] row_chunk(q.rows,b,ps,i)
+        && read(&d.arena.terms,hs[i]).is_some()
+        && ordinary_row_meaning(q.rows[i],read(&d.arena.terms,hs[i]).unwrap(),hs.take(i)) by {
+        assert(row_at(&d.arena.terms,hs,ps,b,i));
+        ordinary_row_exact(read(&d.arena.terms,hs[i]).unwrap(),b,ps[i],ps[i+1],hs.take(i));
+    }
+    assert forall|i:int| 0<=i<q.declarations.len() implies
+        #[trigger] decl_chunk(q.declarations,b,ds,i)
+        && ordinary_decl_meaning(q.declarations[i],d.certificate.signature@[i],hs) by {
+        assert(wire_declaration_at(d.certificate.signature@,b,hs,ds,i));
+        ordinary_decl_exact(d.certificate.signature@[i],b,ds[i],ds[i+1],hs);
+    }
+    assert(row_chunks(q.rows,b,ps));
+    assert(decl_chunks(q.declarations,b,ds));
+    ordinary_row_prefix(q.rows,b,ps,q.rows.len());
+    ordinary_decl_prefix(q.declarations,b,ds,q.declarations.len());
+    ordinary_word(b,10);
+    ordinary_word(b,14);
+    ordinary_word(b,sig);
+    ordinary_word(b,tail);
+    ordinary_word(b,tail+4);
+    ordinary_word(b,tail+8);
+    assert(q.rows.take(q.rows.len() as int) =~= q.rows);
+    assert(q.declarations.take(q.declarations.len() as int) =~= q.declarations);
+    assert(b.take(18) =~= b.take(10)+le_word(0)+le_word(q.rows.len() as u32));
+    assert(b.take(sig+4) =~= b.take(sig)+le_word(q.declarations.len() as u32));
+    assert(b =~= b.take(tail)+le_word(0)+le_word(q.witness)+le_word(q.expected));
+    assert(read_certificate_bytes(d,b,b.len() as int));
+    physical_read_result(d,b);
+    assert(ordinary_bytes(q)==b);
+    assert(ordinary_correspondence(q,d,hs)) by {
+        assert forall|i:int| 0<=i<hs.len() implies #[trigger] corresponding_row(q,d,hs,i) by {assert(row_chunk(q.rows,b,ps,i));}
+        assert forall|i:int| 0<=i<q.declarations.len() implies #[trigger] corresponding_decl(q,d,hs,i) by {assert(decl_chunk(q.declarations,b,ds,i));}
+        assert(at_index(hs,q.witness,physical(d.certificate.term)));
+        assert(at_index(hs,q.expected,physical(d.certificate.expected)));
+    }
+}
+
+spec fn ordinary_node(t:Term)->bool {
+    match t {
+        Term::Variable(_)|Term::Sort(Sort::Type(Level::Constant(_)))
+        |Term::Pi{..}|Term::Lambda{..}|Term::Apply{..}=>true,
+        Term::Constant{levels,..}=>levels.len()==0,
+        _=>false,
+    }
+}
+spec fn ordinary_fragment(d:DecodedCertificate)->bool {
+    &&& d.certificate.level_arity==0 && d.certificate.context.len()==0
+    &&& forall|h:Handle| #[trigger] known(&d.arena.terms,h) ==> ordinary_node(read(&d.arena.terms,h).unwrap())
+    &&& forall|i:int| 0<=i<d.certificate.signature.len() ==> {
+        let decl=#[trigger] d.certificate.signature@[i];
+        decl.kind==DeclarationKind::Ordinary && decl.level_arity==0
+    }
+}
+spec fn ordinary_readout(q:OrdinaryRaw,d:DecodedCertificate,b:Seq<u8>)->bool {
+    &&& ordinary_bytes(q)==b && q.rows.len()<=u32::MAX && q.declarations.len()<=u32::MAX
+    &&& exists|hs:Seq<Handle>,ps:Seq<int>,ds:Seq<int>|
+        #[trigger] certificate_bytes(d,b,b.len() as int,hs,ps,ds) && ordinary_correspondence(q,d,hs)
+}
+proof fn completed_ordinary_projection(d:DecodedCertificate,b:Seq<u8>)
+    requires read_certificate_bytes(d,b,b.len() as int),ordinary_fragment(d),
+    ensures physical_statement(b)==Some(parsed_judgment(d)),
+        exists|q:OrdinaryRaw| #[trigger] ordinary_readout(q,d,b),
+{
+    let (hs,ps,ds)=choose|hs:Seq<Handle>,ps:Seq<int>,ds:Seq<int>| certificate_bytes(d,b,b.len() as int,hs,ps,ds);
+    assert forall|i:int| 0<=i<hs.len() implies #[trigger] project_row(read(&d.arena.terms,hs[i]).unwrap(),b,ps[i]).is_some() by {
+        assert(known(&d.arena.terms,hs[i]));
+        let t=read(&d.arena.terms,hs[i]).unwrap();
+        match t {Term::Sort(Sort::Type(Level::Constant(_)))=>{},_=>{}}
+    }
+    ordinary_receipt(d,b,hs,ps,ds);
+    let q=ordinary_project(d,b,hs,ps,ds);
+    assert(ordinary_readout(q,d,b));
+}
+
+// Project the successful production parser's result without changing its
+// return value. The ordinary fragment condition is used only in ghost code.
+fn observe_ordinary_parse(bytes:&Vec<u8>)->(result:Result<(DecodedCertificate,usize),CodecError>)
+    ensures result matches Ok(pair) ==> (pair.1==0 && ordinary_fragment(pair.0) ==> {
+        &&& physical_statement(bytes@)==Some(parsed_judgment(pair.0))
+        &&& exists|q:OrdinaryRaw| #[trigger] ordinary_readout(q,pair.0,bytes@)
+    }),
+{
+    let result=parse_certificate(bytes);
+    if let Ok((decoded,unread))=&result {
+        proof {
+            if *unread==0 && ordinary_fragment(*decoded) {
+                completed_ordinary_projection(*decoded,bytes@);
+            }
+        }
+    }
+    result
+}
