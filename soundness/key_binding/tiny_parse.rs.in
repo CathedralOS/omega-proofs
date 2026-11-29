@@ -1,0 +1,69 @@
+spec fn field_at(bytes:Seq<u8>,pos:int)->Option<u8> {
+    if 0<=pos && pos+4<=bytes.len() && bytes[pos]<=2 && bytes[pos+1]==0 && bytes[pos+2]==0 && bytes[pos+3]==0
+    {Some(bytes[pos])} else {None}
+}
+spec fn tiny_term(tag:u8)->Term {
+    match tag {10=>Term::Two,11=>Term::TwoZero,12=>Term::TwoOne,21=>Term::Empty,_=>Term::Dummy}
+}
+spec fn tiny_payloads(bytes:Seq<u8>,pos:int,count:int)->bool {
+    0<=pos && pos+count<=bytes.len() && forall|i:int| 0<=i<count ==> tiny_tag(#[trigger] bytes[pos+i])
+}
+spec fn parsed_row(a:&Arena,hs:Seq<Handle>,i:int)->Option<Tree> {
+    tree_at(a,(hs[i].arena_index,hs[i].generation))
+}
+proof fn atom_written(pre:&Arena,a:&Arena,h:Handle,tag:u8,r:Term)
+    requires tiny_tag(tag),r==tiny_term(tag),known(a,h),
+        witness(a,h).0==node(&r,associated(pre,edges(&r))),
+    ensures tree_at(a,(h.arena_index,h.generation))==tiny_tree(tag)
+{
+    reveal(edges);
+    if tag==10 {} else if tag==11 {} else if tag==12 {} else {}
+    assert(associated(pre,edges(&r)) =~= seq![]);
+    assert(node(&r,seq![])->Node_binders =~= seq![]);
+}
+spec fn row_count(b:Seq<u8>)->int {if b.len()==35 {1} else {2}}
+spec fn wanted_tag(b:Seq<u8>)->u8 {if b.len()==35 {b[18]} else {b[19]}}
+proof fn tiny_layout(b:Seq<u8>)
+    requires tiny_read(b).is_some(),
+    ensures
+        1<=row_count(b)<=2,tiny_read(b)==Some(tiny_judgment(b[18],wanted_tag(b))),
+        tiny_tag(b[18]),tiny_tag(wanted_tag(b)),field_at(b,10)==Some(0),field_at(b,14)==Some(row_count(b) as u8),
+        tiny_payloads(b,18,row_count(b)),field_at(b,18+row_count(b))==Some(0),
+        field_at(b,22+row_count(b))==Some(0),field_at(b,26+row_count(b))==Some(0),
+        field_at(b,30+row_count(b))==Some((row_count(b)-1) as u8),
+        b.len()==34+row_count(b),
+{
+    let w=b[18];let t=wanted_tag(b);
+    if b.len()==35 {assert(w==t);} else {assert(w!=t);}
+    assert(b==tiny_frame(w,t));
+    assert forall|i:int| 0<=i<row_count(b) implies tiny_tag(#[trigger] b[18+i]) by {if i==0 {} else {}}
+}
+
+spec fn tiny_receipt(actual:ProofTerm)->Option<Seq<u8>> {
+    match actual {
+        ProofTerm::Mathematical{certificate,..} if tiny_read(certificate@).is_some()=>Some(certificate@),
+        _=>None,
+    }
+}
+
+proof fn tiny_wire_verdict(actual:ProofTerm,source:Seq<char>,key:Seq<u8>,grants:Set<u32>)
+    requires authorized(actual,source,key,grants),tiny_receipt(actual).is_some(),tiny_read(key).is_some(),
+    ensures
+        tiny_receipt(actual)==Some(tiny_frame(11,10)) || tiny_receipt(actual)==Some(tiny_frame(12,10)),
+        key==tiny_frame(10,10),requested(actual,source,tiny_judgment(10,10),grants),
+{
+    if let ProofTerm::Mathematical{certificate,..}=actual {
+        let b=certificate@;
+        tiny_layout(b);tiny_layout(key);
+        let w=b[18];let t=wanted_tag(b);
+        let j=tiny_judgment(w,t);
+        assert(kernel_checked(j));
+        if w==10 {} else if w==11 {} else if w==12 {} else {}
+        if t==10 {} else if t==11 {} else if t==12 {} else {}
+        assert((w==11 || w==12) && t==10);
+        assert(carrier(j)==tiny_judgment(10,10));
+        assert(tiny_read(key)==Some(tiny_judgment(10,10)));
+        assert(key[18]==10 && wanted_tag(key)==10);
+        exact_request(actual,source,key,tiny_judgment(10,10),grants);
+    }
+}

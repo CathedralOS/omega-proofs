@@ -46,6 +46,18 @@ fn main() {
                 frame(t, t)
             );
             let decoded = decode_mathematical_certificate(&bytes).unwrap();
+            let actual = ProofTerm::Mathematical {
+                type_identity: "tiny".into(),
+                certificate: bytes.clone(),
+            };
+            let result = verify_mathematical_proof_actual(
+                &actual,
+                "tiny",
+                &frame(t, t),
+                &BTreeSet::new(),
+                &mut Budget::default(),
+            );
+            assert_eq!(result.is_ok(), (w == 11 || w == 12) && t == 10);
             assert_eq!(arena.get(wh), decoded.arena.get(decoded.certificate.term));
             assert_eq!(
                 arena.get(th),
