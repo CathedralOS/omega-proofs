@@ -1,10 +1,10 @@
 """Identify physical binding saves, mutations and restores in compiled loop paths."""
 
 import re
+from itertools import product
 
 from soundness.driver_flow.certify import frame_name
 from soundness.driver_flow.envelope import require
-
 
 SAVED = {
     "CheckScope": 0,
@@ -78,7 +78,10 @@ def check_context(s):
                 require(
                     len(calls) == 1
                     and ("resume",) in s.events[pc]
-                    and "::resume(" in calls[0],
+                    and re.fullmatch(
+                        rf"_\d+ = comparison::Work::<'_>::resume\(move _\d+, move _\d+, move {inner}, move _\d+, move _\d+\) -> \[.*\];",
+                        calls[0],
+                    ),
                     "unexpected mutable context callback",
                 )
             else:
@@ -140,27 +143,65 @@ def region(source, path):
                 name != "resume" or snapshot is None,
                 "callback intervenes before saving its guard",
             )
-            actions.append("change")
+            actions.append(name)
         else:
             raise ValueError("Unexpected unguarded truncate")
     require(snapshot is None, "saved length never installed")
     return src, False, tuple(actions)
 
 
-def lean_scopes(s, profiles):
+def write_list(edits):
+    return "[" + ", ".join("." + e for e in edits) + "]"
+
+
+def expand(actions, callback):
+    choices = []
+    for action in actions:
+        if action == "resume":
+            choices.append(
+                [".write " + write_list(edits) for edits in callback.branches]
+            )
+        elif action == "bind":
+            choices.append([".write [.append]"])
+        else:
+            choices.append([".push ." + action])
+    return product(*choices)
+
+
+def lean_scopes(s, profiles, callback):
     check_context(s)
     rows = {region(src, path) for src, paths in profiles.items() for path in paths}
     encoded = []
     for src, transfer, actions in sorted(rows, key=str):
         mode_expr = "none" if src is None else "some ." + src
-        word = ", ".join(".change" if a == "change" else ".push ." + a for a in actions)
-        encoded.append(f"  ⟨{mode_expr}, {str(transfer).lower()}, [{word}]⟩")
+        for row in expand(actions, callback):
+            encoded.append(
+                f"  ⟨{mode_expr}, {str(transfer).lower()}, [{', '.join(row)}]⟩"
+            )
+    callback_paths = ", ".join(write_list(edits) for edits in callback.branches)
     return (
         """
 namespace Omega.DriverScope.Compiled
+def callbackWrites : List (List Write) := ["""
+        + callback_paths
+        + """]
+def maximumCallbackWrites : Nat := """
+        + str(max(map(len, callback.branches)))
+        + """
+private theorem callbackValid : callbackWrites.all
+    (fun writes => writes.all (· == .append) && decide (writes.length ≤ maximumCallbackWrites)) = true := by decide
+
+theorem callback_growth {initial final : List α} (route : edits ∈ callbackWrites)
+    (run : Writes edits initial final) :
+    ∃ suffix, final = initial ++ suffix ∧ suffix.length ≤ maximumCallbackWrites := by
+  have valid := Bool.and_eq_true_iff.mp (List.all_eq_true.mp callbackValid edits route)
+  obtain ⟨s, result, size⟩ := writes_extend run valid.1
+  exact ⟨s, result, size ▸ of_decide_eq_true valid.2⟩
+#print axioms callback_growth
+
 def program : List Rule := [
 """
-        + ",\n".join(encoded)
+        + ",\n".join(sorted(set(encoded)))
         + """
 ]
 private theorem all_valid : program.all Rule.valid = true := by decide

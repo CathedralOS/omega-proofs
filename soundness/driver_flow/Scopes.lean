@@ -6,7 +6,24 @@ theorem take_saved {a b : List α} (p : Prefix a b) : b.take a.length = a := by
   simp
 inductive Mode | plain | guarded | saved deriving DecidableEq, Repr
 inductive Slot (α : Type) | plain | guarded | saved (snapshot : List α)
-inductive Action | push (mode : Mode) | change deriving DecidableEq, Repr
+-- These are the compiled Vec operations on one returning path.
+inductive Write | append | clear deriving DecidableEq, Repr
+inductive Writes {α} : List Write → List α → List α → Prop
+  | done : Writes [] before before
+  | append (binding : α) : Writes rest (before ++ [binding]) after → Writes (.append :: rest) before after
+  | clear : Writes rest [] after → Writes (.clear :: rest) before after
+
+theorem writes_extend {before after : List α} {edits : List Write}
+    (run : Writes edits before after) (safe : edits.all (· == .append) = true) :
+    ∃ suffix, after = before ++ suffix ∧ suffix.length = edits.length := by
+  induction run with
+  | done => exact ⟨[], by simp⟩
+  | append binding _ ih =>
+    obtain ⟨s, h, n⟩ := ih (by simpa using safe)
+    exact ⟨binding :: s, by simpa [List.append_assoc] using h, by simp [n]⟩
+  | clear => simp at safe
+
+inductive Action | push (mode : Mode) | write (edits : List Write) deriving DecidableEq, Repr
 
 def floor {α} : List (Slot α) → Option (List α)
   | [] => none
@@ -33,21 +50,31 @@ theorem change_above {root before after low : List α} {stack : List (Slot α)}
       subst low
       exact ⟨p, h.2⟩
 
+theorem floor_prefix {root ctx low : List α} {stack : List (Slot α)}
+    (fit : Fits root ctx stack) (f : floor stack = some low) : Prefix low ctx := by
+  induction stack with
+  | nil => simp [floor] at f
+  | cons a tail ih =>
+    cases a with
+    | plain => exact ih fit f
+    | guarded => exact ih fit.2 f
+    | saved v => simp [floor] at f; exact f ▸ fit.1
+
 def safe : Bool → List Action → Bool
   | _, [] => true
   | _, .push .saved :: t => safe true t
   | b, .push .plain :: t => safe b t
-  | b, .push .guarded :: t | b, .change :: t => b && safe b t
+  | b, .push .guarded :: t => b && safe b t
+  | b, .write edits :: t => (b && edits.all (· == .append)) && safe b t
 
--- A callback may change the suffix only above the nearest saved prefix.
--- A binder push is an instance, with the old handles followed by the binder.
+-- The driver and callback both execute their actual vector operations.
 inductive Effects {α} : List Action → List α → List (Slot α) → List α → List (Slot α) → Prop
   | done : Effects [] ctx stack ctx stack
   | plain : Effects t ctx (.plain :: stack) final last → Effects (.push .plain :: t) ctx stack final last
   | guarded : Effects t ctx (.guarded :: stack) final last → Effects (.push .guarded :: t) ctx stack final last
   | save : Effects t ctx (.saved ctx :: stack) final last → Effects (.push .saved :: t) ctx stack final last
-  | change (retains : ∀ p, floor stack = some p → Prefix p after) :
-    Effects t after stack final last → Effects (.change :: t) before stack final last
+  | write (executed : Writes edits before after) :
+    Effects t after stack final last → Effects (.write edits :: t) before stack final last
 
 theorem effects_fit {root ctx final : List α} {stack last : List (Slot α)} {as : List Action}
     (e : Effects as ctx stack final last) (ok : safe b as = true)
@@ -60,12 +87,16 @@ theorem effects_fit {root ctx final : List α} {stack last : List (Slot α)} {as
     have hh := Bool.and_eq_true_iff.mp ok
     exact ih hh.2 guard ⟨guard hh.1, fit⟩
   | save _ ih => exact ih (b:=true) ok (by simp [floor]) ⟨⟨[], by simp⟩, fit⟩
-  | @change stack after before _ _ _ retains _ ih =>
+  | @write edits before after _ stack _ _ executed _ ih =>
     have hh := Bool.and_eq_true_iff.mp ok
-    have nonempty := guard hh.1
+    obtain ⟨armed, safeWrites⟩ := Bool.and_eq_true_iff.mp hh.1
+    obtain ⟨suffix, growth, _⟩ := writes_extend executed safeWrites
+    have nonempty := guard armed
     cases f : floor stack with
     | none => simp [f] at nonempty
-    | some low => exact ih hh.2 guard (change_above fit f (retains low f))
+    | some low =>
+      obtain ⟨tail, prior⟩ := floor_prefix fit f
+      exact ih hh.2 guard (change_above fit f ⟨tail ++ suffix, by simp [growth, prior, List.append_assoc]⟩)
 
 structure Rule where
   source : Option Mode -- none for dispatch

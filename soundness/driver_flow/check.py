@@ -4,12 +4,13 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 from soundness.driver_flow.cache import check_cache
 from soundness.driver_flow.certify import lean_rules, rules
+from soundness.driver_flow.comparison_callbacks import callback_summary, summarize
 from soundness.driver_flow.envelope import require
 from soundness.driver_flow.handoffs import handoffs
 from soundness.driver_flow.mir import Graph, compile_mir, driver_body, only
@@ -20,13 +21,13 @@ from soundness.ground.declarations import KERNEL
 HERE = Path(__file__).resolve().parent
 
 
-def project(body, typing, term):
+def project(body, typing, term, callback):
     g = Graph(body)
     s = Schedule(g, typing, term)
     rows, profiles = rules(s)
     check_cache(s)
     handoffs(s)
-    scoped = lean_scopes(s, profiles)
+    scoped = lean_scopes(s, profiles, callback)
     source = "import Scopes\n" + lean_rules(rows) + scoped
     return (
         s,
@@ -121,6 +122,22 @@ def controls(body, s):
     )
 
 
+def callback_controls(callback):
+    for body_name, label in (
+        ("resume", "ClearBindingsOnResume"),
+        ("enter_heads", "ClearBindingsInHeadComparison"),
+    ):
+        original = callback.bodies[body_name]
+        changed, hits = re.subn(
+            r"Vec::<Handle<Term>>::push\(move (_\d+), move _\d+\)",
+            r"Vec::<Handle<Term>>::truncate(move \1, const 0_usize)",
+            original,
+            count=1,
+        )
+        require(hits == 1, "comparison binder write was not found")
+        yield label, {**callback.bodies, body_name: changed}
+
+
 def run_lean(lean, out, name, source, expect=None):
     path = out / (name + ".lean")
     path.write_text(source, encoding="utf8")
@@ -152,9 +169,15 @@ def check(lean, compiler, out):
     out.mkdir(parents=True, exist_ok=True)
     typing = (compiler / KERNEL / "typing.rs").read_text(encoding="utf8")
     term = (compiler / KERNEL / "term.rs").read_text(encoding="utf8")
-    body = driver_body(compile_mir(compiler))
+    mir = compile_mir(compiler)
+    return check_mir(lean, out, typing, term, mir)
+
+
+def check_mir(lean, out, typing, term, mir):
+    callback = callback_summary(mir)
+    body = driver_body(mir)
     (out / "driver.mir").write_text("fn " + body + "\n", encoding="utf8")
-    s, source, report = project(body, typing, term)
+    s, source, report = project(body, typing, term, callback)
     for name in ("Scheduler", "Scopes"):
         run_lean(lean, out, name, (HERE / (name + ".lean")).read_text(encoding="utf8"))
     log = run_lean(lean, out, "Compiled", source)
@@ -162,17 +185,24 @@ def check(lean, compiler, out):
         "DriverFlow.Compiled.returned",
         "DriverFlow.Compiled.resumed",
         "DriverScope.Compiled.returned_bindings",
+        "DriverScope.Compiled.callback_growth",
     ):
         require(
             f"'Omega.{theorem}' depends on axioms: [propext, Quot.sound]"
             in log.splitlines(),
             "unexpected axioms",
         )
+    report["comparison_callbacks"] = callback.counts
+    report["comparison_binding_writes"] = callback.branches
+    for name, function in callback.bodies.items():
+        (out / ("comparison_" + name + ".mir")).write_text(
+            "fn " + function + "\n", encoding="utf8"
+        )
     report["driver_sha256"] = hashlib.sha256(body.encode()).hexdigest()
     report["controls"] = {}
     for name, changed, expected in controls(body, s):
         if expected == "lean":
-            _, bad, _ = project(changed, typing, term)
+            _, bad, _ = project(changed, typing, term, callback)
             run_lean(
                 lean,
                 out,
@@ -182,12 +212,18 @@ def check(lean, compiler, out):
             )
         else:
             try:
-                project(changed, typing, term)
+                project(changed, typing, term, callback)
             except ValueError as error:
                 require(expected in str(error), f"{name}: incorrect failure: {error}")
             else:
                 raise ValueError(f"{name}: accepted a changed scheduler")
         report["controls"][name] = expected
+    for name, changed in callback_controls(callback):
+        bad_callback = summarize(changed)
+        require(("clear",) in bad_callback.branches, "mutation lost the write")
+        _, bad, _ = project(body, typing, term, bad_callback)
+        run_lean(lean, out, name, bad, "Tactic `decide` proved that the proposition")
+        report["controls"][name] = "compiled comparison can clear the binding prefix"
     (out / "report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf8"
     )

@@ -6,7 +6,7 @@ At the baseline, proof repository revision `d632d94` and Omega revision `0dedd55
 
 ## Verified progress
 
-The complete compiled `drive_in_context` scheduler now has a control-flow check at Omega `c891eae4`. Its 697 MIR blocks yield 81 return-channel rules. Lean proves that a completed call returns the caller's judgment kind and restores the ordered bindings for arbitrary nesting, assuming the local comparison callback preserves its protected prefix. Ordinary Pi, lambda and application transfers also check the actual operand handles. Rustc and the MIR-to-rule translation remain trusted. Independent typing of every returned handle still needs the local operation and cache contracts. [Compiled driver evidence](driver_flow/README.md)
+The complete compiled `drive_in_context` scheduler now has a control-flow check at Omega `c891eae4`. Its 697 MIR blocks yield 81 return-channel rules. Lean proves that a completed call returns the caller's judgment kind and restores the ordered bindings for arbitrary nesting. All compiled returning comparison paths preserve the incoming binding vector and append at most one handle. Ordinary Pi, lambda and application transfers also check the actual operand handles. Rustc and the MIR-to-rule translation remain trusted. Independent typing of every returned handle still needs the local operation and cache contracts. [Compiled driver evidence](driver_flow/README.md)
 
 | Batch | Result on the pinned implementation |
 | --- | --- |
