@@ -141,6 +141,9 @@ private theorem application_at (h : Derives u Γ t T) : ApplicationAt u Γ t T :
     | _ => trivial
   | _ => trivial
 
+theorem application_inputs (h : Derives u Γ (.app f x) T) :
+    ∃ A B, Derives u Γ f (.pi A B) ∧ Derives u Γ x A ∧ Equal (plug x B) T := application_at h
+
 private theorem shared_typings (n : Neutral a) (typed : Derives u Γ a T) :
     ∃ L, NativeSpine u Γ a a L L ∧ Equal L T := by
   induction n generalizing T with
@@ -228,7 +231,7 @@ private theorem different_heads {A : Tm n} {B : Tm (n+1)} : ¬ Equal (.univ k l)
   have hp := fixedPi p rfl
   cases q <;> contradiction
 
-private theorem typable_prefix (xs : List (Tm n)) (t : Tm n)
+theorem typable_prefix (xs : List (Tm n)) (t : Tm n)
     (ok : Typable u Γ (xs.foldl Tm.app t)) : Typable u Γ t := by
   induction xs generalizing t with
   | nil => exact ok

@@ -35,7 +35,7 @@ theorem same_scope (e : ∀ ρ, denote ρ l = denote ρ r) (s : l.Scoped u) : r.
   rw [← e,on_scoped u big l s]
   exact Nat.lt_succ_self _
 
-private theorem moveBinder (sorted : Derives u Γ A (.univ k l)) (same : Equal A A')
+theorem moveBinder (sorted : Derives u Γ A (.univ k l)) (same : Equal A A')
     (typed : Derives u (.ext Γ A) b B) : Derives u (.ext Γ A') b B := by
   have env : ∀ i, Derives u (.ext Γ A') (Tm.var i) (sub Tm.var ((Ctx.ext Γ A).get i)) := by
     intro i

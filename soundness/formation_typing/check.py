@@ -455,11 +455,15 @@ REPORTS = {
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate *run_framed_arguments",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate *run_framed_arguments *run_recorded",
     ),
     "NeutralOrigin": (
         "NeutralOrigin.",
         "neutral_route Route.common_origin +Route.strict_result *run_neutral_route *run_function_path *run_native_spine +normalized_application *run_exposed_spine *Examples.actual_strict_argument *Examples.actual_eta_argument",
+    ),
+    "TypeArgument": (
+        "TypeArgument.",
+        "+recorded_pi *run_type_argument +prior_type_equal +argument_components +family_head_not_eta +strict_cannot_return_type +producer_origin +prior_type_transport +supplied_family +supplied_family_at_eta *Examples.actual_transport +Examples.domains_differ *Examples.later_argument_controls *Examples.specialization_loses_trace *Examples.skipped_normalization",
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
@@ -618,6 +622,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             )
             for name in (
                 "NeutralOrigin",
+                "TypeArgument",
                 "FunctionBodies",
                 "TraceAnalysis",
                 "ContextApplication",
