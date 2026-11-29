@@ -1,0 +1,135 @@
+public machine and_assoc(x0: u32, x1: u32, x2: u32)
+ensures ((x0 & x1) & x2) == (x0 & (x1 & x2))
+{}
+
+public machine and_comm(x0: u32, x1: u32)
+ensures (x0 & x1) == (x1 & x0)
+{}
+
+public machine and_neg_one(x0: u32)
+ensures (x0 & (0u32 -% 1u32)) == x0
+{}
+
+public machine and_not_self(x0: u32)
+ensures (x0 & (~x0)) == 0u32
+{}
+
+public machine and_self(x0: u32)
+ensures (x0 & x0) == x0
+{}
+
+public machine and_zero(x0: u32)
+ensures (x0 & 0u32) == 0u32
+{}
+
+public machine neg_add_mul_eq_mul_not(x0: u32, x1: u32)
+ensures (0u32 -% (x0 +% (x0 *% x1))) == (x0 *% (~x1))
+{}
+
+public machine neg_eq_not_add(x0: u32)
+ensures (0u32 -% x0) == ((~x0) +% 1u32)
+{}
+
+public machine neg_mul_not_eq_add_mul(x0: u32, x1: u32)
+ensures (0u32 -% (x0 *% (~x1))) == (x0 +% (x0 *% x1))
+{}
+
+public machine neg_one_and(x0: u32)
+ensures ((0u32 -% 1u32) & x0) == x0
+{}
+
+public machine neg_one_or(x0: u32)
+ensures ((0u32 -% 1u32) | x0) == (0u32 -% 1u32)
+{}
+
+public machine neg_one_xor(x0: u32)
+ensures ((0u32 -% 1u32) ^ x0) == (~x0)
+{}
+
+public machine not_and_self(x0: u32)
+ensures ((~x0) & x0) == 0u32
+{}
+
+public machine not_eq_neg_sub(x0: u32)
+ensures (~x0) == ((0u32 -% x0) -% 1u32)
+{}
+
+public machine not_neg_one()
+ensures (~(0u32 -% 1u32)) == 0u32
+{}
+
+public machine not_not(x0: u32)
+ensures (~(~x0)) == x0
+{}
+
+public machine not_or_self(x0: u32)
+ensures ((~x0) | x0) == (0u32 -% 1u32)
+{}
+
+public machine not_xor(x0: u32, x1: u32)
+ensures ((~x0) ^ x1) == (~(x0 ^ x1))
+{}
+
+public machine not_zero()
+ensures (~0u32) == (0u32 -% 1u32)
+{}
+
+public machine or_assoc(x0: u32, x1: u32, x2: u32)
+ensures ((x0 | x1) | x2) == (x0 | (x1 | x2))
+{}
+
+public machine or_comm(x0: u32, x1: u32)
+ensures (x0 | x1) == (x1 | x0)
+{}
+
+public machine or_neg_one(x0: u32)
+ensures (x0 | (0u32 -% 1u32)) == (0u32 -% 1u32)
+{}
+
+public machine or_not_self(x0: u32)
+ensures (x0 | (~x0)) == (0u32 -% 1u32)
+{}
+
+public machine or_self(x0: u32)
+ensures (x0 | x0) == x0
+{}
+
+public machine or_zero(x0: u32)
+ensures (x0 | 0u32) == x0
+{}
+
+public machine xor_assoc(x0: u32, x1: u32, x2: u32)
+ensures ((x0 ^ x1) ^ x2) == (x0 ^ (x1 ^ x2))
+{}
+
+public machine xor_comm(x0: u32, x1: u32)
+ensures (x0 ^ x1) == (x1 ^ x0)
+{}
+
+public machine xor_neg_one(x0: u32)
+ensures (x0 ^ (0u32 -% 1u32)) == (~x0)
+{}
+
+public machine xor_not(x0: u32, x1: u32)
+ensures (x0 ^ (~x1)) == (~(x0 ^ x1))
+{}
+
+public machine xor_self(x0: u32)
+ensures (x0 ^ x0) == 0u32
+{}
+
+public machine xor_zero(x0: u32)
+ensures (x0 ^ 0u32) == x0
+{}
+
+public machine zero_and(x0: u32)
+ensures (0u32 & x0) == 0u32
+{}
+
+public machine zero_or(x0: u32)
+ensures (0u32 | x0) == x0
+{}
+
+public machine zero_xor(x0: u32)
+ensures (0u32 ^ x0) == x0
+{}

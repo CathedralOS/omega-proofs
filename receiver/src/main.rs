@@ -59,6 +59,8 @@ fn replay(id: &str, path: &Path) -> Result<()> {
                 "{} matched integer-theory assumptions",
                 integer_theory::assumption_count(ty, order)
             ),
+            Port::WordAndComm(_) | Port::WordOrComm(_) | Port::WordXorSelf(_) =>
+                String::from("independently checked word-decision assumptions"),
             _ => String::from("no axioms"),
         },
         port.negative()
@@ -117,6 +119,39 @@ fn replay_citation(
         return Err("the saved theorem has unexpected free hypotheses or level parameters".into());
     }
     match port {
+        Port::WordAndComm(_) | Port::WordOrComm(_) | Port::WordXorSelf(_) => {
+            let node = proof_admission::ProofNode {
+                conclusion: required.clone(),
+                rule: proof_admission::ProofRule::Primitive(
+                    proof_admission::PrimitiveJudgment::ClosedIntegerRelation,
+                ),
+            };
+            let mut independently_checked = proof_admission::verify_bounded_theorem(
+                &expectation.subjects,
+                &[],
+                &[],
+                required,
+                &[],
+                &[],
+                &node,
+                &mut Budget::default(),
+            )
+            .map_err(|e| format!("{e:?}"))?
+            .denotation;
+            if integer_theory::signature_bytes(&mut proof.arena, &proof.certificate.signature)?
+                != integer_theory::signature_bytes(
+                    &mut independently_checked.arena,
+                    &independently_checked.certificate.signature,
+                )?
+                || certificate_assumption_closure(&proof.arena, &proof.certificate)
+                    != certificate_assumption_closure(
+                        &independently_checked.arena,
+                        &independently_checked.certificate,
+                    )
+            {
+                return Err("saved proof imports an unverified decision".into());
+            }
+        }
         Port::IntegerTransitivity { order, ty } => {
             integer_theory::verify_order_signature(&mut proof, expectation, ty, order)?
         }

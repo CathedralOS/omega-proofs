@@ -1,10 +1,12 @@
 import Lean
 import Init.Data.SInt.Lemmas
 import Init.Data.UInt.Lemmas
+import Init.Data.SInt.Bitwise
+import Init.Data.UInt.Bitwise
 
 open Lean Meta Elab Command
 
-namespace OmegaProofs.FixedWidthRing
+namespace OmegaProofs.FixedWidthEquations
 
 -- A modular negation is subtraction from zero, including at the signed minimum.
 example (x : Int8) : -x = 0 - x := (Int8.zero_sub x).symm
@@ -31,12 +33,19 @@ private partial def expression (e carrier : Expr) (variables : Array Expr) (scal
     let arg := args[2]!
     guard (← isDefEq e (← mkAppM ``Neg.neg #[arg]))
     return s!"(0{scalar} -% {← expression arg carrier variables scalar})"
+  if f.isConstOf ``Complement.complement && args.size == 3 then
+    let arg := args[2]!
+    guard (← isDefEq e (← mkAppM ``Complement.complement #[arg]))
+    return s!"(~{← expression arg carrier variables scalar})"
   guard (args.size == 6)
   let some op := f.constName? | failure
   let symbol ← match op with
     | ``HAdd.hAdd => pure "+%"
     | ``HSub.hSub => pure "-%"
     | ``HMul.hMul => pure "*%"
+    | ``HAnd.hAnd => pure "&"
+    | ``HOr.hOr => pure "|"
+    | ``HXor.hXor => pure "^"
     | _ => failure
   let a := args[4]!
   let b := args[5]!
@@ -77,4 +86,4 @@ run_cmd do
         ("axioms", toJson (axioms.map Name.toString))]
     if let some row := row then liftIO <| IO.println row.compress
 
-end OmegaProofs.FixedWidthRing
+end OmegaProofs.FixedWidthEquations

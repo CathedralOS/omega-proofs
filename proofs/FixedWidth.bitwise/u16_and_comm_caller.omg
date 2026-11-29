@@ -1,0 +1,10 @@
+use u16.omg as law;
+data LawContract = machine(x: u16, y: u16) ensures (x & y) == (y & x);
+machine use_law<Law: LawContract>(x: u16, y: u16)
+ensures (x & y) == (y & x)
+{
+    Law(x, y);
+}
+machine main() {
+    use_law::<|law|::and_comm>(5u16, 3u16);
+}
