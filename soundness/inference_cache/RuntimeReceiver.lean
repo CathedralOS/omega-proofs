@@ -1,5 +1,5 @@
 import RuntimeGrantPaths
-import RuntimePrefix
+import RuntimeSignatureLoop
 import ApplicationWrites
 
 namespace Omega.Strengthening.Runtime
@@ -13,9 +13,9 @@ open Omega.DriverFlow.Application (selectedBody selectedArgument)
 theorem authorized_ordinary_writes {read : Reader} {ids : List Key} {v : View ids}
     {ds : List (DeclRow (Fin ids.length))} (live : reindex read ids = some v) (actual : List DeclarationEntry)
     (declarations : projectDeclarations v actual = some ds)
-    (formed : ∀ i entry, actual[i]? = some entry →
-      ∃ prefixRows, projectDeclarations v (actual.take i) = some prefixRows ∧
-        DeclarationChecks read (signature (v.graph prefixRows)) entry)
+    (op : SignatureLoop.Operations σ) (calls : SignatureLoop.Sound read v op)
+    (prior : SignatureLoop.Accepted op pre)
+    (checked : SignatureLoop.extendSignature op pre added state = some (.accepted actual last))
     (h e : Fin ids.length) (I T : Tm 0)
     (inferred : Reads read k (erase I)) (requested : Reads read ids[e.val] (erase T))
     (comparison : Conv (signature (v.graph ds)) I T)
@@ -35,7 +35,8 @@ theorem authorized_ordinary_writes {read : Reader} {ids : List Key} {v : View id
         ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
   have report := completed_physical_report walk
   rw [subject] at report
-  exact authorized_physical_typing live actual declarations (prefix_checks_form_signature live declarations formed)
+  have formation := (SignatureLoop.extend_signature_formed live calls prior checked declarations).2
+  exact authorized_physical_typing live actual declarations formation
     h e I T inferred requested comparison q subject atRoot (arena_application_return live ds past wanted run writes)
     ((key_report_iff live declarations (heapRoots [] h e)).mp report) grants policy
 

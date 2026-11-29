@@ -70,6 +70,35 @@ fn declaration_case() {
     println!("physical grants {}", ordinals.join(" "));
     let mut seen = Vec::new();
     let prefix = check_signature(&mut arena, &rows[..2], &mut Budget::default()).unwrap();
+    let reused =
+        mathematical_kernel::extend_signature(&mut arena, &prefix, &[], &mut Budget::new(0))
+            .unwrap();
+    assert_eq!(reused.declarations(), &rows[..2]);
+    let extended = mathematical_kernel::extend_signature(
+        &mut arena,
+        &prefix,
+        &rows[2..],
+        &mut Budget::default(),
+    )
+    .unwrap();
+    assert_eq!(extended.declarations(), rows.as_slice());
+    let future_body = Declaration::definition(0, ty, goal_argument);
+    let failure = mathematical_kernel::extend_signature(
+        &mut arena,
+        &prefix,
+        &[future_body],
+        &mut Budget::default(),
+    )
+    .unwrap_err();
+    assert_eq!(failure.declaration, 2);
+    assert!(matches!(
+        failure.error,
+        CoreError::UnknownDeclaration {
+            declaration: 3,
+            signature_len: 2
+        }
+    ));
+    assert_eq!(prefix.declarations(), &rows[..2]);
     let context = Context::empty().with_signature(prefix);
     let alias_type_result = infer_type(&mut arena, &context, ty, &mut Budget::default()).unwrap();
     let alias_body_result =
