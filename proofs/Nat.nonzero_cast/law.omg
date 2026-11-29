@@ -1,0 +1,45 @@
+use {omega}/language/core/foundation.omg as proof;
+
+// A nonzero value turns any proof that it equals zero into a contradiction.
+public let cast_ne<u: |proof|::Level, v: |proof|::Level, R: |proof|::Type<u>>(
+    eq: R -> R -> |proof|::Strict<v>, x: R, zero: R, F: |proof|::Strict<v>,
+    nonzero: eq(x, zero) -> F, is_zero: eq(x, zero)
+): F = nonzero(is_zero);
+
+// Cast congruence and the image of zero propagate n = 0 into the target.
+public let reflect_nonzero<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<u>, R: |proof|::Type<v>>(
+    eqn: N -> N -> |proof|::Strict<w>, eqr: R -> R -> |proof|::Strict<w>,
+    cast: N -> R, z: N, zero: R, n: N,
+    cong: (a: N) -> (b: N) -> eqn(a, b) -> eqr(cast(a), cast(b)),
+    trans: (a: R) -> (b: R) -> (c: R) -> eqr(a, b) -> eqr(b, c) -> eqr(a, c),
+    cast_zero: eqr(cast(z), zero), F: |proof|::Strict<w>,
+    nonzero: eqr(cast(n), zero) -> F, same: eqn(n, z)
+): F = nonzero(trans(cast(n), cast(z), zero, cong(n, z, same), cast_zero));
+
+let eliminate_zero<u: |proof|::Level, w: |proof|::Level, N: |proof|::Type<u>>(
+    eq: N -> N -> |proof|::Strict<w>, n: N, z: N, F: |proof|::Strict<w>, Q: |proof|::Strict<w>,
+    nonzero: eq(n, z) -> F, absurd: F -> Q, same: eq(n, z)
+): Q = absurd(nonzero(same));
+
+// A positive natural supplies a predecessor k and equality n = succ(k).
+public let positive<u: |proof|::Level, w: |proof|::Level, N: |proof|::Type<u>>(
+    eq: N -> N -> |proof|::Strict<w>, s: N -> N, z: N, n: N,
+    F: |proof|::Strict<w>, Q: |proof|::Strict<w>,
+    split: (eq(n, z) -> Q) -> ((k: N) -> eq(n, s(k)) -> Q) -> Q,
+    nonzero: eq(n, z) -> F, absurd: F -> Q, witness: (k: N) -> eq(n, s(k)) -> Q
+): Q = split(eliminate_zero::<u,w,N>(eq, n, z, F, Q, nonzero, absurd), witness);
+
+public let positive_of_cast<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<u>, R: |proof|::Type<v>>(
+    eqn: N -> N -> |proof|::Strict<w>, eqr: R -> R -> |proof|::Strict<w>,
+    cast: N -> R, s: N -> N, z: N, zero: R, n: N,
+    cong: (a: N) -> (b: N) -> eqn(a, b) -> eqr(cast(a), cast(b)),
+    trans: (a: R) -> (b: R) -> (c: R) -> eqr(a, b) -> eqr(b, c) -> eqr(a, c),
+    cast_zero: eqr(cast(z), zero), F: |proof|::Strict<w>, Q: |proof|::Strict<w>,
+    nonzero: eqr(cast(n), zero) -> F, absurd: F -> Q,
+    split: (eqn(n, z) -> Q) -> ((k: N) -> eqn(n, s(k)) -> Q) -> Q,
+    witness: (k: N) -> eqn(n, s(k)) -> Q
+): Q = positive::<u,w,N>(eqn, s, z, n, F, Q, split,
+    reflect_nonzero::<u,v,w,N,R>(eqn, eqr, cast, z, zero, n, cong, trans, cast_zero, F, nonzero),
+    absurd, witness);
