@@ -1269,9 +1269,10 @@ def partial_subtraction_ports():
     symmetric = "psub_eq_some._simp_1_3"
     original = "reverse_pair::<v>(p(a), p(b), q, select));"
     wrong = "reverse_pair::<v>(p(b), p(a), q, select));"
+    proof_clause = "): q = same(p, q, reverse_pair::<v>(p(a), p(b), q, choose));"
     controls = [NegativeControl(original, wrong, ("mathematical declaration `reverse_data`", "ArgumentTypeMismatch")),
-                NegativeControl(original.replace("select", "choose"), wrong.replace("select", "choose"),
-                                ("mathematical declaration `reverse_proof`", "ArgumentTypeMismatch"))]
+                NegativeControl(proof_clause, proof_clause.replace("): q =", "): p(a) ="),
+                                ("mathematical declaration `reverse_proof`", "TypeMismatch"))]
     yield Port(f"_private.{module}.0.Nat.{symmetric}", "MathlibPartialSubtraction",
                "PartialSubtraction.psub_eq_some_simp_1_3", controls, source_directory="Equality.transport",
                mathlib_module=module, axiom_dependencies=("propext",), replay=False)
