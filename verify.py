@@ -1,5 +1,6 @@
 """Verify the Lean declarations and their Omega ports against the pinned compilers and upstream libraries."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1435,17 +1436,85 @@ def prepare_compiler(revision=None):
     raise RuntimeError(f"The build did not report an omega executable.\n{build[-3000:]}")
 
 
-def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None):
+def source_tree_inputs(root):
+    """Fingerprint the local files Omega can read, including unnamed sibling imports."""
+    files = []
+    pending = [root]
+    while pending:
+        entry = pending.pop()
+        if entry.is_symlink():
+            return None
+        if entry.is_dir():
+            files.append((entry.relative_to(root), entry.stat().st_ctime_ns, None))
+            pending.extend(entry.iterdir())
+        elif entry.is_file():
+            files.append((entry.relative_to(root), entry.stat().st_ctime_ns, hashlib.sha256(entry.read_bytes()).digest()))
+        else:
+            return None
+    return tuple(sorted(files))
+
+
+class PositiveSourceChecks:
+    def __init__(self, omega, library):
+        self.omega = omega
+        self.library = library
+        self.library_inputs = source_tree_inputs(library)
+        self.executable = omega.stat()
+        self.reports = {}
+        self.invocations = 0
+        self.reused = 0
+
+    def check_compiler(self):
+        current = self.omega.stat()
+        if (not os.path.samestat(current, self.executable)
+                or current.st_size != self.executable.st_size
+                or current.st_mtime_ns != self.executable.st_mtime_ns
+                or current.st_ctime_ns != self.executable.st_ctime_ns):
+            raise RuntimeError(f"The Omega executable changed during verification: {self.omega}")
+
+    def finish(self):
+        self.check_compiler()
+        if self.library_inputs != source_tree_inputs(self.library):
+            raise RuntimeError(f"The Omega library changed during verification: {self.library}")
+        print(f"Omega positive source checks: {self.invocations} executed, {self.reused} reused.")
+
+    def check(self, omega, source, dependencies, env):
+        self.check_compiler()
+        args = ("mbx", "exec", str(omega), "--check", source.name)
+        cwd = source.parent
+        # An authored Build or a lock can admit dependencies outside the case and SDK.
+        cacheable = (omega == self.omega and Path(env["OMEGA_LIBRARY_ROOT"]) == self.library
+                     and self.library_inputs is not None
+                     and all(not Path(dep).is_absolute() and ".." not in Path(dep).parts for dep in dependencies)
+                     and not any((cwd / name).exists() for name in ("build.omg", "omega.lock")))
+        local = source_tree_inputs(cwd) if cacheable else None
+        key = (args, cwd, tuple(sorted(env.items())), dependencies, local)
+        if local is not None and key in self.reports:
+            self.reused += 1
+            return self.reports[key]
+        self.invocations += 1
+        report = run(args, cwd=cwd, env=env)
+        if local is not None:
+            if source_tree_inputs(cwd) != local:
+                raise RuntimeError(f"Inputs changed during Omega's positive check of {source}.")
+            self.reports[key] = report
+        return report
+
+
+def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None, positive_checks=None):
     source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
     wrapper = ROOT / "lean" / f"{port.lean_file}.lean"
     if lean_reports is None:
         lean_reports = {}
-    key = (wrapper, bool(port.mathlib_module))
+    if port.mathlib_module and mathlib is None:
+        raise RuntimeError(f"{port.name} requires the pinned mathlib checkout.")
+    lean_environment = None
+    if port.mathlib_module:
+        checkout, lake, env = mathlib
+        lean_environment = (checkout, lake, tuple(sorted(env.items())))
+    key = (wrapper, wrapper.read_bytes(), lean, version, lean_environment)
     if key not in lean_reports:
         if port.mathlib_module:
-            if mathlib is None:
-                raise RuntimeError(f"{port.name} requires the pinned mathlib checkout.")
-            checkout, lake, env = mathlib
             lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
         else:
             lean_report = run([lean, wrapper])
@@ -1466,7 +1535,12 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     def compiler(*args, expected=(0,)):
         return run(["mbx", "exec", str(omega), *args], cwd=source.parent, env=env, expected=expected)
 
-    report = compiler("--check", source.name)
+    if positive_checks is None:
+        report = compiler("--check", source.name)
+    else:
+        report = positive_checks.check(omega, source, port.source_dependencies, env)
+        if source.read_text(encoding="utf-8") != text:
+            raise RuntimeError(f"Source changed during verification of {port.name}: {source}")
     (out / "omega-check.log").write_text(report, encoding="utf-8")
     for index, control in enumerate(controls, 1):
         if text.count(control.original) != 1:
@@ -1507,12 +1581,14 @@ def verify(omega_revision=None):
     output_base.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="verification-", dir=output_base))
     lean_reports = {}
+    positive_checks = PositiveSourceChecks(omega, COMPILER / "source" / "library")
     for port in PORTS:
         directory = out / port.name
         directory.mkdir()
-        verify_port(port, lean, version, omega, directory, mathlib, lean_reports)
+        verify_port(port, lean, version, omega, directory, mathlib, lean_reports, positive_checks)
 
     verify_artifact_substitutions(out)
+    positive_checks.finish()
 
 
 def verify_artifact_substitutions(out):
