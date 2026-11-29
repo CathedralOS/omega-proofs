@@ -1,0 +1,113 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/option.omg as opt;
+use law.omg as list;
+
+let singleton<u: |proof|::Level, A: |proof|::Type<u>>(a: A): |list|::List<A> =
+    |list|::cons::<A>(a, |list|::nil::<A>());
+
+let tail<u: |proof|::Level, A: |proof|::Type<u>>(xs: |list|::List<A>): |list|::List<A> =
+    match xs {
+        |list|::List::Nil -> |list|::nil::<A>(),
+        |list|::List::Cons { head, tail } -> tail
+    };
+
+let head_optional<u: |proof|::Level, A: |proof|::Type<u>>(xs: |list|::List<A>): |opt|::Optional<A> =
+    match xs {
+        |list|::List::Nil -> |opt|::Optional::None,
+        |list|::List::Cons { head, tail } -> |opt|::Optional::Some { value: head }
+    };
+
+let tail_optional<u: |proof|::Level, A: |proof|::Type<u>>(xs: |list|::List<A>): |opt|::Optional<|list|::List<A>> =
+    match xs {
+        |list|::List::Nil -> |opt|::Optional::None,
+        |list|::List::Cons { head, tail } -> |opt|::Optional::Some { value: tail }
+    };
+
+let map_optional<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, value: |opt|::Optional<A>): |opt|::Optional<B> =
+    match value {
+        |opt|::Optional::None -> |opt|::Optional::None,
+        |opt|::Optional::Some { value } -> |opt|::Optional::Some { value: f(value) }
+    };
+
+let concat<u: |proof|::Level, A: |proof|::Type<u>>(xs: |list|::List<A>, a: A): |list|::List<A> =
+    match xs {
+        |list|::List::Nil -> singleton::<A>(a),
+        |list|::List::Cons { head, tail } -> |list|::cons::<A>(head, concat::<A>(tail, a))
+    };
+
+let map_singleton_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> (a: A) -> |proof|::Identity::<|list|::List<B>>(
+        |list|::map::<A, B>(f, singleton::<A>(a)),
+        singleton::<B>(f(a)));
+
+public machine map_singleton<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>()
+ensures map_singleton_statement::<A, B>()
+{}
+
+let head_map_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs: |list|::List<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Optional<B>>(
+        head_optional::<B>(|list|::map::<A, B>(f, xs)),
+        map_optional::<A, B>(f, head_optional::<A>(xs)));
+
+public machine head_map<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs [erased]: |list|::List<A>)
+ensures head_map_statement::<A, B>(xs)
+{
+    transition xs {
+        |list|::List::Nil -> {},
+        |list|::List::Cons { head, tail } -> {}
+    }
+}
+
+let map_tail_optional_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs: |list|::List<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Optional<|list|::List<B>>>(
+        map_optional::<|list|::List<A>, |list|::List<B>>(|list|::map::<A, B>(f), tail_optional::<A>(xs)),
+        tail_optional::<B>(|list|::map::<A, B>(f, xs)));
+
+public machine map_tail_optional<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs [erased]: |list|::List<A>)
+ensures map_tail_optional_statement::<A, B>(xs)
+{
+    transition xs {
+        |list|::List::Nil -> {},
+        |list|::List::Cons { head, tail } -> {}
+    }
+}
+
+let map_tail_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs: |list|::List<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|list|::List<B>>(
+        |list|::map::<A, B>(f, tail::<A>(xs)),
+        tail::<B>(|list|::map::<A, B>(f, xs)));
+
+public machine map_tail<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs [erased]: |list|::List<A>)
+ensures map_tail_statement::<A, B>(xs)
+{
+    transition xs {
+        |list|::List::Nil -> {},
+        |list|::List::Cons { head, tail } -> {}
+    }
+}
+
+let map_concat_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs: |list|::List<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> (a: A) -> |proof|::Identity::<|list|::List<B>>(
+        |list|::map::<A, B>(f, concat::<A>(xs, a)),
+        concat::<B>(|list|::map::<A, B>(f, xs), f(a)));
+
+public machine map_concat<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(xs [erased]: |list|::List<A>)
+terminates by xs
+ensures map_concat_statement::<A, B>(xs)
+{
+    transition xs {
+        |list|::List::Nil -> {},
+        |list|::List::Cons { head, tail } -> { map_concat::<u, v, A, B>(tail); }
+    }
+}
