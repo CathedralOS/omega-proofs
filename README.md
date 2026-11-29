@@ -25,6 +25,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
+| [Boolean equations from compiled Lean declarations](lean/BoolConnectives.lean) | [24 universally quantified equalities for AND, OR, NOT and the Boolean constants](proofs/Bool.connectives/law.omg) | Omega checks each source and refuses its negation |
 | [Six Boolean algebra laws](lean/BoolAlgebra.lean) | [Both De Morgan laws and the four left/right distributive laws for AND and OR](proofs/Bool.algebra/law.omg) | Omega checks both Boolean cases during compilation |
 | [Bool.and_comm](lean/BoolAndComm.lean) | [Swapping two Boolean operands preserves AND](proofs/Bool.and_comm/law.omg) | Replayed |
 | [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
@@ -143,6 +144,21 @@ second operand. Changing the conclusion to `a + b = b` fails at zero, with
 `a = 1` as a counterexample. Independently, removing the induction hypothesis
 or the lemma that moves a successor through addition makes the successor case
 fail. Lean reports zero axioms for the upstream theorem. [Lean addition proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Nat/Basic.lean#L131-L159)
+
+**Checking a Boolean statement against Lean.** The Lean reader finds theorem
+declarations directly in the `Bool` namespace whose types quantify only over
+Booleans and equate expressions built from variables, `true`, `false`, AND, OR
+and NOT. It reads all binders, both sides and the upstream axioms from Lean’s
+environment. The verifier compares that statement with the complete Omega
+machine header, then compiles a copy with the entire equality negated.
+For example, `Bool.and_not_self` checks `b && !b == false` for both possible
+inputs. Its changed claim fails in that machine.
+
+The pinned Lean environment contains 35 declarations in this fragment. Eight
+have separately registered ports. The grouped Omega source checks 24 more.
+Omega’s repository pin rejects the three remaining statements
+(`Bool.or_self`, `Bool.or_self_left`, and `Bool.or_self_right`) when it sees
+a repeated OR operand. Each of the 24 new upstream proofs reports zero axioms.
 
 **Boolean conjunction.** Omega sorts and flattens pure conjunctions. The
 receiver checks that the stored guarantee still contains each distinct Boolean

@@ -1,0 +1,127 @@
+public machine and_false(b0: bool)
+ensures ((b0 && false) == false)
+{}
+
+public machine and_left_comm(b0: bool, b1: bool, b2: bool)
+ensures ((b0 && (b1 && b2)) == (b1 && (b0 && b2)))
+{}
+
+public machine and_not_self(b0: bool)
+ensures ((b0 && (!b0)) == false)
+{}
+
+public machine and_right_comm(b0: bool, b1: bool, b2: bool)
+ensures (((b0 && b1) && b2) == ((b0 && b2) && b1))
+{}
+
+public machine and_self(b0: bool)
+ensures ((b0 && b0) == b0)
+{
+    transition (b0 && b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_self_left(b0: bool, b1: bool)
+ensures ((b0 && (b0 && b1)) == (b0 && b1))
+{}
+
+public machine and_self_right(b0: bool, b1: bool)
+ensures (((b0 && b1) && b1) == (b0 && b1))
+{}
+
+public machine and_true(b0: bool)
+ensures ((b0 && true) == b0)
+{
+    transition (b0 && true) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine false_and(b0: bool)
+ensures ((false && b0) == false)
+{}
+
+public machine false_or(b0: bool)
+ensures ((false || b0) == b0)
+{}
+
+public machine not_and_self(b0: bool)
+ensures (((!b0) && b0) == false)
+{}
+
+public machine not_false()
+ensures ((!false) == true)
+{
+    transition (!false) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_not(b0: bool)
+ensures ((!(!b0)) == b0)
+{
+    transition (!(!b0)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_or_self(b0: bool)
+ensures (((!b0) || b0) == true)
+{
+    transition ((!b0) || b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_true()
+ensures ((!true) == false)
+{
+    transition (!true) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_assoc(b0: bool, b1: bool, b2: bool)
+ensures (((b0 || b1) || b2) == (b0 || (b1 || b2)))
+{}
+
+public machine or_comm(b0: bool, b1: bool)
+ensures ((b0 || b1) == (b1 || b0))
+{}
+
+public machine or_false(b0: bool)
+ensures ((b0 || false) == b0)
+{}
+
+public machine or_left_comm(b0: bool, b1: bool, b2: bool)
+ensures ((b0 || (b1 || b2)) == (b1 || (b0 || b2)))
+{}
+
+public machine or_not_self(b0: bool)
+ensures ((b0 || (!b0)) == true)
+{
+    transition (b0 || (!b0)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_right_comm(b0: bool, b1: bool, b2: bool)
+ensures (((b0 || b1) || b2) == ((b0 || b2) || b1))
+{}
+
+public machine or_true(b0: bool)
+ensures ((b0 || true) == true)
+{}
+
+public machine true_and(b0: bool)
+ensures ((true && b0) == b0)
+{
+    transition (true && b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine true_or(b0: bool)
+ensures ((true || b0) == true)
+{}
