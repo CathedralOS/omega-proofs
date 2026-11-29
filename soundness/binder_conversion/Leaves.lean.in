@@ -1,0 +1,80 @@
+import Composition
+import UniverseLevels
+
+namespace Omega.BinderLeaves
+open BinderSemantics BinderComposition
+open OmegaProofs.Universe
+
+inductive Leaf (n : Nat) where
+  | two | empty
+  | var (i : Fin n)
+  | sort (strict : Bool) (level : Level)
+  | constant (decl : Nat) (levels : List Level)
+
+-- A constant's interpretation can depend on its complete, ordered universe
+-- instance. A type variable designates the type assigned to its binder.
+structure Interpret (V : Type u) where
+  two : V → Prop
+  variableType : V → V → Prop
+  universeType : Bool → Nat → V → Prop
+  declaration : Nat → List Nat → V → Prop
+
+def meaning (ι : Interpret V) (p : Nat → Nat) : Prim Leaf V := fun l env x =>
+  match l with
+  | .two => ι.two x
+  | .empty => False
+  | .var i => ι.variableType (env i) x
+  | .sort k a => ι.universeType k (denote p a) x
+  | .constant i ls => ι.declaration i (ls.map (denote p)) x
+
+def levelVector (test : Level → Level → Bool) (a b : List Level) : Bool :=
+  @@VEC@@
+
+def headCheck (test : Level → Level → Bool) : Leaf n → Leaf n → Bool
+  | .two,.two | .empty,.empty => true
+  | .var left,.var right => @@VARIABLE@@
+  | .sort l a,.sort r b => @@SORT@@
+  | .constant left ls,.constant right rs => @@CONSTANT@@
+  | _,_ => false
+
+theorem vector_sound {cmp : Level → Level → Bool} (p : Nat → Nat)
+    (level : ∀ a b, cmp a b = true → denote p a = denote p b)
+    (a b : List Level) (ok : levelVector cmp a b = true) :
+    a.map (denote p) = b.map (denote p) := by
+  induction a generalizing b with
+  | nil => cases b <;> simp_all [levelVector]
+  | cons a rest ih =>
+    cases b with
+    | nil => simp [levelVector] at ok
+    | cons b rest' =>
+      simp [levelVector,List.zip_cons_cons] at ok
+      obtain ⟨len, ab, tail⟩ := ok
+      have ht := ih rest' (by simpa [levelVector,len] using tail)
+      simp only [List.map_cons]
+      rw [level a b ab,ht]
+
+theorem heads_sound (ι : Interpret V) (p : Nat → Nat) (test : Level → Level → Bool)
+    (levels : ∀ a b, test a b = true → denote p a = denote p b)
+    (l r : Leaf n) (h : headCheck test l r = true) (ρ : Env V n) (v : V) :
+    meaning ι p l ρ v ↔ meaning ι p r ρ v := by
+  cases l <;> cases r <;> simp_all [headCheck,meaning]
+  all_goals first
+    | obtain ⟨hk,hl⟩ := h; rw [levels _ _ hl]
+    | obtain ⟨hi,hv⟩ := h; rw [vector_sound p levels _ _ hv]
+
+def backend (base : Backend Leaf) (cmp : Level → Level → Bool) : Backend Leaf :=
+  {base with leaf := fun _ l r _ _ => headCheck cmp l r}
+
+theorem concrete_binders (base : Backend Leaf) (m : Model V) (ι : Interpret V)
+    (p : Nat → Nat) (Γ : Ctx Leaf n) (left right : Ty Leaf n) (policy sort : Nat)
+    (ok : compareTree (backend base levelsEqual) policy sort Γ left right = some true) :
+    SemEq m (meaning ι p) Γ left right := by
+  apply run_sound (ok := ok)
+  intro k G a c positive ρ _ v
+  obtain ⟨_,yes⟩ := positive
+  exact heads_sound ι p levelsEqual (fun x y h => levelsEqual_sound x y h p) _ _ yes ρ v
+
+#print axioms vector_sound
+#print axioms heads_sound
+#print axioms concrete_binders
+end Omega.BinderLeaves

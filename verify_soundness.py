@@ -23,6 +23,9 @@ from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
 from soundness.conversion.check import check as check_conversion
 from soundness.conversion_heads.check import check as check_conversion_heads
+from soundness.binder_conversion.check import check as check_binder_conversion
+from soundness.binder_semantics.check import check as check_binder_semantics
+from soundness.binder_cases.check import check as check_binder_cases
 from soundness.dependent.check import check as check_dependent
 from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.module_roster.check import check as check_module_roster
@@ -137,6 +140,9 @@ def checks():
     check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_conversion(verus, verify.COMPILER, out / "conversion")
     check_conversion_heads(verus, verify.COMPILER, out / "conversion-heads")
+    check_binder_semantics(lean, out / "binder-semantics")
+    check_binder_conversion(lean, verify.COMPILER, out / "binder-conversion")
+    check_binder_cases(verify.COMPILER, out / "binder-cases")
     check_identity(lean, verify.COMPILER, out / "identity")
     check_ground(verus, verify.COMPILER, out / "ground")
     check_application(verus, verify.COMPILER, out / "application")

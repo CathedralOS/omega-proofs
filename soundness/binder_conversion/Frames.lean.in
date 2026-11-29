@@ -1,0 +1,106 @@
+namespace Omega.BinderFrames
+
+abbrev Handle := Nat
+abbrev Scope := List Handle
+inductive Kind where | pi | sigma deriving DecidableEq
+structure Binder where
+  kind : Kind
+  domain : Handle
+  codomain : Handle
+structure Terms where
+  left : Handle
+  right : Handle
+structure Query where
+  terms : Terms
+  shared : Handle
+  retained : Nat
+inductive Work where
+  | typeSort (types : Terms) (domain : Handle) (codomains : Terms) (retained : Nat)
+  | compared (domain : Handle) (codomains : Terms) (retained : Nat)
+  | codomainSort (codomains : Terms) (retained : Nat)
+inductive Step where
+  | infer (term : Handle) (next : Work)
+  | compare (query : Query) (next : Option Work)
+  | complete (equal : Bool)
+inductive Frame where | later (w : Work) | restore (length : Nat)
+inductive Value where | inferred (type : Handle) | converted (equal : Bool)
+inductive State where | step (s : Step) | ret (value : Value)
+
+-- An unanswered child request may fail or exhaust its budget. Its continuation
+-- describes what the parent does for every possible successful child response.
+inductive Script where
+  | done (scope : Scope) (equal : Bool)
+  | invalid
+  | infer (scope : Scope) (term : Handle) (next : Handle → Script)
+  | sort (scope : Scope) (term inferred : Handle) (next : Handle → Script)
+  | compare (scope : Scope) (query : Query) (next : Bool → Script)
+
+def atSort (pair : Terms) (shared retained : Nat) : Query := @@AT@@
+def typeComparison (types : Terms) (domain : Handle) (codomains : Terms) (retained : Nat) : Step :=
+  @@TYPE_COMPARISON@@
+def beginBinder (left right : Binder) (retained : Nat) : Option Step :=
+  let ld := left.domain
+  let rd := right.domain
+  let lc := left.codomain
+  let rc := right.codomain
+  match left.kind, right.kind with
+  @@BEGIN@@
+  | _, _ => none
+
+def drive : Nat → Scope → List Frame → State → Script
+  | 0, _, _, _ => .invalid
+  | fuel+1, scope, stack, state =>
+    match state with
+    | .step (.infer term next) =>
+        .infer scope term (fun answer => drive fuel scope (@@INFER_PUSH@@) (.ret (.inferred answer)))
+    | .step (.compare query next) =>
+        let pending := @@COMPARE_PUSH@@
+        .compare scope query (fun answer => drive fuel scope pending (.ret (.converted answer)))
+    | .step (.complete equal) => drive fuel scope stack (.ret (.converted equal))
+    | .ret value =>
+      match stack, value with
+      | [], .converted equal => .done scope equal
+      | .restore n :: rest, .converted equal =>
+        drive fuel (@@RESTORE@@) rest (.ret (.converted equal))
+      | .later (.typeSort types domain codomains retained) :: rest, .inferred inferred =>
+        .sort scope @@DOMAIN_SORT@@ inferred fun shared =>
+          drive fuel scope rest (.step (.compare (@@DOMAIN_QUERY@@) (some (.compared domain codomains retained))))
+      | .later (.compared domain codomains retained) :: rest, .converted equal =>
+        if @@STOP@@ then drive fuel scope rest (.step (.complete @@REFUSAL@@))
+        else drive fuel (@@EXTEND@@) rest (.step (.infer @@BODY_INFER@@ (.codomainSort codomains retained)))
+      | .later (.codomainSort codomains retained) :: rest, .inferred inferred =>
+        .sort scope @@BODY_SORT@@ inferred fun shared =>
+          drive fuel scope rest (.step (.compare (@@BODY_QUERY@@) none))
+      | _, _ => .invalid
+
+def shipped (scope : Scope) (left right : Binder) (retained : Nat) : Script :=
+  match beginBinder left right retained with
+  | none => .invalid
+  | some first => drive 16 scope [.restore @@PREFIX@@] (.step first)
+
+-- This rule mentions neither continuation frames nor scratch storage.
+def rule (scope : Scope) (left right : Binder) (policy : Nat) : Script :=
+  .infer scope left.domain fun inferred =>
+    .sort scope left.domain inferred fun shared =>
+      .compare scope ⟨⟨left.domain, right.domain⟩, shared, policy⟩ fun equal =>
+        if equal then
+          let extended := scope ++ [left.domain]
+          .infer extended left.codomain fun result =>
+            .sort extended left.codomain result fun bodySort =>
+              .compare extended ⟨⟨left.codomain, right.codomain⟩, bodySort, policy⟩
+                fun answer => .done scope answer
+        else .done scope false
+
+private theorem flip_guard (b : Bool) (x y : Script) :
+    (if b = false then x else y) = (if b then y else x) := by cases b <;> rfl
+
+theorem continuation_exact (scope : Scope) (left right : Binder) (policy : Nat)
+    (same : left.kind = right.kind) :
+    shipped scope left right policy = rule scope left right policy := by
+  cases left with | mk lk ld lc =>
+    cases right with | mk rk rd rc =>
+      cases lk <;> cases rk <;>
+        simp_all [shipped, rule, beginBinder, typeComparison, drive, atSort, flip_guard]
+
+#print axioms continuation_exact
+end Omega.BinderFrames
