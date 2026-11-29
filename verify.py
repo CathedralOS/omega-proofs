@@ -194,6 +194,58 @@ def option_consumer_ports():
     )
 
 
+def sum_ports():
+    maps = "(f: A -> C) -> (g: B -> D) -> "
+    more_maps = "(h: C -> E) -> (i: D -> F) -> "
+
+    def law(name, wrapper, binders, result_type, lhs, rhs, mutations, case_parameters=None):
+        equality = f"{binders}|proof|::Identity::<|sum|::Sum<{result_type}>>(\n        {lhs},\n        "
+        statement = equality + rhs + ");"
+        refusal = (f"cannot prove ensures contract for `{name}`", "no available equality proves the stated Identity")
+        controls = [NegativeControl(statement, f"(other: {other_type}) -> " + equality + replacement + ");", refusal)
+                    for other_type, replacement in mutations]
+        if case_parameters:
+            prefix = f"ensures {name}_statement::<{case_parameters}>(s)\n{{\n    transition s {{\n"
+            left = "        |sum|::Sum::Inl { value } -> {},\n"
+            right = "        |sum|::Sum::Inr { value } -> {}\n"
+            for missing, remaining in (("Inl", right), ("Inr", left)):
+                controls.append(NegativeControl(prefix + left + right, prefix + remaining, (
+                    f"match over `Sum` does not cover `Sum::{missing}`",)))
+        return Port(f"Sum.{name}", "SumLaws", f"SumLaws.{wrapper}", controls, source_directory="Sum",
+                    source_name="laws.omg", source_dependencies=("operations.omg",), replay=False)
+
+    for ctor, opposite, var, payload, level, map_type, func in [
+        ("inl", "inr", "a", "A", "u", "D", "f"), ("inr", "inl", "b", "B", "v", "C", "g"),
+    ]:
+        value = f"|sum|::{ctor}::<A, B>({var})"
+        swap = f"swap_{ctor}"
+        swapped = f"|sum|::swap::<A, B>({value})"
+        expected = f"|sum|::{opposite}::<B, A>({var})"
+        # With equal payload types either tag type-checks, so the refusal tests which tag swap returns.
+        original = (f": |proof|::Type<max(u, v)> =\n    |proof|::Identity::<|sum|::Sum<B, A>>(\n"
+                    f"        {swapped},\n        {expected});")
+        common = f"{payload}, {payload}"
+        same_tag = (f": |proof|::Type<{level}> =\n    |proof|::Identity::<|sum|::Sum<{common}>>(\n"
+                    f"        {swapped.replace('A, B', common)},\n        |sum|::{ctor}::<{common}>({var}));")
+        yield Port(f"Sum.{swap}", "SumLaws", "SumLaws.swap" + ctor.title(),
+                   [NegativeControl(original, same_tag, (f"cannot prove ensures contract for `{swap}`",
+                                                         "no available equality proves the stated Identity"))],
+                   source_directory="Sum", source_name="laws.omg", source_dependencies=("operations.omg",),
+                   replay=False)
+        yield law(f"map_{ctor}", "map" + ctor.title(), maps, "C, D", f"|sum|::map::<A, B, C, D>(f, g, {value})",
+                  f"|sum|::{ctor}::<C, D>({func}({var}))", [(map_type, f"|sum|::{opposite}::<C, D>(other)")])
+
+    yield law("swap_swap", "swapSwap", "", "A, B", "|sum|::swap::<B, A>(|sum|::swap::<A, B>(s))", "s",
+              [("|sum|::Sum<A, B> -> |sum|::Sum<A, B>", "other(s)")], case_parameters="A, B")
+    left_comp = "|sum|::compose::<A, C, E>(h, f)"
+    right_comp = "|sum|::compose::<B, D, F>(i, g)"
+    rhs = f"|sum|::map::<A, B, E, F>({left_comp}, {right_comp}, s)"
+    yield law("map_map", "mapMap", maps + more_maps, "E, F",
+              "|sum|::map::<C, D, E, F>(h, i, |sum|::map::<A, B, C, D>(f, g, s))", rhs,
+              [("A -> E", rhs.replace(left_comp, "other")), ("B -> F", rhs.replace(right_comp, "other"))],
+              case_parameters="A, B, C, D, E, F")
+
+
 def boolean_parameters(arity):
     return ", ".join(f"b{i}: bool" for i in range(arity))
 
@@ -674,6 +726,7 @@ PORTS = (
         ],
     ),
     *option_consumer_ports(),
+    *sum_ports(),
     *product_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
