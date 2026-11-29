@@ -30,6 +30,7 @@ from soundness.binder_entry.check import check as check_binder_entry
 from soundness.arena_tree.check import check as check_arena_tree
 from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
+from soundness.driver_flow.check import check as check_driver_flow
 from soundness.index_family.check import check as check_index_family
 from soundness.index_receiver.check import check as check_index_receiver
 from soundness.index_typing.check import check as check_index_typing
@@ -107,6 +108,7 @@ def checks():
     print(f"Soundness evidence: {out}", flush=True)
     check_reduction(lean, verify.COMPILER, out / "reduction")
     check_dependent(lean, out / "dependent")
+    check_driver_flow(lean, verify.COMPILER, out / "driver-flow")
     beta = ROOT / "soundness" / "reduction" / "Beta.lean"
     report = verify.run([lean, "-DwarningAsError=true", beta])
     (out / "beta.log").write_text(report, encoding="utf-8")

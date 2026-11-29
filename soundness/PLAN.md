@@ -6,6 +6,8 @@ At the baseline, proof repository revision `d632d94` and Omega revision `0dedd55
 
 ## Verified progress
 
+The complete compiled `drive_in_context` scheduler now has a control-flow check at Omega `c891eae4`. Its 697 MIR blocks yield 81 return-channel rules. Lean proves that a completed call returns the caller's judgment kind and restores the ordered bindings for arbitrary nesting, assuming the local comparison callback preserves its protected prefix. Ordinary Pi, lambda and application transfers also check the actual operand handles. Rustc and the MIR-to-rule translation remain trusted. Independent typing of every returned handle still needs the local operation and cache contracts. [Compiled driver evidence](driver_flow/README.md)
+
 | Batch | Result on the pinned implementation |
 | --- | --- |
 | Closed atoms | The concrete single-certificate receiver proves the independent typing rule for Boolean values, the Boolean and empty types, and every literal universe. It follows the specialized driver, pending operations, physical cache keys and arena insertions. Five mutations invalidate the proof, including premature success. The same receiver checks ordinary atomic signatures of arbitrary length and direct monomorphic names. Compiled checks exercise a cache hit, caller retargeting, level overflow and distinct assumptions with the same type. [Receiver and controls](ground/README.md) |
