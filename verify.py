@@ -1852,6 +1852,49 @@ def natural_unit_ports():
         yield port(iff, iff_wrapper, forward + reverse_controls)
 
 
+def product_projection_control(field, carrier, cast):
+    result = f"|prod|::{field}::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, n)), {cast}(n))"
+    statement = (f"n: N, eq: {carrier} -> {carrier} -> |proof|::Strict<q>,\n"
+                 f"    refl: (x: {carrier}) -> eq(x, x)\n): eq({result} =")
+    changed = statement.replace("n: N, eq:", "n: N, other: N, eq:").replace(f", {cast}(n)) =", f", {cast}(other)) =")
+    return NegativeControl(statement, changed, ("TypeMismatch",))
+
+
+def product_integer_cast_ports():
+    def port(name, theorem, source, controls):
+        return Port("Prod." + name, "MathlibProductIntegerCast", "ProductIntegerCast." + theorem,
+                    controls, mathlib_module="Mathlib.Data.Int.Cast.Prod", source_directory="Prod",
+                    source_name=source, source_dependencies=("operations.omg",),
+                    axiom_dependencies=("propext", "Quot.sound"), replay=False)
+    # The projection law accepts either integer or natural casts as its two functions.
+    for proj, field, carrier, cast in [("fst", "first", "A", "ca"), ("snd", "second", "B", "cb")]:
+        yield port(proj + "_intCast", field, "natural_cast.omg", [product_projection_control(field, carrier, cast)])
+    def false(old, new):
+        return NegativeControl(old, new, ("TypeMismatch",))
+    yield port("instAddGroupWithOne._proof_1", "fromNat", "integer_cast.omg", [
+        false("ea(ia(of_nat(x)), ca(x))", "ea(ia(of_nat(x)), ia(of_nat(x)))"),
+        false("eb(ib(of_nat(x)), cb(x))", "eb(ib(of_nat(x)), ib(of_nat(x)))")])
+    for number, theorem, left, right, changed_left, changed_right, lhs in [
+        (2, "fromNeg", "neg_a(ca(succ(x)))", "neg_b(cb(succ(x)))", "ca(succ(x))", "cb(succ(x))",
+         "|prod|::make::<A,B>(ia(neg_succ(x)), ib(neg_succ(x)))"),
+        (3, "subtract", "add_a(a, neg_a(c))", "add_b(b, neg_b(d))", "add_a(a, c)", "add_b(b, d)",
+         "|prod|::make::<A,B>(sub_a(a, c), sub_b(b, d))"),
+        (4, "zeroScalar", "zero_a", "zero_b", "a", "b",
+         "|prod|::make::<A,B>(int_a(z, a), int_b(z, b))"),
+        (5, "succScalar", "add_a(int_a(of_nat(x), a), a)", "add_b(int_b(of_nat(x), b), b)", "int_a(of_nat(x), a)", "int_b(of_nat(x), b)",
+         "|prod|::make::<A,B>(int_a(of_nat(succ(x)), a), int_b(of_nat(succ(x)), b))"),
+        (6, "negScalar", "neg_a(int_a(of_nat(succ(x)), a))", "neg_b(int_b(of_nat(succ(x)), b))", "int_a(of_nat(succ(x)), a)", "int_b(of_nat(succ(x)), b)",
+         "|prod|::make::<A,B>(int_a(neg_succ(x), a), int_b(neg_succ(x), b))"),
+        (7, "cancelNeg", "zero_a", "zero_b", "a", "b",
+         "|prod|::make::<A,B>(add_a(neg_a(a), a), add_b(neg_b(b), b))"),
+    ]:
+        def result(a, b):
+            return f"): ep({lhs},\n      |prod|::make::<A,B>({a}, {b})) ="
+        original = result(left, right)
+        yield port(f"instAddGroupWithOne._proof_{number}", theorem, "integer_cast.omg", [
+            false(original, result(changed_left, right)), false(original, result(left, changed_right))])
+
+
 def product_natural_cast_ports():
     def false(old, new):
         return NegativeControl(old, new, ("TypeMismatch",))
@@ -1861,11 +1904,7 @@ def product_natural_cast_ports():
                     source_name="natural_cast.omg", source_dependencies=("operations.omg",),
                     axiom_dependencies=("propext", "Quot.sound"), replay=False)
     for proj, field, carrier, cast in [("fst", "first", "A", "ca"), ("snd", "second", "B", "cb")]:
-        result = f"|prod|::{field}::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, n)), {cast}(n))"
-        statement = (f"n: N, eq: {carrier} -> {carrier} -> |proof|::Strict<q>,\n"
-                     f"    refl: (x: {carrier}) -> eq(x, x)\n): eq({result} =")
-        changed = statement.replace("n: N, eq:", "n: N, other: N, eq:").replace(f", {cast}(n)) =", f", {cast}(other)) =")
-        yield port(proj + "_natCast", field, [false(statement, changed)])
+        yield port(proj + "_natCast", field, [product_projection_control(field, carrier, cast)])
         numeral = (f"|prod|::{field}::<A, B>(cast_pair::<u,v,w,N,A,B>(ca, cb, succ(succ(k)))), "
                    f"{cast}(succ(succ(k))))")
         yield port(proj + "_ofNat", field + "Numeral", [false(numeral, numeral.replace(
@@ -3131,6 +3170,7 @@ PORTS = (
     *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
+    *product_integer_cast_ports(),
     *product_natural_cast_ports(),
     *nonzero_natural_cast_ports(),
     *boolean_set_ports(),

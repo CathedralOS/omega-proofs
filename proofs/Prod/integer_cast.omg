@@ -1,0 +1,105 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+// Products use component operations; each component law is applied to its own inputs.
+public let from_natural<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<0>, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: N, ca: N -> A, cb: N -> B, of_nat: N -> I,
+    ia: I -> A, ib: I -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (x: N) -> ea(ia(of_nat(x)), ca(x)),
+    right: (x: N) -> eb(ib(of_nat(x)), cb(x))
+): ep(|prod|::make::<A,B>(ia(of_nat(x)), ib(of_nat(x))),
+      |prod|::make::<A,B>(ca(x), cb(x))) =
+    pairs(ia(of_nat(x)), ca(x), ib(of_nat(x)), cb(x), left(x), right(x));
+
+public let from_negative<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<0>, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: N, succ: N -> N, ca: N -> A, cb: N -> B,
+    neg_succ: N -> I, ia: I -> A, ib: I -> B, neg_a: A -> A,
+    neg_b: B -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (x: N) -> ea(ia(neg_succ(x)), neg_a(ca(succ(x)))),
+    right: (x: N) -> eb(ib(neg_succ(x)), neg_b(cb(succ(x))))
+): ep(|prod|::make::<A,B>(ia(neg_succ(x)), ib(neg_succ(x))),
+      |prod|::make::<A,B>(neg_a(ca(succ(x))), neg_b(cb(succ(x))))) =
+    pairs(ia(neg_succ(x)), neg_a(ca(succ(x))), ib(neg_succ(x)), neg_b(cb(succ(x))), left(x), right(x));
+
+public let subtract<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    a: A, b: B, c: A, d: B,
+    sub_a: A -> A -> A, sub_b: B -> B -> B, add_a: A -> A -> A, add_b: B -> B -> B,
+    neg_a: A -> A, neg_b: B -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (a: A) -> (c: A) -> ea(sub_a(a, c), add_a(a, neg_a(c))),
+    right: (b: B) -> (d: B) -> eb(sub_b(b, d), add_b(b, neg_b(d)))
+): ep(|prod|::make::<A,B>(sub_a(a, c), sub_b(b, d)),
+      |prod|::make::<A,B>(add_a(a, neg_a(c)), add_b(b, neg_b(d)))) =
+    pairs(sub_a(a, c), add_a(a, neg_a(c)), sub_b(b, d), add_b(b, neg_b(d)), left(a, c), right(b, d));
+
+public let zero_scalar<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    I: |proof|::Type<0>, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    a: A, b: B, z: I, int_a: I -> A -> A,
+    int_b: I -> B -> B, zero_a: A, zero_b: B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (a: A) -> ea(int_a(z, a), zero_a),
+    right: (b: B) -> eb(int_b(z, b), zero_b)
+): ep(|prod|::make::<A,B>(int_a(z, a), int_b(z, b)),
+      |prod|::make::<A,B>(zero_a, zero_b)) =
+    pairs(int_a(z, a), zero_a, int_b(z, b), zero_b, left(a), right(b));
+
+public let successor_scalar<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<0>, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: N, a: A, b: B, succ: N -> N,
+    of_nat: N -> I, int_a: I -> A -> A, int_b: I -> B -> B, add_a: A -> A -> A,
+    add_b: B -> B -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (x: N) -> (a: A) -> ea(int_a(of_nat(succ(x)), a), add_a(int_a(of_nat(x), a), a)),
+    right: (x: N) -> (b: B) -> eb(int_b(of_nat(succ(x)), b), add_b(int_b(of_nat(x), b), b))
+): ep(|prod|::make::<A,B>(int_a(of_nat(succ(x)), a), int_b(of_nat(succ(x)), b)),
+      |prod|::make::<A,B>(add_a(int_a(of_nat(x), a), a), add_b(int_b(of_nat(x), b), b))) =
+    pairs(int_a(of_nat(succ(x)), a), add_a(int_a(of_nat(x), a), a), int_b(of_nat(succ(x)), b), add_b(int_b(of_nat(x), b), b), left(x, a), right(x, b));
+
+public let negative_scalar<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<0>, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: N, a: A, b: B, succ: N -> N,
+    of_nat: N -> I, neg_succ: N -> I, int_a: I -> A -> A, int_b: I -> B -> B,
+    neg_a: A -> A, neg_b: B -> B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (x: N) -> (a: A) -> ea(int_a(neg_succ(x), a), neg_a(int_a(of_nat(succ(x)), a))),
+    right: (x: N) -> (b: B) -> eb(int_b(neg_succ(x), b), neg_b(int_b(of_nat(succ(x)), b)))
+): ep(|prod|::make::<A,B>(int_a(neg_succ(x), a), int_b(neg_succ(x), b)),
+      |prod|::make::<A,B>(neg_a(int_a(of_nat(succ(x)), a)), neg_b(int_b(of_nat(succ(x)), b)))) =
+    pairs(int_a(neg_succ(x), a), neg_a(int_a(of_nat(succ(x)), a)), int_b(neg_succ(x), b), neg_b(int_b(of_nat(succ(x)), b)), left(x, a), right(x, b));
+
+public let opposite<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    a: A, b: B, neg_a: A -> A, neg_b: B -> B,
+    add_a: A -> A -> A, add_b: B -> B -> B, zero_a: A, zero_b: B,
+    ea: A -> A -> |proof|::Strict<q>, eb: B -> B -> |proof|::Strict<q>,
+    ep: |prod|::Pair<A,B> -> |prod|::Pair<A,B> -> |proof|::Strict<q>,
+    pairs: (a: A) -> (x: A) -> (b: B) -> (y: B) -> ea(a, x) -> eb(b, y) ->
+        ep(|prod|::make::<A,B>(a, b), |prod|::make::<A,B>(x, y)),
+    left: (a: A) -> ea(add_a(neg_a(a), a), zero_a),
+    right: (b: B) -> eb(add_b(neg_b(b), b), zero_b)
+): ep(|prod|::make::<A,B>(add_a(neg_a(a), a), add_b(neg_b(b), b)),
+      |prod|::make::<A,B>(zero_a, zero_b)) =
+    pairs(add_a(neg_a(a), a), zero_a, add_b(neg_b(b), b), zero_b, left(a), right(b));
