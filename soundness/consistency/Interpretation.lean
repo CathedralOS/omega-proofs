@@ -96,6 +96,7 @@ theorem pi_view (p : Meaning ρ n k (.pi A B) (.pi C D) r) : PiView ρ n k A C B
   cases p with
   | atom _ h _ => exact False.elim (w.noPi h)
   | univ h _ _ => exact False.elim (no_sort_pi h.symm)
+  | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_pi h.symm)
   | pi left right dom fiber coherent =>
     obtain ⟨a,b⟩ := PiEquality.pi_injective left
     obtain ⟨c,d⟩ := PiEquality.pi_injective right

@@ -10,7 +10,7 @@ from verify import LEAN_COMMIT
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MODULES = (
-    "UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection",
+    "PairTerms", "UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection",
     "TypingShape", "OpenContext", "ProductHeads", "SemanticTyping", "SemanticReduction",
     "SemanticComparison", "SemanticCertificate", "SemanticCertificateKeys",
 )

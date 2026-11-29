@@ -19,6 +19,10 @@ theorem related_neutrals (code : Meaning ρ rank k T R r) :
   induction code with
   | atom => exact fun _ _ => trivial
   | univ => exact fun x y => ⟨_,atom_code (w := opaqueWorld) trivial x y⟩
+  | sigma _ _ _ _ _ _ dom fibers =>
+    intro x y hx hy
+    have a := dom (hx.applied (PairTerms.selector false)) (hy.applied (PairTerms.selector false))
+    exact ⟨a,fibers _ _ a (hx.applied _) (hy.applied _)⟩
   | pi _ _ _ _ _ _ fibers =>
     intro f g hf hg x y xy
     exact fibers x y xy (hf.applied x) (hg.applied y)
@@ -65,6 +69,7 @@ theorem universe_path (formed : DependentRules.Formed u Γ) (path : Path u Γ (.
   · exact PiEquality.univ_injective core
   · rw [unfold_meaning] at code
     cases code with
+    | sigma _ a _ _ _ _ => exact False.elim (PairTerms.sum_not_sort a.symm)
     | atom _ a _ => exact False.elim (opaqueWorld.noSort a)
     | pi a _ _ _ _ => exact False.elim (no_sort_pi a)
     | univ a b _ => exact PiEquality.univ_injective (a.trans b.symm)
@@ -76,6 +81,7 @@ theorem universe_not_product (formed : DependentRules.Formed u Γ) : ¬ Path u �
   · exact no_sort_pi core
   · rw [unfold_meaning] at code
     cases code with
+    | sigma _ a _ _ _ _ => exact False.elim (PairTerms.sum_not_sort a.symm)
     | atom _ a _ => exact opaqueWorld.noSort a
     | pi a _ _ _ _ => exact no_sort_pi a
     | univ _ b _ => exact no_sort_pi b.symm

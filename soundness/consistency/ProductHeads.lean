@@ -85,6 +85,7 @@ private theorem code_pi (p : Meaning ρ n k t v r) (left : Equal t (.pi A B)) :
     ∃ C D, Equal v (.pi C D) := by
   rw [unfold_meaning] at p
   cases p with
+  | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (h.symm.trans left))
   | atom _ a _ => exact False.elim (opaqueWorld.noPi (opaqueWorld.move a left))
   | univ h _ _ => exact False.elim (no_sort_pi (h.symm.trans left))
   | pi _ h _ _ _ => exact ⟨_,_,h⟩
@@ -93,6 +94,7 @@ private theorem code_sort (p : Meaning ρ n k t v r) (left : Equal t (.univ j l)
     Equal v (.univ j l) := by
   rw [unfold_meaning] at p
   cases p with
+  | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_sort (h.symm.trans left))
   | atom _ a _ => exact False.elim (opaqueWorld.noSort (opaqueWorld.move a left))
   | pi h _ _ _ _ => exact False.elim (no_sort_pi (left.symm.trans h))
   | univ h q _ => exact q.trans (h.symm.trans left)

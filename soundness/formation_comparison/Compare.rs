@@ -47,6 +47,16 @@ impl<'a> Tokens<'a> {
                 domain: self.term(arena, depth),
                 codomain: self.term(arena, depth + 1),
             },
+            "G" => Term::Sigma {
+                domain: self.term(arena, depth),
+                codomain: self.term(arena, depth + 1),
+            },
+            "V" => Term::Pair {
+                first: self.term(arena, depth),
+                second: self.term(arena, depth),
+            },
+            "F" => Term::Fst { pair: self.term(arena, depth) },
+            "R" => Term::Snd { pair: self.term(arena, depth) },
             "L" => Term::Lambda {
                 domain: self.term(arena, depth),
                 body: self.term(arena, depth + 1),
@@ -88,6 +98,10 @@ fn show(arena: &TermArena, t: TermHandle) -> String {
         Term::Sort(Sort::Strict(l)) => format!("S {}", show_level(&l)),
         Term::Variable(i) => format!("v {i}"),
         Term::Pi { domain, codomain } => format!("P {} {}", child(domain), child(codomain)),
+        Term::Sigma { domain, codomain } => format!("G {} {}", child(domain), child(codomain)),
+        Term::Pair { first, second } => format!("V {} {}", child(first), child(second)),
+        Term::Fst { pair } => format!("F {}", child(pair)),
+        Term::Snd { pair } => format!("R {}", child(pair)),
         Term::Lambda { domain, body } => format!("L {} {}", child(domain), child(body)),
         Term::Apply { function, argument } => {
             format!("A {} {}", child(function), child(argument))
@@ -389,7 +403,7 @@ fn check_distinct_arrows(
     );
 }
 
-fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
+fn compare_conversion([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
     let mut arena = TermArena::new();
     let (ctx, depth) = import_context(&mut arena, arity, context);
     let [left, right, ty] = [lhs, rhs, shared].map(|text| {
@@ -463,8 +477,9 @@ fn main() {
         if fields[0].starts_with("eta-")
             || fields[0].starts_with("cross-fiber-")
             || fields[0].starts_with("unrelated-")
+            || fields[0].starts_with("pair-")
         {
-            compare_eta(fields.try_into().expect("seven conversion fields"));
+            compare_conversion(fields.try_into().expect("seven conversion fields"));
         } else {
             let fields: [&str; 5] = fields.try_into().expect("five fields");
             if fields[0].starts_with("cert-") {

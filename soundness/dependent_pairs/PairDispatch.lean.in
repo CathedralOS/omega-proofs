@@ -1,0 +1,144 @@
+import PairRules
+
+namespace Omega.DependentPairs.Dispatch
+open Omega.Dependent Omega.Consistency Omega.FormationTyping Declarative
+
+structure Fields (n : Nat) where
+  firstL : Term n
+  firstR : Term n
+  secondL : Term n
+  secondR : Term n
+  index : Term n
+
+-- The stored substitution can come from either side. Pair-versus-neutral
+-- reads the neutral first projection even when the written pair is on the left.
+def fields (a b : Term n) : Option (Fields n) :=
+  match a,b with
+  | .pair lf ls,.pair rf rs => some ⟨@@BOTH@@⟩
+  | .pair f s,r => some ⟨@@LEFT@@⟩
+  | l,.pair f s => some ⟨@@RIGHT@@⟩
+  | _,_ => none
+
+theorem exact_schedule (f s g t : Term n) (i : Fin n) :
+    fields (.pair f s) (.pair g t) = some ⟨f,g,s,t,f⟩ ∧
+    fields (.pair f s) (.var i) = some ⟨f,.fst (.var i),s,.snd (.var i),.fst (.var i)⟩ ∧
+    fields (.var i) (.pair g t) = some ⟨.fst (.var i),g,.snd (.var i),t,.fst (.var i)⟩ := ⟨rfl,rfl,rfl⟩
+
+def resume (child : Term n → Term n → Term n → Nat → Option (Bool × Nat)) (r : Fields n)
+    (A : Term n) (B : Term (n+1)) (fuel : Nat) : Option (Bool × Nat) := do
+  let (agreed,rest) ← child r.firstL r.firstR A fuel
+  if @@GUARD@@ then child r.secondL r.secondR (B.atArg r.index) rest else some (false,rest)
+
+theorem successful_children (ok : resume op f A B fuel = some (true,last)) :
+    ∃ rest, op f.firstL f.firstR A fuel = some (true,rest) ∧
+      op f.secondL f.secondR (B.atArg f.index) rest = some (true,last) := by
+  cases h : op f.firstL f.firstR A fuel with
+  | none => simp [resume,h] at ok
+  | some result =>
+    obtain ⟨agreed,rest⟩ := result
+    cases agreed with
+    | false => simp [resume,h] at ok
+    | true => exact ⟨rest,rfl,by simpa [resume,h] using ok⟩
+
+private theorem selection {a b : Term n} (h : fields a b = some f) :
+    Ordinary (.fst a) f.firstL ∧ Ordinary (.fst b) f.firstR ∧
+    Ordinary (.snd a) f.secondL ∧ Ordinary (.snd b) f.secondR ∧
+    (f.index = f.firstL ∨ f.index = f.firstR) := by
+  cases a <;> cases b <;> simp only [fields,Option.some.injEq] at h <;> first
+    | cases h
+      constructor
+      · first | exact .first | exact .refl
+      constructor
+      · first | exact .first | exact .refl
+      constructor
+      · first | exact .second | exact .refl
+      constructor
+      · first | exact .second | exact .refl
+      first | exact .inl rfl | exact .inr rfl
+    | cases h
+
+variable [w : World]
+
+theorem pair_sound {Γ : Context n} (selected : fields a b = some f)
+    (sorted : Valid ρ Γ (.sigma A B) (.sigma A B) (.univ k l))
+    (first : Valid ρ Γ f.firstL f.firstR A)
+    (second : Valid ρ Γ f.secondL f.secondR (B.atArg f.index)) : Valid ρ Γ a b (.sigma A B) := by
+  intro σ τ e
+  obtain ⟨fl,fr,sl,sr,anchor⟩ := selection selected
+  obtain ⟨_,code⟩ := at_universe.mp (sorted e)
+  obtain ⟨_,_,_,_,_,_,domain,fiber,_⟩ := Pairs.view code
+  have fxy := first e
+  obtain ⟨_,_,_,old,xy⟩ := fxy
+  cases unique old domain (.beta .refl)
+  have crossed := fiber _ _ xy
+  have sxy := second e
+  simp only [Term.model_atArg,sub_plug] at sxy
+  have corrected : At ρ (plug (sub σ f.firstL.model) (sub (upS σ) B.model))
+      (plug (sub τ f.firstR.model) (sub (upS τ) B.model)) (sub σ f.secondL.model) (sub τ f.secondR.model) := by
+    rcases anchor with h|h <;> rw [h] at sxy
+    · exact withCode sxy crossed
+    · exact (withCode sxy.symm (meaning_laws _ crossed).reverse).symm
+  have leftIndex := fl.model.subst σ
+  have rightIndex := fr.model.subst τ
+  apply Pairs.extensional code ((first e).rewrite leftIndex.symm rightIndex.symm)
+  exact (corrected.ordinary (leftIndex.symm.plug_arg _) (rightIndex.symm.plug_arg _)).rewrite
+    (sl.model.subst σ).symm (sr.model.subst τ).symm
+
+-- The projection frame inspects the inferred pair type before returning
+-- its domain or its codomain at the first projection of the original pair.
+def projectionType (first : Bool) (p A : Term n) (B : Term (n+1)) : Term n :=
+  if first then @@PROJECT_FIRST@@ else @@PROJECT_SECOND@@
+
+omit w in
+theorem inferred_projection (typed : Derives u Γ p p (.sigma A B)) (first : Bool) :
+    Derives u Γ (if first then .fst p else .snd p) (if first then .fst p else .snd p) (projectionType first p A B) := by
+  cases first <;> first | exact .fst typed | exact .snd typed
+
+def checkPair (child : Term n → Term n → Nat → Option Nat) (x y A : Term n) (B : Term (n+1)) (fuel : Nat) :
+    Option Nat := do
+  let rest ← child x A fuel
+  child y (B.atArg @@CHECK_INDEX@@) rest
+
+omit w in
+theorem checked_pair {Γ : Context n} (sort : Derives u Γ (.sigma A B) (.sigma A B) (.univ k l))
+    (ok : checkPair child x y A B fuel = some last)
+    (checked : ∀ a T {start stop}, child a T start = some stop → Derives u Γ a a T) :
+    Derives u Γ (.pair x y) (.pair x y) (.sigma A B) := by
+  cases h : child x A fuel with
+  | none => simp [checkPair,h] at ok
+  | some rest => exact .pair sort (checked _ _ h) (checked _ _ (by simpa [checkPair,h] using ok))
+
+-- A child can itself compare pairs or projections at any depth. The leaf
+-- constructor accepts an independently derived judgment at the actual child type.
+inductive Trace (u : Nat) : {n : Nat} → Context n → Term n → Term n → Term n → Prop where
+  | leaf : Derives u Γ a b T → Trace u Γ a b T
+  | pair : fields a b = some f → Derives u Γ (.sigma A B) (.sigma A B) (.univ k l) →
+      Trace u Γ f.firstL f.firstR A → Trace u Γ f.secondL f.secondR (B.atArg f.index) →
+      Trace u Γ a b (.sigma A B)
+  | fst : Trace u Γ p q (.sigma A B) → Trace u Γ (.fst p) (.fst q) A
+  | snd : Trace u Γ p q (.sigma A B) → Trace u Γ (.snd p) (.snd q) (B.atArg (.fst p))
+
+theorem Trace.sound (tree : Trace u Γ a b T) (ρ : Nat → Nat) : Valid ρ Γ a b T := by
+  induction tree with
+  | leaf proof => exact fundamental proof ρ
+  | pair selected formed _ _ i j => exact pair_sound selected (fundamental formed ρ) i j
+  | fst _ p => exact fun {_ _} e => (Pairs.projections (p e)).1
+  | snd _ p =>
+    intro σ τ e
+    simp only [Term.model_atArg,Term.model,sub_plug,PairTerms.field_sub]
+    exact (Pairs.projections (p e)).2.withTypes (Pairs.projections (lhs @p e)).2
+
+theorem complete_pair {Γ : Context n} (selected : fields a b = some f) (ok : resume op f A B fuel = some (true,last))
+    (sorted : Derives u Γ (.sigma A B) (.sigma A B) (.univ k l))
+    (child : ∀ x y T {start stop}, op x y T start = some (true,stop) → Trace u Γ x y T) (ρ : Nat → Nat) : Valid ρ Γ a b (.sigma A B) := by
+  obtain ⟨_,i,j⟩ := successful_children ok
+  exact (Trace.pair selected sorted (child _ _ _ i) (child _ _ _ j)).sound ρ
+
+#print axioms exact_schedule
+#print axioms successful_children
+#print axioms inferred_projection
+#print axioms checked_pair
+#print axioms pair_sound
+#print axioms Trace.sound
+#print axioms complete_pair
+end Omega.DependentPairs.Dispatch

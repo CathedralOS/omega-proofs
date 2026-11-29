@@ -80,6 +80,7 @@ private theorem sort_pair (typed : Meaning ρ n k (.univ j l) (.univ h m) r) :
     Equal (Tm.univ j l : Value) (.univ h m) := by
   rw [unfold_meaning] at typed
   cases typed with
+  | sigma _ a _ _ _ _ => exact False.elim (PairTerms.sum_not_sort a.symm)
   | univ a b _ => exact a.trans b.symm
   | pi a _ _ _ _ => exact False.elim (no_sort_pi a)
   | atom _ a _ => exact False.elim (w.noSort a)
@@ -87,6 +88,7 @@ private theorem sort_pair (typed : Meaning ρ n k (.univ j l) (.univ h m) r) :
 private theorem mixed_pair (typed : Meaning ρ n k (.univ j l) (.pi X Y) r) : False := by
   rw [unfold_meaning] at typed
   cases typed with
+  | sigma _ a _ _ _ _ => exact PairTerms.sum_not_sort a.symm
   | univ _ b _ => exact no_sort_pi b.symm
   | pi a _ _ _ _ => exact no_sort_pi a
   | atom _ _ b => exact w.noPi b
