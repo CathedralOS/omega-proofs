@@ -1,0 +1,59 @@
+// A complete byte description records the physical arena chosen by the
+// writer proof. The parser may build its own, with different row handles.
+type CompleteReceipt = (DecodedCertificate,Seq<Handle>,Seq<int>,Seq<int>);
+spec fn describes_input(b:Seq<u8>,s:CompleteReceipt)->bool {
+    certificate_bytes(s.0,b,b.len() as int,s.1,s.2,s.3)
+}
+spec fn header_plan(s:CompleteReceipt)->RowPlan {
+    (s.1,s.1.map_values(|h:Handle|read(&s.0.arena.terms,h).unwrap()),s.2)
+}
+proof fn rows_occupy_bytes(s:CompleteReceipt,b:Seq<u8>,n:nat)
+    requires describes_input(b,s),n<=s.1.len(),
+    ensures 18+n<=s.2[n as int],
+    decreases n,
+{
+    if n>0 {
+        rows_occupy_bytes(s,b,(n-1) as nat);
+        assert(row_at(&s.0.arena.terms,s.1,s.2,b,n-1));
+    }
+}
+proof fn declarations_occupy_bytes(s:CompleteReceipt,b:Seq<u8>,n:nat)
+    requires describes_input(b,s),n<=s.0.certificate.signature.len(),
+    ensures s.2.last()+4+n<=s.3[n as int],
+    decreases n,
+{
+    if n>0 {
+        declarations_occupy_bytes(s,b,(n-1) as nat);
+        assert(wire_declaration_at(s.0.certificate.signature@,b,s.1,s.3,n-1));
+    }
+}
+proof fn prepare_input(b:Seq<u8>,s:CompleteReceipt)
+    requires describes_input(b,s),
+    ensures row_plan(b,18,s.1.len(),header_plan(s)),has_plan(b,18,s.1.len()),
+        s.1.len()<=b.len()-18,
+        s.0.certificate.signature.len()<=b.len()-s.2.last()-4,
+        s.0.certificate.context.len()<=b.len()-s.3.last()-4,
+        18<=s.2.last() && s.2.last()+4<=s.3.last() && s.3.last()+12<=b.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let plan=header_plan(s);
+    assert forall|i:int| 0<=i<s.1.len() implies #[trigger] plan_slot(b,plan,i) by {
+        assert(row_at(&s.0.arena.terms,s.1,s.2,b,i));
+    }
+    assert(row_plan(b,18,s.1.len(),plan));
+    rows_occupy_bytes(s,b,s.1.len());
+    declarations_occupy_bytes(s,b,s.0.certificate.signature@.len());
+}
+
+// A caller with the writer's structural judgment obtains an actual decoded
+// arena and certificate. The proof of total consumption is in the parser.
+fn parse_written_certificate(bytes:&Vec<u8>,Ghost(expected):Ghost<Judgment>)->(d:DecodedCertificate)
+    requires physical_statement(bytes@)==Some(expected),
+    ensures parsed_judgment(d)==expected,read_certificate_bytes(d,bytes@,bytes.len() as int),
+        d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms)),
+{
+    match parse_certificate(bytes) {
+        Ok((d,remaining))=>{assert(remaining==0);d},
+        Err(_)=>{assert(false);unreachable!()},
+    }
+}

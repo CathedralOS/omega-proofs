@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from soundness.decoding.read_certificate import check_complete_readback
 from soundness.decoding.read_written import augment
 from soundness.decoding.writer_rows import producer_fragment
 from soundness.levels.check_rust import replace_once
@@ -41,3 +42,4 @@ def check(verus, compiler, out, complete):
         "error: postcondition not satisfied",
         function="encode_general_certificate",
     )
+    check_complete_readback(verus, out / "readback", module)

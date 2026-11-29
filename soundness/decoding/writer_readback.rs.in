@@ -1,0 +1,26 @@
+// Returning the writer's decision makes failure explicit. Every successful
+// buffer has a decoded certificate with the source's complete judgment.
+fn write_and_read_certificate(a:&TermArena,c:&Certificate)
+    ->(out:(Result<Vec<u8>,CodecError>,Option<DecodedCertificate>))
+    requires fields_in(c,syntax_set(&a.terms)),a.terms.items.len()<=u32::MAX,
+        u32::MAX as int+2<=usize::MAX,
+        obeys_key_model::<H>(),obeys_key_model::<Vec<u8>>(),vstd::laws_eq::obeys_deep_eq::<Vec<u8>>(),
+    ensures match out.0 {
+        Err(_)=>out.1.is_none(),
+        Ok(bytes)=>out.1 matches Some(d) && {
+            &&& parsed_judgment(d)==parsed_judgment(DecodedCertificate{arena:*a,certificate:*c})
+            &&& read_certificate_bytes(d,bytes@,bytes.len() as int)
+            &&& d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms))
+        },
+    },
+{
+    let written=encode_general_certificate(a,c);
+    let result=match &written {
+        Err(_)=>None,
+        Ok(bytes)=>{
+            let ghost goal=parsed_judgment(DecodedCertificate{arena:*a,certificate:*c});
+            Some(parse_written_certificate(bytes,Ghost(goal)))
+        },
+    };
+    (written,result)
+}
