@@ -80,6 +80,60 @@ theorem inferred_result (past : History g s limit scopes initial) (wanted : Seen
     (writes : Writes g s limit scopes hist) : TypedHandles g s q.context q.term k :=
   Compiled.decoded_reuse (same_key g s limit scopes) wanted run (fun _ => every_entry past wanted) writes
 
+-- The declaration was stored before this binder and its newer siblings.
+-- Extending the scope once lifts all its free variables by one.
+inductive BindingSlot : {n m : Nat} → Ctx n → Fin n → Tm m → Ren m n → Prop where
+  | here (Γ : Ctx m) (A : Tm m) : BindingSlot (.ext Γ A) 0 A Fin.succ
+  | older {Γ : Ctx n} (B : Tm n) : BindingSlot Γ i A r →
+      BindingSlot (.ext Γ B) i.succ A (Fin.succ ∘ r)
+
+theorem binding_slot_type {Γ : Ctx n} (slot : BindingSlot Γ i A r) :
+    Γ.get i = ren r A ∧ ∀ j, (r j).val = j.val + i.val + 1 := by
+  induction slot with
+  | here => exact ⟨rfl,fun j => by simp⟩
+  | older _ _ ih =>
+    constructor
+    · simp [Ctx.get, ih.1, ren_ren]
+    · intro j
+      simp only [Function.comp_apply, Fin.val_succ]
+      have := ih.2 j
+      omega
+
+-- Data read at a leaf writer: a physical variable's lifted type, the emitted
+-- successor sort, or the very type handle of the selected declaration.
+inductive LeafRead (g : Graph) (locals : Locals) (h k : Fin g.size) : Prop where
+  | localVar (i : Fin locals.depth) (A : Tm m) (r : Ren m locals.depth) :
+      get g h = .variable i.val → BindingSlot locals.ctx i A r →
+      readTerm g g.size locals.depth k = some (ren r A) → LeafRead g locals h k
+  | sortType (level : Nat) : get g h = .sort level → get g k = .sort (level + 1) → LeafRead g locals h k
+  | constant (i : Nat) (row : DeclRow (Fin g.size)) (d : Decl) :
+      get g h = .constant i → rows g i = some row → readDecl g row = some d →
+      k = row.type → LeafRead g locals h k
+
+theorem leaf_writer (read : LeafRead g locals h k) : TypedHandles g (signature g) locals h k := by
+  cases read with
+  | localVar i A r subject slot result =>
+    refine ⟨.var i, ren r A, read_exact.mpr (.var i subject), result, ?_⟩
+    rw [← (binding_slot_type slot).1]
+    exact .var i
+  | sortType l subject result =>
+    exact ⟨.univ l, .univ (l+1), read_exact.mpr (.sort subject), read_exact.mpr (.sort result), .sort⟩
+  | constant i row d subject found decoded result =>
+    subst k
+    have ty := (decl_exact.mp decoded).1
+    exact ⟨.const i, weaken d.ty, read_exact.mpr (.const subject), read_exact.mpr (stored_closed_weaken ty),
+      .const (by simp [signature,found,decoded])⟩
+
+theorem inferred_from_leaf_writes (past : History g (signature g) limit scopes initial) (wanted : Seen g limit scopes q)
+    (run : Run Compiled.operands program ⟨.infer q,[],initial⟩ ⟨.inferred k,[],final⟩ hist)
+    (writes : ∀ w ∈ hist, Seen g limit scopes w.request ∧ LeafRead g w.request.context w.request.term w.child) :
+    TypedHandles g (signature g) q.context q.term k :=
+  inferred_result past wanted run fun w hw => ⟨(writes w hw).1, leaf_writer (writes w hw).2⟩
+
+#print axioms binding_slot_type
+#print axioms leaf_writer
+#print axioms inferred_from_leaf_writes
+
 -- Two calls through the actual compiled miss and hit rules. Only the first
 -- caller supplies a synthesis judgment. The second caller may have other binders.
 theorem miss_then_hit (a b : Request Locals (Fin g.size)) (k : Fin g.size)
