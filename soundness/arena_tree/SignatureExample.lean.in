@@ -29,7 +29,7 @@ example : ∃ v ds, reindex sigRead (names.map Prod.fst) = some v ∧
     · intro _ _ _ _ _ h; cases h
     · intro _ _ _ _ _ h; cases h
   have ev : SignatureInvocations.Evidence sigRead v sigOps sigCalls Unit := by
-    constructor
+    refine ⟨⟨?_,?_⟩,?_⟩
     · intro l s h last hit
       by_cases one : l = 1
       · subst l
@@ -41,3 +41,43 @@ example : ∃ v ds, reindex sigRead (names.map Prod.fst) = some v ∧
   refine ⟨v,ds,live,packed,SignatureInvocations.signature_formed live packed prim ev .empty
     (added:=sigPrefix) (state:=some (0,())) (last:=some (0,())) ?_⟩
   rfl
+
+-- The public Rust fixture checked this emitted lambda against the first Pi and
+-- rejected the second at the body. The signature loop issues that same Check for
+-- a definition. Its inference callback has no entry for the lambda itself.
+private abbrev declaredRows : List DeclarationEntry := @@TREE_DECLS@@
+private abbrev declaredRead : Reader := fun k => inferenceTree.lookup k
+
+private abbrev declaredIds := inferenceTree.map Prod.fst
+private abbrev declaredView := (reindex declaredRead declaredIds).get (by decide)
+private def declaredCore (_ : List DeclarationEntry) : RecursiveInference.Operations Unit where
+  heads := sigOps
+  leaves := ⟨fun _ _ => none,fun _ s => (0,s),fun h _ => declaredRead h,fun _ _ _ => none,
+    fun l s => if l == 0 then some (@@TREE_CARRIER@@,s) else
+      if l == 1 then some (@@TREE_CARRIER_TYPE@@,s) else none,fun h s => (.ok h,s)⟩
+  insertPi _ _ _ := none
+  replace _ _ _ := none
+  compare _ s a d _ := some (a == d,s)
+
+private def declaredInfer (current : List DeclarationEntry) : CheckFormedEffects.Infer Unit := fun s xs h => do
+  guard (current == declaredRows)
+  let entries : List ((List Key × Key) × Key) :=
+    [(([],@@TREE_PI@@),@@TREE_PI_RESULT@@), (([],@@TREE_WRONG@@),@@TREE_U1@@),
+     (([],@@TREE_A@@),@@TREE_S@@), (([@@TREE_A@@],@@TREE_A@@),@@TREE_S@@),
+     (([@@TREE_A@@],@@TREE_S@@),@@TREE_U1@@), (([@@TREE_A@@],@@TREE_APP@@),@@TREE_A@@)]
+  return (← entries.lookup (xs,h),s)
+
+private abbrev checkedRows := SignatureInvocations.physicalChecks declaredRead declaredView declaredCore declaredInfer
+
+private def checkingRow (ty : Key) := SignatureLoop.row
+  (SignatureInvocations.formedOperations (inferenceTree.map Prod.fst) declaredRead sigOps
+    {sigCalls with compound := fun _ h s =>
+      if h == @@TREE_PI@@ then (some @@TREE_PI_RESULT@@,s)
+      else if h == @@TREE_WRONG@@ then (some @@TREE_U1@@,s) else (none,none)}
+    checkedRows 2) declaredRows ⟨true,0,ty,some @@TREE_LAMBDA@@⟩ (some (10,()))
+
+example : (checkedRows declaredRows).infer (10,()) [] @@TREE_LAMBDA@@ = none := by decide
+example : ((checkingRow @@TREE_PI@@).map Prod.fst) = some true := by decide
+example : ((checkingRow @@TREE_WRONG@@).map Prod.fst) = some false := by decide
+example : (Omega.DriverFlow.CheckFormed.run (checkedRows declaredRows) 2 [] @@TREE_LAMBDA@@ @@TREE_WRONG@@ (10,())).map Prod.fst =
+    some (.mismatch @@TREE_S@@ @@TREE_A@@) := by decide

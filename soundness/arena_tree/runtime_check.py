@@ -8,6 +8,8 @@ from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
     application_map,
     beta_readback,
+    check_formed,
+    check_formed_mutations,
     binder_program,
     leaf_cache,
     shared_cache,
@@ -16,7 +18,9 @@ from soundness.driver_flow import (
     signature_check,
     sort_calls,
 )
-from soundness.driver_flow.mir import compile_mir
+from soundness.driver_flow.mir import Graph, compile_mir, driver_body
+from soundness.driver_flow.schedule import Schedule
+from soundness.ground.declarations import KERNEL
 from soundness.strengthening.grant_consistency_check import (
     check_module,
     module_runner,
@@ -136,6 +140,7 @@ def fixture(output):
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
         .replace("@@RECURSIVE_CACHE@@", (HERE / "RecursiveCacheExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@CHECK_SESSION@@", (HERE / "CheckSessionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INDEPENDENT_CACHE@@", (HERE / "IndependentCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SCOPED_CACHE@@", (HERE / "ScopedCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@COMPARISON_CACHE@@", (HERE / "ComparisonCacheExample.lean.in").read_text(encoding="utf8"))
@@ -485,20 +490,74 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(run, history, "ForgetIncomingTable",
         "∧ WritesFrom read v ds limit scopes st.2.2 last.2.2",
         "∧ WritesFrom read v ds limit scopes (fun _ => none) last.2.2", "memoized_writes")
-    check_module(run, "SessionInference", {ns + "SessionInference." + name: usual for name in ("evidence", "inferred", "stored_typing")}, CACHE)
+    driver = HERE.parent / "driver_flow"
+    flat = "Omega.DriverFlow.Handles.FlatWrites."
+    writes = check_module(run, "FlatWrites", {
+        **{flat + name: ("propext",) for name in
+           ("write_at", "every_write", "Recorded.tables", "shared_child", "incoming_frame")},
+        flat + "Recorded.invocation": ("propext", "Quot.sound"),
+    }, driver)
+    reject_in_theorem(run, writes, "LoseEarlierWrites",
+        "Recorded first last w newer older", "Recorded first last w newer []", "every_write")
+    trace = "Omega.DriverFlow.RootCheck.CallTrace."
+    calls = check_module(run, "CallTrace", {
+        trace + "captured": ("propext",), trace + "original": ("propext",),
+        trace + "ready_pairs": ("propext", "Quot.sound"),
+    }, driver)
+    reject_in_theorem(run, calls, "ReverseMatchedReturns",
+        "(rs.map Returned.write).reverse = hist", "rs.map Returned.write = hist", "ready_pairs")
+    check_module(run, "SessionInference", {ns + "SessionInference." + name: usual for name in ("evidence", "inferred", "returned_typing")}, CACHE)
+    check_module(run, "MatchedWrites", {ns + "MatchedWrites." + name: usual for name in
+        ("paired_writes", "from_execution")}, CACHE)
+    check_module(run, "CheckFormedSound", {
+        **{ns + "CheckFormedSound." + name: usual for name in ("from_graph", "checked", "checked_terms")},
+        ns + "CheckFormedSound.formed_goal": ("propext", "Quot.sound"),
+    }, CACHE)
+
+    kernel = compiler / KERNEL
+    check_schedule = Schedule(Graph(driver_body(mir)), (kernel / "typing.rs").read_text(encoding="utf8"),
+                              (kernel / "term.rs").read_text(encoding="utf8"))
+    check_formed_mutations.check(run, check_formed.render(check_schedule))
+    effect = ns + "CheckFormedEffects."
+    check_module(run, "CheckFormedEffects", {
+        **{effect + name: usual for name in ("head_reduces", "sort_reduces", "effects_of_primitives", "effects", "ordinary")},
+        effect + "Example.inferred_redex": ("propext", "Quot.sound"),
+    }, CACHE)
+    bound = check_module(run, "CheckFormedBound", {ns + "CheckFormedBound." + name: usual for name in
+        ("lambda_rank", "completed_at", "finite_iff", "stable")}, CACHE)
+    reject_in_theorem(run, bound, "DropLastWitnessLevel",
+        "(ids.idxOf w + 1) ctx w goal start", "(ids.idxOf w) ctx w goal start", "finite_iff")
+    check_module(run, "CheckSessionInference", {ns + "CheckSessionInference." + name: usual for name in
+        ("bindings", "inferred")}, CACHE)
+    reachable = ns + "CheckFormedReachable."
+    check_module(run, "CheckFormedReachable", {
+        reachable + "checked": usual, reachable + "Example.checks_universe": usual,
+        reachable + "Example.mismatch_invalidates": (), reachable + "Example.unreachable_inference": ("propext",),
+    }, CACHE)
     compare = check_module(run, "RecursiveComparison", {recursive + "recursive_comparison_writes": usual}, CACHE)
     reject_in_theorem(run, compare, "ForgetComparisonInputHistory",
         "st.2.2 last.2.2 := by", "(fun _ => none) last.2.2 := by", "recursive_comparison_writes")
     public_entries.check(run, compiler, CACHE, mir)
+    checked = check_module(run, "CheckSession", {ns + "CheckSession." + name: usual for name in
+        ("head_preserves", "sort_preserves", "preserved", "checked", "body_checked", "authorized")}, CACHE)
+    reject_in_theorem(run, checked, "AuthorizeIgnoringCallerGoal",
+        "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
+        raise RuntimeError(output)
+    if "lambda certificate: converted the written domain, allocated no Pi during check, refused the wrong body" not in output.splitlines():
         raise RuntimeError(output)
     example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
+    shared_check = f"'{ns}Example.CheckSessionExample.shared_check' depends on axioms: [propext, Quot.sound]"
+    if shared_check not in " ".join(log.split()):
+        raise RuntimeError(f"Missing axiom report for the shared check:\\n{log}")
     for theorem in ("RecursiveCacheExample.shared_lambda_from_empty", "ScopedCacheExample.shifted_hit",
                     "ScopedCacheExample.dynamic_parent_and_hit", "ScopedCacheExample.observed_public_parent",
+                    "RecursiveCacheExample.observed_shared_hit", "ScopedCacheExample.observed_public_table",
+                    "RecursiveCacheExample.measured_cache_writes", "RecursiveCacheExample.measured_execution_writes",
                     "InferenceTree.CarrierCache.public_carrier_history"):
         expected = f"'{ns}Example.{theorem}' depends on axioms: [{', '.join(usual)}]"
         if expected not in " ".join(log.split()):
@@ -506,10 +565,8 @@ def check(lean, compiler, out, modules):
     # Replay the emitted comparator with the right-hand budget restored to
     # its value before the left call. Preserve the actual post-left heap.
     from soundness.driver_flow.compare_heads import extraction, render
-    from soundness.ground.declarations import KERNEL
     from soundness.levels.check_rust import replace_once
 
-    kernel = compiler / KERNEL
     forms, tags = extraction(mir, (kernel / "typing.rs").read_text(encoding="utf8"),
                              (kernel / "term.rs").read_text(encoding="utf8"))
     template = (HERE.parent / "driver_flow/CompareProgram.lean.in").read_text(encoding="utf8")

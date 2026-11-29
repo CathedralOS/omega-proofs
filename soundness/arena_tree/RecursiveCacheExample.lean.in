@@ -120,51 +120,74 @@ example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩
   exact (RecursiveInference.checked (v:=leafView) rfl rfl effects tickets (fun eq => eq) rfl replayed).2
 @@INDEPENDENT_CACHE@@
 
--- The joined signature and witness checker needs evidence of the parent's
--- fresh write. A cached child here is part of the same computation.
-private def parentWrite : Write CacheScope.Session.Locals Key :=
-  ⟨LeafCache.request arenaCache [] ⟨0,.empty⟩ input (0,0),output⟩
+
+open Omega.DriverFlow.RootCheck CallTrace CacheScope.Session
 
 private abbrev globalRegistry := ScopeHistory.registry leafView [] [] []
+private abbrev outerCtx : Locals := ⟨0,.empty⟩
+private abbrev bodyCtx : Locals := ⟨1,.ext .empty (.univ 0)⟩
+private def parentQ : Request Locals Key := ⟨outerCtx,input,true,0⟩
+private def domainQ : Request Locals Key := ⟨outerCtx,@@LEAF_SORT@@,true,0⟩
+private def bodyQ : Request Locals Key := ⟨bodyCtx,@@LEAF_SORT@@,true,0⟩
+private def domainReturn : Returned Key Locals Key :=
+  ⟨⟨[],domainQ,empty⟩,@@LEAF_SUCCESSOR@@,empty⟩
+private def parentReturn : Returned Key Locals Key :=
+  ⟨⟨[],parentQ,empty⟩,output,afterDomain⟩
 
-private def parentMiss : SessionInference.StoredRun leafRead leafView [] [] 4294967295 globalRegistry parentWrite where
-  base := []
-  session := ScopeSession.initial []
-  events := []
-  trace := .start
-  registry := rfl
+private abbrev Fresh := SessionInference.FreshReturn leafRead leafView [] [] 4294967295 globalRegistry
+
+private def domainFresh : Fresh domainReturn where
   State := Nat
   ops := ops
   cache := arenaCache
   effects := effects
   primitives := arenaEffects.toCacheChanges
+  base := []
+  session := ScopeSession.initial []
+  events := []
+  trace := .start
+  registry := rfl
   hs := []
+  bindings := rfl
   context := rfl
-  initial := (0,0,empty)
-  history := .empty
+  start := (0,0)
+  selected := (0,0,0)
+  selection := rfl
   submitted := rfl
-  depth := 1
   scopeChecked := rfl
-  result := ⟨0,(0,2),afterLambda,.stored output⟩
-  ran := rfl
-  stored := rfl
+  row := .sort 0
+  readRow := rfl
+  depth := 0
+  finish := (0,1)
+  computed := rfl
 
-example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 globalRegistry [parentWrite] := by
-  intro w hw
-  obtain rfl := List.mem_singleton.mp hw
-  let p : Fin leafIds.length := ⟨leafIds.idxOf input,by decide⟩
-  let d : Fin p.val := ⟨childSortIndex.val,by decide⟩
-  have row : (leafView.graph []).sourceRow p = .lambda d d := by rfl
-  have childBound : CacheScope.graphBound (leafView.graph []) 4294967295 (widen p d) = some 0 := by
-    rw [CacheScope.graphBound]; rfl
-  refine ⟨⟨p,rfl,?_,fun closed => ?_⟩,?_⟩
-  · change true = (CacheScope.graphBound (leafView.graph []) 4294967295 p == some 0)
-    rw [CacheScope.graphBound,row]
-    simp only [CacheScope.rowBound,childBound]
-    rfl
-  · change true = false at closed
-    contradiction
-  · exact ⟨parentMiss⟩
+-- The parent enters on the empty table, then sees its domain's write before
+-- its own return. Replaying from the empty table recomputes that difference.
+private def parentFresh : Fresh parentReturn where
+  State := Nat
+  ops := ops
+  cache := arenaCache
+  effects := effects
+  primitives := arenaEffects.toCacheChanges
+  base := []
+  session := ScopeSession.initial []
+  events := []
+  trace := .start
+  registry := rfl
+  hs := []
+  bindings := rfl
+  context := rfl
+  start := (0,0)
+  selected := (0,0,0)
+  selection := rfl
+  submitted := rfl
+  scopeChecked := rfl
+  row := .lambda @@LEAF_SORT@@ @@LEAF_SORT@@
+  readRow := rfl
+  depth := 1
+  finish := (0,2)
+  computed := rfl
+
 -- The public compiler call begins with an empty inference table and returns
 -- the two allocations on the same arena carried by its caller.
 private def publicCall : SignatureInvocations.InferenceCall leafRead leafView [] [] input output

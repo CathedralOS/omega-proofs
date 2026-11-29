@@ -1,0 +1,66 @@
+namespace CheckSessionExample
+open Omega.DriverFlow.Handles
+
+-- The public fixture emits a lambda with the same named constant in both
+-- positions, and a Pi whose codomain is the constant's declared universe.
+private abbrev namedLambda := (RecursiveCacheExample.uniqueRow (fun
+  | .lambda a b => a == @@LEAF_ALIAS@@ && b == @@LEAF_ALIAS@@
+  | _ => false)).get (by decide)
+private abbrev requested := (RecursiveCacheExample.uniqueRow (fun
+  | .pi a b => a == @@LEAF_ALIAS@@ && b == @@LEAF_SORT@@
+  | _ => false)).get (by decide)
+
+private inductive Call where
+  | instantiate (h : Key)
+  | insert (l : Nat)
+  | compare (left right : Key)
+  deriving DecidableEq, Repr
+
+private abbrev Heap := List Call
+
+-- Every row in this emitted closed fixture has zero required binders. A
+-- nonexistent handle has no summary and cannot produce a fresh cache entry.
+private def required (h : Key) := (leafRead h).map fun _ => 0
+private def cache : LeafCache.Primitives (Nat × Heap) where
+  required h _ := required h
+  scope _ st := (0,st)
+  read h _ := leafRead h
+  shift _ _ _ := none
+  insertSort _ _ := none
+  instantiate _ st := (.error 0,st)
+
+private def core : RecursiveInference.Operations (Heap × Table Key) where
+  leaves := {
+    required := fun h _ => required h, scope := fun _ st => (0,st)
+    read := fun h _ => leafRead h, shift := fun _ _ _ => none
+    insertSort := fun l (calls,table) =>
+      if l = 0 then some (@@LEAF_SORT@@,calls ++ [.insert l],table)
+      else if l = 1 then some (@@LEAF_SUCCESSOR@@,calls ++ [.insert l],table)
+      else none
+    instantiate := fun h (calls,table) => (.ok h,calls ++ [.instantiate h],table) }
+  heads := ⟨fun _ st => (none,st),fun _ _ _ => none,fun _ _ _ => none⟩
+  insertPi _ _ _ := none
+  compare := fun _ (budget,calls,table) a d k =>
+    if Root.equalRows leafView leafDs ⟨a,d,k⟩ then some (true,budget,calls ++ [.compare a d],table)
+    else match leafRead a, leafRead d with
+      | some (.sort _), some (.pi _ _) => some (false,budget,calls ++ [.compare a d],table)
+      | _, _ => none
+  replace _ _ _ := none
+
+private abbrev session : CheckSession.Session Heap := ⟨core,cache,[],2⟩
+private abbrev selectSession : CheckSession.Select Heap := fun _ _ _ _ => session
+private abbrev body := CheckSession.body leafRead leafView selectSession leafPrefix 0
+
+-- The heap counts physical operations. Re-inferring the constant under the
+-- binder would instantiate its declaration again; the cache hit avoids it.
+private abbrev formed : Heap := [.instantiate @@LEAF_SORT@@,.insert 1,.insert 1]
+private abbrev accepted : Heap := formed ++ [.insert 0,.compare @@LEAF_ALIAS@@ @@LEAF_ALIAS@@,
+  .insert 1,.compare @@LEAF_SORT@@ @@LEAF_SORT@@]
+
+theorem shared_check :
+    body namedLambda requested (some (0,[])) = (true,some (0,accepted)) ∧
+    body @@LEAF_ALIAS@@ requested (some (0,[])) =
+      (false,some (0,formed ++ [.insert 1,.compare @@LEAF_SORT@@ requested])) := by decide +kernel
+
+#print axioms shared_check
+end CheckSessionExample

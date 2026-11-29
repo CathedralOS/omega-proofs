@@ -1,0 +1,142 @@
+namespace Omega.Strengthening.Runtime.Example.ScopedCacheExample
+open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
+
+-- Reconstruct the table from the writes seen at RememberInference in this
+-- public call. Each write has its actual scope, input handle and returned type.
+private def observedWrites : List ((Nat × Key) × Key) := @@VARIABLE_WRITES@@
+private def observedTable : Table Key := observedWrites.foldl (fun t w => put t w.1 w.2) (fun _ => none)
+
+theorem observed_public_table :
+    PhysicalHistory localView [] (signature (localView.graph [])) 4294967295
+      (ScopeHistory.registry localView [] rustBase finalState.edges) localRead observedTable := by
+  have same : observedTable = parentTable := rfl
+  rw [same]
+  exact observed_public_parent.2.2.2.2
+
+#print axioms observed_public_table
+end Omega.Strengthening.Runtime.Example.ScopedCacheExample
+
+namespace Omega.Strengthening.Runtime.Example.RecursiveCacheExample
+open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
+
+private def observedWrites : List ((Nat × Key) × Key) := @@SHARED_WRITES@@
+private def afterWrites (writes : List ((Nat × Key) × Key)) : Table Key :=
+  writes.foldl (fun table entry => put table entry.1 entry.2) (fun _ => none)
+
+-- The body query hits the first write under an additional binder. The parent
+-- then stores its own type; both resulting entries have physical typing evidence.
+theorem observed_shared_hit :
+    afterWrites (observedWrites.take 1) @@HIT_KEY@@ = some @@HIT_RESULT@@ ∧
+    PhysicalHistory leafView [] (signature (leafView.graph [])) 4294967295
+      (fun _ => none) leafRead (afterWrites observedWrites) := by
+  refine ⟨rfl, ?_⟩
+  have same : afterWrites observedWrites = afterLambda := rfl
+  rw [same]
+  exact shared_lambda_from_empty.2
+
+
+open Omega.DriverFlow.RootCheck CallTrace
+open Omega.DriverFlow.Handles.Compiled (operands)
+open Omega.DriverFlow.Compiled (program)
+
+private def measured : List (Event Key Locals Key) := @@SHARED_EVENTS@@
+
+private theorem paired : CallTrace.Paired [] empty measured afterLambda [domainReturn,parentReturn] :=
+  .miss rfl (.miss rfl (.store (.hit rfl (.store .done))))
+
+private theorem freshReturns (r) (mem : r ∈ [domainReturn,parentReturn]) : Nonempty (Fresh r) := by
+  rcases List.mem_cons.mp mem with same | rest
+  · exact same ▸ ⟨domainFresh⟩
+  · exact List.mem_singleton.mp rest ▸ ⟨parentFresh⟩
+
+theorem measured_cache_writes :
+    collect [] empty measured = some [domainReturn,parentReturn] ∧
+    MatchedWrites.History leafRead leafView [] 4294967295 globalRegistry (afterWrites observedWrites) ∧
+    ∀ w ∈ stores measured, MatchedWrites.Valid leafRead leafView [] 4294967295 globalRegistry w := by
+  have checked := MatchedWrites.paired_writes (v:=leafView) (pre:=[]) (ds:=[]) rfl rfl paired
+    PhysicalHistory.empty (by simp) freshReturns
+  exact ⟨paired.collected.1, checked⟩
+
+
+private def closedHost : Host Key Locals Key where
+  context ks := if ks.isEmpty then outerCtx else bodyCtx
+  cacheKey _ _ := (true,0)
+  sharedSort _ _ _ := none
+  observed _ _ _ := False
+
+private abbrev sharedScript : Script Key := .issue (.infer input) (fun _ => .accept)
+
+-- Reproduce the compiled pushes at the lambda miss, the domain return that
+-- appends the binder, and the body return that truncates its saved context.
+private theorem sharedExecution :
+    CallTrace.Execution closedHost (.ready sharedScript [] empty) afterLambda
+      [parentReturn.write,domainReturn.write] measured := by
+  let d : Omega.DriverFlow.Frame := ⟨"LambdaDomain",some .inferred,.inferred⟩
+  let b : Omega.DriverFlow.Frame := ⟨"LambdaBody",some .inferred,.inferred⟩
+  let s0 : State Locals Key := ⟨.infer parentQ,[],empty⟩
+  let s1 : State Locals Key := ⟨.infer domainQ,[.pending d,.memo parentQ],empty⟩
+  let s2 : State Locals Key := ⟨.inferred @@HIT_RESULT@@,[.memo domainQ,.pending d,.memo parentQ],empty⟩
+  let s3 : State Locals Key := ⟨.inferred @@HIT_RESULT@@,[.pending d,.memo parentQ],afterDomain⟩
+  let s4 : State Locals Key := ⟨.infer bodyQ,[.pending b,.memo parentQ],afterDomain⟩
+  let s5 : State Locals Key := ⟨.inferred @@HIT_RESULT@@,[.pending b,.memo parentQ],afterDomain⟩
+  let s6 : State Locals Key := ⟨.inferred output,[.memo parentQ],afterDomain⟩
+  let s7 : State Locals Key := ⟨.inferred output,[],afterLambda⟩
+  let KernelStep := @Omega.DriverFlow.Handles.Step Key _ operands program Locals
+  have h0 : KernelStep s0 s1 [] :=
+    .miss ⟨.op "Infer" .inferred,[remember,d],.run "Infer" .inferred⟩ (by decide) rfl (fs:=[d]) rfl rfl rfl
+  have h1 : KernelStep s1 s2 [] :=
+    .miss ⟨.op "Infer" .inferred,[remember],.delivered .inferred⟩ (by decide) rfl (fs:=[]) rfl rfl rfl
+  let saved : Omega.DriverFlow.Rule := ⟨.frame remember,[],.delivered .inferred⟩
+  have h2 : KernelStep s2 s3 [domainReturn.write] := .record (p:=operands) (program:=program) saved (by decide) rfl
+  have h3 : KernelStep s3 s4 [] :=
+    .parent ⟨.frame d,[b],.run "Infer" .inferred⟩ (by decide) rfl (by decide) rfl rfl
+  have h4 : KernelStep s4 s5 [] :=
+    .hit (p:=operands) (program:=program) ⟨.op "Infer" .inferred,[],.delivered .inferred⟩ (by decide) rfl rfl (h:=(@@HIT_RESULT@@ : Key)) rfl
+  have h5 : KernelStep s5 s6 [] :=
+    .parent ⟨.frame b,[],.delivered .inferred⟩ (by decide) rfl (by decide) rfl rfl
+  have h6 : KernelStep s6 s7 [parentReturn.write] := .record (p:=operands) (program:=program) saved (by decide) rfl
+  let ScopeStep := @Omega.DriverScope.Step Key Omega.DriverScope.Compiled.program
+  let c0 : List Key × List (Omega.DriverScope.Slot Key) := ([],[])
+  let c1 : List Key × List (Omega.DriverScope.Slot Key) := ([],[.plain,.plain])
+  let c2 : List Key × List (Omega.DriverScope.Slot Key) := ([],[.plain,.plain,.plain])
+  let c3 : List Key × List (Omega.DriverScope.Slot Key) := ([domainQ.term],[.saved [],.plain])
+  let c4 : List Key × List (Omega.DriverScope.Slot Key) := ([],[.plain])
+  have k0 : ScopeStep c0 c1 :=
+    .run ⟨none,false,[.push .plain,.push .plain]⟩ (by decide) rfl rfl (.plain (.plain .done))
+  have k1 : ScopeStep c1 c2 :=
+    .run ⟨none,false,[.push .plain]⟩ (by decide) rfl rfl (.plain .done)
+  have k2 : ScopeStep c2 c1 := .plain ⟨some .plain,false,[]⟩ (by decide) rfl rfl .done
+  have k3 : ScopeStep c1 c3 :=
+    .plain ⟨some .plain,false,[.push .saved,.write [.append]]⟩ (by decide) rfl rfl
+      (.save (.write (.append domainQ.term .done) .done))
+  have k4 : ScopeStep c3 c3 := .run ⟨none,false,[]⟩ (by decide) rfl rfl .done
+  have k5 : ScopeStep c3 c4 := .restore ⟨some .saved,false,[]⟩ (by decide) rfl rfl .done
+  have k6 : ScopeStep c4 c0 := .plain ⟨some .plain,false,[]⟩ (by decide) rfl rfl .done
+  have finish : CallTrace.Execution closedHost (.busy (.infer input) (fun _ => .accept) c0 s7) afterLambda [] [] :=
+    .deliver (op:=.infer input) output trivial .done
+  exact .issue (.tick h0 k0 (.tick h1 k1 (.tick h2 k2 (.tick h3 k3 (.tick h4 k4
+    (.tick h5 k5 (.tick h6 k6 finish)))))))
+
+theorem measured_execution_writes :
+    Exec closedHost (.ready sharedScript [] empty) afterLambda [parentReturn.write,domainReturn.write] ∧
+    MatchedWrites.History leafRead leafView [] 4294967295 globalRegistry afterLambda ∧
+    ∀ w ∈ [parentReturn.write,domainReturn.write],
+      MatchedWrites.Valid leafRead leafView [] 4294967295 globalRegistry w := by
+  apply MatchedWrites.from_execution (pre:=[]) rfl rfl sharedExecution PhysicalHistory.empty
+  intro rs collected
+  have matched := Option.some.inj (measured_cache_writes.1.symm.trans collected)
+  cases matched
+  exact freshReturns
+
+#print axioms measured_execution_writes
+
+-- Removing the domain's write leaves the body's hit with no stored result.
+example : ¬ ∃ rs, CallTrace.Paired [] empty (measured.eraseIdx 2) afterLambda rs := by
+  rintro ⟨_,run⟩
+  cases run with | miss _ next =>
+    cases next with | miss _ next =>
+      cases next with | hit occupied _ => cases occupied
+
+#print axioms measured_cache_writes
+#print axioms observed_shared_hit
+end Omega.Strengthening.Runtime.Example.RecursiveCacheExample

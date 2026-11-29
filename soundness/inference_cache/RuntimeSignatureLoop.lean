@@ -131,7 +131,7 @@ structure Sound (read : Reader) (v : View ids) (op : Operations σ) : Prop where
     op.inferSort pre 0 h s = (some l,afterState) → CheckedAt read (signature (v.graph ds)) h (.univ l)
   body : ∀ {pre ds h ty s afterState}, projectDeclarations v pre = some ds →
     op.checkBody pre 0 h ty s = (true,afterState) →
-    ∃ T : Tm 0, Reads read ty (erase T) ∧ CheckedAt read (signature (v.graph ds)) h T
+    CheckedHandles read (signature (v.graph ds)) h ty
 
 private theorem numbered_member (xs : List DeclarationEntry) (m : xs.mapM (numberDecl ids) = some ds)
     (mem : e ∈ xs) : ∃ r, numberDecl ids e = some r := by

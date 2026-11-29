@@ -166,6 +166,31 @@ theorem named_result (ok : reindex read ids = some v) (numbered : projectDeclara
 open CacheScope.Session Omega.DriverFlow.Handles
 open Omega.DriverFlow.Compiled (program)
 
+-- Checking a lambda can return success without allocating a handle for its inferred Pi.
+-- The judgment still identifies the two physical roots used by the grant walk.
+def CheckedHandles (read : Reader) (sig : Sig) (w goal : Key) : Prop :=
+  ∃ t T : Tm 0, Reads read w (erase t) ∧ Reads read goal (erase T) ∧ Checks sig .empty t T
+
+theorem authorized_checked_handles (ok : reindex read ids = some v) (actual : List DeclarationEntry)
+    (declarations : projectDeclarations v actual = some ds)
+    (wf : GoodSig (signature (v.graph ds))) (h e : Fin ids.length) (T : Tm 0)
+    (requested : Reads read ids[e.val] (erase T))
+    (result : CheckedHandles read (signature (v.graph ds)) ids[h.val] ids[e.val])
+    (walk : Report (StoredGraph.get (v.graph ds)) (rows (v.graph ds)) (heapRoots [] h e) found)
+    (grants : List Nat) (policy : found.all (fun i => grants.contains i) = true) :
+    ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧
+      ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
+        ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  obtain ⟨t,A,termRead,typeRead,judgment⟩ := result
+  have eq : A = T := Option.some.inj (((scope_exact 0 _ A).mpr rfl).symm.trans
+    ((scope_exact 0 _ T).mpr (unique_read typeRead requested)))
+  subst A
+  obtain ⟨allowed,good,_,checked,perm⟩ := grants_preserve_judgment wf GoodCtx.empty judgment
+    (signature_agrees (projected_declarations declarations).2) Paired.nil
+    (read_exact.mp ((physical_readback ok ds h t).mp termRead))
+    (read_exact.mp ((physical_readback ok ds e T).mp requested)) walk policy
+  exact ⟨t,termRead,allowed,good,checked,perm⟩
+
 -- A successful ordinary certificate may infer a different representation of
 -- the submitted goal. The final comparison justifies that change. The grant
 -- walk starts from precisely the submitted witness and requested type.
@@ -187,12 +212,9 @@ theorem authorized_physical_typing (ok : reindex read ids = some v) (actual : Li
   have eq : A = I := Option.some.inj (((scope_exact 0 _ A).mpr rfl).symm.trans
     ((scope_exact 0 _ I).mpr (unique_read rt inferred)))
   subst A
-  have rootRead := (physical_readback ok ds h t).mp (subject ▸ it)
-  obtain ⟨allowed,good,_,checked,perm⟩ := grants_preserve_judgment wf GoodCtx.empty
-    (show Checks (signature (v.graph ds)) .empty t T from ⟨I,der,comparison⟩)
-    (signature_agrees (projected_declarations declarations).2) Paired.nil (read_exact.mp rootRead)
-    (read_exact.mp ((physical_readback ok ds e T).mp requested)) walk policy
-  exact ⟨t,it,allowed,good,checked,perm⟩
+  rw [subject] at it ⊢
+  exact authorized_checked_handles ok actual declarations wf h e T requested
+    ⟨t,T,it,requested,I,der,comparison⟩ walk grants policy
 
 theorem authorized_physical_result (ok : reindex read ids = some v) (actual : List DeclarationEntry)
     (declarations : projectDeclarations v actual = some ds)

@@ -1,0 +1,19 @@
+# Observing the inference cache
+
+The ordinary arena gate runs the same public Rust client against the original kernel and a scratch copy with read-only observation at the cache lookup, suspension and insertion sites. It checks that both runs print identical public rows and results. Each recorded event includes the actual scope, term and result handles, local bindings, suspended inference keys and complete cache contents. For the nested comparison it also records the shared type from the comparison frame. Handles retain both slot and generation.
+
+The validator starts from the empty table at each public entry, reconstructs nested requests and verifies every map transition against the observed map. It checks each child and parent against the physical rows printed by the original client.
+
+| Public request | Behavior checked |
+| --- | --- |
+| Lambda with a shared domain and body | The body reuses the domain's cached result under one additional binder. Lean verifies the hit against the first write and proves physical typing for the final table. |
+| Lambda with an open variable under a nested binder | Lean identifies the three observed writes with the complete table in the existing scope-session proof. This includes the shifted variable type at the actual scope ID. |
+| Lambda with an application in its body | The inferred application depends on a comparison. The recorder checks that the comparison's shared type is the requested term, that the carrier's type enters the table and that the application and parent writes follow it. |
+
+Changing a hit's result, exchanging two post-insertion events or deleting the comparison carrier's insertion from its map snapshot must each fail at the corresponding check. The comparison case establishes the observed trace and map transitions. For the shared lambda, Lean also runs the compiled scheduler with the observed binders, pairs both writes with the misses that opened them and proves their typing on the actual tables. Removing the first write makes the subsequent hit impossible. An arbitrary Rust invocation still requires a correspondence proof for its own inference and arena operations.
+
+The registered gate writes the observed trace to `observed-scopes.log` beside the original `public.log`. To replay and mutate the saved logs from the proof repository root, run
+
+```console
+python -B -m soundness.arena_tree.cache_journal path/to/observed-scopes.log path/to/public.log
+```

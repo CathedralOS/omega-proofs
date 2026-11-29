@@ -1,0 +1,33 @@
+namespace Omega.DriverFlow.CheckFormed
+
+/-- The domain consists of ordinary arena rows. A partial row view can decline any other row. -/
+inductive Row (H : Type) where
+  | var | const | sort | app
+  | pi (domain codomain : H)
+  | lam (annotation body : H)
+  deriving DecidableEq, Repr
+
+structure Ops (S H L : Type) where
+  infer : S → List H → H → Option (H × S)
+  sort : S → List H → H → H → Option (L × S)
+  row : S → H → Option (Row H)
+  head : S → List H → H → Option (H × S)
+  insert : S → L → Option (H × S)
+  structural : S → H → H → Bool
+  compare : S → List H → H → H → H → Option (Bool × S)
+
+inductive Outcome (H : Type) where
+  | checked (restored : List H)
+  | mismatch (expected actual : H)
+  deriving DecidableEq, Repr
+
+/-- Nested checks are the only recursive calls. The other operations share a single state. -/
+def step (ops : Ops S H L) (child : List H → H → H → S → Option (Outcome H × S))
+    (ctx : List H) (witness expected : H) (state : S) : Option (Outcome H × S) :=
+-- INSERT COMPILED CHECK
+
+def run (ops : Ops S H L) : Nat → List H → H → H → S → Option (Outcome H × S)
+  | 0 => fun _ _ _ _ => none
+  | n+1 => step ops (run ops n)
+
+end Omega.DriverFlow.CheckFormed

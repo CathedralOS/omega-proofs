@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn run() {
+    check_lambda_with_convertible_annotation();
     let mut arena = TermArena::new();
     let [u0, u1] = [0, 1].map(|n| arena.insert(Term::Sort(Sort::Type(Level::Constant(n)))));
     let [sort_alias, a, f] = [0, 1, 2].map(|declaration| {
@@ -132,5 +133,48 @@ pub(super) fn run() {
         key(carrier_type),
         key(pi_result),
         key(bad_argument)
+    );
+}
+
+// The submitted lambda writes an alias for Type 0 in its binder. The expected
+// Pi uses Type 0 directly, so checking the annotation requires conversion.
+fn check_lambda_with_convertible_annotation() {
+    let mut arena = TermArena::new();
+    let [small, large] = [0, 1].map(|l| arena.insert(Term::Sort(Sort::Type(Level::Constant(l)))));
+    let decls = vec![Declaration::definition(0, large, small)];
+    let alias = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: vec![],
+    });
+    let bound = arena.insert(Term::Variable(0));
+    let lambda = |body| Term::Lambda {
+        domain: alias,
+        body,
+    };
+    let identity = arena.insert(lambda(bound));
+    let wrong = arena.insert(lambda(small));
+    let goal = arena.insert(Term::Pi {
+        domain: small,
+        codomain: small,
+    });
+    assert!(!arena.structurally_equal(alias, small));
+    let signature = check_signature(&mut arena, &decls, &mut Budget::default()).unwrap();
+    let ctx = Context::empty().with_signature(signature);
+    let marker = arena.insert(Term::Variable(0));
+    mathematical_kernel::check_type(&mut arena, &ctx, identity, goal, &mut Budget::default())
+        .unwrap();
+    let end = arena.insert(Term::Variable(0));
+    for slot in marker.arena_index() + 1..end.arena_index() {
+        let h = TermHandle::from_parts(slot, marker.generation());
+        assert!(!matches!(arena.get(h), Term::Pi { .. }));
+    }
+    let cert = |w| MathematicalCertificate::with_signature(decls.clone(), vec![], w, goal);
+    verify_mathematical_certificate(&mut arena, &cert(identity), &mut Budget::default()).unwrap();
+    let err = verify_mathematical_certificate(&mut arena, &cert(wrong), &mut Budget::default())
+        .unwrap_err();
+    assert!(matches!(err, CoreError::TypeMismatch { expected, actual }
+        if expected == small && arena.structurally_equal(actual, large)));
+    println!(
+        "lambda certificate: converted the written domain, allocated no Pi during check, refused the wrong body"
     );
 }

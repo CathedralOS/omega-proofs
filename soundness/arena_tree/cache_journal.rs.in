@@ -1,0 +1,29 @@
+        fn observe_cache(
+            &self, event: &str, context: &Context, pending: &[Pending<'_>], scope: InferenceScope,
+            term: TermHandle, result: Option<TermHandle>,
+        ) {
+            use std::fmt::Write;
+            let key = |h: TermHandle| format!("{}:{}", h.arena_index(), h.generation());
+            let optional = |h: Option<TermHandle>| h.map(key).unwrap_or_else(|| "-".into());
+            let mut line = format!("cache-journal {event} {} {} {}", scope.0, key(term), optional(result));
+            line.push_str(" |");
+            for &h in &context.bindings { write!(line, " {}", key(h)).unwrap(); }
+            line.push_str(" |");
+            for frame in pending {
+                if let Pending::RememberInference { scope, term } = frame {
+                    write!(line, " {}:{}", scope.0, key(*term)).unwrap();
+                }
+            }
+            let carrier = match pending.last() {
+                Some(Pending::ConversionType(query))
+                | Some(Pending::Conversion(comparison::Work::SharedSort(query))) => Some(query.shared_type),
+                _ => None,
+            };
+            write!(line, " | {} |", optional(carrier)).unwrap();
+            let mut entries: Vec<_> = self.types.iter().collect();
+            entries.sort_unstable_by_key(|&(&(id,h),_)| (id.0,h.arena_index(),h.generation()));
+            for (&(id,h),&ty) in entries {
+                write!(line, " {}:{}={}", id.0, key(h), key(ty)).unwrap();
+            }
+            println!("{line}");
+        }

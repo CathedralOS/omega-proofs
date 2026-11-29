@@ -1,3 +1,4 @@
+import CallTrace
 import RecursiveHistory
 import ScopeSession
 
@@ -30,10 +31,11 @@ theorem inferred (live : reindex read ids = some v) (packed : projectDeclaration
     PhysicalHistory v ds (signature (v.graph ds)) limit (ScopeHistory.registry v ds base s.edges) read last.2.2 :=
   scoped_from_empty live packed effects f (evidence live run) bound done
 
--- A pending outer judgment consumes this stored result. The earlier history
--- belongs to its incoming table; all hits inside the call follow from it.
-structure StoredRun (read : Reader) (v : View ids) (pre : List DeclarationEntry)
-    (ds : List (DeclRow (Fin ids.length))) (limit : Nat) (scopes : Nat → Option Locals) (w : Write Locals Key) where
+-- The driver trace supplies both tables. A fresh child starts at the table
+-- found on the miss and finishes before its parent's RememberInference write.
+structure FreshReturn (read : Reader) (v : View ids) (pre : List DeclarationEntry)
+    (ds : List (DeclRow (Fin ids.length))) (limit : Nat) (scopes : Nat → Option Locals)
+    (r : Omega.DriverFlow.RootCheck.CallTrace.Returned Key Locals Key) where
   State : Type
   ops : Operations (State × Table Key)
   cache : LeafCache.Primitives (Nat × State)
@@ -45,38 +47,65 @@ structure StoredRun (read : Reader) (v : View ids) (pre : List DeclarationEntry)
   trace : ScopeSession.Run base session events
   registry : scopes = ScopeHistory.registry v ds base session.edges
   hs : List (Fin ids.length)
-  context : readBindings (v.graph ds) hs = some w.request.context
-  initial : Nat × (State × Table Key)
-  history : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read initial.2.2
-  submitted : LeafCache.request cache (hs.map (fun i => ids[i.val])) w.request.context w.request.term
-    (initial.1,initial.2.1) = w.request
+  bindings : hs.map (fun i => ids[i.val]) = r.bindings
+  context : readBindings (v.graph ds) hs = some r.request.context
+  start : Nat × State
+  selected : Nat × (Nat × State)
+  selection : LeafCache.selectedScope cache r.bindings r.request.term start = selected
+  submitted : LeafCache.request cache r.bindings r.request.context r.request.term start = r.request
+  scopeChecked : (cache.required r.request.term start == some 0 || occurred events r.bindings selected.1) = true
+  row : TermRow Key
+  readRow : cache.read r.request.term selected.2 = some row
   depth : Nat
-  result : SharedCache.Result (Nat × State) Unit
-  scopeChecked : (cache.required w.request.term (initial.1,initial.2.1) == some 0 ||
-    (occurred events) (hs.map (fun i => ids[i.val])) result.scope) = true
-  ran : cachedStep read ids pre ops cache (scopeReplay read ids pre ops cache (occurred events) depth)
-    hs w.request.term initial = some result
-  stored : result.event = .stored w.child
+  finish : Nat × State
+  computed : freshBody read ids pre ops (scopeReplay read ids pre ops cache (occurred events) depth)
+    hs r.bindings r.request.term row r.initial selected.2 = some (.ok r.child,r.beforeStore,finish)
 
-theorem stored_typing (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (m : StoredRun read v pre ds limit scopes w) :
-    RecordedTyping ids read (signature (v.graph ds)) w.request.context w.request.term w.child := by
-  have done : scopeReplay read ids pre m.ops m.cache (occurred m.events) (m.depth+1) m.hs w.request.term m.initial =
-      some (w.child,m.result.heap.1,m.result.heap.2,m.result.table) := by
+theorem returned_typing (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (m : FreshReturn read v pre ds limit scopes r)
+    (history : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read r.initial)
+    (miss : r.initial r.request.key = none) :
+    RecordedRequest v ds limit scopes r.request ∧
+    RecordedTyping ids read (signature (v.graph ds)) r.request.context r.request.term r.child := by
+  let key := r.request.key
+  have selectedKey : (m.selected.1,r.request.term) = key := by
+    have eq := LeafCache.selected_key m.cache r.bindings r.request.context r.request.term m.start
+    rw [m.submitted,m.selection] at eq
+    exact eq.symm
+  let log := evidence (v:=v) (ds:=ds) (cache:=m.cache) live m.trace
+  let authentic : ScopeEvidence v ds scopes m.cache :=
+    ⟨occurred m.events,fun ranked bound flag found => (congrFun m.registry _).trans (log.opened ranked bound flag found)⟩
+  let st := (m.start.1,m.start.2,r.initial)
+  let res : SharedCache.Result (Nat × m.State) Unit := ⟨m.selected.1,m.finish,put r.beforeStore key r.child,.stored r.child⟩
+  have ran : cachedStep read ids pre m.ops m.cache (scopeReplay read ids pre m.ops m.cache (occurred m.events) m.depth)
+      m.hs r.request.term st = some res := by
+    unfold cachedStep
+    rw [m.bindings]
+    apply (SharedCache.execution m.selection).mpr
+    simpa [res,selectedKey] using SharedCache.Execution.stored
+      (scope:=m.selected.1) (selectedKey ▸ miss) m.readRow m.computed
+  have done : scopeReplay read ids pre m.ops m.cache authentic.seen (m.depth+1) m.hs r.request.term st =
+      some (r.child,res.heap.1,res.heap.2,res.table) := by
     apply Option.bind_eq_some_iff.mpr
-    exact ⟨m.result,m.ran,by simp [m.scopeChecked,m.stored,guard]⟩
-  let log : ScopeEvidence v ds scopes m.cache := {
-    seen := occurred m.events
-    opened := by
-      intro hs ctx h i st ranked bound flag found
-      apply (congrFun m.registry _).trans
-      exact (evidence (cache:=m.cache) live m.trace).opened ranked bound flag found }
-  obtain ⟨obs,_⟩ := scoped_writes live packed m.effects m.primitives log _ m.context m.history done
+    refine ⟨res,ran,?_⟩
+    simp [res,authentic,m.bindings,m.scopeChecked,guard,st]
+  obtain ⟨obs,_⟩ := scoped_writes live packed m.effects m.primitives authentic _ m.context history done
   have typed := OrdinaryInference.typed live packed obs m.context
-  obtain ⟨_,_,_,readOut,_⟩ := typed
-  exact ⟨read_mem m.primitives.covered readOut,OrdinaryInference.typed live packed obs m.context⟩
+  obtain ⟨_,_,_,outRead,_⟩ := typed
+  have inside := List.idxOf_lt_length_iff.mpr (m.primitives.covered (m.primitives.row m.readRow))
+  have ranked : rank ids r.request.term = some ⟨_,inside⟩ := by simp [rank,handle,inside]
+  refine ⟨?_,read_mem m.primitives.covered outRead,OrdinaryInference.typed live packed obs m.context⟩
+  have submitted : LeafCache.request m.cache (m.hs.map (fun i => ids[i.val])) r.request.context r.request.term m.start =
+      r.request := m.bindings ▸ m.submitted
+  apply submitted ▸ m.primitives.request ranked
+  intro flag
+  apply authentic.opened ranked m.context flag
+  have scopeEq := open_scope ran flag
+  change m.selected.1 = _ at scopeEq
+  rw [← scopeEq,m.bindings]
+  simpa [flag] using m.scopeChecked
 
-#print axioms stored_typing
+#print axioms returned_typing
 #print axioms evidence
 #print axioms inferred
 end Omega.Strengthening.Runtime.SessionInference

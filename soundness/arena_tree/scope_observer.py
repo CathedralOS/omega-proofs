@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 
 import verify
+from soundness.arena_tree import cache_journal
 from soundness.ground.declarations import KERNEL
 
 HERE = Path(__file__).resolve().parent
@@ -27,10 +28,11 @@ def instrument(source):
     under = "        fn under(context: &Context) -> Self {\n"
     result = replace_once(source, under, observer + "\n" + under + "            Self::observe_scope(context, None);\n")
     site = "                    inferred_types.scope(&context)\n"
-    return replace_once(result, site, site.replace("inferred_types.scope(&context)",
+    result = replace_once(result, site, site.replace("inferred_types.scope(&context)",
         "let actual = inferred_types.scope(&context);\n"
         "                    InferredTypes::observe_scope(&context, Some((inferred_types, term, actual)));\n"
         "                    actual"))
+    return cache_journal.instrument(result, replace_once)
 
 
 def scratch_kernel(compiler, directory):
@@ -67,15 +69,18 @@ def run(compiler, out, baseline):
         manifest = replace_once(original_manifest, (compiler / KERNEL).as_posix(), kernel.as_posix())
         (public / "Cargo.toml").write_text(manifest, encoding="utf8")
         for name in (SOURCE, *COMPANIONS):
-            shutil.copyfile(HERE / name, public / name)
+            source = (HERE / name).read_text(encoding="utf8")
+            (public / name).write_text(cache_journal.mark_client(name, source, replace_once), encoding="utf8")
         observed = verify.run([
             "mbx", "run", "--offline", "--quiet", "--manifest-path", public / "Cargo.toml",
             "--target-dir", HERE.parents[1] / "receiver/target", "--example", "trees",
         ], cwd=compiler)
     (out / "observed-scopes.log").write_text(observed, encoding="utf8")
-    base, calls = parse(observed, baseline)
+    plain = "\n".join(line for line in observed.splitlines() if not line.startswith(cache_journal.MARK))
+    base, calls = parse(plain, baseline)
     controls(base, calls, baseline)
-    return render(base, calls, public_result(baseline))
+    journal = cache_journal.check(observed, baseline)
+    return render(base, calls, public_result(baseline)) + "\n" + journal
 
 
 def keys(tokens):
