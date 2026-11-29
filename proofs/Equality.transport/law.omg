@@ -1,0 +1,25 @@
+use {omega}/language/core/foundation.omg as proof;
+
+// A predicate cannot distinguish equal subjects. Reversing the subjects
+// exchanges the two ways of transporting that predicate's evidence.
+let reverse_pair<v: |proof|::Level>(
+    left: |proof|::Strict<v>, right: |proof|::Strict<v>, q: |proof|::Strict<v>,
+    select: (right -> left) -> (left -> right) -> q,
+    forward: left -> right, backward: right -> left
+): q = select(backward, forward);
+
+public let reverse_data<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    a: A, b: A,
+    same: (p: A -> |proof|::Strict<v>) -> (q: |proof|::Strict<v>) ->
+          ((p(a) -> p(b)) -> (p(b) -> p(a)) -> q) -> q,
+    p: A -> |proof|::Strict<v>, q: |proof|::Strict<v>,
+    select: (p(b) -> p(a)) -> (p(a) -> p(b)) -> q
+): q = same(p, q, reverse_pair::<v>(p(a), p(b), q, select));
+
+public let reverse_proof<u: |proof|::Level, v: |proof|::Level, A: |proof|::Strict<u>>(
+    a: A, b: A,
+    same: (p: A -> |proof|::Strict<v>) -> (q: |proof|::Strict<v>) ->
+          ((p(a) -> p(b)) -> (p(b) -> p(a)) -> q) -> q,
+    p: A -> |proof|::Strict<v>, q: |proof|::Strict<v>,
+    choose: (p(b) -> p(a)) -> (p(a) -> p(b)) -> q
+): q = same(p, q, reverse_pair::<v>(p(a), p(b), q, choose));
