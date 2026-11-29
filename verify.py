@@ -260,6 +260,27 @@ PORTS = (
         source_dependencies=("definitions.omg",), replay=False,
     ),
     Port(
+        "Option.map_id_apply", "OptionMap", "optionMapIdApply",
+        [
+            NegativeControl(
+                "identity::<A>(), x), x);", "identity::<A>(), x), |opt|::none::<A>());",
+                ("cannot prove ensures contract for `map_id_apply` in the case `Some`",
+                 "no available equality proves the stated Identity"),
+            ),
+            NegativeControl(
+                "        |opt|::Option::None -> {},\n", "",
+                ("match over `Option` does not cover `Option::None`",),
+            ),
+            NegativeControl(
+                "        |opt|::Option::Some { value } -> {}\n", "",
+                ("match over `Option` does not cover `Option::Some`",),
+            ),
+        ],
+        source_directory="Option.map_equations", source_name="map_id_apply.omg",
+        source_dependencies=("definitions.omg",), axiom_dependencies=("propext", "Quot.sound"),
+        replay=False,
+    ),
+    Port(
         "Option.map_map", "OptionMap", "optionMapMap",
         [
             NegativeControl(
