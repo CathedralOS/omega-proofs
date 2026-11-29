@@ -1,6 +1,6 @@
 import RuntimePiComparison
 import SignatureEntries
-import VariableWrites
+import OrdinaryInference
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -52,14 +52,6 @@ theorem public_routes (row : TermRow Key) : PublicEntry.route row = match row wi
 
 variable {read : Reader} {ids : List Key} {v : View ids}
 
--- Compound writes carry the rule for their checked children. The leaf cases
--- below derive their rules from the rows or binding selected at the write.
-def OrdinaryWrite (v : View ids) (ds : List (DeclRow (Fin ids.length))) (read : Reader)
-    (z : Write Locals Key) : Prop :=
-  ∃ i j : Fin ids.length, ids[i.val] = z.request.term ∧ ids[j.val] = z.child ∧
-    WriteRead (v.graph ds) (fun q r => PhysicalReplace read
-      ids[(selectedBody q).val] ids[(selectedArgument q).val] ids[r.val]) z.request.context i j
-
 -- Fresh leaf writes are checked at the returned generational key. A name
 -- must return the selected declaration's type even when its body is live.
 def sortResult (ids : List Key) (read : Reader) (l : Nat) (out : Key) : Bool :=
@@ -70,19 +62,22 @@ def nameResult (ids : List Key) (ds : List (DeclRow (Fin ids.length))) (ordinal 
   | some r => decide (ids[r.type.val] = out)
   | none => false
 
-def Writes (v : View ids) (ds : List (DeclRow (Fin ids.length))) (read : Reader)
+def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (read : Reader)
     (limit : Nat) (scopes : Nat → Option Locals) (hist : List (Write Locals Key)) : Prop :=
   ∀ z ∈ hist, RecordedRequest v ds limit scopes z.request ∧
     match read z.request.term with
     | some (.variable index) => VariableWrites.FreshVariable (read:=read) v ds z index
     | some (.sort l) => sortResult ids read l z.child = true
     | some (.constant i) => nameResult ids ds i z.child = true
-    | _ => OrdinaryWrite v ds read z
+    | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
+      z.child ∈ ids ∧ ∃ hs, readBindings (v.graph ds) hs = some z.request.context ∧
+        OrdinaryInference.Observation read v pre ds hs z.request.term z.child
+    | none => False
 
-private theorem ordinary_write (live : reindex read ids = some v) (formed : allRead (v.graph ds) = true)
-    (writes : Writes v ds read limit scopes hist)
-    (z : Write Locals Key) (member : z ∈ hist) :
-    RecordedRequest v ds limit scopes z.request ∧ OrdinaryWrite v ds read z := by
+private theorem recorded_write (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
+    (writes : Writes v pre ds read limit scopes hist) (z : Write Locals Key) (member : z ∈ hist) :
+    RecordedRequest v ds limit scopes z.request ∧
+      RecordedTyping ids read (signature (v.graph ds)) z.request.context z.request.term z.child := by
   obtain ⟨request,event⟩ := writes z member
   refine ⟨request,?_⟩
   split at event
@@ -90,44 +85,39 @@ private theorem ordinary_write (live : reindex read ids = some v) (formed : allR
     obtain ⟨hs,i,j,stored,subject,out,ctx,bound,position,⟨ret⟩⟩ := event
     rw [← subject] at row
     rw [← out] at ret
-    exact ⟨i,j,subject,out,VariableWrites.variable_write live ds hs i j ctx row bound position ret⟩
+    exact (recorded_ordinary_write live ds ⟨request,i,j,subject,out,VariableWrites.variable_write live ds hs i j ctx row bound position ret⟩).2
   · rename_i l row
     simp only [sortResult,Bool.and_eq_true,decide_eq_true_eq,List.contains_iff_mem] at event
-    obtain ⟨i,ranked,_⟩ := request
-    have subject := rank_sound ranked
-    have lt := List.idxOf_lt_length_iff.mpr event.1.2
-    let j : Fin ids.length := ⟨ids.idxOf z.child,lt⟩
-    have child : ids[j.val] = z.child := List.getElem_idxOf lt
-    have source : Reads read ids[i.val] (erase (Tm.univ (n:=0) l)) := .univ (subject ▸ row)
-    have result : Reads read ids[j.val] (erase (Tm.univ (n:=0) (l+1))) := child ▸ BetaReadback.follows_iff.mp event.2
-    cases read_exact.mp ((physical_readback live ds i _).mp source)
-    cases read_exact.mp ((physical_readback live ds j _).mp result)
-    exact ⟨i,j,subject,child,.leaf (.sortType l (by assumption) (by assumption))⟩
+    refine ⟨event.1.2,.univ l,.univ (l+1),?_,?_,.sort⟩
+    · exact .univ row
+    · exact BetaReadback.follows_iff.mp event.2
   · rename_i ordinal row
     cases found : ds[ordinal]? with
     | none => simp [nameResult,found] at event
     | some r =>
       have child : ids[r.type.val] = z.child := by simpa [nameResult,found] using event
-      have total := List.all_eq_true.mp formed r (List.mem_of_getElem? found)
+      have total := List.all_eq_true.mp (projected_declarations packed).2 r (List.mem_of_getElem? found)
       obtain ⟨d,decoded⟩ := Option.isSome_iff_exists.mp total
-      obtain ⟨i,ranked,_⟩ := request
+      obtain ⟨i,ranked,_⟩ := (show RecordedRequest v ds limit scopes z.request from request)
       have subject := rank_sound ranked
       have source : Reads read ids[i.val] (erase (Tm.const (n:=0) ordinal)) := .const (subject ▸ row)
       cases read_exact.mp ((physical_readback live ds i _).mp source)
-      exact ⟨i,r.type,subject,child,.leaf (.constant ordinal r d (by assumption) found decoded rfl)⟩
-  · exact event
+      exact (recorded_ordinary_write live ds ⟨request,i,r.type,subject,child,.leaf (.constant ordinal r d (by assumption) found decoded rfl)⟩).2
+  all_goals first
+    | obtain ⟨tracked,hs,context,tree⟩ := event; exact ⟨tracked,OrdinaryInference.typed live packed tree context⟩
+    | contradiction
 
-def Inferred (read : Reader) (v : View ids) (ds : List (DeclRow (Fin ids.length))) (subject out : Key) : Prop :=
+def Inferred (read : Reader) (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (subject out : Key) : Prop :=
   ∃ (q : Request Locals Key), ∃ limit scopes final hist,
     q.term = subject ∧ q.context = ⟨0,.empty⟩ ∧ RecordedRequest v ds limit scopes q ∧
     Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer q,[],fun _ => none⟩ ⟨.inferred out,[],final⟩ hist ∧
-    Writes v ds read limit scopes hist
+    Writes v pre ds read limit scopes hist
 
 theorem inferred_type (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (invoked : Inferred read v ds h out) :
+    (invoked : Inferred read v pre ds h out) :
     PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
   obtain ⟨q,_,_,_,_,rfl,empty,wanted,ran,fresh⟩ := invoked
-  exact empty ▸ arena_handle_return live .empty wanted ran (fun w hw => recorded_ordinary_write live ds (ordinary_write live (projected_declarations packed).2 fresh w hw))
+  exact empty ▸ arena_handle_return live .empty wanted ran (fun w hw => recorded_write live packed fresh w hw)
 
 def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (ops : HeadMachine.Operations σ) (B : Type) (w goal : Key) : Prop :=
@@ -137,7 +127,7 @@ def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : L
     RecordedRequest v ds limit scopes (p.request [] w) ∧
     Exec (Root.piObserved p read pre v ds ops sort phases)
       (.ready (ordinary (Root.piObserved p read pre v ds ops sort phases) [] w goal) [] (fun _ => none)) final hist ∧
-    Writes v ds read limit scopes hist
+    Writes v pre ds read limit scopes hist
 
 theorem body_checked (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
     (prim : HeadMachine.PrimitiveReads read ops) (invoked : BodyRun read pre v ds ops B w goal) :
@@ -145,7 +135,7 @@ theorem body_checked (live : reindex read ids = some v) (packed : projectDeclara
   obtain ⟨p,sort,phases,_,_,_,_,empty,wanted,witness,ran,writes⟩ := invoked
   obtain ⟨_,k,_,typedGoal,typedWitness,_,matched⟩ :=
     Root.physical_children (p:=Root.piObserved p read pre v ds ops sort phases)
-      live .empty wanted witness ran (fun z hz => recorded_ordinary_write live ds (ordinary_write live (projected_declarations packed).2 writes z hz))
+      live .empty wanted witness ran (fun z hz => recorded_write live packed writes z hz)
   change PhysicalTyping read _ (p.context []) goal _ at typedGoal
   change PhysicalTyping read _ (p.context []) w k at typedWitness
   rw [empty] at typedGoal typedWitness
@@ -159,7 +149,7 @@ structure Evidence (read : Reader) (v : View ids) (ops : HeadMachine.Operations 
     (B : Type) : Prop where
   inserted : ∀ {l s h last}, calls.insertSort l s = some (h,last) → read h = some (.sort l)
   scheduled : ∀ {pre ds h state out last}, projectDeclarations v pre = some ds →
-    calls.compound pre h state = (some out,last) → Inferred read v ds h out
+    calls.compound pre h state = (some out,last) → Inferred read v pre ds h out
   checked : ∀ {pre ds w goal state last}, projectDeclarations v pre = some ds →
     calls.checkBody pre 0 w goal state = (true,last) → BodyRun read pre v ds ops B w goal
 
@@ -214,7 +204,7 @@ theorem leaf_miss_then_hit (live : reindex read ids = some v) (packed : projectD
     ∃ table, Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer a,[],fun _ => none⟩ ⟨.inferred out,[],table⟩ [⟨a,out⟩] ∧
       Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer b,[],table⟩ ⟨.inferred out,[],table⟩ [] ∧
       PhysicalTyping read (signature (v.graph ds)) b.context b.term out := by
-  have writes : Writes v ds read limit scopes [⟨a,out⟩] := by
+  have writes : Writes v pre ds read limit scopes [⟨a,out⟩] := by
     intro w mem
     simp only [List.mem_singleton] at mem
     subst w
@@ -231,7 +221,7 @@ theorem leaf_miss_then_hit (live : reindex read ids = some v) (packed : projectD
   have found : put (fun _ => none) a.key out b.key = some out := by simp [put,key]
   have hit := Compiled.hit_path (tail:=[]) (q:=b) found
   have past := PhysicalHistory.run PhysicalHistory.empty miss (fun z hz =>
-    recorded_ordinary_write live ds (ordinary_write live (projected_declarations packed).2 writes z hz))
+    recorded_write live packed writes z hz)
   exact ⟨_,miss,hit,arena_handle_return live past dst hit (by intro _ h; contradiction)⟩
 
 theorem public_inference (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
@@ -275,14 +265,17 @@ theorem authorized (live : reindex read ids = some v) (actual : List Declaration
     (empty : p.context ctx = ⟨0,.empty⟩)
     (exec : Exec (Root.piObserved p read actual v ds ops sort phases)
       (.ready (ordinary (Root.piObserved p read actual v ds ops sort phases) ctx ids[h.val] ids[e.val]) ctx initial) final hist)
-    (writes : Writes v ds read limit scopes hist)
+    (writes : Writes v actual ds read limit scopes hist)
     (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
     (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
     ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
       ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
   have formed := signature_formed live decls prim ev prior signatureRun
-  exact Root.authorized_pi_receipt live actual decls formed h e T requested prim past
-    goalRequest witnessRequest empty exec (ordinary_write live (projected_declarations decls).2 writes) walk grants policy
+  obtain ⟨_,I,typed,inferred,cv⟩ := Root.checked_pi_receipt live decls prim past goalRequest
+    witnessRequest empty requested exec (recorded_write live decls writes)
+  exact authorized_physical_typing live actual decls formed h e I T inferred requested cv
+    (p.request ctx ids[h.val]) rfl empty (empty ▸ typed)
+    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
 
 #print axioms leaf_return
 #print axioms leaf_miss_then_hit

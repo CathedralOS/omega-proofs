@@ -1,0 +1,93 @@
+namespace InferenceTree
+open OrdinaryInference
+private abbrev reader : Reader := fun h => inferenceTree.lookup h
+private abbrev ids := inferenceTree.map Prod.fst
+private abbrev v := (reindex reader ids).get (by decide)
+private abbrev pre : List DeclarationEntry := @@TREE_DECLS@@
+private abbrev ds := (projectDeclarations v pre).get (by decide)
+private def index (h : Key) (mem : h ∈ ids) : Fin ids.length :=
+  ⟨ids.idxOf h,List.idxOf_lt_length_iff.mpr mem⟩
+private abbrev a := index @@TREE_A@@ (by decide)
+private abbrev x := index @@TREE_VAR@@ (by decide)
+private def ops : HeadMachine.Operations Unit :=
+  ⟨fun h s => (some h,s),fun _ _ _ => none,fun _ _ _ => none⟩
+private theorem prim : HeadMachine.PrimitiveReads reader ops := by
+  constructor
+  · intro _ _ _ _ ok; cases ok; rfl
+  · intro _ _ _ _ _ ok; cases ok
+  · intro _ _ _ _ _ ok; cases ok
+private abbrev obs := Observation reader v pre ds
+private def sort (_ : List Key) : Root.SortCall Unit := fun s h val =>
+  if h = @@TREE_CARRIER@@ ∧ val = @@TREE_CARRIER_TYPE@@ then (s,.ok false) else (s,.error ())
+private def calls : Omega.DriverFlow.PiProgram.Calls (Root.ComparisonState Unit) Key Nat where
+  infer := fun s ctx h val t => ctx = [@@TREE_A@@] ∧ h = @@TREE_CARRIER@@ ∧ val = @@TREE_CARRIER_TYPE@@ ∧ s = t
+  sort := fun _ _ _ _ _ _ => False
+  insert := fun _ _ _ _ => False
+private abbrev st : Root.ComparisonState Unit := some (0,())
+private abbrev q : Omega.DriverFlow.Application.Operands Key := ⟨@@TREE_A@@,@@TREE_A@@,@@TREE_VAR@@,@@TREE_A@@⟩
+
+private def appReturn : ApplicationReturn reader v pre ds [a] q @@TREE_PI@@ @@TREE_S@@ @@TREE_A@@ where
+  State := Unit
+  Levels := Nat
+  ops := ops
+  primitives := prim
+  budget := 0
+  initial := ()
+  head := @@TREE_PI@@
+  remaining := 0
+  last := ()
+  exposed := by decide
+  product := rfl
+  domainBudget := 1
+  beforeDomain := ()
+  domainHead := @@TREE_U0@@
+  domainLeft := 0
+  afterDomain := ()
+  domainLevel := 0
+  exposedDomain := by decide
+  domainRow := rfl
+  insertSort := fun l s => if l = 0 then some (@@TREE_CARRIER@@,s) else none
+  carrier := @@TREE_CARRIER@@
+  afterInsert := ()
+  allocated := rfl
+  insertedRow := rfl
+  sort := sort
+  calls := calls
+  depth := 1
+  finish := st
+  comparedTypes := ⟨@@TREE_CARRIER_TYPE@@,st,0,(),0,(),.complete true,⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,rfl⟩
+  substituted := BetaReadback.Event.at_session (B:=.const 1) (x:=.var 0) (by decide)
+
+private theorem annotation (hs) : obs hs @@TREE_A@@ @@TREE_S@@ :=
+  .name (ordinal:=1) (e:=pre[1]) rfl rfl
+
+private theorem variableResult : obs [a] @@TREE_VAR@@ @@TREE_A@@ :=
+  .var x a (n:=0) (stored:=@@TREE_A@@) rfl (by decide) rfl
+    ⟨reader,reader,.const 1,fun _ _ ok => ok,fun _ _ ok => ok,by decide⟩
+
+private theorem application : obs [a] @@TREE_APP@@ @@TREE_A@@ :=
+  .apply q rfl (.name (ordinal:=2) (e:=pre[2]) rfl rfl) variableResult (annotation [a]) appReturn
+
+private def domainSort : PhysicalBinderWrites.SortReturn reader ids pre @@TREE_S@@ 0 :=
+  ⟨Unit,ops,prim,1,(),@@TREE_U0@@,0,(),by decide,rfl⟩
+
+private theorem lambdaResult : obs [] @@TREE_LAMBDA@@ @@TREE_RESULT@@ :=
+  .lambda a rfl (annotation []) domainSort application rfl
+
+example : PhysicalTyping reader (signature (v.graph ds)) ⟨0,.empty⟩ @@TREE_LAMBDA@@ @@TREE_RESULT@@ :=
+  typed (ds:=ds) rfl rfl lambdaResult rfl
+
+example : obs [] @@TREE_PI@@ @@TREE_PI_RESULT@@ :=
+  .pi a rfl (annotation []) domainSort (annotation [a]) domainSort rfl
+
+example : obs [a] @@TREE_CARRIER@@ @@TREE_CARRIER_TYPE@@ := .literal (l:=0) rfl (by decide) rfl
+
+-- The domain's inferred alias reduces to a universe. The comparator receives
+-- the newly allocated universe handle; the fixture refuses the alias itself.
+example : ¬ Root.PiReceipt reader pre v ds ops sort calls 1 st [@@TREE_A@@] @@TREE_A@@ @@TREE_A@@ @@TREE_S@@ true st := by
+  intro receipt
+  obtain ⟨_,_,_,_,_,_,_,issued,_⟩ := receipt
+  exact (by decide : (@@TREE_S@@ : Key) ≠ @@TREE_CARRIER@@) issued.2.1
+
+example : BetaReadback.checked reader reader @@TREE_A@@ @@TREE_VAR@@ @@TREE_S@@ (.const 1) (.var 0) = false := by decide
+end InferenceTree

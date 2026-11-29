@@ -54,6 +54,8 @@ example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR
 
 @@LEAF_CACHE_PROOF@@
 
+@@INFERENCE_TREE@@
+
 -- The same open argument occurs at two binder depths. The result comes from
 -- the compiled normalizer; every older row is read again after it returns.
 private def openBody : Tree := .lam (.var 0) (.app (.var 1) (.var 0))

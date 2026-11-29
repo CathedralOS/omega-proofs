@@ -591,7 +591,10 @@ fn cached_leaf_case() {
     );
 }
 
+mod inference_tree;
+
 fn main() {
+    inference_tree::run();
     cached_leaf_case();
     variable_writer_case();
     pi_comparison::run();
