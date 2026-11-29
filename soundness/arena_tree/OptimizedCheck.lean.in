@@ -1,3 +1,4 @@
+import TypedReturns
 import DirectLambdaReturn
 import RuntimeGrantPaths
 import PairedRoutes
@@ -54,35 +55,45 @@ theorem all_cache_events :
     ((RecordedScheduler.replay rules refusedHost negative).map fun r => r.events.map stamp) =
       some @@NEGATIVE_EVENTS@@ := by decide
 
-structure ReturnHeap where
-  call : List Key × Key × Key
-  rows : List (Key × TermRow Key)
+open CallNesting ReturnSequence
 
-def observed : List ReturnHeap := @@RETURNS@@
-theorem same_returns : returns result.events = observed.map ReturnHeap.call := by decide
+def forest := (callForest (fun _ => none) result.events).get (by decide)
+def observed : List (Entry × Rows) := @@RETURNS@@
+def records := (CallChildren.attach (CallChildren.completed forest) observed).get (by decide)
 
--- Each readback uses the arena Rust had when it returned this type.
-theorem at_return {r : ReturnHeap} (member : r ∈ observed) (ctx : Locals) :
-    PhysicalTyping (fun h => r.rows.lookup h) sig ctx r.call.2.1 r.call.2.2 := by
-  simp only [observed,List.mem_cons,List.not_mem_nil,or_false] at member
-  @@CASES@@
-  all_goals first
-@@TYPES@@
+-- Every child used by the Pi rule belongs to that miss in the compiled
+-- scheduler execution. Each heap comes from the corresponding Rust return.
+theorem source_children :
+    forest.events = result.events ∧
+    records.map (fun r => (r.toEntry,r.children)) = CallChildren.completed forest ∧
+    records.map (fun r => (r.toEntry,r.rows)) = observed :=
+  CallChildren.from_run (RecordedScheduler.accepts_sound accepted)
+    (Option.some_get _).symm (Option.some_get _).symm
+
+theorem same_returns : returns result.events = records.map (fun r => r.toEntry.call) := by
+  have logged : entries result.events = some (records.map Row.toEntry) := by decide
+  simpa only [List.map_map,Function.comp_def] using (entries_calls logged).symm
+
+-- Both children have already stored valid types. Exchanging their order at
+-- the Pi return must still fail, as must losing the last captured heap.
+theorem mismatched_children_or_heaps :
+    ReturnSequence.check (TypedReturns.fresh prefixRows) cells
+      (records.map fun r => {r with children := r.children.reverse}) = false ∧
+    (CallChildren.attach (CallChildren.completed forest) observed.dropLast).isNone = true := by decide
+
+theorem at_return {r : Row} (member : r ∈ records) (ctx : Locals) :
+    PhysicalTyping r.read sig ctx r.term r.result := by
+  exact (TypedReturns.checked_types (final:=cells) (ids:=ids) (v:=view) (ds:=ds)
+    (declarations:=prefixRows) rfl rfl (by decide) (by decide) r member).1 ctx
 
 theorem every_return {bs h t} (member : (bs,h,t) ∈ returns result.events) (ctx : Locals) :
     PhysicalTyping rd sig ctx h t := by
   rw [same_returns] at member
-  obtain ⟨r,seen,call⟩ := List.mem_map.mp member
-  have prefixRowsKept : cells.take r.rows.length = r.rows := by
-    have member := seen
-    simp only [observed,List.mem_cons,List.not_mem_nil,or_false] at member
-    @@CASES@@ <;> rfl
-  have kept := Reader.rows_kept prefixRowsKept
-  obtain ⟨x,X,subject,result,typing⟩ := at_return seen ctx
-  have hEq : r.call.2.1 = h := congrArg (fun c => c.2.1) call
-  have tEq : r.call.2.2 = t := congrArg (fun c => c.2.2) call
-  rw [← hEq,← tEq]
-  exact ⟨x,X,Reader.retain kept subject,Reader.retain kept result,typing⟩
+  obtain ⟨r,seen,eq⟩ := List.mem_map.mp member
+  have typed := (TypedReturns.checked_types (final:=cells) (ids:=ids) (v:=view) (ds:=ds)
+    (declarations:=prefixRows) rfl rfl (by decide) (by decide) r seen).2 ctx
+  cases eq
+  exact typed
 
 theorem checked :
     CallTrace.Execution acceptedHost (.ready (publicCheck witness goal) [] (fun _ => none))
@@ -159,8 +170,10 @@ theorem wrong_goal_refused :
 
 #print axioms all_cache_events
 #print axioms grants_reported
+#print axioms source_children
 #print axioms same_returns
 #print axioms checked
+#print axioms mismatched_children_or_heaps
 #print axioms at_return
 #print axioms every_return
 #print axioms authorized

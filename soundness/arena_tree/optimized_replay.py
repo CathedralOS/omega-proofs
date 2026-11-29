@@ -4,7 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
-from soundness.arena_tree import arena_summary, cache_journal as journal, current_observer, scheduler_trace
+from soundness.arena_tree import (
+    arena_summary,
+    cache_journal as journal,
+    current_observer,
+    rust_return_rules,
+    scheduler_trace,
+)
 from soundness.driver_flow import paired_routes
 from soundness.driver_flow.mir import compile_mir
 from soundness.ground.declarations import KERNEL
@@ -32,36 +38,8 @@ def fixture(capture, pairs):
         value = "none" if d.body is None else f"(some {key(d.body)})"
         return f"⟨{str(d.ordinary).lower()},{d.arity},{key(d.type)},{value}⟩"
 
-    def tree(h):
-        kind, args = rows[h]
-        if kind in ("univ", "const"):
-            return f"(.{kind} {args[0]})"
-        if kind == "pi":
-            return f"(.pi {tree(args[0])} {tree(args[1])})"
-        raise ValueError(f"Unrepresented inferred type or subject: {rows[h]}")
-
-    def reads(h):
-        kind, args = rows[h]
-        if kind in ("univ", "const"):
-            return f"(.{kind} rfl)"
-        if kind == "pi":
-            return f"(.pi rfl {reads(args[0])} {reads(args[1])})"
-        raise ValueError(f"Unrepresented read: {rows[h]}")
-
-    def synthesis(h):
-        kind, args = rows[h]
-        if kind == "univ":
-            return ".sort"
-        if kind == "const":
-            d = case.declarations[args[0]]
-            body = "none" if d.body is None else f"(some {tree(d.body)})"
-            return f"(.const (D:=⟨{tree(d.type)},{body}⟩) rfl)"
-        if kind == "pi":
-            return f"(.pi {synthesis(args[0])} .refl {synthesis(args[1])} .refl)"
-        raise ValueError(f"Unrepresented inference: {rows[h]}")
-
-    returns = [(e.bindings, e.key[1], e.result) for e in case.events if e.kind in ("hit", "after")]
-    (domain_type,) = {k for bs, h, k in returns if not bs and h == domain}
+    returns = [e for e in case.events if e.kind in ("hit", "after")]
+    (domain_type,) = {e.result for e in returns if not e.bindings and e.key[1] == domain}
     expected, actual = wrong.run.outcome.args
 
     def observed_events(c):
@@ -74,18 +52,13 @@ def fixture(capture, pairs):
             stamps.append(f"(.{e.kind if e.kind != 'after' else 'store'},{scope},{key(subject)},{result})")
         return seq(stamps)
 
-    proof_cases = " | ".join(["rfl"] * len(returns))
-
     def physical_rows(heap):
         return seq(f"({key(h)},{arena_summary.render_row(r)})" for h, r in heap.items())
 
     captures = seq(
-        f"⟨({seq(map(key, bs))},{key(h)},{key(k)}),{physical_rows(snapshot)}⟩"
-        for (bs, h, k), snapshot in zip(returns, case.return_rows, strict=True)
-    )
-    types = dict.fromkeys((h, k) for _, h, k in returns)
-    proofs = "\n".join(
-        f"    | exact ⟨{tree(h)},{tree(k)},{reads(h)},{reads(k)},{synthesis(h)}⟩" for h, k in types
+        f"(⟨.{'hit' if e.kind == 'hit' else 'store'},{seq(map(key, e.bindings))},"
+        f"{e.key[0]},{key(e.key[1])},{key(e.result)}⟩,{physical_rows(snapshot)})"
+        for e, snapshot in zip(returns, case.return_rows, strict=True)
     )
     values = {
         "TRACES": scheduler_trace.render(capture.runs, pairs),
@@ -99,8 +72,6 @@ def fixture(capture, pairs):
         "BOUNDS": bounds(case.exit),
         "WRONG_BOUNDS": bounds(wrong.exit),
         "RETURNS": captures,
-        "TYPES": proofs,
-        "CASES": f"rcases member with {proof_cases}",
         "W_RANK": str(ids.index(witness)),
         "G_RANK": str(ids.index(goal)),
         "LEVEL": str(rows[domain_type][1][0]),
@@ -136,6 +107,15 @@ def fixture(capture, pairs):
     return source
 
 
+def check_axioms(report, namespace, expected):
+    output = " ".join(report.split())
+    for name, axioms in expected.items():
+        theorem = f"'{namespace}.{name}'"
+        message = f"depends on axioms: [{axioms}]" if axioms else "does not depend on any axioms"
+        if f"{theorem} {message}" not in output:
+            raise RuntimeError(f"Unexpected proof dependencies for {theorem}")
+
+
 def prove(lean, out, modules, sources, capture, pairs):
     # Recompile the dependency chain rooted at this compiler's generated
     # program. The external directories supply its unchanged mathematical dependencies.
@@ -149,6 +129,7 @@ def prove(lean, out, modules, sources, capture, pairs):
         "ObservedScopeStep",
         "RecordedScheduler",
         "PairedRoutes",
+        "CallNesting",
     )
     math = (
         "RuntimeArena",
@@ -157,7 +138,28 @@ def prove(lean, out, modules, sources, capture, pairs):
         "RuntimeSignature",
         "RuntimeGrantPaths",
         "DirectLambdaReturn",
+        "ReturnSequence",
+        "ReturnRules",
+        "CallChildren",
+        "TypedReturns",
     )
+    usual = "propext, Classical.choice, Quot.sound"
+    sequence = "propext, Quot.sound"
+    controls = {
+        "ReturnSequence": {
+            "check_sound": sequence,
+            "entries_calls": sequence,
+            "return_at_final": sequence,
+            "Example.structural_controls": "",
+            "Example.hit_typed": sequence,
+        },
+        "ReturnRules": {
+            "verified": usual,
+            "snapshot_declarations": usual,
+            "Example.pi_child_returns": "propext",
+            "Example.literal_and_name": "propext",
+        },
+    }
     run = module_runner(lean, out, modules, compile_modules=driver + math)
     for directory, names in ((DRIVER, driver), (CACHE, math)):
         for name in names:
@@ -169,22 +171,23 @@ def prove(lean, out, modules, sources, capture, pairs):
             status, report = run(name, source)
             if status or "sorryAx" in report:
                 raise ValueError(report)
+            if name in controls:
+                check_axioms(report, f"Omega.Strengthening.Runtime.{name}", controls[name])
     source = fixture(capture, pairs)
     status, report = run("OptimizedCheck", source)
     if status or "sorryAx" in report:
         raise ValueError(report)
-    usual = "propext, Classical.choice, Quot.sound"
     axioms = dict.fromkeys(
-        ("all_cache_events", "same_returns", "every_return", "checked", "authorized", "wrong_goal_refused"),
+        (
+            "all_cache_events", "same_returns", "source_children", "mismatched_children_or_heaps",
+            "at_return", "every_return", "checked", "authorized", "wrong_goal_refused",
+        ),
         usual,
     )
-    axioms.update(at_return="propext, Quot.sound", grants_reported="propext")
-    for name, expected in axioms.items():
-        theorem = f"Omega.Strengthening.Runtime.OptimizedCheck.{name}"
-        if f"'{theorem}' depends on axioms: [{expected}]" not in " ".join(report.split()):
-            raise RuntimeError(f"Unexpected proof dependencies for {theorem}")
+    axioms.update(grants_reported="propext")
+    check_axioms(report, "Omega.Strengthening.Runtime.OptimizedCheck", axioms)
     reject_in_theorem(
-        run, source, "WrongReturnedType", "r.call.2.1 r.call.2.2", "r.call.2.1 r.call.2.1", "at_return"
+        run, source, "WrongReturnedType", "r.term r.result", "r.term r.term", "at_return"
     )
     return report
 
@@ -194,6 +197,7 @@ def check(lean, compiler, out, modules):
     out.mkdir(parents=True, exist_ok=True)
     kernel = compiler / KERNEL
     mir = compile_mir(compiler)
+    rust_return_rules.check(mir, compiler)
     typing = (kernel / "typing.rs").read_text(encoding="utf8")
     term = (kernel / "term.rs").read_text(encoding="utf8")
     sources, pairs = paired_routes.bundle(mir, typing, term)
