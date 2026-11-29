@@ -49,6 +49,17 @@ CASES = (
     "cert-cross-fiber-strict",
     "cert-cross-fiber-relevant",
     "cert-cross-fiber-key",
+    "unrelated-direct-strict",
+    "unrelated-direct-strict-swapped",
+    "unrelated-direct-relevant",
+    "unrelated-app-strict-left",
+    "unrelated-app-relevant-left",
+    "eta-specialized-strict",
+    "eta-specialized-strict-reverse",
+    "eta-specialized-relevant",
+    "eta-specialized-relevant-reverse",
+    "cert-specialized-strict",
+    "cert-specialized-relevant",
 )
 
 
@@ -74,7 +85,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
     observed = verify.run([lean, "-DwarningAsError=true", HERE / "Cases.lean"], env=env)
     rows = [line.split("\t") for line in observed.splitlines()]
     if tuple(row[0] for row in rows) != CASES or any(
-        len(row) != (7 if row[0].startswith(("eta-", "cross-fiber-")) else 5)
+        len(row)
+        != (7 if row[0].startswith(("eta-", "cross-fiber-", "unrelated-")) else 5)
         for row in rows
     ):
         raise ValueError(f"Unexpected Lean observations:\n{observed}")
@@ -188,7 +200,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         )
     (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries, sixteen closed certificates and fourteen typed conversion comparisons.",
+        "Lean and Rust agree on seven inference queries, eighteen closed certificates and twenty-three typed conversion comparisons.",
         flush=True,
     )
 

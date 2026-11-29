@@ -89,7 +89,15 @@ private def reportCertificate (name : String) (request attached witness : Tm 0)
     | _,_ => throw (IO.userError s!"{name}: wrong certificate decision")
   writeCertificate name request attached witness observed
 
-private def emitCertificate (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit :=
+-- Require an independent run with the extended comparator disabled. Only
+-- the source-derived comparator can establish the final type in this mode.
+private def projected (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit := do
+  let actual := (FunctionEtaCertificate.receiveWith .projected 32 32 32 32 request attached witness 256).isSome
+  let expected := match want with | .accepted => true | _ => false
+  unless actual == expected do throw (IO.userError s!"{name}: projected receiver disagrees")
+
+private def emitCertificate (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit := do
+  projected name request attached witness want
   reportCertificate name request attached witness (Certificate.receive 32 32 32 request attached witness 256) want
 
 def certificates : IO Unit := do
@@ -204,7 +212,8 @@ private abbrev witnessStrictOutput : Tm 0 := .lam U (.lam (.pi (.var 0) (sort₀
 private inductive Expected where
   | accepted | changedKey | mismatch (want actual : Tm 5) | argument (want actual : Tm 4)
 
-private def emitStrict (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit :=
+private def emitStrict (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit := do
+  projected name request attached witness want
   reportCertificate name request attached witness
     (FunctionEtaCertificate.receive 32 32 32 32 request attached witness 256) want
 
@@ -331,6 +340,7 @@ private def checkReceipt (name : String) (kind : Kind) (requested : Tm 7) (want 
   let request := wrapper kind requested
   let attached := wrapper kind right
   let witness := evidence kind
+  projected name request attached witness want
   let result := FunctionEtaCertificate.receive 32 32 32 32 request attached witness 256
   reportCertificate name request attached witness result want
 
@@ -341,7 +351,203 @@ def certificates : IO Unit := do
   checkReceipt "cert-cross-fiber-relevant" .relevant right (.wrongType (wk right) (wk left))
   checkReceipt "cert-cross-fiber-key" .strict left .changedKey
 
+-- Build the formation derivation for the exact context used in the wire
+-- fixture. Each domain is sorted with just its earlier bindings available.
+private def formContext : (Δ : Ctx n) → Option (PLift (Declarative.Formed 0 Δ))
+  | .empty => some ⟨.empty⟩
+  | .ext Δ A => do
+    let ⟨prefixOk⟩ ← formContext Δ
+    match ok : asSort (infer 0 Δ A) with
+    | none => none
+    | some (_,_,_) => return ⟨.ext prefixOk (sort_correct
+        (ConversionDecision.ordinary_engine_sound 32 0 32 Δ A 256 prefixOk) ok).1⟩
+
+private def checkTrace (Δ : Ctx n) (a b : Tm n)
+    (ta : infer 0 Δ a = some (U,256)) (tb : infer 0 Δ b = some (U,256)) : IO Unit := do
+  let some ⟨formed⟩ := formContext Δ | throw (IO.userError "strict telescope not formed")
+  let some (_,tr) := RecursiveDecision.acceptedTrace formed 32 32 32 a b U 256
+    | throw (IO.userError "source comparison returned no strict-fiber trace")
+  unless tr.analyze.covered.isNone do throw (IO.userError "expected distinct dependent domains")
+  let typed := ConversionDecision.ordinary_engine_sound 32 0 32
+  unless (RecursiveDecision.replayApplications formed 32 32 256 tr
+      (typed Δ a 256 formed ta).1 (typed Δ b 256 formed tb).1).isSome do
+    throw (IO.userError "application replay did not establish strict-fiber equality")
+
+def checkReplay : IO Unit := do
+  checkTrace (locals .strict) left right rfl rfl
+  -- Inside the closed witness's last lambda, its evidence binder shifts
+  -- both complete applications. This is the actual final type comparison.
+  checkTrace (.ext (locals .strict) left) (wk left) (wk right) rfl rfl
+
 end DependentFibers
+
+namespace UnrelatedDomains
+
+-- P and Q are independent telescope entries. Their inhabitants can be
+-- checked separately at their declared types, but cannot be interchanged.
+private abbrev sorts : Ctx 2 := .ext (.ext .empty (.univ .strict (.lit 0))) U
+private abbrev values : Ctx 4 := .ext (.ext sorts (.var 1)) (.var 1)
+private abbrev Γ : Ctx 6 := .ext (.ext values (.pi (.var 3) U)) (.pi (.var 3) U)
+private abbrev P : Tm 6 := .var 5
+private abbrev Q : Tm 6 := .var 4
+private abbrev x : Tm 6 := .var 3
+private abbrev y : Tm 6 := .var 2
+private abbrev fx : Tm 6 := .app (.var 1) x
+private abbrev gy : Tm 6 := .app (.var 0) y
+
+private def rejected (name : String) (lhs rhs shared : Tm 6) (leftTyped rightTyped : Bool)
+    (diagnostic : String) : IO Unit := do
+  let admitted := fun t => (Certificate.checkType 0 32 32 32 Γ t shared 256).isSome
+  unless admitted lhs == leftTyped && admitted rhs == rightTyped do throw (IO.userError s!"{name}: wrong operand typing")
+  if (NeutralConversion.publicCompare 0 32 32 32 32 Γ lhs rhs shared 256).isSome then
+    throw (IO.userError s!"{name}: unexpected public conversion")
+  IO.println (String.intercalate "\t" [name,"0",String.intercalate "|" (context Γ),term lhs,term rhs,term shared,diagnostic])
+
+def fixtures : IO Unit := do
+  unless checkContext 0 Γ do throw (IO.userError "unformed distinct domains")
+  for (t,T) in [(x,P),(y,Q),(fx,U),(gy,U)] do
+    let some (got,_) := infer 0 Γ t | throw (IO.userError "untyped operand")
+    unless SpineInference.sameTerm got T do throw (IO.userError "wrong declared operand type")
+  let mismatchPQ := "ill-typed " ++ term P ++ " " ++ term Q
+  let mismatchQP := "ill-typed " ++ term Q ++ " " ++ term P
+  rejected "unrelated-direct-strict" x y P true false mismatchPQ
+  rejected "unrelated-direct-strict-swapped" y x P false true mismatchPQ
+  rejected "unrelated-direct-relevant" y x Q true false mismatchQP
+  rejected "unrelated-app-strict-left" fx gy U true true "different"
+  rejected "unrelated-app-relevant-left" gy fx U true true "different"
+
+end UnrelatedDomains
+
+namespace ExactTrace
+open Omega.FormationTyping.RecursiveDecision
+
+private abbrev g₁ : Ctx 1 := .ext .empty (.univ .strict (.lit 0))
+private abbrev g₂ : Ctx 2 := .ext g₁ (.var 0)
+private abbrev g₃ : Ctx 3 := .ext g₂ (.var 1)
+private abbrev Γ : Ctx 4 := .ext g₃ (.pi (.var 2) (.pi (.var 3) U))
+private theorem prefixFormed : Declarative.Formed 0 g₃ := by
+  have a : Declarative.Formed 0 g₁ := .ext .empty (.sort trivial)
+  have b : Declarative.Formed 0 g₂ := .ext a (.var 0)
+  exact .ext b (.var 1)
+
+private theorem formed : Declarative.Formed 0 Γ :=
+  .ext prefixFormed (.pi (.var 2) (.pi (.var 3) (.sort trivial)))
+
+private inductive Shape where
+  | strict | identical | variable | heads (child : Shape) | app (argument function : Shape)
+  deriving BEq, Repr
+
+private def shape : Trace u Δ a b T → Shape
+  | .strict _ => .strict
+  | .identical _ => .identical
+  | .variable _ => .variable
+  | .heads _ _ child => .heads (shape child)
+  | .application _ _ argument function => .app (shape argument) (shape function)
+
+-- h p p and h q q have two distinct strict-argument comparisons, at
+-- different application depths. The final function child is the shared h.
+def check : IO Unit := do
+  let useProof := fun (i : Fin 4) => Tm.app (.app (.var 0) (.var i)) (.var i)
+  let some (left,tree) := acceptedTrace formed 32 32 32 (useProof 2) (useProof 1) U 11
+    | throw (IO.userError "nested source comparison rejected")
+  let expected := Shape.heads (.app .strict (.heads (.app .strict .identical)))
+  unless left == 11 && shape tree == expected do throw (IO.userError s!"unexpected nested trace: {repr (shape tree)}, fuel {left}")
+
+-- At the outer application the relevant argument needs beta. Its function
+-- child compares strict proofs. Only that one beta contraction accounts for fuel.
+private abbrev mixedHead : Ctx 4 := .ext g₃ (.pi (.var 2) (.pi U U))
+private abbrev mixed : Ctx 5 := .ext mixedHead U
+
+private theorem mixedFormed : Declarative.Formed 0 mixed := by
+  have h : Declarative.Formed 0 mixedHead := .ext prefixFormed (.pi (.var 2) (.pi (.sort trivial) (.sort trivial)))
+  exact .ext h (.sort trivial)
+
+def checkMixed : IO Unit := do
+  let lhs : Tm 5 := .app (.app (.var 1) (.var 3)) (.app (.lam U (.var 0)) (.var 0))
+  let rhs : Tm 5 := .app (.app (.var 1) (.var 2)) (.var 0)
+  let some (left,tree) := acceptedTrace mixedFormed 32 32 32 lhs rhs U 11
+    | throw (IO.userError "mixed source comparison rejected")
+  let expected := Shape.heads (.app (.heads .identical) (.heads (.app .strict .identical)))
+  unless left == 10 && shape tree == expected do throw (IO.userError s!"unexpected mixed trace: {repr (shape tree)}, fuel {left}")
+
+end ExactTrace
+
+namespace Specialized
+private abbrev familyCtx (k : Kind) : Ctx 2 := .ext (.ext .empty (.univ .strict (.lit 0))) (.pi (.var 0) (.univ k (.lit 0)))
+private abbrev proofs (k : Kind) : Ctx 4 := .ext (.ext (familyCtx k) (.var 1)) (.var 2)
+private abbrev withH (k : Kind) : Ctx 5 :=
+  .ext (proofs k) (.pi (.pi (.var 3) V) (.pi (.var 4) (.app (.var 1) (.var 0))))
+private abbrev ctx (k : Kind) : Ctx 7 := .ext (.ext (withH k) (.app (.var 3) (.var 2))) (.app (.var 4) (.var 2))
+private abbrev KTy : Tm 7 := .pi (.var 6) V
+private abbrev K : Tm 7 := .lam (.var 6) (.pi (.app (.var 6) (.var 0)) U)
+private abbrev K' : Tm 7 := .app (.lam KTy (.var 0)) K
+private abbrev endTy (which arg : Tm 7) := Tm.app which arg
+private abbrev hd (which arg : Tm 7) := Tm.app (.app (.var 2) which) arg
+private abbrev lhs : Tm 7 := .app (hd K (.var 4)) (.var 1)
+private abbrev rhs : Tm 7 := .app (hd K' (.var 3)) (.var 0)
+
+private theorem formed (k : Kind) : Declarative.Formed 0 (ctx k) := by
+  have present : (DependentFibers.formContext (ctx k)).isSome := by cases k <;> rfl
+  exact ((DependentFibers.formContext (ctx k)).get present).down
+
+private theorem bothTyped (k : Kind) : Declarative.Derives 0 (ctx k) lhs U ∧ Declarative.Derives 0 (ctx k) rhs U := by
+  have left : ∃ fuel, infer 0 (ctx k) lhs = some (U,fuel) := by cases k <;> exact ⟨_,rfl⟩
+  have right : ∃ fuel, infer 0 (ctx k) rhs = some (U,fuel) := by cases k <;> exact ⟨_,rfl⟩
+  obtain ⟨_,tl⟩ := left
+  obtain ⟨_,tr⟩ := right
+  exact ⟨(ConversionDecision.ordinary_engine_sound 32 0 32 _ _ _ (formed k) tl).1,
+    (ConversionDecision.ordinary_engine_sound 32 0 32 _ _ _ (formed k) tr).1⟩
+
+-- Before weak-head reduction, the two intermediate types are applications
+-- K p and ((λ z,z) K) q. Only after specialization do we recover their Pis.
+private theorem exposesDomains (k : Kind) :
+    (∃ fuel, infer 0 (ctx k) (hd K (.var 4)) = some (endTy K (.var 4),fuel)) ∧
+    (∃ fuel, infer 0 (ctx k) (hd K' (.var 3)) = some (endTy K' (.var 3),fuel)) ∧
+    Omega.IndexTyping.Head.run 3 (endTy K (.var 4)) [] = some (.pi (.app (.var 5) (.var 4)) U,2) ∧
+    Omega.IndexTyping.Head.run 3 (endTy K' (.var 3)) [] = some (.pi (.app (.var 5) (.var 3)) U,1) := by
+  cases k <;> exact ⟨⟨_,rfl⟩,⟨_,rfl⟩,rfl,rfl⟩
+
+private def measure (name : String) (kind : Kind) (a b : Tm 7)
+    (ta : Declarative.Derives 0 (ctx kind) a U) (tb : Declarative.Derives 0 (ctx kind) b U)
+    (equal : Bool) (remaining : Nat) : IO Unit := do
+  let Γ := ctx kind
+  let wf := formed kind
+  unless RecursiveDecision.run 0 32 32 32 Γ a b U 256 == some (equal,remaining) do
+    throw (IO.userError s!"{name}: wrong raw decision or remaining fuel")
+  match RecursiveDecision.acceptedTrace wf 32 32 32 a b U 256 with
+  | none => if equal then throw (IO.userError s!"{name}: lost accepted trace")
+  | some (left,tr) =>
+    unless equal && left == remaining && tr.analyze.covered.isNone &&
+        (RecursiveDecision.replayApplications wf 32 32 256 tr ta tb).isSome do
+      throw (IO.userError s!"{name}: specialized telescope did not replay its accepted trace")
+  match RecursiveDecision.judgeAt wf 32 32 32 a b U 256 ta tb with
+  | .proved left _ => unless equal && left == remaining do throw (IO.userError s!"{name}: unexpected proof")
+  | .unequal left _ => unless !equal && left == remaining do throw (IO.userError s!"{name}: unexpected refusal")
+  | .missingEvidence => throw (IO.userError s!"{name}: missing evidence")
+  IO.println (String.intercalate "\t" [name,"0",String.intercalate "|" (context Γ),term a,term b,term (U : Tm 7),if equal then "equal" else "different"])
+
+def run : IO Unit := do
+  let strict := bothTyped .strict
+  let relevant := bothTyped .relevant
+  measure "eta-specialized-strict" .strict lhs rhs strict.1 strict.2 true 254
+  measure "eta-specialized-strict-reverse" .strict rhs lhs strict.2 strict.1 true 253
+  measure "eta-specialized-relevant" .relevant lhs rhs relevant.1 relevant.2 false 255
+  measure "eta-specialized-relevant-reverse" .relevant rhs lhs relevant.2 relevant.1 false 254
+private def receipt (name : String) (k : Kind) (want : Receipt) : IO Unit := do
+  let witness := DependentFibers.close (@Tm.lam) (ctx k) (.lam lhs (.var 0))
+  let direct := DependentFibers.close (@Tm.pi) (ctx k) (.pi lhs (wk lhs))
+  let goal := DependentFibers.close (@Tm.pi) (ctx k) (.pi lhs (wk rhs))
+  let inferred := infer 0 .empty witness
+  unless (inferred.map (fun p => SpineInference.sameTerm p.1 direct)) == some true &&
+      (asSort (infer 0 .empty goal)).isSome do throw (IO.userError s!"{name}: malformed closed telescope")
+  let verdict := FunctionEtaCertificate.receiveWith .projected 32 32 32 32 goal goal witness 256
+  reportCertificate name goal goal witness verdict want
+
+def certificates : IO Unit := do
+  receipt "cert-specialized-strict" .strict .accepted
+  receipt "cert-specialized-relevant" .relevant (.wrongType (wk rhs) (wk lhs))
+
+end Specialized
 
 end Omega.FormationComparison
 
@@ -360,3 +566,15 @@ end Omega.FormationComparison
 #eval Omega.FormationComparison.DependentFibers.observations
 
 #eval Omega.FormationComparison.DependentFibers.certificates
+
+#eval Omega.FormationComparison.UnrelatedDomains.fixtures
+
+#eval Omega.FormationComparison.ExactTrace.check
+
+#eval Omega.FormationComparison.ExactTrace.checkMixed
+
+#eval Omega.FormationComparison.DependentFibers.checkReplay
+
+#eval Omega.FormationComparison.Specialized.run
+
+#eval Omega.FormationComparison.Specialized.certificates

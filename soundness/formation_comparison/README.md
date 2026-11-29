@@ -1,6 +1,6 @@
 # Comparing inference, closed certificates and function eta in Lean and Omega
 
-The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises sixteen closed certificate decisions and fourteen typed conversion comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
+The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises eighteen closed certificate decisions and twenty-three typed conversion comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
 
 ## Inference
 
@@ -81,5 +81,34 @@ In both rows Rust finds `F p` and `F q` convertible, and public `check_type` acc
 The closed certificate binds that entire context and then takes evidence `t : (h p) x`. Its witness returns `t` at the requested type `(h q) y`. Both the proof and the caller have empty signatures, empty local contexts, zero universe arity, and empty grants. The fixture closes each dependent domain in its original scope. Lean checks that the witness infers exactly the direct statement ending in `(h p) x` and that the requested statement has a sort.
 
 With strict fibers the encoded certificate passes the public Rust receiver. Changing only the result sort of `F` to `Type 0` gives `Kernel(TypeMismatch)` under the eight binders: the requested type is `(h q) y` and the witness has type `(h p) x`. Reusing the strict certificate with a caller key for the direct statement gives `KernelCarrierMismatch`. The closed Lean receiver, `FunctionEtaCertificate.receive`, reaches the same three decisions on the identical request, attached type, and witness.
+
+## A strict domain and an unrelated argument type
+
+Take independent variables `P : Strict 0`, `Q : Type 0`, inhabitants `x : P`, `y : Q`, and functions `f : P → Type 0`, `g : Q → Type 0`. Public conversion of `x` and `y` at `P` reports `TypeMismatch` with expected `P` and actual `Q`, in either operand order. At `Q`, comparing `y` to `x` reports the reversed types. The fixture separately checks which operand was well typed in each query.
+
+Both applications `f x` and `g y` have type `Type 0`. Public conversion between them returns `Ok(false)` in both orientations. Lean checks both operands at the shared result type and refuses equality. These results distinguish a failed caller-supplied typing obligation from two well-typed unequal applications.
+
+In the pinned Rust scheduler, `Operation::CheckConversion` checks both caller operands before entering comparison. Internal `Operation::Convert` checks the shared sort. When the left application domain is strict, `SharedSort` can complete the argument comparison even though the right argument was originally typed at another domain. `FunctionType` also schedules comparison of the function heads, and `ThenCompare` requires that comparison to succeed for the parent to accept. Here the heads are the distinct local variables `f` and `g`. The public API exposes the complete comparison verdict; the order of the internal steps comes from the implementation.
+
+## Source-derived receiver and comparison traces
+
+The five identity and annotation certificates and the five strict-family certificates also run through `FunctionEtaCertificate.receiveWith .projected`. This mode requires the source-derived comparison for the final type. It accepts the identity, the well-typed beta annotation, and the strict family transport from `F p` to `F q`. It rejects the changed caller keys, the false or ill-formed certificates, and both relevant-domain family twins. The three closed cross-fiber rows also run in projected mode, accepting the strict certificate and refusing the relevant twin and changed caller key. In the open context and again beneath the closed witness’s evidence binder, the exact accepted strict trace has no proof from `analyze.covered`. Calling `replayApplications` directly on that same trace succeeds in both contexts.
+
+Two additional Lean checks inspect the constructor tree returned by `RecursiveDecision.acceptedTrace`. In the comparison of `h p p` with `h q q`, the tree contains a strict argument at each application depth and ends at the identical function head. All eleven reduction units remain. In the second tree a beta-redex appears at a relevant outer argument and the function child compares a strict inner argument. Ten units remain. These checks distinguish which child used beta and which child used proof irrelevance.
+
+## A function type exposed by choosing a family
+
+Give `h` the type `Π (K : P → Type 1) (r : P), K r`. Choose `K = λ r, Π (_ : G r), Type 0` for a family `G` on the strict type `P`. The two operands are `((h K) p) x` and `((h ((λ z, z) K)) q) y`, where `x : G p` and `y : G q`. Public Rust inference and Lean both assign each entire operand exactly `Type 0`. Before head reduction the remaining function types are `K p` and `((λ z, z) K) q`. They expose different domains, `G p` and `G q`. Lean proves formation and both operand typings in either context, and its head evaluator exposes the Pis in one and two contractions respectively.
+
+| Sort of each fiber | Operand order | Rust public conversion | Lean raw and projected decisions | Lean budget left out of 256 |
+| --- | --- | --- | --- | --- |
+| Strict | Written order | `Ok(true)` | Equal, trace replay succeeds | 254 |
+| Strict | Reversed | `Ok(true)` | Equal, trace replay succeeds | 253 |
+| Relevant | Written order | `Ok(false)` | Unequal, no accepted trace | 255 |
+| Relevant | Reversed | `Ok(false)` | Unequal, no accepted trace | 254 |
+
+Both accepted traces require `replayApplications`; `analyze.covered` supplies no proof for either. The table records the Lean evaluator’s budget only.
+
+The closed certificate binds the same seven variables and then evidence `t` at the left operand. The witness returns `t` at the requested right operand. The projected Lean receiver and the public Rust receiver accept the strict instance. Changing only the sort of the family `G` rejects the relevant twin. The Rust verifier reports `TypeMismatch` with the shifted right application as expected and the shifted left application as actual.
 
 The integration entry is `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)`, after the formation typing suite. It checks the tool pins, runs Lean with warnings as errors, builds and lints through `mbx`, and writes `observations.tsv`, `rust.log`, and the changed-codomain and swapped-operands controls to the output directory.

@@ -69,6 +69,11 @@ theorem head_preserves (ctx : Formed u Γ) (typed : Derives u Γ t T)
     (ok : Head.run fuel t [] = some (h,left)) : Derives u Γ h T :=
   steps_preserve ctx typed (Head.budget_and_steps _ _ _ ok).2
 
+theorem at_exposed_type (formed : Formed u Γ) (typed : Derives u Γ f F)
+    (expose : Head.run fuel F [] = some (ty,left)) : Derives u Γ f ty := by
+  obtain ⟨_,_,sort⟩ := regularity formed typed
+  exact .convert typed (.beta (ParamAgreement.run_compatible expose)) (head_preserves formed sort expose)
+
 #print axioms wh_preserves
 #print axioms steps_preserve
 #print axioms head_preserves

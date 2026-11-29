@@ -278,6 +278,51 @@ fn check_fiber_operands(
     );
 }
 
+// In ((h K) r) x, inference gives the head the raw type K r. Its
+// normalization must recover the domain G r from that particular K.
+fn check_specialized_head(
+    arena: &mut TermArena,
+    ctx: &Context,
+    node: TermHandle,
+    shared: TermHandle,
+) {
+    let Term::Apply { function: head, .. } = arena.get(node) else {
+        panic!("expected full application")
+    };
+    let Term::Apply {
+        function: initial,
+        argument: proof,
+    } = arena.get(head)
+    else {
+        panic!("expected specialized head")
+    };
+    let Term::Apply {
+        argument: family, ..
+    } = arena.get(initial)
+    else {
+        panic!("expected family selection")
+    };
+    let inferred = infer_type(arena, ctx, node, &mut Budget::default()).unwrap();
+    assert!(arena.structurally_equal(inferred, shared));
+    let raw = infer_type(arena, ctx, head, &mut Budget::default()).unwrap();
+    let expected = arena.insert(Term::Apply {
+        function: family,
+        argument: proof,
+    });
+    assert!(arena.structurally_equal(raw, expected));
+    let exposed = weak_head_normalize(arena, ctx.signature(), raw, &mut Budget::default()).unwrap();
+    let Term::Pi { domain, codomain } = arena.get(exposed) else {
+        panic!("expected specialized Pi")
+    };
+    let g = arena.insert(Term::Variable(5));
+    let requested = arena.insert(Term::Apply {
+        function: g,
+        argument: proof,
+    });
+    assert!(arena.structurally_equal(domain, requested));
+    assert!(arena.structurally_equal(codomain, shared));
+}
+
 fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
     let mut arena = TermArena::new();
     let (ctx, depth) = import_context(&mut arena, arity, context);
@@ -314,6 +359,10 @@ fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
             name == "cross-fiber-strict",
         );
     }
+    if name.starts_with("eta-specialized-") {
+        check_specialized_head(&mut arena, &ctx, left, ty);
+        check_specialized_head(&mut arena, &ctx, right, ty);
+    }
     let actual = match convertible(&mut arena, &ctx, left, right, ty, &mut Budget::default()) {
         Ok(true) => "equal".to_owned(),
         Ok(false) => "different".to_owned(),
@@ -333,7 +382,10 @@ fn main() {
     let source = fs::read_to_string(path).unwrap();
     for row in source.lines() {
         let fields: Vec<_> = row.split('\t').collect();
-        if fields[0].starts_with("eta-") || fields[0].starts_with("cross-fiber-") {
+        if fields[0].starts_with("eta-")
+            || fields[0].starts_with("cross-fiber-")
+            || fields[0].starts_with("unrelated-")
+        {
             compare_eta(fields.try_into().expect("seven conversion fields"));
         } else {
             let fields: [&str; 5] = fields.try_into().expect("five fields");

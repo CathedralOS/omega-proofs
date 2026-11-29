@@ -1,0 +1,149 @@
+import ConversionDecision
+import SpineInference
+
+namespace Omega.FormationTyping.RecursiveDecision
+open Omega.Dependent Omega.IndexTyping Declarative
+
+inductive Trace (u : Nat) (Γ : Ctx n) : Tm n → Tm n → Tm n → Type where
+  | strict : Derives u Γ T (.univ .strict l) → Trace u Γ a b T
+  | identical : a = b → Trace u Γ a b T
+  | heads : Head.run fuel a [] = some (h,mid) → Head.run mid b [] = some (j,left) →
+      Trace u Γ h j T → Trace u Γ a b T
+  | variable : i = j → Trace u Γ (.var i) (.var j) T
+  | application : Derives u Γ f F → Head.run fuel F [] = some (.pi A B,left) →
+      Trace u Γ x y A → Trace u Γ f g F → Trace u Γ (.app f x) (.app g y) T
+
+private structure Answer (u : Nat) (Γ : Ctx n) (a b T : Tm n) where
+  equal : Bool
+  left : Nat
+  trace : Formed u Γ → equal = true → Trace u Γ a b T
+
+private def accept (left : Nat) (trace : Formed u Γ → Trace u Γ a b T) : Answer u Γ a b T :=
+  ⟨true,left,fun ctx _ => trace ctx⟩
+
+private def reject (left : Nat) : Answer u Γ a b T :=
+  ⟨false,left,fun _ e => Bool.noConfusion e⟩
+
+private abbrev Recurse (u : Nat) := {n : Nat} → (Γ : Ctx n) → (a b T : Tm n) →
+  Nat → Option (Answer u Γ a b T)
+
+private def enter (u steps inferDepth : Nat) (rec : Recurse u)
+    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Answer u Γ a b T) :=
+  match a,b with
+  | .var i,.var j =>
+    if same : @@VAR_LEFT@@ = @@VAR_RIGHT@@ then some (accept fuel fun _ => .variable same)
+    else some (reject fuel)
+  | .app f x,.app g y => do
+    match inf : Ordinary.engine u (ConversionDecision.decision steps) inferDepth Γ @@FUNCTION@@ fuel with
+    | none => none
+    | some (F,remaining) =>
+      match norm : Head.run remaining @@EXPOSE@@ [] with
+      | some (_piHead@(.pi A _),afterPi) => do
+        let args ← rec Γ @@FIRST_LEFT@@ @@FIRST_RIGHT@@ @@FIRST_TYPE@@ afterPi
+        if verdict : args.equal = @@THEN_TRUE@@ then
+          let fns ← rec Γ @@NEXT_LEFT@@ @@NEXT_RIGHT@@ @@NEXT_TYPE@@ args.left
+          return ⟨fns.equal,fns.left,fun ctx ok =>
+            .application ((ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx inf).1)
+              norm (args.trace ctx verdict) (fns.trace ctx ok)⟩
+        else some (reject args.left)
+      | some (_,left) => some (@@NON_PI@@ left)
+      | none => none
+  | _,_ => none
+
+private instance : DecidableEq Kind := fun a b => by
+  cases a <;> cases b <;> first | exact isTrue rfl | exact isFalse (by intro h; cases h)
+
+private def shared (u steps inferDepth : Nat) (rec : Recurse u)
+    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Answer u Γ a b T) := do
+  match sort : asSort (Ordinary.engine u (ConversionDecision.decision steps) inferDepth Γ @@INFER@@ fuel) with
+  | none => none
+  | some (k,l,afterSort) =>
+    if strict : k = @@STRICT@@ then
+      return accept afterSort fun ctx => by
+        subst k
+        exact .strict (sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx) sort).1
+    else if eq : SpineInference.sameTerm @@FAST_LEFT@@ @@FAST_RIGHT@@ then
+      return accept afterSort fun _ => .identical ((SpineInference.term_equal _ _).mp eq)
+    else
+      match lh : Head.run afterSort @@HEAD_LEFT@@ [] with
+      | none => none
+      | some (h,mid) =>
+        match rh : Head.run mid @@HEAD_RIGHT@@ [] with
+        | none => none
+        | some (j,afterHeads) =>
+          if eq : SpineInference.sameTerm @@EQUAL_LEFT@@ @@EQUAL_RIGHT@@ then
+            return accept afterHeads fun _ => .heads lh rh (.identical ((SpineInference.term_equal _ _).mp eq))
+          else do
+            let sub ← enter u steps inferDepth @rec Γ @@ENTER_LEFT@@ @@ENTER_RIGHT@@ T afterHeads
+            return ⟨sub.equal,sub.left,fun ctx ok => .heads lh rh (sub.trace ctx ok)⟩
+
+private def decideAt (u steps inferDepth : Nat) : Nat → Recurse u
+  | 0 => fun _ _ _ _ _ => none
+  | d+1 => fun Γ a b T fuel => shared u steps inferDepth (@decideAt u steps inferDepth d) Γ a b T fuel
+
+def run (u steps inferDepth depth : Nat) (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Bool × Nat) :=
+  (decideAt u steps inferDepth depth Γ a b T fuel).map (fun r => (r.equal,r.left))
+
+def observe {Γ : Ctx n} (formed : Formed u Γ) (steps inferDepth depth : Nat) (a b T : Tm n)
+    (fuel : Nat) : Option (Sum Nat (Nat × Trace u Γ a b T)) := do
+  let row ← decideAt u steps inferDepth depth Γ a b T fuel
+  if h : row.equal = true then return .inr (row.left,row.trace formed h)
+  else return .inl row.left
+
+theorem declined_iff (formed : Formed u Γ) :
+    observe formed steps inferDepth depth a b T fuel = some (.inl left) ↔
+      run u steps inferDepth depth Γ a b T fuel = some (false,left) := by
+  cases obs : decideAt u steps inferDepth depth Γ a b T fuel with
+  | none => simp [observe,run,obs]
+  | some v => cases h : v.equal <;> simp [observe,run,obs,h]
+
+theorem observed_false {formed : Formed u Γ}
+    (h : observe formed steps inferDepth depth a b T fuel = some (.inl left)) :
+    run u steps inferDepth depth Γ a b T fuel = some (false,left) :=
+  (declined_iff formed).mp h
+
+def acceptedTrace {Γ : Ctx n} (formed : Formed u Γ) (steps inferDepth depth : Nat) (a b T : Tm n)
+    (fuel : Nat) : Option (Nat × Trace u Γ a b T) := do
+  let .inr vals ← observe formed steps inferDepth depth a b T fuel | none
+  return vals
+
+theorem observed_accepted {formed : Formed u Γ}
+    (h : observe formed steps inferDepth depth a b T fuel = some (.inr vals)) :
+    acceptedTrace formed steps inferDepth depth a b T fuel = some vals := by
+  simp [acceptedTrace,h]
+
+theorem accepted_iff (formed : Formed u Γ) :
+    (∃ result, acceptedTrace formed steps inferDepth depth a b T fuel = some (left,result)) ↔
+      run u steps inferDepth depth Γ a b T fuel = some (true,left) := by
+  cases obs : decideAt u steps inferDepth depth Γ a b T fuel with
+  | none => simp [acceptedTrace,observe,run,obs]
+  | some v =>
+    by_cases h : v.equal = true <;> simp [acceptedTrace,observe,run,obs,h]
+
+private theorem acceptedPresent (formed : Formed u Γ)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) :
+    (acceptedTrace formed steps inferDepth depth a b T fuel).isSome := by
+  obtain ⟨_,h⟩ := (accepted_iff formed).mpr ok
+  simp [h]
+
+def run_trace (formed : Formed u Γ)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) : Trace u Γ a b T :=
+  ((acceptedTrace formed steps inferDepth depth a b T fuel).get (acceptedPresent formed ok)).2
+
+theorem accepted_generated (formed : Formed u Γ)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) :
+    acceptedTrace formed steps inferDepth depth a b T fuel = some (left,run_trace formed ok) := by
+  obtain ⟨tree,h⟩ := (accepted_iff formed).mpr ok
+  have same : run_trace formed ok = tree := by
+    unfold run_trace
+    simp [h]
+  rw [same]
+  exact h
+
+#print axioms run_trace
+#print axioms accepted_iff
+#print axioms accepted_generated
+#print axioms declined_iff
+#print axioms observed_false
+#print axioms observed_accepted
+end Omega.FormationTyping.RecursiveDecision

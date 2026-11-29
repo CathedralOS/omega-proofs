@@ -7,7 +7,7 @@ open Omega.Dependent Omega.IndexTyping Declarative Contextual Coherence
 -- One telescope supplies both applications. Its substitutions store each
 -- argument at its own type. The soundness field recovers their coherence
 -- from independently established typing of the two terms.
-private structure Cursor (u : Nat) (Γ : Ctx n) (f g : Tm n) where
+structure Cursor (u : Nat) (Γ : Ctx n) (f g : Tm n) where
   arity : Nat
   telescope : Ctx arity
   lhs : Sub arity n
@@ -24,7 +24,7 @@ private def startAtVariable (u : Nat) (Γ : Ctx n) (i : Fin n) (fuel : Nat) : Cu
     rw [sub_vars]
     exact ⟨formed,identity _,formed.lookup _,.var _,.var _,.known (.core (.var _) (.var _) (.beta .refl))⟩⟩
 
-private abbrev ArgEvidence (u : Nat) (Γ : Ctx n) (x y L R : Tm n) (k : Kind) (l : Level) :=
+abbrev ArgEvidence (u : Nat) (Γ : Ctx n) (x y L R : Tm n) (k : Kind) (l : Level) :=
   Formed u Γ → Derives u Γ x L → Derives u Γ y R → Derives u Γ L (.univ k l) →
     Same u Γ L R (.univ k l) → Same u Γ x y L
 
@@ -37,14 +37,16 @@ private def argument (u limit steps depth rounds : Nat) (Γ : Ctx n) (x y L R : 
     | none => none
     | some left => some ⟨left,fun formed _ _ _ _ => .known (FunctionEta.public_sound formed h).2⟩
 
-private def advance (u limit steps depth rounds : Nat) (Γ : Ctx n) (f g x y : Tm n)
-    (c : Cursor u Γ f g) : Option (Cursor u Γ (.app f x) (.app g y)) := do
+def advanceWith (u steps depth : Nat) (Γ : Ctx n) (f g x y : Tm n)
+    (c : Cursor u Γ f g)
+    (compareArg : (L R : Tm n) → (k : Kind) → (l : Level) → Nat →
+      Option { _left : Nat // ArgEvidence u Γ x y L R k l }) : Option (Cursor u Γ (.app f x) (.app g y)) := do
   match expose : Head.run c.fuel c.family [] with
   | some (.pi A B,r) =>
     match ds : asSort (Ordinary.engine u (ConversionDecision.decision steps) depth c.telescope A r) with
     | none => none
     | some (k,l,next) => do
-      let ⟨last,compare⟩ ← argument u limit steps depth rounds Γ x y (sub c.lhs A) (sub c.rhs A) k l next
+      let ⟨last,compare⟩ ← compareArg (sub c.lhs A) (sub c.rhs A) k l next
       return ⟨c.arity+1,.ext c.telescope A,push x c.lhs,push y c.rhs,B,last,by
         intro formed left right
         obtain ⟨lt,lapp⟩ := left
@@ -82,7 +84,7 @@ private def spine (u limit steps depth rounds : Nat) (Γ : Ctx n) :
   | _+1,.var i,.var j,fuel => if e : i = j then some (e ▸ startAtVariable u Γ i fuel) else none
   | d+1,.app f x,.app g y,fuel => do
     let c ← spine u limit steps depth rounds Γ d f g fuel
-    advance u limit steps depth rounds Γ f g x y c
+    advanceWith u steps depth Γ f g x y c (argument u limit steps depth rounds Γ x y)
   | _+1,_,_,_ => none
 
 private def compared (u limit steps depth rounds : Nat) (Γ : Ctx n) (f g T : Tm n) (fuel : Nat) :

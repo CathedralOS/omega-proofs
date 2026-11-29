@@ -12,7 +12,7 @@ theorem packet_sound {codec : RowCodec Payload Bytes} (pr : Prefix codec)
     (caller : Written codec callerKey requested requested) (roomPacket : packet.rows.length ≤ api.room start)
     (roomKey : suppliedKey.rows.length ≤ api.room start) (roomCaller : callerKey.rows.length ≤ api.room start)
     (ok : readAndCheck pr api start packet.bytes suppliedKey.bytes callerKey.bytes readLimit
-      (checkClosed limit steps depth rounds fuel) = some last) :
+      (checkClosedWith mode limit steps depth rounds fuel) = some last) :
     attached = requested ∧ Checked 0 .empty witness requested ∧ Declarative.Sorted 0 .empty requested := by
   obtain ⟨target,accepted⟩ := checked_original_roots pr api start packet suppliedKey callerKey input key caller
     roomPacket roomKey roomCaller _ ok

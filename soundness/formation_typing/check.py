@@ -7,10 +7,12 @@ import subprocess
 from pathlib import Path
 
 from soundness.closure.check_rust import exact, read_sources, unique
+from soundness.conversion.check import read as conversion_sources
 from soundness.conversion.check import replace
 from soundness.formation_levels.check import ROOT, source
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
+from soundness.recursive_conversion.check import generate as recursive_decision
 from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
@@ -299,9 +301,19 @@ REPORTS = {
     "Contextual": ("Contextual.", "+same_typed +has_sorted"),
     "Coherence": ("Coherence.", "+instantiate +identity +native_push +extend"),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
+    "RecursiveDecision": (
+        "RecursiveDecision.",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted",
+    ),
+    "TraceAnalysis": (
+        "RecursiveDecision.",
+        "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound",
+    ),
+    "TraceReplay": ("RecursiveDecision.", "*replayApplications"),
+    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
-        "*check_closed_sound *exact_closed_request",
+        "*compareTypes_refuses *check_closed_sound *exact_closed_request",
     ),
     "FunctionEtaKeys": ("FunctionEtaCertificate.", "*packet_sound"),
     "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
@@ -414,6 +426,13 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "FormationInfer": project(typing),
         "Ordinary": application(typing),
         "FunctionCertificate": certificate(typing, receiver),
+        "RecursiveDecision": recursive_decision(conversion_sources(compiler)),
+        **{
+            name: (HERE.parent / "recursive_conversion" / (name + ".lean")).read_text(
+                encoding="utf8"
+            )
+            for name in ("TraceAnalysis", "TraceReplay", "RecursiveSoundness")
+        },
     }
     for name in REPORTS:
         run(
@@ -492,6 +511,42 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     run(
+        "OverrideCompletedRefusal",
+        replace(
+            (HERE / "FunctionEtaCertificate.lean").read_text(encoding="utf8"),
+            "| .unequal _ _ => none",
+            "| .unequal _ _ => remaining ()",
+        ),
+        "FunctionEtaCertificate.compareTypes_refuses",
+    )
+    run(
+        "DiscardFunctionObligation",
+        replace(
+            generated["TraceAnalysis"],
+            "args.needsTransport ∨ fns.needsTransport",
+            "args.needsTransport ∨ False",
+        ),
+        "RecursiveDecision.Trace.typed_or_transport",
+    )
+    run(
+        "SpecializeAtLeftTypeAlone",
+        replace(
+            generated["TraceReplay"],
+            "termEquality steps R L c.fuel",
+            "termEquality steps L L c.fuel",
+        ),
+        "RecursiveDecision.replayApplications",
+    )
+    run(
+        "ReverseProofTransport",
+        replace(
+            generated["TraceReplay"],
+            "(.convert (.base tb) (.symm types) sort)",
+            "(.convert (.base tb) types sort)",
+        ),
+        "RecursiveDecision.replayApplications",
+    )
+    run(
         "ReplaceEarlierBindings",
         replace(coherence, ":= Fin.cases x σ", ":= Fin.cases x (fun _ => x)"),
         "Coherence.instantiate",
@@ -510,7 +565,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Ten targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Fourteen targeted changes failed their named proofs.",
         flush=True,
     )
 

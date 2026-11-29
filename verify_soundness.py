@@ -44,6 +44,7 @@ from soundness.formation_rust.check import check as check_formation_rust
 from soundness.formation_typing.check import check as check_formation_typing
 from soundness.function_eta_rust.check import check as check_function_eta_rust
 from soundness.application_conversion_rust.check import check as check_application_conversion_rust
+from soundness.recursive_conversion.check import check as check_recursive_conversion
 from soundness.ground.check import check as check_ground
 from soundness.typed_beta.check import check as check_typed_beta
 from soundness.inference_cache.check import check as check_inference_cache
@@ -215,6 +216,8 @@ def checks():
     check_application_conversion_rust(verus, verify.COMPILER, out / "application-conversion-rust")
     check_formation_typing(lean, verify.COMPILER, out / "formation-typing", out / "term-substitution",
                            out / "index-typing", out / "formation-levels", out / "binder-conversion")
+    check_recursive_conversion(lean, verify.COMPILER, out / "recursive-conversion", out / "term-substitution",
+                               out / "index-typing", out / "formation-levels", out / "formation-typing")
     check_formation_lambda(lean, verify.COMPILER, out / "formation-lambda", out / "term-substitution",
                            out / "index-typing", out / "formation-typing")
     check_formation_receiver(verify.COMPILER, out / "formation-receiver")

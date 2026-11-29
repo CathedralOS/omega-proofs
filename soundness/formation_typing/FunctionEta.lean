@@ -73,7 +73,9 @@ private def rightFunction (u steps depth rounds : Nat) (Γ : Ctx n) (f g T : Tm 
     | none => none
     | some left => some ⟨(left,child.rechecks+1),fun formed _ _ => (Certificate.check_sound u _ _ _ _ _ _ _ _ formed h).1⟩
 
-private def fibers (B : Tm (n+1)) (x y : Tm n) (argument : Option (PLift (Equal x y))) :
+-- Earlier arguments can differ even when the resulting type is independent
+-- of them. Both the comparator and the Rust trace proof use this test.
+def fibers (B : Tm (n+1)) (x y : Tm n) (argument : Option (PLift (Equal x y))) :
     Option (PLift (Equal (plug x B) (plug y B))) :=
   match argument with
   | some e => some ⟨e.down.plug_arg B⟩
@@ -95,9 +97,6 @@ private def application (u steps depth rounds : Nat)
       let ⟨(left,rechecks),gChecked⟩ ← rightFunction u steps depth rounds Γ f g F fns
       let leftTyped := fun (formed : Formed u Γ) =>
         (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ formed inf).1
-      have toPi {v} (formed : Formed u Γ) (e : Derives u Γ v F) : Derives u Γ v (.pi A B) := by
-        obtain ⟨_,_,fsort⟩ := regularity formed e
-        exact .convert e (.beta (ParamAgreement.run_compatible norm)) (head_preserves formed fsort norm)
       return { left, rechecks := args.rechecks + rechecks
                correct := by
                  intro formed lhs rhs
@@ -117,8 +116,8 @@ private def application (u steps depth rounds : Nat)
                  let ea ← args.core
                  return ⟨.app ef.down ea.down⟩
                types := (fibers B a b args.core).map fun e =>
-                 ⟨agree_applications (fun ctx => toPi ctx (leftTyped ctx))
-                   (fun ctx tg => toPi ctx (gChecked ctx (leftTyped ctx) tg)) e.down⟩ }
+                 ⟨agree_applications (fun ctx => at_exposed_type ctx (leftTyped ctx) norm)
+                   (fun ctx tg => at_exposed_type ctx (gChecked ctx (leftTyped ctx) tg) norm) e.down⟩ }
     | _ => none
 
 private def heads (u steps depth rounds : Nat)
