@@ -1,0 +1,35 @@
+pub(super) fn finish_lambda(arena:&mut TermArena,domain:Handle,inferred:Handle)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(arena).terms),variable_bounds(old(arena)),
+        known(&old(arena).terms,domain),known(&old(arena).terms,inferred)
+    ensures allocation_ready(&final(arena).terms),variable_bounds(final(arena)),final(arena).terms.keeps(&old(arena).terms),
+        r matches Ok(h) ==> known(&final(arena).terms,h) &&
+            read(&final(arena).terms,h)==Some(Term::Pi{domain,codomain:inferred})
+{
+    let row=@@LAMBDA_ROW@@;
+    proof {reveal(edges);}
+    physical_remap::insert(arena,row)
+}
+
+pub(super) open spec fn literal(sort:&Sort)->Option<u32> {
+    match sort {
+        Sort::Type(Level::Constant(i))|Sort::Strict(Level::Constant(i))=>Some(*i),
+        _=>None,
+    }
+}
+
+pub(super) fn finish_pi(arena:&mut TermArena,domain_sort:Sort,codomain_sort:Sort)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(arena).terms),variable_bounds(old(arena))
+    ensures allocation_ready(&final(arena).terms),variable_bounds(final(arena)),final(arena).terms.keeps(&old(arena).terms),
+        r matches Ok(h) ==> known(&final(arena).terms,h) &&
+            (literal(&domain_sort) matches Some(i) && literal(&codomain_sort) matches Some(j) &&
+            read(&final(arena).terms,h)==Some(Term::Sort(if codomain_sort is Strict {
+                Sort::Strict(Level::Constant(if i>=j {i} else {j}))
+            } else {Sort::Type(Level::Constant(if i>=j {i} else {j}))})))
+{
+    let left=match domain_sort {Sort::Type(Level::Constant(i))|Sort::Strict(Level::Constant(i))=>i,_=>return Err(())};
+    let right=match codomain_sort {Sort::Type(Level::Constant(j))|Sort::Strict(Level::Constant(j))=>j,_=>return Err(())};
+    let level=Level::Constant(@@MAX@@);
+    let sort=match codomain_sort {@@PI_SORT@@};
+    proof {reveal(edges);}
+    physical_remap::insert(arena,Term::Sort(sort))
+}
