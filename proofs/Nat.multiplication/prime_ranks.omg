@@ -1,0 +1,111 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+machine one() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } }
+
+machine two() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: one() } } }
+
+machine three() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: two() } } }
+
+machine four() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: three() } } }
+
+machine five() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: four() } } }
+
+machine six() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: five() } } }
+
+machine seven() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: six() } } }
+
+machine eight() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: seven() } } }
+
+machine nine() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: eight() } } }
+
+machine ten() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: nine() } } }
+
+machine eleven() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: ten() } } }
+
+machine zero_or(k: |nat|::Nat, value: |nat|::Nat) -> |nat|::Nat
+{
+    transition k {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (value)
+    }
+}
+
+machine count_down(remaining: |nat|::Nat, period_minus_one: |nat|::Nat) -> |nat|::Nat
+{
+    transition remaining {
+        |nat|::Nat::Zero -> (period_minus_one),
+        |nat|::Nat::Succ { prev } -> (prev)
+    }
+}
+
+// At a multiple the countdown is zero. The next step resets it to the period minus one.
+machine until_multiple(n: |nat|::Nat, period_minus_one: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (count_down(until_multiple(prev, period_minus_one), period_minus_one))
+    }
+}
+
+// Check divisors from two through k+1, inclusive. A zero countdown removes the candidate.
+machine no_divisor(n: |nat|::Nat, k: |nat|::Nat) -> |nat|::Nat
+terminates by k
+{
+    transition k {
+        |nat|::Nat::Zero -> (one()),
+        |nat|::Nat::Succ { prev } -> (zero_or(until_multiple(n, |nat|::Nat::Succ { prev: prev }), no_divisor(n, prev)))
+    }
+}
+
+machine prime_succ(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition k {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (no_divisor(|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: prev } }, prev))
+    }
+}
+
+machine is_prime(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (prime_succ(prev))
+    }
+}
+
+machine prime_count(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|nat|::add(prime_count(prev), is_prime(prev)))
+    }
+}
+
+// A prime of rank k is prime and has exactly k primes strictly below it.
+public machine rank_zero()
+ensures |proof|::Identity::<|nat|::Nat>(is_prime(two()), one()),
+        |proof|::Identity::<|nat|::Nat>(prime_count(two()), |nat|::Nat::Zero)
+{}
+
+public machine rank_one()
+ensures |proof|::Identity::<|nat|::Nat>(is_prime(three()), one()),
+        |proof|::Identity::<|nat|::Nat>(prime_count(three()), one())
+{}
+
+public machine rank_two()
+ensures |proof|::Identity::<|nat|::Nat>(is_prime(five()), one()),
+        |proof|::Identity::<|nat|::Nat>(prime_count(five()), two())
+{}
+
+public machine rank_three()
+ensures |proof|::Identity::<|nat|::Nat>(is_prime(seven()), one()),
+        |proof|::Identity::<|nat|::Nat>(prime_count(seven()), three())
+{}
+
+public machine rank_four()
+ensures |proof|::Identity::<|nat|::Nat>(is_prime(eleven()), one()),
+        |proof|::Identity::<|nat|::Nat>(prime_count(eleven()), four())
+{}
