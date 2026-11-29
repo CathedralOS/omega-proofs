@@ -117,6 +117,44 @@ fn apply_all(a: &mut TermArena, n: u32, wrong_last: bool) -> TermHandle {
 #[path = "support/open_arguments.rs"]
 mod open_arguments;
 
+fn universal_lambda_decisions() {
+    for level in [0, 2] {
+        let domain = Term::Sort(Sort::Type(Level::Constant(level)));
+        let goal = |a: &mut TermArena| arrow(a, domain.clone(), Term::Variable(0));
+        for body in [
+            Term::Variable(0),
+            Term::Two,
+            Term::TwoZero,
+            Term::TwoOne,
+            Term::Empty,
+            domain.clone(),
+            Term::Sort(Sort::Strict(Level::Constant(level))),
+        ] {
+            let result = decision_error(|a| plain(a, domain.clone(), body.clone()), goal);
+            assert!(
+                matches!(result, Some(Error::Kernel(CoreError::TypeMismatch { .. }))),
+                "level {level}, body {body:?}: {result:?}"
+            );
+        }
+        assert!(matches!(
+            decision_error(|a| plain(a, domain.clone(), Term::Variable(1)), goal),
+            Some(Error::Kernel(CoreError::UnboundVariable {
+                index: 1,
+                context_depth: 1
+            }))
+        ));
+    }
+    let overflow = Term::Sort(Sort::Type(Level::Constant(u32::MAX)));
+    assert!(matches!(
+        decision_error(
+            |a| plain(a, overflow.clone(), Term::Variable(0)),
+            |a| arrow(a, overflow.clone(), Term::Variable(0))
+        ),
+        Some(Error::Kernel(CoreError::LevelOverflow))
+    ));
+    println!("Universal lambda goals: 17 public receiver refusals matched.");
+}
+
 fn main() {
     let id = |a: &mut TermArena| plain(a, Term::Two, Term::Variable(0));
     let id_type = |a: &mut TermArena| arrow(a, Term::Two, Term::Two);
@@ -203,5 +241,6 @@ fn main() {
         ));
     }
     open_arguments::check();
+    universal_lambda_decisions();
     println!("Direct and nested lambda applications: 38 public receiver decisions matched.");
 }

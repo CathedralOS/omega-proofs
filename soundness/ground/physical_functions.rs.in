@@ -33,10 +33,20 @@ proof fn accepted_function(w:Judgment,wanted:Judgment,grants:Set<u32>)
 }
 
 // No decoded statement or independent typing proof is supplied by the caller.
+spec fn universal_lambda_request(actual:ProofTerm,key:Seq<u8>)->bool {
+    match (actual,physical_statement(key)) {
+        (ProofTerm::Mathematical{certificate,..},Some(wanted))=>match physical_statement(certificate@) {
+            Some(w)=>abstraction_shape(w.term).is_some() &&
+                (product_shape(wanted.expected) matches Some(p) && universal_target(p)),
+            None=>false,
+        },_=>false,
+    }
+}
 fn read_function_request(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet<u32>,budget:&mut Budget)
     ->(r:Result<DecodedCertificate,MathematicalProofActualError>)
     requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
-    ensures r matches Ok(d) ==> {
+    ensures universal_lambda_request(*actual,key@) ==> r.is_err(),
+        r matches Ok(d) ==> {
         &&& read_certificate_bytes(d,key@,key.len() as int)
         &&& requested(*actual,source@,parsed_judgment(d),grants@)
         &&& match *actual {

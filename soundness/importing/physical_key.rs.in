@@ -62,6 +62,7 @@ fn read_verified_key(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet
     requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
     ensures r matches Ok(d) ==> {
         &&& read_certificate_bytes(d,key@,key.len() as int)
+        &&& physical_statement(key@)==Some(parsed_judgment(d))
         &&& d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms))
         &&& requested(*actual,source@,parsed_judgment(d),grants@)
         &&& *actual matches ProofTerm::Mathematical{certificate,..} &&

@@ -7,17 +7,17 @@ from soundness.ground.driver import restrict_match
 from soundness.ground.product_frames import exact
 
 
-def audit_pi_head(conversion):
+def audit_pi_head(conversion, inert=("Pi",)):
     # The generated normalizer retains the production loops and default arms.
-    # Verify that none of the omitted head cases can take a Pi to a reduct.
+    # These constructors must reach the default arm of each source match.
     def default(pattern):
         if pattern == "_":
             return True
         for alt in pattern.split("|"):
             case = re.fullmatch(r"Term::(\w+)\s*\{[^{}]*\}", alt.strip())
-            if case is None or case[1] == "Pi":
+            if case is None or case[1] in inert:
                 raise ValueError(
-                    "Review reachable Pi normalization pattern: " + pattern
+                    f"Review reachable {'/'.join(inert)} normalization pattern: {pattern}"
                 )
         return False
 

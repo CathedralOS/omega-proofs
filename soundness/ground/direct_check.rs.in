@@ -3,12 +3,14 @@ spec fn valid_scope(o:Origin,bs:Seq<super::H>)->bool {
 }
 spec fn in_scope(o:Origin,bs:Seq<super::H>,h:Handle)->bool {
     valid_scope(o,bs) && match h.row {
-       Row::Complex(Extra::Variable(_,d))=>bs==seq![o.bare.domain] && d==o.bare.syntax.domain,
+       Row::Complex(Extra::Variable(_,d))=>(bs==seq![o.product.domain] && d==o.product.shape.domain) ||
+           (bs==seq![o.bare.domain] && d==o.bare.syntax.domain),
        Row::Complex(Extra::Product(_))=>false,_=>true
     }
 }
 fn compare(s:&mut Storage,o:Ghost<Origin>,q:Query,bs:&mut Vec<super::H>,cache:&mut Cache,pending:&mut Vec<Pending>)->(r:Result<bool,()>)
-    requires stable(old(s),o@),query_backed(world(old(s),o@),q),!(q.terms.left.row is Complex),!(q.terms.right.row is Complex),
+    requires stable(old(s),o@),query_backed(world(old(s),o@),q),!(q.terms.left.row is Complex),
+        !(q.terms.right.row matches Row::Complex(Extra::Product(_))),
         q.shared_type.row is Universe,valid_scope(o@,old(bs)@),old(cache).valid(world(old(s),o@))
     ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
         r.is_ok() ==> final(bs)@==old(bs)@ && final(pending)@==old(pending)@,
@@ -24,8 +26,8 @@ fn compare(s:&mut Storage,o:Ghost<Origin>,q:Query,bs:&mut Vec<super::H>,cache:&m
 }
 fn check_scalar(s:&mut Storage,o:Ghost<Origin>,term:Handle,expected:Handle,bs:&mut Vec<super::H>,cache:&mut Cache,pending:&mut Vec<Pending>)
     ->(r:Result<(),()>)
-    requires stable(old(s),o@),backed(world(old(s),o@),term),backed(world(old(s),o@),expected),!(expected.row is Complex),
-        in_scope(o@,old(bs)@,term),old(cache).valid(world(old(s),o@))
+    requires stable(old(s),o@),backed(world(old(s),o@),term),backed(world(old(s),o@),expected),
+        in_scope(o@,old(bs)@,expected),in_scope(o@,old(bs)@,term),old(cache).valid(world(old(s),o@))
     ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
         r.is_ok()==> final(bs)@==old(bs)@ && final(pending)@==old(pending)@ && proves_row(term.row,expected.row)
 {
@@ -78,13 +80,14 @@ pub(super) fn check(s:&mut Storage,bare:super::BareLambda,goal:super::H,p:super:
     proof {super::old_witness(&o@.arena,&s.terms,super::physical(goal));}
     let super::Term::Pi{domain:dom,codomain:cod}=s.represented_row(super::unpack(head.identity)) else {return Err(());};
     let ed=super::pack(*dom);let c=super::pack(*cod);
-    let super::Fiber::Literal(t)=p.shape.fiber else {unreachable!()};
     let expected_domain=Handle{identity:ed,row:literal(p.shape.domain)};
-    let codomain=Handle{identity:c,row:literal(t)};
+    let codomain=Handle{identity:c,row:match p.shape.fiber {
+        super::Fiber::Variable(i)=>Row::Complex(Extra::Variable(i,p.shape.domain)),super::Fiber::Literal(t)=>literal(t)}};
     let domain=Handle{identity:bare.domain,row:literal(bare.syntax.domain)};
     let body=Handle{identity:bare.body,row:match bare.syntax.body {
-        super::Fiber::Variable(i)=>Row::Complex(Extra::Variable(i,bare.syntax.domain)),super::Fiber::Literal(a)=>literal(a)}};
-    proof {for_bare(s,o@);literal_backed(s,o@,ed,p.shape.domain);literal_backed(s,o@,c,t);
+        super::Fiber::Variable(i)=>Row::Complex(Extra::Variable(i,p.shape.domain)),super::Fiber::Literal(a)=>literal(a)}};
+    proof {for_bare(s,o@);literal_backed(s,o@,ed,p.shape.domain);
+        if let super::Fiber::Literal(t)=p.shape.fiber {literal_backed(s,o@,c,t);}
         literal_backed(s,o@,bare.domain,bare.syntax.domain);
         if let super::Fiber::Literal(b)=bare.syntax.body {literal_backed(s,o@,bare.body,b);}
     }
