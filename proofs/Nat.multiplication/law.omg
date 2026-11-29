@@ -6,7 +6,7 @@ public data Nat {
 }
 
 // Lean's Nat.add recurses on its second argument.
-machine add(a: Nat, b: Nat) -> Nat
+public machine add(a: Nat, b: Nat) -> Nat
 terminates by b
 {
     transition b {
