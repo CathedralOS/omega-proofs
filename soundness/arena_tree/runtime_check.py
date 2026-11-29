@@ -31,6 +31,7 @@ CASES = {
 def fixture(output):
     physical_decls = {"names": [], "exposure": []}
     level = None
+    budgets = None
     grants = None
     prefix = None
     rows = {}
@@ -67,6 +68,8 @@ def fixture(output):
             grants = numbers(args)
         elif tag == "level" and current == "exposure" and level is None:
             (level,) = numbers(args)
+        elif tag == "budget" and current == "exposure" and budgets is None and len(args) == 3:
+            budgets = numbers(args)
         elif tag == "declaration" and current in physical_decls:
             kind, arity = numbers(args[:2])
             if kind not in (0, 1):
@@ -94,7 +97,7 @@ def fixture(output):
         raise ValueError("Missing compiled assumption report")
     if prefix is None:
         raise ValueError("Missing declaration type and body inference results")
-    if level is None or not all(physical_decls.values()):
+    if level is None or budgets is None or not all(physical_decls.values()):
         raise ValueError("Missing sort result or declaration rows")
     declarations = [
         f"private def {name} : Rows := [{','.join(values)}]"
@@ -107,6 +110,8 @@ def fixture(output):
         .replace("@@ROWS@@", "\n".join(declarations))
         .replace("@@GRANTS@@", str(grants))
     )
+    for label, value in zip(("PAIR_BUDGET", "LEFT_REMAIN", "RIGHT_REMAIN"), budgets, strict=True):
+        src = src.replace("@@" + label + "@@", str(value))
     for name, labels in CASES.items():
         for label, value in zip(labels, roots[name], strict=True):
             src = src.replace("@@" + label + "@@", value)
@@ -285,6 +290,14 @@ def check(lean, compiler, out, modules):
     mir = compile_mir(compiler)
     signature_check.check(run, compiler, CACHE, mir)
     sort_calls.check(run, compiler, CACHE, mir)
+    machine = check_module(
+        run, "RuntimeHeadMachine",
+        {ns + "HeadMachine." + name: ("propext",) for name in ("evaluate_trace", "returned", "sort_evidence")},
+        CACHE,
+    )
+    reject_in_theorem(
+        run, machine, "ReturnNormalizerInput", "Returned read ds h head", "Returned read ds h h", "returned",
+    )
     receiver = check_module(
         run, "RuntimeReceiver", {ns + "authorized_ordinary_writes": usual}, CACHE
     )
@@ -322,7 +335,7 @@ def check(lean, compiler, out, modules):
     heads = check_module(
         run, "RuntimeHeadCheck",
         {ns + "Root." + t: usual for t in (
-            "returned_heads_convert", "checked_returned_heads", "authorized_returned_heads",
+            "returned_heads_convert", "comparison_converts", "checked_returned_heads", "authorized_returned_heads",
         )}, CACHE,
     )
     reject_in_theorem(
@@ -330,9 +343,33 @@ def check(lean, compiler, out, modules):
         "⟨leftHead,leftHead,carrier⟩", "returned_heads_convert",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
-    status, log = run("RuntimeExample", fixture(output))
+    example = fixture(output)
+    status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
+    # Evaluate the same public observations with a fresh budget for the right.
+    # Conversion can still be logically valid while the budget contract breaks.
+    declaration = heads[heads.index("def compareHeads "):heads.index("theorem comparison_converts ")]
+    declaration = declaration.replace("def compareHeads ", "def resetComparisonBudget ")
+    declaration = declaration.replace("(l,remaining,mid)", "(l,_remaining,mid)")
+    before = "ops rightFuel q.right remaining mid"
+    if declaration.count(before) != 1:
+        raise ValueError("Expected one shared right-hand budget")
+    declaration = declaration.replace(before, "ops rightFuel q.right budget mid")
+    example = example.replace(
+        "namespace Omega.Strengthening.Runtime.Example",
+        "namespace Omega.Strengthening.Runtime.Root\n"
+        "open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck\n"
+        + declaration + "\nend Omega.Strengthening.Runtime.Root\n"
+        "namespace Omega.Strengthening.Runtime.Example",
+        1,
+    ).replace("Root.compareHeads ", "Root.resetComparisonBudget ")
+    assertions = [i for i, s in enumerate(example.splitlines(), 1) if s.startswith("example : compareReductions ")]
+    status, log = run("ResetRightBudget", example)
+    if (len(assertions) != 2 or not status or log.count(": error:") != 2
+            or any(f".lean:{line}:" not in log for line in assertions)
+            or log.count("proved that the proposition") != 2):
+        raise RuntimeError("A reset budget must change both budget observations:\n" + log)
 
 
 if __name__ == "__main__":

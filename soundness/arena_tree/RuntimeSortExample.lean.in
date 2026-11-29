@@ -6,24 +6,35 @@ private def compareRows (a b : Key) := do
   let ds ← projectDeclarations v sortDeclarations
   return Root.equalRows v ds ⟨a,b,@@SORT_DOMAIN@@⟩
 
--- Declaration 1 has inferred type constant 0. Its definition applies the
--- identity to U2, so reducing the variable body must return the argument.
-private theorem sortHistory : HeadReduction.Returned sortRead sortDeclarations @@SORT_INFERRED@@ @@SORT_HEAD@@ := by
-  have body : Reads sortRead @@SORT_BODY@@ (.var 0) := .var rfl
-  have argument : Reads sortRead @@SORT_ARGUMENT@@ (.univ @@SORT_LEVEL@@) := .univ rfl
-  have result : Reads sortRead @@SORT_HEAD@@ (.univ @@SORT_LEVEL@@) := .univ rfl
-  have sub : PhysicalReplace sortRead @@SORT_BODY@@ @@SORT_ARGUMENT@@ @@SORT_HEAD@@ := by
-    intro b x original supplied
-    cases unique_read original body
-    cases unique_read supplied argument
-    exact result
-  exact .cons (.delta (i:=0) (e:=sortDeclarations[0]) (body:=@@SORT_BETA@@)
-      rfl rfl rfl)
-    (.cons (.down (f:=@@SORT_LAMBDA@@) (arg:=@@SORT_ARGUMENT@@) rfl)
-      (.cons (.stop (.lambda (a:=@@SORT_DOMAIN@@) (b:=@@SORT_BODY@@) rfl))
-        (.cons (.beta (old:=@@SORT_LAMBDA@@) (a:=@@SORT_DOMAIN@@) (body:=@@SORT_BODY@@)
-          (arg:=@@SORT_ARGUMENT@@) rfl rfl sub)
-          (.cons (.stop (.sort (l:=@@SORT_LEVEL@@) rfl)) .done))))
+private def sortOps : HeadMachine.Operations Nat where
+  instantiateEmpty b calls := (if b = @@SORT_BETA@@ then some b else none,calls+1)
+  substitute b x calls :=
+    if b = @@SORT_BODY@@ ∧ x = @@SORT_ARGUMENT@@ then some (@@SORT_HEAD@@,calls+1) else none
+  insertApply _ _ _ := none
+
+private theorem sortPrimitives : HeadMachine.PrimitiveReads sortRead sortOps := by
+  constructor
+  · intro b s h last ok
+    by_cases eq : b = @@SORT_BETA@@ <;> simp_all [sortOps]
+  · intro b x s h last ok
+    by_cases operands : b = @@SORT_BODY@@ ∧ x = @@SORT_ARGUMENT@@
+    · obtain ⟨rfl,rfl⟩ := operands
+      simp [sortOps] at ok
+      obtain ⟨rfl,rfl⟩ := ok
+      intro t a body arg
+      cases unique_read body (Reads.var (by rfl) : Reads sortRead @@SORT_BODY@@ (.var 0))
+      cases unique_read arg (Reads.univ (by rfl) : Reads sortRead @@SORT_ARGUMENT@@ (.univ @@SORT_LEVEL@@))
+      exact .univ rfl
+    · simp [sortOps,operands] at ok
+  · intro f x s h last ok
+    cases ok
+
+-- Both handles and the remaining contraction budget come from the Rust run.
+private theorem sortHistory : HeadReduction.Returned sortRead sortDeclarations @@SORT_INFERRED@@ @@SORT_HEAD@@ :=
+  HeadMachine.returned sortPrimitives (fuel:=6) (budget:=@@PAIR_BUDGET@@) (s:=0)
+    (left:=@@LEFT_REMAIN@@) (last:=2) (by decide)
+
+example : HeadMachine.normalize sortRead sortDeclarations sortOps 6 @@SORT_INFERRED@@ 1 0 = none := by decide
 
 example : ¬ PhysicalReplace sortRead @@SORT_BODY@@ @@SORT_BODY@@ @@SORT_HEAD@@ := by
   intro wrong
@@ -54,9 +65,18 @@ example : ∃ v ds, reindex sortRead (exposure.map Prod.fst) = some v ∧
   have same : Root.equalRows v ds ⟨@@SORT_HEAD@@,@@SORT_REQUESTED@@,@@SORT_DOMAIN@@⟩ = true := by
     simpa [compareRows,live,packed] using equal
   have rhs : HeadReduction.Returned sortRead sortDeclarations @@SORT_REQUESTED@@ @@SORT_REQUESTED@@ :=
-    .cons (.stop (.sort (l:=@@SORT_LEVEL@@) rfl)) .done
+    HeadMachine.returned sortPrimitives (fuel:=2) (budget:=0) (s:=2) (left:=0) (last:=2) (by decide)
   exact ⟨v,ds,live,packed,HeadReduction.sort_checked live packed typed sortHistory rfl,
     Root.returned_heads_convert live packed sortHistory rhs same (.const rfl) (.univ rfl)⟩
+
+private def compareReductions (budget : Nat) := do
+  let v ← reindex sortRead (exposure.map Prod.fst)
+  let ds ← projectDeclarations v sortDeclarations
+  Root.compareHeads sortRead sortDeclarations v ds sortOps
+    ⟨@@SORT_INFERRED@@,@@SORT_BETA@@,@@SORT_DOMAIN@@⟩ 6 5 budget 0
+
+example : compareReductions @@PAIR_BUDGET@@ = some (true,@@RIGHT_REMAIN@@,3) := by decide
+example : compareReductions (@@PAIR_BUDGET@@ - 1) = none := by decide
 
 example : (@@SORT_HEAD@@ : Key) ≠ @@SORT_REQUESTED@@ := by decide
 example : compareRows @@SORT_INFERRED@@ @@SORT_REQUESTED@@ = some false := by decide
