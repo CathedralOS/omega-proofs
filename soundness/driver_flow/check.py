@@ -8,6 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from soundness.driver_flow.application_values import check_application
 from soundness.driver_flow.cache import check_cache
 from soundness.driver_flow.certify import lean_rules, rules
 from soundness.driver_flow.comparison_callbacks import callback_summary, summarize
@@ -184,6 +185,9 @@ def check_mir(lean, out, typing, term, mir):
     for name in ("Scheduler", "Scopes"):
         run_lean(lean, out, name, (HERE / (name + ".lean")).read_text(encoding="utf8"))
     log = run_lean(lean, out, "Compiled", source)
+    report["application_operands"] = check_application(
+        lean, out, s, body, typing, term, run_lean, change_block
+    )
     report["inference_handles"] = check_values(
         lean, out, s, body, typing, term, mir, run_lean, change_block
     )

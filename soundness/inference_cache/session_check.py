@@ -86,7 +86,7 @@ def check_session_cache(lean, out, module_dirs):
     reject_in_theorem(
         run, binders, "UseBodyAsItsType",
         ".pi result (read_exact.mp da) (read_exact.mp dy)",
-        ".pi result (read_exact.mp da) (read_exact.mp db)", "binder_writer",
+        ".pi result (read_exact.mp da) (read_exact.mp db)", "lambda_writer",
     )
     reject_in_theorem(
         run,

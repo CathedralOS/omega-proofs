@@ -114,6 +114,23 @@ fn main() {
         key(app)
     );
 
+    let applied = arena.insert(Term::Apply {
+        function: polymorphic,
+        argument: var,
+    });
+    let actual = infer_type(
+        &mut arena,
+        &Context::empty().extend(u),
+        applied,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    println!("physical case application");
+    let mut application_rows = Vec::new();
+    emit(&arena, applied, &mut application_rows);
+    emit(&arena, actual, &mut application_rows);
+    println!("physical roots {} {}", key(applied), key(actual));
+
     let mut raw = Arena::<Term>::new();
     let old = raw.insert(Term::Variable(99));
     let domain = raw.insert(Term::Sort(Sort::Type(Level::Constant(3))));

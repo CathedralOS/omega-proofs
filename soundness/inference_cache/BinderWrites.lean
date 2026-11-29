@@ -22,11 +22,12 @@ inductive BinderRead (g : Graph) : Locals → Fin g.size → Fin g.size → Prop
 private theorem sort_read {g : Graph} {n i : Nat} {h : Fin g.size} (eq : get g h = .sort i) :
     readTerm g g.size n h = some (.univ i) := read_exact.mpr (.sort eq)
 
-theorem binder_writer (evidence : BinderRead g locals h k) :
-    TypedHandles g (signature g) locals h k := by
-  induction evidence with
-  | leaf leaf => exact leaf_writer leaf
-  | pi A subject domain _ domainSort _ bodySort result ia ib =>
+theorem pi_writer {locals : Locals} (A : Tm locals.depth) (subject : get g h = .pi a b)
+    (domain : readTerm g g.size locals.depth a = some A)
+    (ia : TypedHandles g s locals a x) (domainSort : get g x = .sort i)
+    (ib : TypedHandles g s ⟨locals.depth+1,.ext locals.ctx A⟩ b y)
+    (bodySort : get g y = .sort j) (result : get g k = .sort (max i j)) :
+    TypedHandles g s locals h k := by
     obtain ⟨_,_,da,dx,dt⟩ := ia
     obtain ⟨_,_,db,dy,bt⟩ := ib
     obtain rfl := Option.some.inj (da.symm.trans domain)
@@ -34,13 +35,24 @@ theorem binder_writer (evidence : BinderRead g locals h k) :
     obtain rfl := Option.some.inj (dy.symm.trans (sort_read bodySort))
     exact ⟨_,_,read_exact.mpr (.pi subject (read_exact.mp da) (read_exact.mp db)),
       sort_read result,.pi dt .refl bt .refl⟩
-  | lam A subject domain _ domainSort _ result ia ib =>
+theorem lambda_writer {locals : Locals} (A : Tm locals.depth) (subject : get g h = .lambda a b)
+    (domain : readTerm g g.size locals.depth a = some A)
+    (ia : TypedHandles g s locals a x) (domainSort : get g x = .sort i)
+    (ib : TypedHandles g s ⟨locals.depth+1,.ext locals.ctx A⟩ b y) (result : get g k = .pi a y) :
+    TypedHandles g s locals h k := by
     obtain ⟨_,_,da,dx,dt⟩ := ia
     obtain ⟨_,_,db,dy,bt⟩ := ib
     obtain rfl := Option.some.inj (da.symm.trans domain)
     obtain rfl := Option.some.inj (dx.symm.trans (sort_read domainSort))
     exact ⟨_,_,read_exact.mpr (.lam subject (read_exact.mp da) (read_exact.mp db)),
       read_exact.mpr (.pi result (read_exact.mp da) (read_exact.mp dy)),.lam dt .refl bt⟩
+
+theorem binder_writer (evidence : BinderRead g locals h k) :
+    TypedHandles g (signature g) locals h k := by
+  induction evidence with
+  | leaf leaf => exact leaf_writer leaf
+  | pi A h a _ i _ j k x y => exact pi_writer A h a x i y j k
+  | lam A h a _ i _ k x y => exact lambda_writer A h a x i y k
 
 theorem inferred_from_binder_writes (past : History g (signature g) limit scopes initial)
     (wanted : Seen g limit scopes q)

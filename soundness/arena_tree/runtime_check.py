@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from soundness.arena_tree.check import run_public
+from soundness.driver_flow import application_map
 from soundness.strengthening.grant_consistency_check import (
     check_module,
     module_runner,
@@ -15,6 +16,7 @@ CACHE = HERE.parent / "inference_cache"
 CASES = {
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
+    "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
     "dangling": ("DANGLING",),
     "names": ("ALIAS", "GOAL"),
 }
@@ -161,6 +163,36 @@ def check(lean, compiler, out, modules):
         "Reads read entry.type x → Reads read k x",
         "Reads read k x → Reads read k x",
         "named_result",
+    )
+    application_map.check(run)
+    app = check_module(
+        run,
+        "ApplicationWrites",
+        {
+            ns + "erase_plug": ("propext", "Quot.sound"),
+            ns + "replaced_from_heap": ("propext", "Quot.sound"),
+            **{
+                ns + name: usual
+                for name in (
+                    "read_replaced",
+                    "heap_application_write",
+                    "application_write",
+                    "compiled_application_history",
+                    "arena_application_return",
+                    "semantic_application_write",
+                )
+            },
+        },
+        CACHE,
+    )
+    application_map.reject_capture(run, app)
+    reject_in_theorem(
+        run,
+        app,
+        "ReturnApplicationSubject",
+        "q.context q.term k :=",
+        "q.context q.term q.term :=",
+        "arena_application_return",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
     status, log = run("RuntimeExample", fixture(output))

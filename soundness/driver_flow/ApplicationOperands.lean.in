@@ -1,0 +1,17 @@
+namespace Omega.DriverFlow.Application
+
+structure Operands (H : Type) where
+  domain : H
+  codomain : H
+  argument : H
+  argumentType : H
+
+def selectedBody (q : Operands H) := q.@BODY@
+def selectedArgument (q : Operands H) := q.@ARG@
+def compared (q : Operands H) := (q.@LEFT@, q.@RIGHT@)
+
+theorem selected_body (q : Operands H) : selectedBody q = q.codomain := by rfl
+theorem selected_argument (q : Operands H) : selectedArgument q = q.argument := by rfl
+theorem compared_types (q : Operands H) : compared q = (q.argumentType,q.domain) := by rfl
+
+end Omega.DriverFlow.Application

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from soundness.driver_flow import application_substitution
 from soundness.ground.driver import change_in_module, function_receiver
 from soundness.importing import physical_receiver
 from soundness.iota_family_type import physical_builder, physical_prefix
@@ -38,8 +39,9 @@ def attach(compiler, receiver):
 
 
 def check(verus, compiler, out, receiver):
-    code = attach(compiler, receiver)
+    code = application_substitution.attach(attach(compiler, receiver), compiler)
     physical_receiver.check_projected(verus, out, code)
+    application_substitution.controls(verus, compiler, out / "application-result", code)
     physical_builder.controls(verus,compiler,code,out/"recursor-builder")
     physical_leaves.check(verus, compiler, code, out / "ordinary-leaves")
     binder_results.controls(verus, compiler, code, out / "binder-results")
