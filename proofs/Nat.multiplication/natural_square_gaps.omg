@@ -1,0 +1,209 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use integer_sqrt.omg as sqrt;
+use square_order.omg as order;
+use natural_square_roots.omg as bounds;
+
+machine deficit(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|sqrt|::choose(|sqrt|::gap(|sqrt|::next(|sqrt|::next(prev))), deficit(prev), |sqrt|::next(deficit(prev))))
+    }
+}
+
+machine advance_deficit(flag: |nat|::Nat, r: |nat|::Nat, d: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|order|::bump(flag, r), |sqrt|::choose(flag, d, |sqrt|::next(d))), |sqrt|::next(|nat|::add(r, d)))
+{
+    transition flag {
+        |nat|::Nat::Zero -> |nat|::succ_add(r, d),
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine root_below_input(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::next(n), |nat|::add(|sqrt|::root(|sqrt|::next(|sqrt|::next(n))), deficit(n)))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(m: |nat|::Nat) {
+    root_below_input(m);
+    advance_deficit(|sqrt|::gap(|sqrt|::next(|sqrt|::next(m))), |sqrt|::root(|sqrt|::next(|sqrt|::next(m))), deficit(m));
+    }
+}
+
+machine root_allowance(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (positive_allowance(prev))
+    }
+}
+
+machine positive_allowance(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|sqrt|::next(deficit(prev)))
+    }
+}
+
+public machine root_at_most_input(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(n, |nat|::add(|sqrt|::root(n), root_allowance(n)))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> positive(prev)
+    }
+    machine positive(m: |nat|::Nat) {
+    transition m {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> finish(prev)
+    }
+    }
+    machine finish(k: |nat|::Nat) {
+    root_below_input(k);
+    }
+}
+
+public machine floor_upper_sum(k: |nat|::Nat, r: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::twice(k), |nat|::add(g, r))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::mul(|sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |nat|::add(|order|::floor_input(k, r), g))
+{
+    |bounds|::upper_square(k, r, g);
+    |sqrt|::square_product_step(|sqrt|::root(|order|::floor_input(k, r)));
+    |nat|::add_assoc(|nat|::mul(|sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r)));
+    |nat|::succ_add(|order|::floor_input(k, r), g);
+    |order|::chain(|sqrt|::next(|nat|::add(|nat|::add(|nat|::mul(|sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r)))), |nat|::mul(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))), |sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |nat|::add(|sqrt|::next(|order|::floor_input(k, r)), g));
+    |order|::chain(|sqrt|::next(|nat|::add(|nat|::add(|nat|::mul(|sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r)))), |nat|::add(|sqrt|::next(|order|::floor_input(k, r)), g), |sqrt|::next(|nat|::add(|order|::floor_input(k, r), g)));
+    |bounds|::peel(|nat|::add(|nat|::add(|nat|::mul(|sqrt|::root(|order|::floor_input(k, r)), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |sqrt|::root(|order|::floor_input(k, r))), |nat|::add(|order|::floor_input(k, r), g));
+}
+
+public machine left_factor(n: |nat|::Nat, k: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |nat|::mul(k, |nat|::add(k, d)))
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::root(n), |nat|::add(k, |order|::root_gain(|nat|::mul(k, k), |nat|::mul(k, d))))
+{
+    |nat|::mul_add(k, k, d);
+    |order|::chain(n, |nat|::mul(k, |nat|::add(k, d)), |nat|::add(|nat|::mul(k, k), |nat|::mul(k, d)));
+    |bounds|::product_bound(k, n, |nat|::mul(k, d));
+}
+
+public machine right_factor(n: |nat|::Nat, k: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |nat|::mul(|nat|::add(k, d), k))
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::root(n), |nat|::add(k, |order|::root_gain(|nat|::mul(k, k), |nat|::mul(k, d))))
+{
+    |nat|::mul_add(k, k, d);
+    |nat|::mul_comm(|nat|::add(k, d), k);
+    |order|::chain(|nat|::mul(|nat|::add(k, d), k), |nat|::mul(k, |nat|::add(k, d)), |nat|::add(|nat|::mul(k, k), |nat|::mul(k, d)));
+    |order|::chain(n, |nat|::mul(|nat|::add(k, d), k), |nat|::add(|nat|::mul(k, k), |nat|::mul(k, d)));
+    |bounds|::product_bound(k, n, |nat|::mul(k, d));
+}
+
+public machine logarithm_lower()
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::pow(|sqrt|::next(|sqrt|::one()), |sqrt|::one()), |sqrt|::next(|sqrt|::one()))
+{}
+
+public machine logarithm_upper()
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::pow(|sqrt|::next(|sqrt|::one()), |sqrt|::next(|sqrt|::one())), |nat|::add(|sqrt|::next(|sqrt|::next(|sqrt|::one())), |sqrt|::one()))
+{}
+
+machine zero_or_one(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|sqrt|::one())
+    }
+}
+
+machine impossible_successor(q: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::next(q))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
+{
+    same_tag(|nat|::Nat::Zero, |sqrt|::next(q));
+}
+
+machine same_tag(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(zero_or_one(a), zero_or_one(b))
+{}
+
+public machine no_integer_between(m: |nat|::Nat, t: |nat|::Nat, d: |nat|::Nat, e: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(t, |nat|::add(m, |sqrt|::next(d))),
+        |proof|::Identity::<|nat|::Nat>(|sqrt|::next(m), |nat|::add(t, |sqrt|::next(e)))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
+{
+    |order|::same_add(t, |nat|::add(m, |sqrt|::next(d)), |sqrt|::next(e));
+    |nat|::add_assoc(m, |sqrt|::next(d), |sqrt|::next(e));
+    |order|::chain(|sqrt|::next(m), |nat|::add(t, |sqrt|::next(e)), |nat|::add(|nat|::add(m, |sqrt|::next(d)), |sqrt|::next(e)));
+    |order|::chain(|sqrt|::next(m), |nat|::add(|nat|::add(m, |sqrt|::next(d)), |sqrt|::next(e)), |nat|::add(m, |nat|::add(|sqrt|::next(d), |sqrt|::next(e))));
+    |difference|::add_sub_cancel_left(m, |sqrt|::one());
+    |difference|::add_sub_cancel_left(m, |nat|::add(|sqrt|::next(d), |sqrt|::next(e)));
+    |bounds|::same_subtract(|sqrt|::next(m), |nat|::add(m, |nat|::add(|sqrt|::next(d), |sqrt|::next(e))), m);
+    |order|::chain(|sqrt|::one(), |difference|::sub(|sqrt|::next(m), m), |difference|::sub(|nat|::add(m, |nat|::add(|sqrt|::next(d), |sqrt|::next(e))), m));
+    |order|::chain(|sqrt|::one(), |difference|::sub(|nat|::add(m, |nat|::add(|sqrt|::next(d), |sqrt|::next(e))), m), |nat|::add(|sqrt|::next(d), |sqrt|::next(e)));
+    |bounds|::peel(|nat|::Nat::Zero, |nat|::add(|sqrt|::next(d), e));
+    |nat|::succ_add(d, e);
+    |order|::chain(|nat|::Nat::Zero, |nat|::add(|sqrt|::next(d), e), |sqrt|::next(|nat|::add(d, e)));
+    impossible_successor(|nat|::add(d, e));
+}
+
+// A square inside the interval for m must be its first element.
+machine square_remainder(m: |nat|::Nat, r: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::root(|nat|::add(|nat|::mul(m, m), r)), m),
+        |proof|::Identity::<|nat|::Nat>(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, r)
+{
+    |sqrt|::root_of_product(t);
+    |sqrt|::root_at_equal(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r));
+    |order|::chain(t, |sqrt|::root(|nat|::mul(t, t)), |sqrt|::root(|nat|::add(|nat|::mul(m, m), r)));
+    |order|::chain(t, |sqrt|::root(|nat|::add(|nat|::mul(m, m), r)), m);
+    |order|::equal_squares(t, m);
+    |order|::chain(|nat|::mul(m, m), |nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r));
+    |bounds|::same_subtract(|nat|::mul(m, m), |nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m));
+    |difference|::sub_self(|nat|::mul(m, m));
+    |difference|::add_sub_cancel_left(|nat|::mul(m, m), r);
+    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::mul(m, m), |nat|::mul(m, m)), |difference|::sub(|nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m)));
+    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m)), r);
+}
+
+public machine no_square_between(m: |nat|::Nat, q: |nat|::Nat, g: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::twice(m), |nat|::add(g, |sqrt|::next(q))),
+        |proof|::Identity::<|nat|::Nat>(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
+{
+    |bounds|::after_product(m, |sqrt|::next(q), g);
+    square_remainder(m, |sqrt|::next(q), t);
+    impossible_successor(q);
+}
+
+public machine no_power_between(m: |nat|::Nat, q: |nat|::Nat, g: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::twice(m), |nat|::add(g, |sqrt|::next(q))),
+        |proof|::Identity::<|nat|::Nat>(|nat|::pow(t, |sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(m, |sqrt|::next(|sqrt|::one())), |sqrt|::next(q)))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
+{
+    |nat|::pow_two(t);
+    |nat|::pow_two(m);
+    |order|::same_add(|nat|::pow(m, |sqrt|::next(|sqrt|::one())), |nat|::mul(m, m), |sqrt|::next(q));
+    |order|::chain(|nat|::mul(t, t), |nat|::pow(t, |sqrt|::next(|sqrt|::one())), |nat|::add(|nat|::pow(m, |sqrt|::next(|sqrt|::one())), |sqrt|::next(q)));
+    |order|::chain(|nat|::mul(t, t), |nat|::add(|nat|::pow(m, |sqrt|::next(|sqrt|::one())), |sqrt|::next(q)), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)));
+    no_square_between(m, q, g, t);
+}
+
+public machine next_square_bound(k: |nat|::Nat, r: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::twice(k), |nat|::add(g, r))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))), |nat|::add(|sqrt|::next(|sqrt|::next(|order|::floor_input(k, r))), |nat|::add(g, |sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))))))
+{
+    |bounds|::upper_square(k, r, g);
+    |sqrt|::square_product_step(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))));
+    |order|::same_add(|nat|::mul(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))), |sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |nat|::add(|sqrt|::next(|order|::floor_input(k, r)), g), |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))));
+    |nat|::add_assoc(|sqrt|::next(|order|::floor_input(k, r)), g, |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))));
+    |nat|::succ_add(|sqrt|::next(|order|::floor_input(k, r)), |nat|::add(g, |sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))));
+    |order|::chain(|nat|::mul(|sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))), |nat|::add(|nat|::mul(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))), |sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))))), |nat|::add(|nat|::add(|sqrt|::next(|order|::floor_input(k, r)), g), |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))))));
+    |order|::chain(|nat|::mul(|sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))), |nat|::add(|nat|::add(|sqrt|::next(|order|::floor_input(k, r)), g), |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))))), |nat|::add(|sqrt|::next(|order|::floor_input(k, r)), |nat|::add(g, |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))))));
+    |order|::chain(|nat|::mul(|sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))), |sqrt|::next(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))), |nat|::add(|sqrt|::next(|order|::floor_input(k, r)), |nat|::add(g, |sqrt|::next(|sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r))))))), |nat|::add(|sqrt|::next(|sqrt|::next(|order|::floor_input(k, r))), |nat|::add(g, |sqrt|::twice(|sqrt|::next(|sqrt|::root(|order|::floor_input(k, r)))))));
+}

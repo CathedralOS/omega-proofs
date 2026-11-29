@@ -1025,6 +1025,180 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def natural_square_root_ports():
+    module = "Mathlib.Data.Nat.Sqrt"
+    one, zero = "|sqrt|::one()", "|nat|::Nat::Zero"
+    def succ(x):
+        return f"|sqrt|::next({x})"
+    def root(x):
+        return f"|sqrt|::root({x})"
+    def add(a, b):
+        return f"|nat|::add({a}, {b})"
+    def square(x):
+        return f"|nat|::mul({x}, {x})"
+    def power(x):
+        return f"|nat|::pow({x}, {succ(one)})"
+    def eq(x, y):
+        return f"|proof|::Identity::<|nat|::Nat>({x}, {y})"
+    def result(machine, x, y, following=""):
+        original = "ensures " + eq(x, y) + following
+        replacement = "ensures " + eq(x, succ(y)) + following
+        return NegativeControl(original, replacement, (f"cannot prove ensures contract for `{machine}`",
+                                                       "no available equality proves"))
+    def missing(machine, before, after):
+        return NegativeControl(before, after, (f"cannot prove ensures contract for `{machine}`", "a cited law's premise"))
+    fi = "|order|::floor_input(k, r)"
+    fn = root(fi)
+    one_step = f"|sqrt|::choose(|sqrt|::gap(n), {zero}, {one})"
+    controls = {
+        "root_zero": result("root_zero", root(zero), zero),
+        "root_one": result("root_one", root(one), one),
+        "root_two": result("root_two", root(succ(one)), one),
+        "monotone": result("monotone", root(add("n", "d")), add(root("n"), "|order|::root_gain(n, d)")),
+        "successor_bound": result("successor_bound", succ(root("n")), add(root(succ("n")), one_step)),
+        "below_three": result("below_three", succ(succ(one)), add(fi, "g")),
+        "root_of_zero": result("root_of_zero", root("n"), zero),
+        "root_one_lt_two": result("root_one_lt_two", succ(root("n")), succ(one)),
+        "self_factor": result("self_factor", square("n"), add("n", succ("d"))),
+        "initial_square": result("initial_square", add(square("k"), "r"), add(square("k"), "r")),
+    }
+    room = eq("|sqrt|::twice(k)", add("g", "r"))
+    for kind, family, operation in [("product", "square", square), ("power", "power", power)]:
+        at, after = "at_" + kind, "after_" + kind
+        controls[at] = result(at, root(operation("k")), "k")
+        floor_claim = eq(root(add(operation("k"), "r")), "k")
+        controls[after] = NegativeControl(f"requires {room}\nensures {floor_claim}", "ensures " + floor_claim,
+                                          (f"cannot prove ensures contract for `{after}`", "a cited law's premise"))
+        for name, conclusion in [("lower_" + family, eq(fi, add(operation(fn), "r"))),
+                                 ("upper_" + family, eq(operation(succ(fn)), add(succ(fi), "g")))]:
+            claim = "ensures " + conclusion
+            controls[name] = missing(name, f"requires {room}\n" + claim, claim)
+        witness, use = family + "_witness", family + "_of_witness"
+        observed = f"|sqrt|::square_value({zero}, {root('n')})" if family == "square" else power(root("n"))
+        controls[witness] = result(witness, observed, "n", "\n{}")
+        premise = eq(operation("k"), "n")
+        claim = "ensures " + eq(operation(root("n")), "n")
+        controls[use] = missing(use, f"requires {premise}\n" + claim, claim)
+        forward, reverse = "bound_" + kind, kind + "_bound"
+        controls[forward] = result(forward, fi, add(operation("a"), add("|order|::square_gain(a, d)", "r")))
+        premise = eq("n", add(operation("a"), "d"))
+        conclusion = eq(root("n"), add("a", f"|order|::root_gain({square('a')}, d)"))
+        controls[reverse] = NegativeControl(f"requires {premise}\nensures {conclusion}", "ensures " + conclusion,
+                                            (f"cannot prove ensures contract for `{reverse}`", "a cited law's premise"))
+
+    # Removing a defining interval bound produces an input from the next square.
+    # Removing the zero-root condition admits any nonzero square.
+    claim = "ensures " + eq(fi, zero) + "\n{\n    |order|::floor_root"
+    before = "requires " + room + ",\n        " + eq(fn, zero) + "\n" + claim
+    controls["at_zero_interval"] = missing("at_zero_interval", before, "requires " + room + "\n" + claim)
+    claim = "ensures " + eq(square(succ("k")), add(succ(add(square("k"), "r")), "g"))
+    controls["normalize_upper_gap"] = missing("normalize_upper_gap", f"requires {room}\n" + claim, claim)
+
+    gap_controls = {}
+    for name, x, y in [("root_below_input", succ("n"), add(root(succ(succ("n"))), "deficit(n)")),
+                       ("root_at_most_input", "n", add(root("n"), "root_allowance(n)")),
+                       ("logarithm_lower", f"|nat|::pow({succ(one)}, {one})", succ(one)),
+                       ("logarithm_upper", f"|nat|::pow({succ(one)}, {succ(one)})", add(succ(succ(one)), one))]:
+        gap_controls[name] = [result(name, x, y)]
+    for machine, first, second in [("left_factor", "k", add("k", "d")), ("right_factor", add("k", "d"), "k")]:
+        premise = eq("n", f"|nat|::mul({first}, {second})")
+        gap_controls[machine] = [missing(machine, "requires " + premise + "\n", "")]
+    for machine, left, right in [
+        ("no_integer_between", eq("t", add("m", succ("d"))), eq(succ("m"), add("t", succ("e")))),
+        ("no_square_between", eq("|sqrt|::twice(m)", add("g", succ("q"))), eq(square("t"), add(square("m"), succ("q")))),
+        ("no_power_between", eq("|sqrt|::twice(m)", add("g", succ("q"))), eq(power("t"), add(power("m"), succ("q")))),
+    ]:
+        before = f"requires {left},\n        {right}\n"
+        gap_controls[machine] = [missing(machine, before, f"requires {keep}\n") for keep in (left, right)]
+    for name in ["floor_upper_sum", "next_square_bound"]:
+        header = f"public machine {name}(k: |nat|::Nat, r: |nat|::Nat, g: |nat|::Nat)\n"
+        gap_controls[name] = [missing(name, header + "requires " + room + "\n", header)]
+
+    order_controls = {}
+    for machine, before, after in [
+        ("exclude_opposite", "le, a, b, F, opposite));", "le, b, a, F, opposite));"),
+        ("strict_of_exclusion", "retain_back::<u, v, A>(le, a, b)), no);", "retain_back::<u, v, A>(le, b, a)), no);"),
+    ]:
+        order_controls[machine] = NegativeControl(before, after, (f"mathematical declaration `{machine}`",
+                                                                 "ArgumentTypeMismatch"))
+
+    def port(suffix, wrapper, methods):
+        name = "Nat." + suffix
+        if "." in suffix:
+            name = f"_private.{module}.0.{name}"
+        machines = methods.split()
+        directory = "Nat.multiplication"
+        source = "natural_square_roots.omg"
+        dependencies = ("law.omg", "subtraction.omg", "integer_sqrt.omg", "square_order.omg")
+        if machines[0] in gap_controls:
+            selected = [c for m in machines for c in gap_controls[m]]
+            source = "natural_square_gaps.omg"
+            dependencies += ("natural_square_roots.omg",)
+        elif machines[0] in order_controls:
+            selected = [order_controls[m] for m in machines]
+            directory, source, dependencies = "LinearOrder.complement", "law.omg", ()
+        else:
+            selected = [controls[m] for m in machines]
+        axioms = ("propext", "Classical.choice", "Quot.sound")
+        if suffix == "log2_two":
+            axioms = ("propext", "Quot.sound")
+        elif machines[0] in order_controls:
+            axioms = ("propext",)
+        return Port(name, "MathlibNaturalSqrt", "NaturalSqrt." + wrapper, selected, source_directory=directory,
+                    source_name=source, source_dependencies=dependencies, mathlib_module=module,
+                    axiom_dependencies=axioms, replay=False)
+
+    yield port("sqrt_zero", "sqrt_zero", "root_zero")
+    yield port("sqrt_one", "sqrt_one", "root_one")
+    yield port("sqrt_two", "sqrt_two", "root_two")
+    yield port("sqrt_le_sqrt", "sqrt_le_sqrt", "monotone")
+    yield port("sqrt_succ_le_succ_sqrt", "sqrt_succ_le_succ_sqrt", "successor_bound")
+    yield port("le_three_of_sqrt_eq_one", "le_three_of_sqrt_eq_one", "below_three")
+    yield port("sqrt_eq_zero", "sqrt_eq_zero", "at_zero_interval root_of_zero")
+    yield port("sqrt_pos", "sqrt_pos", "at_zero_interval root_of_zero")
+    yield port("sqrt_one._simp_1_1", "sqrt_one_simp1_1", "lower_square upper_square after_product")
+    yield port("sqrt_zero._simp_1_1", "sqrt_zero_simp1_1", "lower_square upper_square after_product")
+    yield port("sqrt_two._simp_1_1", "sqrt_two_simp1_1", "lower_square upper_square after_product")
+    yield port("sqrt_add_eq._proof_1_1", "sqrt_add_eq_proof1_1", "normalize_upper_gap")
+    yield port("sqrt_add_eq._proof_1_2", "sqrt_add_eq_proof1_2", "initial_square")
+    yield port("sqrt_eq_zero._proof_1_1", "sqrt_eq_zero_proof1_1", "at_zero_interval")
+    yield port("sqrt_eq_zero._proof_1_2", "sqrt_eq_zero_proof1_2", "root_of_zero")
+    yield port("le_three_of_sqrt_eq_one._proof_1_1", "le_three_of_sqrt_eq_one_proof1_1", "root_one_lt_two")
+    yield port("sqrt_lt_self._proof_1_1", "sqrt_lt_self_proof1_1", "self_factor")
+    yield port("lt_succ_sqrt'", "lt_succ_sqrtPow", "upper_power")
+    yield port("sqrt_le'", "sqrt_lePow", "lower_power")
+    yield port("sqrt_eq", "sqrt_eq", "at_product")
+    yield port("sqrt_add_eq", "sqrt_add_eq", "after_product")
+    yield port("eq_sqrt", "eq_sqrt", "lower_square upper_square after_product")
+    yield port("exists_mul_self", "exists_mul_self", "square_of_witness square_witness")
+    yield port("le_sqrt", "le_sqrt", "bound_product product_bound")
+    yield port("sqrt_lt", "sqrt_lt", "bound_product product_bound")
+    yield port("sqrt_mul_sqrt_lt_succ", "sqrt_mul_sqrt_lt_succ", "lower_square")
+    yield port("succ_le_succ_sqrt", "succ_le_succ_sqrt", "upper_square")
+    yield port("sqrt_lt._simp_1_2", "sqrt_lt_simp1_2", "bound_product product_bound")
+    yield port("sqrt_eq'", "sqrt_eqPow", "at_power")
+    yield port("sqrt_add_eq'", "sqrt_add_eqPow", "after_power")
+    yield port("eq_sqrt'", "eq_sqrtPow", "lower_power upper_power after_power")
+    yield port("exists_mul_self'", "exists_mul_selfPow", "power_of_witness power_witness")
+    yield port("le_sqrt'", "le_sqrtPow", "bound_power power_bound")
+    yield port("sqrt_lt'", "sqrt_ltPow", "bound_power power_bound")
+    yield port("sqrt_mul_sqrt_lt_succ'", "sqrt_mul_sqrt_lt_succPow", "lower_power")
+    yield port("succ_le_succ_sqrt'", "succ_le_succ_sqrtPow", "upper_power")
+    yield port("sqrt_lt'._simp_1_2", "sqrt_ltPow_simp1_2", "bound_power power_bound")
+    yield port("add_one_sqrt_le_of_ne_zero", "add_one_sqrt_le_of_ne_zero", "root_below_input")
+    yield port("sqrt_lt_self", "sqrt_lt_self", "root_below_input")
+    yield port("sqrt_le_self", "sqrt_le_self", "root_at_most_input")
+    yield port("sqrt_le_add", "sqrt_le_add", "floor_upper_sum")
+    yield port("le_sqrt_of_eq_mul", "le_sqrt_of_eq_mul", "left_factor right_factor")
+    yield port("log2_two", "log2_two", "logarithm_lower logarithm_upper")
+    yield port("not_exists_sq", "not_exists_sq", "no_square_between")
+    yield port("not_exists_sq'", "not_exists_sqPow", "no_power_between")
+    yield port("not_exists_sq._proof_1_1", "not_exists_sq_proof1_1", "no_integer_between")
+    yield port("sqrt_succ_le_succ_sqrt._proof_1_1", "sqrt_succ_le_succ_sqrt_proof1_1", "next_square_bound")
+    yield port("sqrt_lt._simp_1_1", "sqrt_lt_simp1_1", "exclude_opposite strict_of_exclusion")
+    yield port("sqrt_lt'._simp_1_1", "sqrt_ltPow_simp1_1", "exclude_opposite strict_of_exclusion")
+
+
 def integer_square_order_ports():
     ty, zero = "|nat|::Nat", "|nat|::Nat::Zero"
     def eq(a, b):
@@ -2578,6 +2752,7 @@ PORTS = (
     *positive_nonzero_ports(),
     *positive_interval_ports(),
     *integer_sqrt_ports(),
+    *natural_square_root_ports(),
     *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),

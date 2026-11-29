@@ -1,0 +1,33 @@
+use {omega}/language/core/foundation.omg as proof;
+
+let apply_exclusion<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    le: A -> A -> |proof|::Strict<v>, a: A, b: A, F: |proof|::Strict<v>,
+    opposite: le(a, b), back: le(b, a), no: le(a, b) -> F
+): F = no(opposite);
+
+let retain_back<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    le: A -> A -> |proof|::Strict<v>, a: A, b: A, back: le(b, a)
+): le(b, a) = back;
+
+let impossible<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    le: A -> A -> |proof|::Strict<v>, a: A, b: A, F: |proof|::Strict<v>,
+    no: le(a, b) -> F, eliminate: F -> le(b, a), opposite: le(a, b)
+): le(b, a) = eliminate(no(opposite));
+
+// Strict order supplies its two facts to any consumer. Selecting the second
+// proves that the opposite non-strict comparison leads to a contradiction.
+public let exclude_opposite<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    le: A -> A -> |proof|::Strict<v>, a: A, b: A, F: |proof|::Strict<v>,
+    strict: (q: |proof|::Strict<v>) -> (le(b, a) -> (le(a, b) -> F) -> q) -> q,
+    opposite: le(a, b)
+): F = strict(F, apply_exclusion::<u, v, A>(le, a, b, F, opposite));
+
+// Totality supplies either comparison. In the excluded case the caller can
+// eliminate the contradiction, so both alternatives establish le(b,a).
+public let strict_of_exclusion<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    le: A -> A -> |proof|::Strict<v>, a: A, b: A, F: |proof|::Strict<v>,
+    total: (q: |proof|::Strict<v>) -> (le(a, b) -> q) -> (le(b, a) -> q) -> q,
+    no: le(a, b) -> F, eliminate: F -> le(b, a),
+    q: |proof|::Strict<v>, use: le(b, a) -> (le(a, b) -> F) -> q
+): q = use(total(le(b, a), impossible::<u, v, A>(le, a, b, F, no, eliminate),
+                 retain_back::<u, v, A>(le, a, b)), no);
