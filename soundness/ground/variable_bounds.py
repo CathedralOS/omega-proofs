@@ -1,4 +1,4 @@
-"""Carry the computed free-variable count from the actual parser into substitution."""
+"""Carry the stored free-variable bound and universe-parameter flag from parsing into substitution."""
 
 from pathlib import Path
 
@@ -60,17 +60,29 @@ def attach(code):
     start = code.index("fn row_parameters(")
     stop = code.index("Some(has)", start)
     body = code[start:stop]
-    body = change(body, "->Option<bool> {",
-        "->(r:Option<bool>) ensures parameter_summary(self,row,r) { proof {reveal(edges);}")
-    body = change(body, "for i in 0..levels.len() {",
-        "for i in 0..levels.len() invariant forall|j:int|0<=j<i ==> scoped(&#[trigger] levels@[j],0), {")
-    body = change(body, "for i in 0..children.len() {",
-        "for i in 0..children.len() invariant has==false ==> parameter_children(self,children@,i as int), {")
-    body = change(body, "has=has || self.has_level_params(child)?;",
+    body = change(
+        body,
+        "->Option<bool> {",
+        "->(r:Option<bool>) ensures parameter_summary(self,row,r) { proof {reveal(edges);}",
+    )
+    body = change(
+        body,
+        "for i in 0..levels.len() {",
+        "for i in 0..levels.len() invariant forall|j:int|0<=j<i ==> scoped(&#[trigger] levels@[j],0), {",
+    )
+    body = change(
+        body,
+        "for i in 0..children.len() {",
+        "for i in 0..children.len() invariant has==false ==> parameter_children(self,children@,i as int), {",
+    )
+    body = change(
+        body,
+        "has=has || self.has_level_params(child)?;",
         """has=has || self.has_level_params(child)?;
         assert forall|j:int|0<=j<=i && has==false implies (self.entry((#[trigger] children@[j]).0) matches Some(x) && !x.2) by {
             if j<i {assert(parameter_children(self,children@,i as int));}
-        }""")
+        }""",
+    )
     code = code[:start] + body + code[stop:]
     code = post(
         code,
@@ -115,7 +127,9 @@ def attach(code):
     # Give their combined verification query the budget used by the domain proofs.
     if "#[verifier::rlimit(40)]\nfn parse_certificate(" not in code:
         code = change(
-            code, "fn parse_certificate(", "#[verifier::rlimit(25)]\nfn parse_certificate("
+            code,
+            "fn parse_certificate(",
+            "#[verifier::rlimit(25)]\nfn parse_certificate(",
         )
     code = change(
         code,
@@ -135,7 +149,7 @@ def attach(code):
     return (
         code
         + "\nverus! {\n"
-        + (HERE.parent / "typing/parameter_flags.rs.in").read_text(encoding="utf8")
+        + (HERE.parent / "arena/parameter_flags.rs.in").read_text(encoding="utf8")
         + (HERE / "variable_bounds.rs.in").read_text(encoding="utf8")
         + "\n}\n"
     )

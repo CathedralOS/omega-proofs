@@ -21,6 +21,21 @@ pub(super) closed spec fn synthesis(arena:&Arena,bindings:Seq<Handle>,sig:Seq<De
     }
 }
 
+pub(super) proof fn polymorphic_result(arena:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>,
+    query:Tree,caller:u32,id:u32,args:Seq<Level>,result:Tree)
+    requires query->Node_label==Label::Global(id,args),args.len()>0,
+        synthesis(arena,bindings,sig,query,caller)==Some(result)
+    ensures id<sig.len(),args.len()==sig[id as int].level_arity,physical_universes::arguments_scoped(args,caller),
+        result==physical_universes::instance(witness(arena,physical(sig[id as int].ty)).0,args),
+        physical_universes::tree_scoped(witness(arena,physical(sig[id as int].ty)).0,sig[id as int].level_arity)
+            ==> physical_universes::tree_scoped(result,caller)
+{
+    let d=sig[id as int];let declared=witness(arena,physical(d.ty)).0;
+    if physical_universes::tree_scoped(declared,d.level_arity) {
+        physical_universes::instance_scope(declared,args,d.level_arity,caller);
+    }
+}
+
 pub(super) fn infer(arena:&mut TermArena,bindings:&[Handle],sig:&[Declaration],term:Handle,arity:u32)->(r:Result<Handle,()>)
     requires allocation_ready(&old(arena).terms),variable_bounds(old(arena)),known(&old(arena).terms,term),
         represented_inputs(&old(arena).terms,bindings@,sig@)

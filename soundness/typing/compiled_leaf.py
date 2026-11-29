@@ -256,9 +256,7 @@ def analyze(mir, typing, term):
 
 
 def check(mir, typing, term):
-    from soundness.typing.compiled_universes import check as universe_arguments
     report = analyze(mir, typing, term)
-    report["universe_arguments"] = universe_arguments(mir)
     lookup = function(mir, r"typing::<impl [^\n]+>::lookup")
     shift = call(Graph(lookup), "shift")
     args = shift[2].split(", ")

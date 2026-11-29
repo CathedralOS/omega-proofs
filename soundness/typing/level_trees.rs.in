@@ -49,7 +49,7 @@ fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(args):Ghost<Rewrite>)->(r:bool
     requires variable_bounds(s),known(&s.terms,h)
     ensures r==(s.entry(h) matches Some(e) && !e.2),r ==> wanted(&s.terms,h,d as nat,args)==view(&s.terms,h)
 {
-    let r=s.has_level_params(h)==Some(false);
+    let r=s.has_level_params(h)==Some(@@SKIP_FLAG@@);
     proof {if r {witness_valid(&s.terms,h);let w=witness(&s.terms,h);parameter_skip(s,h,w.0,w.1,args);}}
     r
 }

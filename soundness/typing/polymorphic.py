@@ -29,6 +29,15 @@ def argument_code(term):
     return change(template, "@@LOOKUP@@", "i" if lookup == "index" else "0u32")
 
 
+def tree_code(source):
+    flag = one(
+        source,
+        r"Self::Levels \{ \.\. \} => arena\.has_level_params\(term\) == Some\((true|false)\)",
+    )
+    template = (HERE / "level_trees.rs.in").read_text(encoding="utf8")
+    return change(template, "@@SKIP_FLAG@@", flag)
+
+
 def module(compiler):
     source = (compiler / KERNEL / "substitution.rs").read_text(encoding="utf8")
     typing = (compiler / KERNEL / "typing.rs").read_text(encoding="utf8")
@@ -37,6 +46,14 @@ def module(compiler):
         "for level in &levels { check_level(context.level_arity(), level)?; } instantiate_levels(arena, declaration.ty, &levels)",
     )
     exact(source, "Self::Levels { .. } | Self::Constants { .. } => 0,")
+    exact(
+        source,
+        "let level=instantiate_level(&old_level,arguments)?; let sort=match sort {Sort::Type(_)=>Sort::Type(level),Sort::Strict(_)=>Sort::Strict(level),}; Ok(arena.insert(Term::Sort(sort)))",
+    )
+    exact(
+        source,
+        "let declaration=*declaration; let levels=levels.iter().map(|level|instantiate_level(level,arguments)).collect::<Result<Vec<_>,_>>()?; Ok(arena.insert(Term::Constant{declaration,levels,}))",
+    )
     shared = physical_worklist(compiler)
     state = shared.split("mod physical_remap {use super::*;verus! {", 1)[1]
     state = state[: state.index("#[derive(Copy,Clone)]\npub(super) enum Operation")]
@@ -70,7 +87,7 @@ def module(compiler):
                 "enum CoreError { UnboundLevelParameter{index:u32,arity:u32} }\n",
                 scope,
                 state,
-                (HERE / "level_trees.rs.in").read_text(encoding="utf8"),
+                tree_code(source),
                 common,
                 (HERE / "level_term_leaf.rs.in").read_text(encoding="utf8"),
                 finish,
@@ -98,6 +115,21 @@ def controls(verus, compiler, program, out):
         (compiler / KERNEL / f).read_text(encoding="utf8")
         for f in ("typing.rs", "term.rs")
     ]
+    source = (compiler / KERNEL / "substitution.rs").read_text(encoding="utf8")
+    changed = change(
+        source,
+        "arena.has_level_params(term) == Some(false)",
+        "arena.has_level_params(term) == Some(true)",
+    )
+    verify_case(
+        verus,
+        out,
+        "skip_parameterized_type",
+        change(program, tree_code(source), tree_code(changed)),
+        "r==(s.entry(h)",
+        module="physical_universes",
+        function="permits_skip",
+    )
     changed = change(
         term,
         ".get(usize::try_from(index).unwrap_or(usize::MAX))",
