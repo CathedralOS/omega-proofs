@@ -197,19 +197,20 @@ def grantsUsed (r : Reconstructed) (fuel : Nat) : Option (List Nat) := do
     (heapRoots [] r.witnessHandle r.expectedHandle)
   return out.val.filterMap (onlyOpaque (rows r.graph))
 
-private theorem bottom_from_walk {r : Reconstructed} {grants : List Nat}
+private theorem convertible_from_walk {r : Reconstructed} {grants : List Nat}
     (wf : GoodSig (signature r.graph))
     (checked : Checks (signature r.graph) .empty r.witness r.expected)
-    (goal : r.expected = ordinaryBottom level) (done : grantsUsed r fuel = some found)
+    (formed : Checks (signature r.graph) .empty r.expected (.univ sortLevel))
+    (goal : Conv (signature r.graph) r.expected (ordinaryBottom level)) (done : grantsUsed r fuel = some found)
     (policy : found.all grants.contains = true) :
     ∃ i d, Needed (signature r.graph) .empty r.witness r.expected i ∧
       signature r.graph i = some d ∧ d.body = none ∧ i ∈ found ∧ i ∈ grants := by
   unfold grantsUsed at done
   obtain ⟨out,_,outEq⟩ := Option.bind_eq_some_iff.mp done
   cases outEq
-  rw [goal] at checked ⊢
-  exact completed_bottom_needs_grant (signature_bounded _) wf checked (signature_agrees r.allRows)
-    (read_exact.mp r.witnessRead) (goal ▸ read_exact.mp r.expectedRead) out.property policy
+  exact completed_convertible_needs_grant (signature_bounded _) wf checked formed goal
+    (signature_agrees r.allRows) (read_exact.mp r.witnessRead) (read_exact.mp r.expectedRead)
+    out.property policy
 
 def eraseTerm : TermRow (Fin n) → TermRow Nat
   | .variable i => .variable i
@@ -287,10 +288,11 @@ def authorized (raw : Raw) (fuel : Nat) (grants : List Nat) : Option (Reconstruc
 
 -- A successful read and policy check supplies the same ordinal in the raw
 -- declaration array, the completed walk, and the caller's grants.
-theorem reconstructed_bottom_needs_grant {raw : Raw} {r : Reconstructed} {grants found : List Nat}
+theorem reconstructed_convertible_needs_grant {raw : Raw} {r : Reconstructed} {grants found : List Nat}
     (ok : authorized raw fuel grants = some (r,found)) (wf : GoodSig (signature r.graph))
     (checked : Checks (signature r.graph) .empty r.witness r.expected)
-    (goal : r.expected = ordinaryBottom level) :
+    (formed : Checks (signature r.graph) .empty r.expected (.univ sortLevel))
+    (goal : Conv (signature r.graph) r.expected (ordinaryBottom level)) :
     ∃ i d physical, Needed (signature r.graph) .empty r.witness r.expected i ∧
       signature r.graph i = some d ∧ d.body = none ∧
       raw.declarations[i]? = some physical ∧ physical.body = none ∧ i ∈ found ∧ i ∈ grants := by
@@ -300,7 +302,7 @@ theorem reconstructed_bottom_needs_grant {raw : Raw} {r : Reconstructed} {grants
   split at finalEq
   next policy =>
     cases finalEq
-    obtain ⟨i,d,needed,row,bodyless,used,permitted⟩ := bottom_from_walk wf checked goal done policy
+    obtain ⟨i,d,needed,row,bodyless,used,permitted⟩ := convertible_from_walk wf checked formed goal done policy
     have same := signature_agrees r.allRows i
     cases stored : rows r.graph i with
     | none => simp [stored,row] at same
@@ -315,6 +317,19 @@ theorem reconstructed_bottom_needs_grant {raw : Raw} {r : Reconstructed} {grants
         simp [stored]
   next => contradiction
 
+theorem reconstructed_bottom_needs_grant {raw : Raw} {r : Reconstructed} {grants found : List Nat}
+    (ok : authorized raw fuel grants = some (r,found)) (wf : GoodSig (signature r.graph))
+    (checked : Checks (signature r.graph) .empty r.witness r.expected)
+    (goal : r.expected = ordinaryBottom level) :
+    ∃ i d physical, Needed (signature r.graph) .empty r.witness r.expected i ∧
+      signature r.graph i = some d ∧ d.body = none ∧
+      raw.declarations[i]? = some physical ∧ physical.body = none ∧ i ∈ found ∧ i ∈ grants := by
+  apply reconstructed_convertible_needs_grant ok wf checked (sortLevel := max (level+1) level) (level := level)
+  · rw [goal]
+    exact ⟨_,.pi .sort .refl (.var 0) .refl,_,.refl,.refl⟩
+  · rw [goal]; exact ⟨_,.refl,.refl⟩
+
+#print axioms reconstructed_convertible_needs_grant
 #print axioms read_exact
 #print axioms decl_exact
 #print axioms signature_complete
@@ -374,6 +389,24 @@ theorem missing_body : (reconstruct {alias with declarations := [⟨2,none⟩,�
 theorem missing_root : (reconstruct {alias with expected := 5}).isNone := by decide
 theorem forward_child : (reconstruct {alias with terms := .pi 0 1 :: alias.terms}).isNone := by decide
 theorem unused_bad_type : (reconstruct {alias with declarations := alias.declarations ++ [⟨1,none⟩]}).isNone := by decide
+
+-- The expected handle points to declaration 2. Its checked definition
+-- discards its argument during beta reduction, but the stored argument
+-- still makes opaque declaration 1 reachable. The witness uses ordinal 0.
+private def aliasGoal : Raw :=
+  ⟨[.sort 0,.variable 0,.pi 0 1,.constant 0,.constant 1,.lambda 2 2,
+    .apply 5 4,.sort 1,.constant 2],[⟨2,none⟩,⟨2,none⟩,⟨7,some 6⟩],3,8⟩
+private def aliasResult := (reconstruct aliasGoal).get (by decide)
+
+theorem original_goal_converts : Conv (signature aliasResult.graph) aliasResult.expected (ordinaryBottom 0) := by
+  have lookup : signature aliasResult.graph 2 =
+      some ⟨.univ 1,some (.app (.lam (ordinaryBottom 0) (.pi (.univ 0) (.var 0))) (.const 1))⟩ := by rfl
+  change Conv (signature aliasResult.graph) (.const 2) (ordinaryBottom 0)
+  exact ⟨_,.cons (.delta lookup rfl) (.cons .beta .refl),.refl⟩
+
+theorem original_goal_keeps_discarded_argument :
+    (authorized aliasGoal 64 [0,1]).isSome ∧ (authorized aliasGoal 64 [0]).isNone ∧
+    (authorized {aliasGoal with expected := 2} 64 [0]).isSome := by decide
 
 end Examples
 
