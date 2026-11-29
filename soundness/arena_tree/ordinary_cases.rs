@@ -1,0 +1,111 @@
+use arena::Arena;
+use mathematical_kernel::{Budget, Context, Level, Sort, Term, TermArena, TermHandle, infer_type};
+
+include!("ordinary_row.rs");
+
+fn key(handle: TermHandle) -> String {
+    format!("{} {}", handle.arena_index(), handle.generation())
+}
+
+fn row(handle: TermHandle, term: &Term) {
+    let fields = match ordinary_row(term).expect("expected an ordinary represented row") {
+        PhysicalRow::Variable(i) => format!("var {i}"),
+        PhysicalRow::Constant(i) => format!("const {i}"),
+        PhysicalRow::Universe(i) => format!("univ {i}"),
+        PhysicalRow::Pi(a, b) => format!("pi {} {}", key(a), key(b)),
+        PhysicalRow::Lambda(a, b) => format!("lam {} {}", key(a), key(b)),
+        PhysicalRow::Apply(a, b) => format!("app {} {}", key(a), key(b)),
+    };
+    println!("physical row {} {fields}", key(handle));
+}
+
+fn emit(arena: &TermArena, h: TermHandle, seen: &mut Vec<TermHandle>) {
+    if seen.contains(&h) {
+        return;
+    }
+    let t = arena.get(h);
+    for (child, _) in t.bound_children() {
+        emit(arena, child, seen);
+    }
+    row(h, &t);
+    seen.push(h);
+}
+
+fn main() {
+    let mut arena = TermArena::new();
+    let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let var = arena.insert(Term::Variable(0));
+    let id = arena.insert(Term::Lambda {
+        domain: var,
+        body: var,
+    });
+    let polymorphic = arena.insert(Term::Lambda {
+        domain: u,
+        body: id,
+    });
+    let result = infer_type(
+        &mut arena,
+        &Context::empty(),
+        polymorphic,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    let c = arena.insert(Term::Constant {
+        declaration: 7,
+        levels: vec![],
+    });
+    let app = arena.insert(Term::Apply {
+        function: c,
+        argument: polymorphic,
+    });
+    println!("physical case inference");
+    let mut seen = Vec::new();
+    for h in [polymorphic, result, app] {
+        emit(&arena, h, &mut seen);
+    }
+    println!(
+        "physical roots {} {} {}",
+        key(polymorphic),
+        key(result),
+        key(app)
+    );
+
+    let mut raw = Arena::<Term>::new();
+    let old = raw.insert(Term::Variable(99));
+    let domain = raw.insert(Term::Sort(Sort::Type(Level::Constant(3))));
+    let local = raw.insert(Term::Variable(0));
+    assert!(raw.free(old));
+    let parent = raw.insert(Term::Pi {
+        domain,
+        codomain: local,
+    });
+    assert_eq!(old.arena_index(), parent.arena_index());
+    assert_ne!(old.generation(), parent.generation());
+    assert!(parent.arena_index() < domain.arena_index());
+    println!("physical case reused");
+    for h in [domain, local, parent] {
+        row(h, raw.try_get(h).unwrap());
+    }
+    println!("physical roots {} {}", key(parent), key(old));
+
+    assert!(raw.free(domain));
+    let replacement = raw.insert(Term::Sort(Sort::Type(Level::Constant(9))));
+    assert_eq!(replacement.arena_index(), domain.arena_index());
+    assert!(raw.try_get(domain).is_none());
+    println!("physical case dangling");
+    for h in [replacement, local, parent] {
+        row(h, raw.try_get(h).unwrap());
+    }
+    println!("physical roots {}", key(parent));
+
+    assert!(ordinary_row(&Term::Sort(Sort::Strict(Level::Constant(0)))).is_none());
+    assert!(
+        ordinary_row(&Term::Constant {
+            declaration: 7,
+            levels: vec![Level::Constant(0)]
+        })
+        .is_none()
+    );
+    assert!(ordinary_row(&Term::Sort(Sort::Type(Level::Parameter(0)))).is_none());
+    assert!(ordinary_row(&Term::Dummy).is_none());
+}
