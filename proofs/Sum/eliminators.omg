@@ -1,0 +1,75 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as sum;
+
+let elim<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Type<w>>(
+    f: A -> R, g: B -> R, s: |sum|::Sum<A, B>): R =
+    match s {
+        |sum|::Sum::Inl { value } -> f(value),
+        |sum|::Sum::Inr { value } -> g(value)
+    };
+
+let elim_inl_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Type<w>>(a: A): |proof|::Type<max(max(u, v), w)> =
+    (f: A -> R) -> (g: B -> R) -> |proof|::Identity::<R>(
+        elim::<A, B, R>(f, g, |sum|::inl::<A, B>(a)),
+        f(a));
+
+public machine elim_inl<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Type<w>>(a [erased]: A)
+ensures elim_inl_statement::<A, B, R>(a) {}
+
+let elim_inr_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Type<w>>(b: B): |proof|::Type<max(max(u, v), w)> =
+    (f: A -> R) -> (g: B -> R) -> |proof|::Identity::<R>(
+        elim::<A, B, R>(f, g, |sum|::inr::<A, B>(b)),
+        g(b));
+
+public machine elim_inr<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Type<w>>(b [erased]: B)
+ensures elim_inr_statement::<A, B, R>(b) {}
+
+let elim_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, R: |proof|::Type<z>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(u, v), max(max(w, x), z))> =
+    (f: A -> C) -> (g: B -> D) -> (h: C -> R) -> (i: D -> R) -> |proof|::Identity::<R>(
+        elim::<C, D, R>(h, i, |sum|::map::<A, B, C, D>(f, g, s)),
+        elim::<A, B, R>(|sum|::compose::<A, C, R>(h, f), |sum|::compose::<B, D, R>(i, g), s));
+
+public machine elim_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, R: |proof|::Type<z>>(s [erased]: |sum|::Sum<A, B>)
+ensures elim_map_statement::<A, B, C, D, R>(s)
+{
+    transition s { |sum|::Sum::Inl { value } -> {}, |sum|::Sum::Inr { value } -> {} }
+}
+
+// Identity takes data endpoints. Observe both proofs through the same arbitrary
+// function into any data type to express their equality at a strict result.
+
+let elim_proof<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>>(
+    f: A -> R, g: B -> R, s: |sum|::Sum<A, B>): R =
+    match s {
+        |sum|::Sum::Inl { value } -> f(value),
+        |sum|::Sum::Inr { value } -> g(value)
+    };
+
+let compose_proof<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>>(g: B -> R, f: A -> B, a: A): R = g(f(a));
+
+let elim_inl_proof_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>, Y: |proof|::Type<y>>(a: A): |proof|::Type<max(max(max(u, v), w), y)> =
+    (f: A -> R) -> (g: B -> R) -> (observe: R -> Y) -> |proof|::Identity::<Y>(
+        observe(elim_proof::<A, B, R>(f, g, |sum|::inl::<A, B>(a))),
+        observe(f(a)));
+
+public machine elim_inl_proof<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>, Y: |proof|::Type<y>>(a [erased]: A)
+ensures elim_inl_proof_statement::<A, B, R, Y>(a) {}
+
+let elim_inr_proof_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>, Y: |proof|::Type<y>>(b: B): |proof|::Type<max(max(max(u, v), w), y)> =
+    (f: A -> R) -> (g: B -> R) -> (observe: R -> Y) -> |proof|::Identity::<Y>(
+        observe(elim_proof::<A, B, R>(f, g, |sum|::inr::<A, B>(b))),
+        observe(g(b)));
+
+public machine elim_inr_proof<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, R: |proof|::Strict<w>, Y: |proof|::Type<y>>(b [erased]: B)
+ensures elim_inr_proof_statement::<A, B, R, Y>(b) {}
+
+let elim_map_proof_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, z: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, R: |proof|::Strict<z>, Y: |proof|::Type<y>>(s: |sum|::Sum<A, B>): |proof|::Type<max(max(max(u, v), max(max(w, x), z)), y)> =
+    (f: A -> C) -> (g: B -> D) -> (h: C -> R) -> (i: D -> R) -> (observe: R -> Y) -> |proof|::Identity::<Y>(
+        observe(elim_proof::<C, D, R>(h, i, |sum|::map::<A, B, C, D>(f, g, s))),
+        observe(elim_proof::<A, B, R>(compose_proof::<A, C, R>(h, f), compose_proof::<B, D, R>(i, g), s)));
+
+public machine elim_map_proof<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, z: |proof|::Level, y: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, R: |proof|::Strict<z>, Y: |proof|::Type<y>>(s [erased]: |sum|::Sum<A, B>)
+ensures elim_map_proof_statement::<A, B, C, D, R, Y>(s)
+{
+    transition s { |sum|::Sum::Inl { value } -> {}, |sum|::Sum::Inr { value } -> {} }
+}
