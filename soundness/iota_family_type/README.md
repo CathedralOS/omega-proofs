@@ -16,6 +16,14 @@ The explicit Tarski-style model supplies codes for types, membership of values i
 
 The runner requires the reviewed working blob and compiler revision in `omega-revision`. It projects the selected parts of `mathematical/inductive.rs::build_recursor_type`; it uses natural sizes under the hypothesis that every Rust size, cast, sum and difference at these sites is representable and each subtraction has its intended nonnegative result. The enumerated inputs must be well-formed parsed family and constructor arrays. `E.shift` records the exact operation, and its interpretation assumes capture-avoiding weakening. The constructor method builder supplies one well-formed domain in constructor order under the actual parameter and motive context.
 
+## Grants when reduction calls another family
+
+A mutual recursor can call a sibling whose declaration never appeared in the submitted term. Lean proves that each generated recursor type in the block mentions the same set of declaration ordinals. The part of its return type specific to the chosen family mentions exactly what its motive already mentions. Every sibling includes that motive, every other family's motive, the same parameters and the same constructor methods. The proof allows arbitrary globals inside index types and method domains. A second theorem evaluates the expressions as finite trees and proves that shifting variables under binders preserves all global references. [Generated types and grant theorem](Grants.lean) · [Finite-tree interpretation](../iota_formation/GrantTrees.lean)
+
+For a finite declaration graph, the grant theorem permits arbitrarily many implicit sibling calls interleaved with ordinary edges through declaration types and bodies. Any ordinary opaque declaration reached this way was already covered by the grants for the original roots. It assumes each included block fits its declaration table and its recursor rows are bodyless, native, and have the structurally checked types. The source adapter checks how Rust selects each generated type, admits the supplied row, and computes the sibling ordinal. The connection from this declaration graph to the physical signature and the validity of every piece of registered reduction metadata remain separate proof obligations. [Source bindings and controls](grants.py)
+
+The Rust example gives only the second family an index. Its index type unfolds to opaque declaration 0. The example checks the closure starting from each recursor alone, runs both through the public receiver with the required grant, and checks rejection with no grant or an unrelated grant. Reducing the second family's method forces a call into the first family. [Public receiver example](../../receiver/examples/mutual_recursor_grants.rs)
+
 ## Run
 
 ```text

@@ -47,9 +47,11 @@ AXIOMS = {
         "Example",
         "successor_requires context_formed successor_formed successor_decodes successor_applied successor_result_distinguishes_major wrong_constructor_universe",
     ),
+    "GrantTrees": ("GrantTrees", "lift_preserves occurrence sibling_trees"),
     "StepExample": ("StepExample", "context_formed successor_step"),
 }
 ONLY_PROPEXT = {
+    "GrantTrees.lift_preserves",
     "Example.successor_requires",
     "Example.context_formed",
     "StepExample.context_formed",
@@ -104,6 +106,8 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
                 )
                 continue
             axioms = "propext" if theorem in ONLY_PROPEXT else COMMON
+            if theorem in {"GrantTrees.occurrence", "GrantTrees.sibling_trees"}:
+                axioms = "propext, Classical.choice, Quot.sound"
             expected.append(
                 f"'Omega.IotaFormation.{theorem}' depends on axioms: [{axioms}]"
             )
@@ -117,6 +121,15 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
             if name == "Methods"
             else (HERE / (name + ".lean")).read_text(encoding="utf-8"),
         )
+    run(
+        "DiscardShiftedTree",
+        replace(
+            (HERE / "GrantTrees.lean").read_text(encoding="utf8"),
+            "| .shift c a t => lift (realize l t) c a",
+            "| .shift c _ _ => .var c",
+        ),
+        "GrantTrees.occurrence",
+    )
     start = src.index("for (c, ctor) in ctors.iter().enumerate() {")
     end = src.index("minor_tys.push(minor);", start)
     tests = [
