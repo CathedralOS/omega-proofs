@@ -79,8 +79,9 @@ directory. Within one run, entries with identical Omega source, local dependenci
 compiler settings and environment share the successful positive check. Each entry
 gets its own log. The runner checks each Lean theorem binding and runs each negative
 on its own source copy. It also emits, runs and replays each registered Psi artifact
-separately. It checks that the compiler and bundled library are unchanged before
-reporting a successful run.
+separately. The runner builds the receiver once and launches it for each saved
+proof and substitution. It checks that the compiler and bundled library are
+unchanged before reporting a successful run.
 
 To test a candidate Omega compiler, run
 `python verify.py --omega-revision <full-commit-hash>`. The runner builds that

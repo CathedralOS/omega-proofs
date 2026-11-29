@@ -1427,13 +1427,25 @@ def prepare_compiler(revision=None):
         revision = (ROOT / "omega-revision").read_text().strip()
     pinned_checkout(COMPILER, "https://github.com/CathedralOS/Omega.git", revision)
     print(f"Building Omega {revision}", flush=True)
-    build = run(["mbx", "build", "-p", "omega", "--message-format=json"], cwd=COMPILER)
+    return build_executable("omega", "-p", "omega")
+
+
+def build_executable(name, *options):
+    build = run(["mbx", "build", *options, "--message-format=json"], cwd=COMPILER)
     for line in build.splitlines():
         if line.startswith("{"):
             item = json.loads(line)
-            if item.get("reason") == "compiler-artifact" and item["target"]["name"] == "omega" and item.get("executable"):
+            if (item.get("reason") == "compiler-artifact" and item["target"]["name"] == name
+                    and item.get("executable")):
                 return Path(item["executable"])
-    raise RuntimeError(f"The build did not report an omega executable.\n{build[-3000:]}")
+    raise RuntimeError(f"The build did not report the {name} executable.\n{build[-3000:]}")
+
+
+def prepare_receiver():
+    return build_executable(
+        "omega-proof-receiver", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
+        "--bin", "omega-proof-receiver",
+    )
 
 
 def source_tree_inputs(root):
@@ -1454,22 +1466,23 @@ def source_tree_inputs(root):
     return tuple(sorted(files))
 
 
+def executable_identity(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 class PositiveSourceChecks:
     def __init__(self, omega, library):
         self.omega = omega
         self.library = library
         self.library_inputs = source_tree_inputs(library)
-        self.executable = omega.stat()
+        self.executable = executable_identity(omega)
         self.reports = {}
         self.invocations = 0
         self.reused = 0
 
     def check_compiler(self):
-        current = self.omega.stat()
-        if (not os.path.samestat(current, self.executable)
-                or current.st_size != self.executable.st_size
-                or current.st_mtime_ns != self.executable.st_mtime_ns
-                or current.st_ctime_ns != self.executable.st_ctime_ns):
+        if executable_identity(self.omega) != self.executable:
             raise RuntimeError(f"The Omega executable changed during verification: {self.omega}")
 
     def finish(self):
@@ -1501,7 +1514,7 @@ class PositiveSourceChecks:
         return report
 
 
-def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None, positive_checks=None):
+def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None, positive_checks=None, receiver=None):
     source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
     wrapper = ROOT / "lean" / f"{port.lean_file}.lean"
     if lean_reports is None:
@@ -1565,8 +1578,9 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     (out / "omega-run.log").write_text(execution, encoding="utf-8")
     if "Psi exit 0" not in execution.splitlines():
         raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
-    replay = run(["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
-                  "--", port.name, artifact], cwd=COMPILER, env=env)
+    if receiver is None:
+        receiver = prepare_receiver()
+    replay = run(["mbx", "exec", receiver, port.name, artifact], cwd=COMPILER, env=env)
     (out / "omega-replay.log").write_text(replay, encoding="utf-8")
     print(f"{port.name} passed Lean verification, Psi execution, saved-proof replay, "
           f"and its negative controls. Evidence: {out}", flush=True)
@@ -1575,6 +1589,8 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
 def verify(omega_revision=None):
     lean, version = lean_toolchain()
     omega = prepare_compiler(omega_revision)
+    receiver = prepare_receiver()
+    receiver_identity = executable_identity(receiver)
     modules = {port.mathlib_module for port in PORTS if port.mathlib_module}
     mathlib = prepare_mathlib(lean, modules) if modules else None
     output_base = ROOT / ".out"
@@ -1585,17 +1601,21 @@ def verify(omega_revision=None):
     for port in PORTS:
         directory = out / port.name
         directory.mkdir()
-        verify_port(port, lean, version, omega, directory, mathlib, lean_reports, positive_checks)
+        verify_port(port, lean, version, omega, directory, mathlib, lean_reports, positive_checks, receiver)
 
-    verify_artifact_substitutions(out)
+    verify_artifact_substitutions(out, receiver)
+    if executable_identity(receiver) != receiver_identity:
+        raise RuntimeError(f"The proof receiver changed during verification: {receiver}")
     positive_checks.finish()
 
 
-def verify_artifact_substitutions(out):
+def verify_artifact_substitutions(out, receiver=None):
+    if receiver is None:
+        receiver = prepare_receiver()
+
     def refuse(requested, supplied, log):
         report = run(
-            ["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
-             "--", requested, out / supplied / "theorem.psi"],
+            ["mbx", "exec", receiver, requested, out / supplied / "theorem.psi"],
             cwd=COMPILER, expected=(1,),
         )
         log.write_text(report, encoding="utf-8")
