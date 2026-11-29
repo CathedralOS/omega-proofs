@@ -13,8 +13,15 @@ structure Locals where
 -- binder sequence determines reuse. Closed requests use the graph summary.
 def Seen (g : Graph) (limit : Nat) (scopes : Nat → Option Locals)
     (q : Request Locals (Fin g.size)) : Prop :=
-  q.closed = (graphBound g limit q.term == some 0) ∧
+  q.closed = (q.closed && (graphBound g limit q.term == some 0)) ∧
   (q.closed = false → scopes q.localScope = some q.context)
+
+theorem closed_flag_of_exact {flag summary : Bool} (eq : flag = summary) :
+    flag = (flag && summary) := by cases flag <;> simp_all
+
+theorem seen_of_exact (flag : q.closed = (graphBound g limit q.term == some 0))
+    (localKey : q.closed = false → scopes q.localScope = some q.context) :
+    Seen g limit scopes q := ⟨closed_flag_of_exact flag,localKey⟩
 
 def TypedHandles (g : Graph) (s : Sig) (locals : Locals) (term result : Fin g.size) : Prop :=
   ∃ t T, readTerm g g.size locals.depth term = some t ∧
@@ -27,7 +34,7 @@ def later (e : Extends g g') (q : Request Locals (Fin g.size)) : Request Locals 
 -- pieces of evidence survive in the graph containing all rows of the session.
 theorem seen_after (e : Extends g g') (seen : Seen g limit scopes q) :
     Seen g' limit scopes (later e q) := by
-  exact ⟨seen.1.trans (congrArg (fun b => b == some 0) (retained_bound e limit q.term).symm),seen.2⟩
+  exact ⟨seen.1.trans (congrArg (fun b => q.closed && (b == some 0)) (retained_bound e limit q.term).symm),seen.2⟩
 
 theorem typed_after (e : Extends g g') (typed : TypedHandles g s locals h k) :
     TypedHandles g' s locals (h.castLE e.size) (k.castLE e.size) := by
@@ -38,22 +45,19 @@ theorem same_key (g : Graph) (s : Sig) (limit : Nat) (scopes : Nat → Option Lo
     Transports (Seen g limit scopes) (TypedHandles g s) := by
   intro q dest k seen target key known
   have subject : q.term = dest.term := congrArg Prod.snd key
-  have flags : q.closed = dest.closed := seen.1.trans ((congrArg (fun h => graphBound g limit h == some 0) subject).trans target.1.symm)
-  cases flag : q.closed with
-  | false =>
-    have other := flags.symm.trans flag
+  by_cases closed : graphBound g limit q.term = some 0
+  · obtain ⟨_,_,input,output,der⟩ := known
+    obtain ⟨t,T,_,_,_,ih,ik,judgment⟩ := decoded_cache_reuse
+      g q.term k q.context.ctx dest.context.ctx closed input output der
+    exact ⟨_,_,subject ▸ ih,ik,judgment⟩
+  · have destOpen : graphBound g limit dest.term ≠ some 0 := subject ▸ closed
+    have flag : q.closed = false := by simpa [closed] using seen.1
+    have other : dest.closed = false := by simpa [destOpen] using target.1
     have eq := congrArg Prod.fst key
     simp [Request.key,flag,other] at eq
     have src := seen.2 flag
     rw [eq, target.2 other] at src
     exact Option.some.inj src ▸ subject ▸ known
-  | true =>
-    obtain ⟨_,_,input,output,der⟩ := known
-    have closed : graphBound g limit q.term = some 0 := by
-      simpa only [flag, Bool.true_eq, beq_iff_eq] using seen.1
-    obtain ⟨t,T,_,_,_,ih,ik,judgment⟩ := decoded_cache_reuse
-      g q.term k q.context.ctx dest.context.ctx closed input output der
-    exact ⟨_,_,subject ▸ ih,ik,judgment⟩
 
 -- One physical cache can serve all the requests that build up a certificate
 -- context. A fresh write supplies a judgment at the writer's actual context.
@@ -173,6 +177,21 @@ example (s : Sig) :
     (limit := 4294967295) (scopes := exampleScopes) a b 2
     ⟨by rw [graphBound]; rfl,by simp [a]⟩ ⟨by rw [graphBound]; rfl,by simp [b]⟩ rfl typed
   exact ⟨table,miss,hit,valid⟩
+
+-- A restored universe can first be cached under the original scope zero.
+-- A subsequent closed lookup can safely reuse it under a different binder.
+example (s : Sig) :
+    let a : Request Locals (Fin exampleGraph.size) := ⟨oneBinder 0,1,false,0⟩
+    let b : Request Locals (Fin exampleGraph.size) := ⟨oneBinder 1,1,true,1⟩
+    ∃ table, Run Compiled.operands program ⟨.infer a,[],fun _ => none⟩ ⟨.inferred 2,[],table⟩ [⟨a,2⟩] ∧
+      Run Compiled.operands program ⟨.infer b,[],table⟩ ⟨.inferred 2,[],table⟩ [] ∧
+      TypedHandles exampleGraph s b.context b.term 2 := by
+  intro a b
+  apply miss_then_hit (limit:=4294967295) (scopes:=exampleScopes) a b 2
+  · exact ⟨rfl,fun _ => rfl⟩
+  · exact ⟨by rw [graphBound]; rfl,by simp [b]⟩
+  · rfl
+  · exact ⟨.univ 0,.univ 1,rfl,rfl,.sort⟩
 
 -- For the open variable the initial binder sequence also has identifier zero.
 -- Reusing its result at the sibling would assign the wrong universe to it.

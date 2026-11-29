@@ -33,7 +33,7 @@ CASES = {
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
     "varbefore": ("VAR_OLDEST", "VAR_STORED", "VAR_YOUNGEST", "VAR_QUERY", "VAR_LAMBDA"),
-    "varafter": ("VAR_RESULT", "VAR_PARENT_RESULT"),
+    "varafter": ("VAR_RESULT", "VAR_PARENT_RESULT", "VAR_DOMAIN_TYPE"),
     "betabefore": ("BETA_BODY", "BETA_ARG", "BETA_PARENT"),
     "betaafter": ("BETA_RESULT",),
     "opencompare": ("OPEN_SHARED", "OPEN_SEPARATE", "OPEN_DIFFERENT"),
@@ -135,6 +135,9 @@ def fixture(output):
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
         .replace("@@RECURSIVE_CACHE@@", (HERE / "RecursiveCacheExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@INDEPENDENT_CACHE@@", (HERE / "IndependentCacheExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@SCOPED_CACHE@@", (HERE / "ScopedCacheExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@COMPARISON_CACHE@@", (HERE / "ComparisonCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SHARED_CACHE@@", (HERE / "SharedCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@CACHE_EXECUTION@@", (HERE / "CacheExecutionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
@@ -435,7 +438,7 @@ def check(lean, compiler, out, modules):
     shared_cache.check(run, compiler, CACHE, mir)
     recursive = ns + "RecursiveInference."
     proof = check_module(run, "RecursiveInference", {recursive + name: usual for name in
-        ("step_observed", "observed", "typed", "cached_observed", "replay_observed", "miss_observed")}, CACHE)
+        ("step_observed", "observed", "typed", "cached_observed", "replay_observed")}, CACHE)
     reject_in_theorem(run, proof, "UseUnpermittedHit",
         "permit xs scope h k = true", "permit xs scope h k = false", "replay_observed")
     exact = ("propext", "Quot.sound")
@@ -446,6 +449,29 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(run, agreement, "ReturnInitialCache",
         "memoized read ids pre ops cache depth hs h st = some (k,last)",
         "memoized read ids pre ops cache depth hs h st = some (k,last.1,last.2.1,st.2.2)", "replay_agrees")
+    check_module(run, "HeadHistory", {ns + "HeadMachine." + name: exact for name in
+        ("evaluate_preserves", "normalizeFinite_preserves")}, CACHE)
+    check_module(run, "ApplicationHistory", {recursive + "application_history": exact}, CACHE)
+    check_module(run, "BinderHistory", {recursive + "binder_history": usual}, CACHE)
+    scope = ns + "ScopeHistory."
+    check_module(run, "ScopeHistory", {scope + name: usual for name in
+        ("closed_flag", "opened", "opened_from_scope", "recorded")}, CACHE)
+    check_module(run, "ScopeHistoryExample", {
+        scope + "Example.missing_summary_scoped": usual, scope + "Example.restored_request_recorded": usual,
+        scope + "Example.cannot_promote_variable": exact}, CACHE)
+    check_module(run, "CachePrimitives", {
+        recursive + "WritesFrom.history": ("propext",),
+        recursive + "CacheEffects.request": usual, recursive + "history_rank": ("propext",)}, CACHE)
+    check_module(run, "ComparisonHistory", {
+        recursive + "comparison_writes": exact, recursive + "writes_from_run": ("propext",),
+        recursive + "comparison_history": exact}, CACHE)
+    history = check_module(run, "RecursiveHistory", {recursive + name: usual for name in
+        ("memoized_writes", "memoized_history", "stored_typing", "from_empty")}, CACHE)
+    reject_in_theorem(run, history, "AcceptUnwrittenInitialEntry",
+        "(budget,s,fun _ => none)", "(budget,s,fun _ => some h)", "from_empty")
+    reject_in_theorem(run, history, "ForgetIncomingTable",
+        "∧ WritesFrom read v ds limit scopes st.2.2 last.2.2",
+        "∧ WritesFrom read v ds limit scopes (fun _ => none) last.2.2", "memoized_writes")
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
@@ -454,6 +480,11 @@ def check(lean, compiler, out, modules):
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
+    for theorem in ("RecursiveCacheExample.shared_lambda_from_empty", "ScopedCacheExample.shifted_hit",
+                    "ScopedCacheExample.dynamic_parent_and_hit", "InferenceTree.CarrierCache.public_carrier_history"):
+        expected = f"'{ns}Example.{theorem}' depends on axioms: [{', '.join(usual)}]"
+        if expected not in " ".join(log.split()):
+            raise RuntimeError(f"Missing axiom report for {theorem}:\\n{log}")
     # Replay the emitted comparator with the right-hand budget restored to
     # its value before the left call. Preserve the actual post-left heap.
     from soundness.driver_flow.compare_heads import extraction, render

@@ -386,6 +386,7 @@ fn variable_writer_case() {
         key(query),
         key(lambda)
     );
+    let before_inference = arena.len();
     let parent = infer_type(&mut arena, &context, lambda, &mut Budget::default()).unwrap();
     let Term::Pi {
         domain,
@@ -395,13 +396,22 @@ fn variable_writer_case() {
         panic!("lambda inference returned a non-Pi");
     };
     assert_eq!(domain, u1);
+    // The inferred domain type is a scratch row outside the returned Pi.
+    // This fresh arena has no removals, so scan the live slots allocated by
+    // this call and require exactly one literal U2.
+    let mut domain_types = ((before_inference + 1)..=arena.len())
+        .map(|slot| TermHandle::from_arena_index(u32::try_from(slot).unwrap()))
+        .filter(|&h| matches!(arena.get(h), Term::Sort(Sort::Type(Level::Constant(2)))));
+    let domain_type = domain_types.next().expect("inference did not allocate U2");
+    assert!(domain_types.next().is_none());
     println!("physical case varafter");
     let mut after = Vec::new();
     for h in roots {
         emit(&arena, h, &mut after);
     }
     emit(&arena, parent, &mut after);
-    println!("physical roots {} {}", key(child), key(parent));
+    emit(&arena, domain_type, &mut after);
+    println!("physical roots {} {} {}", key(child), key(parent), key(domain_type));
 }
 
 fn open_beta_case() {

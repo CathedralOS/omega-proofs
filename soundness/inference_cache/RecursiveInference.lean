@@ -62,13 +62,13 @@ private def applicationEffects (e : Effects read v pre ds ops)
   compare := fun _ _ _ _ _ ok => e.comparison ok
   replace := fun _ _ _ _ _ ok => e.substituted ok
 
-private def leaf (ops : Operations σ) (pre : List DeclarationEntry) (ids : List Key)
+def leaf (ops : Operations σ) (pre : List DeclarationEntry) (ids : List Key)
     (hs : List (Fin ids.length)) (h : Key) (s : Nat × σ) : Option (Key × (Nat × σ)) := do
   let row ← ops.leaves.read h s.2
   let (.ok k,next) ← LeafCache.compute ops.leaves pre (hs.map (fun i => ids[i.val])) row s.2 | none
   return (k,s.1,next)
 
-private theorem leafObserved (packed : projectDeclarations v pre = some ds) (e : Effects read v pre ds ops)
+theorem leafObserved (packed : projectDeclarations v pre = some ds) (e : Effects read v pre ds ops)
     (tracked : h ∈ ids) (done : leaf ops pre ids hs h s = some (k,last)) : Observation read v pre ds hs h k := by
   obtain ⟨r,rr,tail⟩ := Option.bind_eq_some_iff.mp done
   obtain ⟨⟨answer,after⟩,computed,ret⟩ := Option.bind_eq_some_iff.mp tail
@@ -242,41 +242,6 @@ theorem replay_observed {ops : Operations (σ × Omega.DriverFlow.Handles.Table 
         exact bodyObserved packed e (@ih) (readRow row) body
       | refused _ _ _ => contradiction
 
--- A pending parent records the value from a fresh call. Its children may
--- have reused earlier entries; the root of this record must itself store.
-structure Miss (read : Reader) (v : View ids) (pre : List DeclarationEntry)
-    (ds : List (DeclRow (Fin ids.length))) (w : Omega.DriverFlow.Handles.Write Locals Key) where
-  State : Type
-  ops : Operations (State × Omega.DriverFlow.Handles.Table Key)
-  cache : LeafCache.Primitives (Nat × State)
-  effects : Effects read v pre ds ops
-  row : ∀ {h s r}, cache.read h s = some r → read h = some r
-  permit : List (Fin ids.length) → Nat → Key → Key → Bool
-  tickets : ∀ {xs scope h k}, permit xs scope h k = true → Hit read v ds xs scope h k
-  hs : List (Fin ids.length)
-  context : readBindings (v.graph ds) hs = some w.request.context
-  initial : Nat × (State × Omega.DriverFlow.Handles.Table Key)
-  submitted : LeafCache.request cache (hs.map (fun i => ids[i.val])) w.request.context w.request.term
-    (initial.1,initial.2.1) = w.request
-  depth : Nat
-  result : SharedCache.Result (Nat × State) Unit
-  ran : cachedStep read ids pre ops cache (replay read ids pre ops cache permit depth)
-    hs w.request.term initial = some result
-  stored : result.event = .stored w.child
-
-theorem miss_observed (packed : projectDeclarations v pre = some ds)
-    (m : Miss read v pre ds w) : Observation read v pre ds m.hs w.request.term w.child := by
-  obtain ⟨S,ops,cache,e,rowOK,permit,tickets,hs,_,initial,_,depth,res,ran,stored⟩ := m
-  cases sel : LeafCache.selectedScope cache (hs.map (fun i => ids[i.val])) w.request.term
-      (initial.1,initial.2.1) with | mk scope start =>
-    cases (SharedCache.execution sel).mp ran with
-    | hit _ | refused _ _ _ => contradiction
-    | stored _ row body =>
-      cases stored
-      exact bodyObserved packed e
-        (fun done => replay_observed packed e tickets depth rowOK done) (rowOK row) body
-
-#print axioms miss_observed
 #print axioms replay_observed
 #print axioms cached_observed
 #print axioms step_observed

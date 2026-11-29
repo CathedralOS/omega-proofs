@@ -1,0 +1,86 @@
+-- Every key in this emitted arena denotes a closed row. Use the whole arena
+-- for required bindings so arbitrary tracked requests satisfy the scope law.
+private def arenaCache : LeafCache.Primitives (Nat × Nat) :=
+  { cache with required := fun h _ => if h ∈ leafIds then some 0 else none }
+
+private theorem arena_covers {h r} (found : leafRead h = some r) : h ∈ leafIds := by
+  obtain ⟨xs,ys,rows,_⟩ := List.lookup_eq_some_iff.mp found
+  change h ∈ leafcache.map Prod.fst
+  rw [rows]
+  simp
+
+private theorem no_variable : ∀ i : Fin leafIds.length,
+    (match (leafView.graph []).sourceRow i with | .variable _ => false | _ => true) = true := by decide
+
+private theorem arena_closed (i : Fin leafIds.length) :
+    CacheScope.graphBound (leafView.graph []) 4294967295 i = some 0 := by
+  rw [CacheScope.graphBound]
+  have shape := no_variable i
+  cases row : (leafView.graph []).sourceRow i with
+  | «variable» =>
+    rw [row] at shape
+    contradiction
+  | sort | constant => rfl
+  | pi a b | lambda a b | apply a b =>
+    simp only [CacheScope.rowBound,arena_closed (widen i a),arena_closed (widen i b)]
+    rfl
+termination_by i.val
+decreasing_by all_goals first | exact a.isLt | exact b.isLt
+
+private theorem tracked_required {h i s} (ranked : rank leafIds h = some i) :
+    arenaCache.required h s = some 0 := by
+  have tracked : h ∈ leafIds := rank_sound ranked ▸ List.getElem_mem i.isLt
+  simp [arenaCache,tracked]
+
+private theorem arenaEffects : RecursiveInference.CacheEffects leafRead leafView []
+    4294967295 (fun _ => none) ops arenaCache where
+  covered := arena_covers
+  row := fun found => found
+  closed := by
+    intro h i s ranked
+    rw [tracked_required ranked,arena_closed i]
+    rfl
+  opened := by
+    intro hs ctx h i s ranked bound isOpen
+    simp [tracked_required ranked] at isOpen
+  heads := by
+    intro table
+    constructor
+    · intro b s h next prior call; cases call
+    · intro b x s h next prior call; cases call
+    · intro f x s h next prior call; cases call
+  allocation := by
+    intro row s k after ok
+    rcases s with ⟨count,table⟩
+    cases row <;> simp only [RecursiveInference.allocate,ops] at ok <;> try contradiction
+    all_goals split at ok <;> cases ok <;> rfl
+  shift := by intro h d s k after ok; cases ok
+  instantiate := by intro h s k after ok; cases ok
+  substitute := by intro b a s k after ok; cases ok
+  comparison := by intro hs s x d c after ok; cases ok
+
+private theorem independent_run :
+    RecursiveInference.memoized leafRead leafIds [] ops arenaCache 2 [] input (0,0,empty) =
+      some (output,0,2,afterLambda) := by rfl
+
+-- Forcing each request to use its local scope makes the shared body miss.
+-- The compiled allocation operations then run once more.
+example :
+    let perScope := { arenaCache with required := fun _ _ => none }
+    (RecursiveInference.memoized leafRead leafIds [] ops perScope 2 [] input (0,0,empty)).map
+      (fun (k,_,allocations,_) => (k,allocations)) = some (output,3) := by rfl
+
+-- The unguarded return proves the type of the lambda and the validity of
+-- both entries left in the cache, including the domain reused by the body.
+theorem shared_lambda_from_empty :
+    PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩ input output ∧
+    PhysicalHistory leafView [] (signature (leafView.graph [])) 4294967295 (fun _ => none) leafRead afterLambda :=
+  RecursiveInference.from_empty (v:=leafView) (ds:=[]) rfl rfl effects arenaEffects rfl independent_run
+
+-- Both writers can be read back from the table returned by this call.
+example :
+    (RecursiveInference.memoized leafRead leafIds [] ops arenaCache 2 [] input (0,0,empty)).map
+      (fun (_,_,_,table) => (table (0,@@LEAF_SORT@@),table (0,input),table (0,@@SECOND_SORT@@))) =
+      some (some @@LEAF_SUCCESSOR@@,some output,none) := by rw [independent_run]; rfl
+
+#print axioms shared_lambda_from_empty
