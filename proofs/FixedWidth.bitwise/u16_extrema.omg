@@ -1,0 +1,94 @@
+use u16.omg as bits;
+
+machine and_congruence(x0: u16, a: u16, b: u16)
+requires a == b
+ensures (x0 & a) == (x0 & b)
+{}
+
+machine or_congruence(x0: u16, a: u16, b: u16)
+requires a == b
+ensures (x0 | a) == (x0 | b)
+{}
+
+machine or_absorb_left(x0: u16, x1: u16)
+ensures (x0 & (x0 | x1)) == x0
+{}
+
+machine or_absorb_right(x0: u16, x1: u16)
+ensures (x1 & (x0 | x1)) == x1
+{}
+
+public machine or_eq_zero_iff_forward(x0: u16, x1: u16)
+requires ((x0 | x1) == 0u16)
+ensures ((x0 == 0u16) && (x1 == 0u16))
+{
+    and_congruence(x0, x0 | x1, 0u16);
+    and_congruence(x1, x0 | x1, 0u16);
+    or_absorb_left(x0, x1);
+    or_absorb_right(x0, x1);
+    |bits|::and_zero(x0);
+    |bits|::and_zero(x1);
+}
+
+public machine or_eq_zero_iff_backward(x0: u16, x1: u16)
+requires ((x0 == 0u16) && (x1 == 0u16))
+ensures ((x0 | x1) == 0u16)
+{}
+
+machine and_absorb_left(x0: u16, x1: u16)
+ensures (x0 | (x0 & x1)) == x0
+{}
+
+machine and_absorb_right(x0: u16, x1: u16)
+ensures (x1 | (x0 & x1)) == x1
+{}
+
+public machine and_eq_neg_one_iff_forward(x0: u16, x1: u16)
+requires ((x0 & x1) == (0u16 -% 1u16))
+ensures ((x0 == (0u16 -% 1u16)) && (x1 == (0u16 -% 1u16)))
+{
+    or_congruence(x0, x0 & x1, 0u16 -% 1u16);
+    or_congruence(x1, x0 & x1, 0u16 -% 1u16);
+    and_absorb_left(x0, x1);
+    and_absorb_right(x0, x1);
+    |bits|::or_neg_one(x0);
+    |bits|::or_neg_one(x1);
+}
+
+public machine and_eq_neg_one_iff_backward(x0: u16, x1: u16)
+requires ((x0 == (0u16 -% 1u16)) && (x1 == (0u16 -% 1u16)))
+ensures ((x0 & x1) == (0u16 -% 1u16))
+{}
+
+machine zero_and_ones_differ(x0: u16, x1: u16)
+requires x0 == 0u16
+requires x1 == (0u16 -% 1u16)
+ensures x0 != x1
+{}
+
+public machine not_ne_self(x0: u16)
+ensures ((~x0) != x0)
+{
+    transition ((~x0) == x0) {
+        true -> {
+            and_congruence(x0, ~x0, x0);
+            |bits|::and_self(x0);
+            |bits|::and_not_self(x0);
+            or_congruence(x0, ~x0, x0);
+            |bits|::or_self(x0);
+            |bits|::or_not_self(x0);
+            zero_and_ones_differ(~x0, x0);
+        },
+        _ -> {}
+    }
+}
+
+public machine ne_not_self(x0: u16)
+ensures (x0 != (~x0))
+{
+    not_ne_self(x0);
+}
+
+public machine zero_ne_one()
+ensures (0u16 != 1u16)
+{}
