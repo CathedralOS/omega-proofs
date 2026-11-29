@@ -8,6 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from soundness.driver_flow import head_program
 from soundness.driver_flow.application_values import check_application
 from soundness.driver_flow.cache import check_cache
 from soundness.driver_flow.certify import lean_rules, rules
@@ -193,6 +194,7 @@ def check_mir(lean, out, typing, term, mir):
     report["inference_handles"] = check_values(
         lean, out, s, body, typing, term, mir, run_lean, change_block
     )
+    report["ordinary_head_routes"] = head_program.check(lean, out, mir, term, run_lean)
     report["root_check"] = check_root(lean, out, s, body, typing, term, mir, run_lean, change_block)
     for theorem in (
         "DriverFlow.Compiled.returned",
