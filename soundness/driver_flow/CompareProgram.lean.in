@@ -1,0 +1,15 @@
+namespace Omega.DriverFlow.CompareProgram
+
+/-- The state carries the borrowed arena and budget. The operations share the caller's
+context and retention predicate. A delegated comparison can return any Rust step or error. -/
+structure Ops (S H E R : Type) where
+  sort : S → H → H → S × Except E Bool
+  equal : S → H → H → Bool
+  head : S → H → S × Except E H
+  enter : S → H → H → H → S × Except E R
+  complete : Bool → R
+
+def run (ops : Ops S H E R) (initial : S) (left right shared inferred : H) : S × Except E R :=
+-- COMPILED
+
+end Omega.DriverFlow.CompareProgram

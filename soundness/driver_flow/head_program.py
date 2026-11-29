@@ -44,7 +44,12 @@ def region(graph, state, start, boundaries):
             if line.startswith(("StorageLive(", "StorageDead(")) or line == "nop;":
                 continue
             # Signatures of Fn methods contain their own arrow.
-            command = line.rsplit(" -> ", 1)[0].removesuffix(";")
+            command = (
+                line.rsplit(" -> ", 1)[0]
+                if line.endswith("];") or line.startswith("goto -> ")
+                else line
+            )
+            command = command.removesuffix(";")
             if m := re.fullmatch(r"(_\d+) = (.+)", command):
                 state.env[m[1]] = state.assignment(m[2])
             elif command.startswith("switchInt("):
