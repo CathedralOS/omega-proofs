@@ -75,6 +75,7 @@ def module_runner(lean, out, module_dirs):
         (out / (name + ".lean")).write_text(text, encoding="utf8")
         compiled = (
             "GrantConsistency",
+            "CompiledStrict",
             "StoredGraph",
             "OrdinarySynthesis",
             "DecodedCache",

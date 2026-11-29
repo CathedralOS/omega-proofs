@@ -1,0 +1,41 @@
+import CompareProtocol
+
+namespace Omega.DriverFlow.StrictProgram
+
+/-- The saved key is the result of the first normalization. Later inspections
+read its normal form. The Boolean in a sort is Rust's is_strict result. -/
+structure Phases (S H L : Type) where
+  infer : S → H → Option (H × S)
+  normalize : S → H → S × Option H
+  inspect : S → H → Option (Bool × L)
+  check : S → H → H → (Bool × L) → Option S
+
+def inspectType (p : Phases S H L) (s : S) (_diagnosticTerm inferred : H) : S × Option (Bool × L) :=
+  let (mid,out) := p.normalize s inferred
+  (mid,out.bind (p.inspect mid))
+
+def prepare (p : Phases S H L) (s : S) (left right carrier : H) : Option (H × S) := do
+  let (inferred,s₁) ← p.infer s @@initial@@
+  let (s₂,head) := p.normalize s₁ inferred
+  let saved ← head
+  let (s₃,tag) := inspectType p s₂ @@sortCarrier@@ saved
+  let formed ← tag
+  let s₄ ← p.check s₃ @@left@@ @@leftP@@ formed
+  let s₅ ← p.check s₄ @@right@@ @@rightP@@ formed
+  return (@@handed@@,s₅)
+
+def strictRun (p : Phases S H L) (s : S) (a b P : H) : Option (L × S) := do
+  let (saved,mid) ← prepare p s a b P
+  let (last,tag) := inspectType p mid P saved
+  let (true,l) ← tag | none
+  return (l,last)
+
+def actions (p : Phases S H L) (next : CompareProgram.Ops S H Unit R) : CompareProgram.Ops S H Unit R :=
+  {next with sort := fun s h k =>
+    let (last,result) := inspectType p s h k
+    (last, (result.map Prod.fst).elim (.error ()) Except.ok)}
+
+def publicRun (p : Phases S H L) (next : CompareProgram.Ops S H Unit R) (s : S) (a b P : H) :=
+  (prepare p s a b P).map fun (saved,mid) => CompareProgram.run (actions p next) mid a b P saved
+
+end Omega.DriverFlow.StrictProgram

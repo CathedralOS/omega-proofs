@@ -1,0 +1,63 @@
+import CompiledStrict
+
+namespace Omega.FormationTyping.CompiledStrict.Example
+open Omega.Dependent Omega.IndexTyping Omega.DriverFlow.StrictProgram
+
+abbrev Key := Nat × Nat
+structure Handles where
+  left : Key
+  right : Key
+  carrier : Key
+  inferred : Key
+  saved : Key
+
+private def strictKeys : Handles := @@STRICT@@
+private def relevantKeys : Handles := @@RELEVANT@@
+
+private def redex (k : Kind) : Tm n := .app (.lam (.univ .relevant (.lit 1)) (.var 0)) (.univ k (.lit 0))
+private def ctx (k : Kind) : Ctx 3 := .ext (.ext (.ext .empty (redex k)) (.var 0)) (.var 1)
+
+private def decode (r : Handles) (k : Kind) (h : Key) : Option (Tm 3) :=
+  if h == r.left then some (.var 1)
+  else if h == r.right then some (.var 0)
+  else if h == r.carrier then some (.var 2)
+  else if h == r.inferred then some (redex k)
+  else if h == r.saved then some (.univ k (.lit 0))
+  else none
+
+/-- Reconstruct the phases using the keys observed by the public client.
+The audit independently checks the terms at every returned key. -/
+private def phases (r : Handles) (strict : Bool) : Phases Nat Key Level where
+  infer s h := if s == 0 && h == r.carrier then some (r.inferred,1) else none
+  normalize s h :=
+    if (s == 1 && h == r.inferred) || ((s == 2 || s == 5) && h == r.saved) then (s+1,some r.saved) else (s,none)
+  inspect _ h := if h == r.saved then some (strict,.lit 0) else none
+  check s h P tag :=
+    if ((s == 3 && h == r.left) || (s == 4 && h == r.right)) && P == r.carrier && tag.1 == strict then some (s+1) else none
+
+private def cfg : Bounds := ⟨16,16,16,40⟩
+
+private def sorted (Γ : Ctx n) (t : Tm n) :=
+  asSort (Ordinary.engine 0 (ConversionDecision.decision 16) 16 Γ t 40)
+
+private theorem extend (formed : Declarative.Formed 0 Γ) (pass : (sorted Γ t).isSome = true) :
+    Declarative.Formed 0 (.ext Γ t) := by
+  obtain ⟨⟨k,l,left⟩,run⟩ := Option.isSome_iff_exists.mp pass
+  exact .ext formed (sort_correct (ConversionDecision.ordinary_engine_sound 16 0 16 Γ t 40 formed) run).1
+
+private theorem formed (k : Kind) : Declarative.Formed 0 (ctx k) := by
+  cases k <;> (apply extend; apply extend; apply extend; exact .empty; all_goals decide)
+
+private def sample (r : Handles) (k : Kind) (strict : Bool) :=
+  audit (phases r strict) (decode r k) cfg 0 (ctx k)
+
+theorem completed : strictRun (sample strictKeys .strict true) 0 strictKeys.left strictKeys.right strictKeys.carrier = some (.lit 0,6) := rfl
+theorem relevant :
+    prepare (sample relevantKeys .relevant false) 0 relevantKeys.left relevantKeys.right relevantKeys.carrier = some (relevantKeys.saved,5) ∧
+    strictRun (sample relevantKeys .relevant false) 0 relevantKeys.left relevantKeys.right relevantKeys.carrier = none := by decide
+theorem misread_kind : strictRun (sample relevantKeys .relevant true) 0 relevantKeys.left relevantKeys.right relevantKeys.carrier = none := by decide
+theorem comparison : DependentRules.Derivation 0 (ctx .strict) (.conversion (.var 1) (.var 0) (.var 2)) :=
+  (sound (formed .strict) (by rfl) (by rfl) (by rfl) completed).2
+
+#print axioms comparison
+end Omega.FormationTyping.CompiledStrict.Example
