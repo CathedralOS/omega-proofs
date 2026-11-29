@@ -219,3 +219,100 @@ ensures |proof|::Identity::<NatList>(
     ico_append_consecutive(n, m, Nat::Succ { prev: m }, a, Nat::Succ { prev: Nat::Zero });
     ico_succ_singleton(m);
 }
+
+// Shift each element up by add and then down by remove, using truncated subtraction.
+machine shift(xs: NatList, add: Nat, remove: Nat) -> NatList
+terminates by xs
+{
+    transition xs {
+        NatList::Nil -> NatList::Nil,
+        NatList::Cons { head, tail } -> NatList::Cons {
+            head: sub(plus(add, head), remove), tail: shift(tail, add, remove)
+        }
+    }
+}
+
+public machine ico_zero_bot(n: Nat)
+ensures |proof|::Identity::<NatList>(ico(Nat::Zero, n), range_from(Nat::Zero, n))
+{}
+
+machine plus_comm(n: Nat, m: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(plus(n, m), plus(m, n))
+{
+    transition n { Nat::Zero -> base(m), Nat::Succ { prev } -> step(prev, m) }
+    machine base(m: Nat) { plus_zero(m); }
+    machine step(prev: Nat, m: Nat) { plus_comm(prev, m); plus_succ(m, prev); }
+}
+
+machine sub_translate(k: Nat, n: Nat, m: Nat)
+terminates by k
+ensures |proof|::Identity::<Nat>(sub(plus(k, m), plus(k, n)), sub(m, n))
+{
+    transition k { Nat::Zero -> {}, Nat::Succ { prev } -> step(prev, n, m) }
+    machine step(prev: Nat, n: Nat, m: Nat) { sub_translate(prev, n, m); }
+}
+
+machine range_map_add(start: Nat, count: Nat, k: Nat)
+terminates by count
+ensures |proof|::Identity::<NatList>(
+    shift(range_from(start, count), k, Nat::Zero), range_from(plus(k, start), count))
+{
+    transition count { Nat::Zero -> {}, Nat::Succ { prev } -> step(start, prev, k) }
+    machine step(start: Nat, prev: Nat, k: Nat) {
+        plus_succ(k, start);
+        range_map_add(Nat::Succ { prev: start }, prev, k);
+    }
+}
+
+public machine ico_map_add(n: Nat, m: Nat, k: Nat)
+ensures |proof|::Identity::<NatList>(shift(ico(n, m), k, Nat::Zero), ico(plus(n, k), plus(m, k)))
+{
+    plus_comm(n, k);
+    plus_comm(m, k);
+    sub_translate(k, n, m);
+    range_map_add(n, sub(m, n), k);
+}
+
+machine sub_sum(m: Nat, k: Nat, d: Nat)
+terminates by k
+ensures |proof|::Identity::<Nat>(sub(m, plus(k, d)), sub(sub(m, k), d))
+{
+    transition k { Nat::Zero -> {}, Nat::Succ { prev } -> step(m, prev, d) }
+    machine step(m: Nat, prev: Nat, d: Nat) { sub_sum(pred(m), prev, d); }
+}
+
+machine range_map_sub(d: Nat, count: Nat, k: Nat)
+terminates by count
+ensures |proof|::Identity::<NatList>(
+    shift(range_from(plus(k, d), count), Nat::Zero, k), range_from(d, count))
+{
+    transition count { Nat::Zero -> {}, Nat::Succ { prev } -> step(d, prev, k) }
+    machine step(d: Nat, prev: Nat, k: Nat) {
+        sub_offset(k, d);
+        plus_succ(k, d);
+        range_map_sub(Nat::Succ { prev: d }, prev, k);
+    }
+}
+
+// The gap d witnesses k ≤ n. The upper endpoint m is unrestricted.
+public machine ico_map_sub(n: Nat, m: Nat, k: Nat, d: Nat)
+requires |proof|::Identity::<Nat>(n, plus(k, d))
+ensures |proof|::Identity::<NatList>(shift(ico(n, m), Nat::Zero, k), ico(sub(n, k), sub(m, k)))
+{
+    sub_offset(k, d);
+    sub_sum(m, k, d);
+    range_map_sub(d, sub(m, n), k);
+}
+
+// Translating an interval up and then back down recovers every original element.
+public machine ico_shift_roundtrip(n: Nat, m: Nat, k: Nat)
+ensures |proof|::Identity::<NatList>(shift(shift(ico(n, m), k, Nat::Zero), Nat::Zero, k), ico(n, m))
+{
+    ico_map_add(n, m, k);
+    plus_comm(n, k);
+    plus_comm(m, k);
+    ico_map_sub(plus(n, k), plus(m, k), k, n);
+    sub_offset(k, n);
+    sub_offset(k, m);
+}

@@ -178,6 +178,25 @@ def interval_ports():
         interval_control("succ_top", f"requires {le_left}\n", "",
                          "a cited law's premise is not established at its citation"),
     ], axioms=("propext", "Classical.choice", "Quot.sound"))
+    yield list_interval_port("zero_bot", "intervalZeroBot", [
+        interval_control("zero_bot", "ico(Nat::Zero, n), range_from(Nat::Zero, n))",
+                         "ico(Nat::Zero, n), range_from(Nat::Zero, Nat::Succ { prev: n }))"),
+        interval_control("zero_bot", "ico(Nat::Zero, n), range_from(Nat::Zero, n))",
+                         "ico(Nat::Zero, n), range_from(Nat::Succ { prev: Nat::Zero }, n))"),
+    ], axioms=())
+    add_result = "shift(ico(n, m), k, Nat::Zero), ico(plus(n, k), plus(m, k))"
+    yield list_interval_port("map_add", "intervalMapAdd", [
+        interval_control("map_add", add_result, add_result.replace("plus(n, k)", "n")),
+        interval_control("map_add", add_result, add_result.replace("plus(m, k)", "m")),
+        interval_control("shift_roundtrip", "    ico_map_add(n, m, k);\n", ""),
+    ])
+    sub_result = "shift(ico(n, m), Nat::Zero, k), ico(sub(n, k), sub(m, k))"
+    yield list_interval_port("map_sub", "intervalMapSub", [
+        interval_control("map_sub", sub_result, sub_result.replace("sub(n, k)", "n")),
+        interval_control("map_sub", sub_result, sub_result.replace("sub(m, k)", "m")),
+        interval_control("map_sub", "requires |proof|::Identity::<Nat>(n, plus(k, d))\n", ""),
+        interval_control("shift_roundtrip", "    ico_map_sub(plus(n, k), plus(m, k), k, n);\n", ""),
+    ], axioms=("propext", "Quot.sound"))
 
 
 def natural_product_port(name, lean_theorem, original, false_conclusion, citation, axioms=()):

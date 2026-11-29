@@ -94,6 +94,43 @@ example : List.Ico 2 4 ≠ 4 :: List.Ico 3 4 := by decide
 example : List.Ico (0 - 1) 0 ≠ [0 - 1] := by decide
 example : List.Ico (2 - 1) 2 ≠ [2] := by decide
 
+-- Shift every element by the same offsets, preserving the list order.
+private def shift (add remove : Nat) : List Nat → List Nat
+  | [] => []
+  | x :: xs => subtract (plus add x) remove :: shift add remove xs
+
+private theorem shift_eq (add remove : Nat) (xs : List Nat) :
+    shift add remove xs = xs.map (fun x => add + x - remove) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [shift, subtract_eq, plus_eq, ih]
+
+example (k : Nat) (xs : List Nat) : shift k 0 xs = xs.map (k + ·) := by simp [shift_eq]
+example (k : Nat) (xs : List Nat) : shift 0 k xs = xs.map (· - k) := by simp [shift_eq]
+
+example (n : Nat) : rangeFrom 0 n = List.range n := by rw [rangeFrom_eq, List.range_eq_range']
+
+theorem intervalZeroBot (n : Nat) : List.Ico 0 n = List.range n := List.Ico.zero_bot n
+
+theorem intervalMapAdd (n m k : Nat) :
+    (List.Ico n m).map (k + ·) = List.Ico (n + k) (m + k) := List.Ico.map_add n m k
+
+theorem intervalMapSub (n m k : Nat) (h : k ≤ n) :
+    (List.Ico n m).map (· - k) = List.Ico (n - k) (m - k) := List.Ico.map_sub n m k h
+
+-- The two maps compose back to the original interval, including reversed endpoints.
+example (n m k : Nat) : ((List.Ico n m).map (k + ·)).map (· - k) = List.Ico n m := by
+  rw [intervalMapAdd, intervalMapSub _ _ _ (by omega)]
+  simp
+
+example : List.Ico 0 2 ≠ List.range 3 := by decide
+example : List.Ico 0 2 ≠ List.range' 1 2 := by decide
+example : (List.Ico 2 5).map (3 + ·) ≠ List.Ico 2 (5 + 3) := by decide
+example : (List.Ico 2 5).map (3 + ·) ≠ List.Ico (2 + 3) 5 := by decide
+example : (List.Ico 2 5).map (· - 1) ≠ List.Ico 2 (5 - 1) := by decide
+example : (List.Ico 2 5).map (· - 1) ≠ List.Ico (2 - 1) 5 := by decide
+example : (List.Ico 0 2).map (· - 1) ≠ List.Ico (0 - 1) (2 - 1) := by decide
+
 end OmegaProofs
 
 #print axioms OmegaProofs.intervalLength
@@ -105,3 +142,6 @@ end OmegaProofs
 #print axioms OmegaProofs.intervalPredSingleton
 #print axioms OmegaProofs.intervalAppend
 #print axioms OmegaProofs.intervalSuccTop
+#print axioms OmegaProofs.intervalZeroBot
+#print axioms OmegaProofs.intervalMapAdd
+#print axioms OmegaProofs.intervalMapSub
