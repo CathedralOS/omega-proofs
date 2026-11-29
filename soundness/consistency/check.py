@@ -1,0 +1,87 @@
+"""Check the model of dependent typing, its consistency theorem, and negative controls."""
+import argparse
+import os
+import subprocess
+from pathlib import Path
+
+from verify import LEAN_COMMIT
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency")
+AXIOMS = {
+    "fundamental": "propext, Classical.choice, Quot.sound",
+    "universe_shape": "propext, Quot.sound",
+    "universe_typing": "propext, Classical.choice, Quot.sound",
+    "universe_conversion": "propext, Classical.choice, Quot.sound",
+    "bottom_formed": "propext",
+    "empty_element": "propext, Quot.sound",
+    "relevant_point": "propext",
+    "empty_elimination": "propext, Quot.sound",
+    "no_closed_inhabitant": "propext, Classical.choice, Quot.sound",
+    "receiver_refuses_bottom": "propext, Classical.choice, Quot.sound",
+    "no_generic_element": "propext, Classical.choice, Quot.sound",
+    "polymorphic_identity": "propext",
+}
+
+
+def check(lean, out, module_dirs):
+    if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
+        raise ValueError(f"Expected Lean commit {LEAN_COMMIT}")
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, LEAN_PATH=os.pathsep.join(str(Path(p).resolve()) for p in [out, *module_dirs]))
+
+    def run(name, body):
+        filename = name + ".lean"
+        (out / filename).write_text(body, encoding="utf8")
+        result = subprocess.run(
+            [lean, "-DwarningAsError=true", "-o", name + ".olean", filename],
+            cwd=out, env=env, capture_output=True, encoding="utf8",
+        )
+        report = result.stdout + result.stderr
+        (out / (name + ".log")).write_text(report, encoding="utf8")
+        return result.returncode, report
+
+    for name in MODULES:
+        code, report = run(name, (HERE / (name + ".lean")).read_text(encoding="utf8"))
+        expected = [
+            f"'Omega.Consistency.{theorem}' depends on axioms: [{axioms}]"
+            for theorem, axioms in AXIOMS.items()
+        ] if name == "Consistency" else []
+        if code or report.splitlines() != expected:
+            raise RuntimeError(f"{name} failed its check:\n{report}")
+
+    source = (HERE / "Consistency.lean").read_text(encoding="utf8")
+    for name, old, new, theorem in (
+        ("UniverseIsStrict", "j = .relevant ∧ denote ρ l < denote ρ m",
+         "j = .strict ∧ denote ρ l < denote ρ m", "universe_typing"),
+        ("RetargetClosedRequest",
+         "FunctionEtaCertificate.receiveWith mode limit steps depth rounds (Bottom l) attached witness fuel",
+         "FunctionEtaCertificate.receiveWith mode limit steps depth rounds attached attached witness fuel",
+         "receiver_refuses_bottom"),
+    ):
+        expected_sites = 2 if name == "RetargetClosedRequest" else 1
+        if source.count(old) != expected_sites:
+            raise ValueError(f"Review mutation sites for {name}")
+        altered = source.replace(old, new)
+        if name == "RetargetClosedRequest":
+            # Keep l in scope at the original contradiction proof.
+            altered = altered.replace("theorem receiver_refuses_bottom :", "theorem receiver_refuses_bottom (l : Level) :")
+            altered = altered.replace("no_closed_inhabitant witness (of_contextual p)",
+                                      "no_closed_inhabitant (l := l) witness (of_contextual p)")
+        code, report = run(name, altered)
+        failed = [line for line in report.splitlines() if f"'Omega.Consistency.{theorem}'" in line]
+        if not code or len(failed) != 1 or "sorryAx" not in failed[0]:
+            raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
+    print("Verified full dependent interpretation, closed consistency, and receiver refusal. Both changes failed their stated conclusions.", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lean", default=os.environ.get("LEAN", "lean"))
+    parser.add_argument("--out", type=Path, default=ROOT / ".out" / "consistency")
+    parser.add_argument("--module-path", action="append", required=True, type=Path,
+                        help="Directory of verified prerequisites. Repeat in import search order.")
+    args = parser.parse_args()
+    check(args.lean, args.out, args.module_path)
