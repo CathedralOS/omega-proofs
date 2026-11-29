@@ -14,7 +14,7 @@ from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
 from soundness.recursive_conversion.check import generate as recursive_decision
-from verify import LEAN_COMMIT
+from verify import LEAN_COMMIT, run as run_command
 
 HERE = Path(__file__).resolve().parent
 
@@ -452,6 +452,10 @@ REPORTS = {
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
     ),
     "FunctionEtaKeys": ("FunctionEtaCertificate.", "*packet_sound"),
+    "AuthorizedDeclarations": (
+        "AuthorizedDeclarations.",
+        "*Example.invalid_prefix *check_sound Derives.interpret *packet_sound *observed_derives *exact_requested",
+    ),
     "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
     "TypedSubstitution": (
         "",
@@ -495,6 +499,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "Term::Sort(sort) => { node.u8(2); encode_sort(node, sort)?; }",
         "3 => Pi { domain, codomain }, 4 => Lambda { domain, body }, 5 => Apply { function, argument },",
         "1 => Sort::Type(decode_level(reader)?), 2 => Sort::Strict(decode_level(reader)?),",
+        "20 => Term::Constant { declaration: reader.u32()?, levels: decode_counted(reader, decode_level)?, },",
     ):
         exact(wire, operation)
     out.mkdir(parents=True, exist_ok=True)
@@ -584,6 +589,20 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             if name in generated
             else (HERE / (name + ".lean")).read_text(encoding="utf8"),
         )
+    authorized = (HERE / "AuthorizedDeclarations.lean").read_text(encoding="utf8")
+    for name, old, new, theorem in (
+        ("IgnoreDefinitionEdge", "| some b => roots rows b", "| some _ => []", "observed_derives"),
+        ("IgnoreDeclarationGrants", "if approved rows w grants then", "if true then", "check_sound"),
+        ("AcceptDifferentCallerKey", "if incoming ≠ caller then", "if incoming ≠ incoming then", "packet_sound"),
+    ):
+        run(name, replace(authorized, old, new), "AuthorizedDeclarations." + theorem)
+    compiled = run_command(
+        ["mbx", "run", "--quiet", "--locked", "--manifest-path", ROOT / "receiver/Cargo.toml",
+         "--example", "authorized_declarations"], cwd=compiler,
+    )
+    if "Seven ordinary certificate decisions matched." not in compiled.splitlines():
+        raise ValueError(f"Unexpected compiled declaration decisions:\n{compiled}")
+    (out / "ordinary-declarations.log").write_text(compiled, encoding="utf8")
     for name, old, new, failed in (
         (
             "DomainRelevance",
@@ -752,7 +771,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Twenty targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
+        "Verified dependent inference, typed conversion, and caller-keyed certificates with ordinary declaration grants. "
+        "Targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",
         flush=True,
     )
 

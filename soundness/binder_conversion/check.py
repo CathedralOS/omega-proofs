@@ -332,12 +332,9 @@ def composition(lean, out, sources, closure_rust):
             raise RuntimeError(f"Expected {label} to fail in {failed}:\n{report}")
     typing = sources["typing.rs"]
     # Both source modules have a standalone benchmark main. Import the
-    # unchanged closure declarations through the theorem that this proof uses.
+    # unchanged closure declarations without its benchmark entry point.
     closure = (HERE.parent / "closure" / "Closure.lean").read_text(encoding="utf-8")
-    closure = (
-        closure[: closure.index("-- The unvisited list provides a termination measure")]
-        + "\nend Omega.Closure\n"
-    )
+    closure = closure[: closure.index("end Omega.Closure") + len("end Omega.Closure")] + "\n"
     (out / "ClosureCore.lean").write_text(closure, encoding="utf-8")
     rc, report = invoke("ClosureCore", True)
     if rc or "sorryAx" in report:
