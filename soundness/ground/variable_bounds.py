@@ -78,6 +78,11 @@ def attach(code):
         "fn parse_certificate(",
         "r matches Ok(pair) ==> variable_bounds(&pair.0.arena)",
     )
+    # The same function proves the raw byte layout and the variable invariant.
+    # Give their combined verification query the budget used by the domain proofs.
+    code = change(
+        code, "fn parse_certificate(", "#[verifier::rlimit(25)]\nfn parse_certificate("
+    )
     code = change(
         code,
         "    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && a.terms.items.len()<=u32::MAX",
