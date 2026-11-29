@@ -12,7 +12,7 @@ fn substitute_fiber(s:&mut Storage,o:Ghost<Origin>,a:super::Applied,codomain:sup
             super::Fiber::Literal(t)=>{literal_backed(s,o@,codomain,t);
                 assert(super::atom_of(super::tree_at(&s.terms,codomain))==Some(t));}
         }
-        assert(super::physical_remap::leaf_identity(&s.terms,c,0,argument).is_some());
+        assert(super::physical_remap::leaf_identity(s,c,0,super::physical_remap::Operation::Substitute(argument)).is_some());
     }
     let id=super::physical_remap::replace(s,c,0,argument).unwrap();
     let pair=super::pack(id);

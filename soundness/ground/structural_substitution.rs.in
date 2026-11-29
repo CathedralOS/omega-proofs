@@ -1,23 +1,46 @@
-// Structural substitution records each edge's binder count. The replacement
-// program supplies a closed term, so entering another binder cannot capture it.
-spec fn substituted(t:Tree,x:Tree,scope:nat)->Tree
-    decreases t,
+// Dummy marks an unrepresentable shifted index. No finite live syntax tree
+// contains Dummy, so a successful result excludes overflow at every occurrence.
+spec fn no_dummy(t:Tree)->bool decreases t {
+    !(t->Node_label is Dummy) && forall|j:int|0<=j<t->Node_children.len() ==> no_dummy(#[trigger] t->Node_children[j])
+}
+proof fn represented_no_dummy(a:&Arena,h:Handle,t:Tree,d:nat)
+    requires denotes(a,h,t,d)
+    ensures no_dummy(t)
+    decreases d,
 {
-    if let Label::Variable(i)=t->Node_label {
-        if i==scope {x} else if i>scope {
-            Tree::Node{label:Label::Variable((i-1) as u32),binders:seq![],children:seq![]}
-        } else {t}
+    unfold(a,h,t,d);let row=read(a,h).unwrap();let es=edges(&row);
+    assert forall|j:int|0<=j<t->Node_children.len() implies no_dummy(#[trigger] t->Node_children[j]) by {
+        represented_no_dummy(a,es[j].0,t->Node_children[j],(d-1) as nat);
+    }
+}
+spec fn index_tree(d:u32)->Tree {Tree::Node{label:Label::Variable(d),children:seq![],binders:seq![]}}
+
+// On a matching variable, enter the replacement with a fresh cutoff of zero.
+// Lifting has lower rank than substitution and never substitutes another term.
+enum Rewrite {Lift(nat),Replace(Tree)}
+spec fn rewrite(t:Tree,x:Rewrite,scope:nat)->Tree
+    decreases (if x is Replace {1nat} else {0nat}),t,
+{
+    if x==Rewrite::Lift(0) {t} else if let Label::Variable(i)=t->Node_label {
+        match x {
+            Rewrite::Lift(amount)=>if i<scope {t} else if i+amount<=u32::MAX {
+                index_tree((i+amount) as u32)
+            } else {Tree::Node{label:Label::Dummy,binders:seq![],children:seq![]}},
+            Rewrite::Replace(arg)=>if i==scope {rewrite(arg,Rewrite::Lift(scope),0)} else if i>scope {
+                index_tree((i-1) as u32)
+            } else {t},
+        }
     } else {
         Tree::Node{label:t->Node_label,binders:t->Node_binders,
             children:Seq::new(t->Node_children.len(),|j:int|if 0<=j<t->Node_children.len() {
-                substituted(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat)
+                rewrite(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat)
             } else {arbitrary()})}
     }
 }
 
-proof fn bound_substitution(s:&TermArena,h:Handle,t:Tree,depth:nat,x:Tree,scope:nat)
+proof fn bound_substitution(s:&TermArena,h:Handle,t:Tree,depth:nat,x:Rewrite,scope:nat)
     requires variable_bounds(s),denotes(&s.terms,h,t,depth),s.entry(h) matches Some(summary) && summary.1<=scope
-    ensures substituted(t,x,scope)==t
+    ensures rewrite(t,x,scope)==t
     decreases depth,
 {
     unfold(&s.terms,h,t,depth);
@@ -27,7 +50,7 @@ proof fn bound_substitution(s:&TermArena,h:Handle,t:Tree,depth:nat,x:Tree,scope:
     if let Label::Variable(i)=t->Node_label {
         assert(row==Term::Variable(i));assert(right_bound(&row,Some(n)));assert(i<scope);
     } else {
-        let kids=Seq::new(t->Node_children.len(),|j:int|substituted(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat));
+        let kids=Seq::new(t->Node_children.len(),|j:int|rewrite(t->Node_children[j],x,(scope+t->Node_binders[j]) as nat));
         assert(kids =~= t->Node_children) by {
             assert forall|j:int|0<=j<kids.len() implies #[trigger] kids[j]==t->Node_children[j] by {
                 let (c,b)=es[j];
@@ -36,13 +59,13 @@ proof fn bound_substitution(s:&TermArena,h:Handle,t:Tree,depth:nat,x:Tree,scope:
                 bound_substitution(s,c,t->Node_children[j],(depth-1) as nat,x,(scope+b) as nat);
             }
         }
-        assert(substituted(t,x,scope)->Node_children =~= kids);
+        assert(rewrite(t,x,scope)->Node_children =~= kids);
     }
 }
 
-proof fn cached_substitution(s:&TermArena,h:Handle,x:Tree,scope:u32)
+proof fn cached_substitution(s:&TermArena,h:Handle,x:Rewrite,scope:u32)
     requires variable_bounds(s),known(&s.terms,h),s.entry(h) matches Some(v) && v.1<=scope
-    ensures substituted(witness(&s.terms,h).0,x,scope as nat)==witness(&s.terms,h).0
+    ensures rewrite(witness(&s.terms,h).0,x,scope as nat)==witness(&s.terms,h).0
 {
     witness_valid(&s.terms,h);
     let w=witness(&s.terms,h);

@@ -40,7 +40,7 @@ The concrete receiver also checks a lambda directly against a requested Pi with 
 
 The same receiver now reads the full physical caller key. On a successful call, `read_function_request` returns the decoded judgment and derives the checking rule for a direct lambda, an applied literal lambda or an application of a named ordinary assumption, within the shapes above. The last case also identifies the specific granted ordinal. The observer also gives the formation rule when the submitted term is a recognized Pi or Sigma. Its caller supplies bytes and grants. The receipt supplies the witness, and the parser supplies the requested type. [Receiver theorem](../ground/physical_functions.rs.in)
 
-For nested codomains, the concrete substitution proof covers arbitrary finite syntax with a closed replacement recognized by the kernel. The compiled receiver client checks type abstraction and repeated application at depths 1, 2, 6 and 17. End-to-end derivability of those nested receipts still requires the typing and conversion proofs for intermediate open function types. [Substitution proof](../remapping/README.md) · [Compiled client](../../receiver/examples/nested_lambdas.rs)
+For nested codomains, the concrete substitution proof covers any finite represented body and replacement. The compiled receiver checks type abstraction and repeated application at depths 1, 2, 6 and 17. It also checks open variables and open function types against two distinct caller-supplied type parameters. End-to-end derivability of those nested receipts still requires the typing and conversion proofs for intermediate open function types. [Substitution proof](../remapping/README.md) · [Compiled client](../../receiver/examples/nested_lambdas.rs)
 
 ## Running the checks
 

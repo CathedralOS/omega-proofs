@@ -1,6 +1,5 @@
 // At depth d, the variable standing for the outer type is d. Each Pi binds
 // one more variable in its codomain, and none in its domain.
-spec fn index_tree(d:u32)->Tree {Tree::Node{label:Label::Variable(d),children:seq![],binders:seq![]}}
 spec fn pi_tree(domain:Tree,codomain:Tree)->Tree {
     Tree::Node{label:Label::Compound(0),children:seq![domain,codomain],binders:seq![0u32,1u32]}
 }
@@ -10,30 +9,51 @@ spec fn parameter_arrows(n:nat,d:nat)->Tree decreases n {
 spec fn instantiated_arrows(n:nat,x:Tree)->Tree decreases n {
     if n==0 {x} else {pi_tree(x,instantiated_arrows((n-1) as nat,x))}
 }
+// The same free variable can occur at different depths in this telescope.
+// Each occurrence lifts the caller's open replacement by its own depth.
+spec fn open_arrows(n:nat,d:nat,x:Tree)->Tree decreases n {
+    let here=rewrite(x,Rewrite::Lift(d),0);
+    if n==0 {here} else {pi_tree(here,open_arrows((n-1) as nat,d+1,x))}
+}
 proof fn substitute_parameter_arrows(n:nat,d:nat,x:Tree)
     requires n+d<=u32::MAX
-    ensures substituted(parameter_arrows(n,d),x,d)==instantiated_arrows(n,x)
+    ensures rewrite(parameter_arrows(n,d),Rewrite::Replace(x),d)==open_arrows(n,d,x)
     decreases n,
 {
     if n>0 {
         let left=index_tree(d as u32);let right=parameter_arrows((n-1) as nat,d+1);
-        let row=pi_tree(left,right);
+        let row=pi_tree(left,right);let op=Rewrite::Replace(x);
         substitute_parameter_arrows((n-1) as nat,d+1,x);
-        assert(substituted(left,x,d)==x);
+        assert(rewrite(left,op,d)==rewrite(x,Rewrite::Lift(d),0));
         assert(row->Node_binders[0]==0 && row->Node_binders[1]==1);
-        let kids=substituted(row,x,d)->Node_children;
-        reveal_with_fuel(substituted,2);
-        assert(kids[0]==substituted(left,x,d));
-        assert(kids[1]==substituted(right,x,d+1));
-        assert(kids =~= seq![x,instantiated_arrows((n-1) as nat,x)]);
+        let kids=rewrite(row,op,d)->Node_children;
+        reveal_with_fuel(rewrite,2);
+        assert(kids[0]==rewrite(left,op,d));
+        assert(kids[1]==rewrite(right,op,d+1));
+        assert(kids =~= seq![rewrite(x,Rewrite::Lift(d),0),open_arrows((n-1) as nat,d+1,x)]);
     }
+}
+proof fn closed_parameter_arrows(s:&TermArena,x:Handle,n:nat,d:nat)
+    requires variable_bounds(s),physical_remap::closed_argument(s,x),n+d<=u32::MAX
+    ensures open_arrows(n,d,physical_remap::view(&s.terms,x))==instantiated_arrows(n,physical_remap::view(&s.terms,x))
+    decreases n,
+{
+    let t=physical_remap::view(&s.terms,x);let op=Rewrite::Lift(d);
+    if s.entry(x) matches Some(v) && v.1==0 {cached_substitution(s,x,op,0);}
+    else {root_equation(&s.terms,x);assert(t->Node_children =~= seq![]);
+        assert(rewrite(t,op,0)->Node_children =~= seq![]);}
+    assert(rewrite(t,op,0)==t);
+    if n>0 {closed_parameter_arrows(s,x,(n-1) as nat,d+1);}
 }
 fn instantiate_parameter_arrows(s:&mut TermArena,h:Handle,x:Handle,n:Ghost<nat>)->(r:Result<Handle,()>)
     requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,h),
-        physical_remap::closed_argument(old(s),x),physical_remap::view(&old(s).terms,h)==parameter_arrows(n@,0),n@<=u32::MAX
+        known(&old(s).terms,x),physical_remap::view(&old(s).terms,h)==parameter_arrows(n@,0),n@<=u32::MAX
     ensures r matches Ok(k) ==> known(&final(s).terms,k) &&
-        physical_remap::view(&final(s).terms,k)==instantiated_arrows(n@,physical_remap::view(&old(s).terms,x))
+        physical_remap::view(&final(s).terms,k)==open_arrows(n@,0,physical_remap::view(&old(s).terms,x)) &&
+        (physical_remap::closed_argument(old(s),x) ==>
+        physical_remap::view(&final(s).terms,k)==instantiated_arrows(n@,physical_remap::view(&old(s).terms,x)))
 {
-    proof {substitute_parameter_arrows(n@,0,physical_remap::view(&s.terms,x));}
+    proof {substitute_parameter_arrows(n@,0,physical_remap::view(&s.terms,x));
+        if physical_remap::closed_argument(s,x) {closed_parameter_arrows(s,x,n@,0);}}
     physical_remap::replace(s,h,0,x)
 }
