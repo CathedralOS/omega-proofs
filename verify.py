@@ -937,6 +937,59 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def integer_square_order_ports():
+    ty, zero = "|nat|::Nat", "|nat|::Nat::Zero"
+    def eq(a, b):
+        return f"|proof|::Identity::<{ty}>({a}, {b})"
+    def square(a):
+        return f"|nat|::mul({a}, {a})"
+    def add(a, b):
+        return f"|nat|::add({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls):
+        return Port("Int." + name, "MathlibIntegerSquareOrder", "IntegerSquareOrder." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="square_order.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "integer_sqrt.omg"),
+                    mathlib_module="Mathlib.Data.Int.Order.Lemmas",
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+    def premise(machine, required, conclusion, reason):
+        return control(machine, f"requires {required}\nensures {conclusion}", f"ensures {conclusion}", reason)
+    missing = "a cited law's premise is not established"
+    equality, squared = eq("a", "b"), eq(square("a"), square("b"))
+    equals = [premise("equal_squares", equality, squared, "no available equality proves"),
+              premise("equal_roots", squared, equality, missing)]
+    yield port("natAbs_eq_iff_mul_self_eq", "eqIff", equals)
+
+    reflected = eq("b", add("a", f"root_gain({square('a')}, d)"))
+    forward = eq(square(add("a", "d")), add(square("a"), "square_gain(a, d)"))
+    ordered = [control("squares_preserve_order", forward, eq(square(add("a", "d")), square("a"))),
+               premise("squares_reflect_order", eq(square("b"), add(square("a"), "d")), reflected, missing)]
+    yield port("natAbs_le_iff_mul_self_le", "leIff", ordered)
+    yield port("natAbs_lt_iff_mul_self_lt", "ltIff", ordered + equals)
+
+    fi = "floor_input(k, r)"
+    nonnegative = eq(f"|sqrt|::neg(s, {fi})", zero)
+    inside_square = eq("|sqrt|::twice(k)", add("g", "r"))
+    absolute_bound = eq(f"|sqrt|::isqrt(s, {fi})", add("a", "d"))
+    for operation, theorem, wrapper, power in [
+        ("square", "abs_le_sqrt", "absSqrt", square("a")),
+        ("power", "abs_le_sqrt_iff_sq_le", "absSqrtPow", "|nat|::pow(a, |sqrt|::next(|sqrt|::one()))"),
+    ]:
+        machine = operation + "_bound_of_root"
+        bounds = [nonnegative, inside_square, absolute_bound]
+        claim = "ensures " + eq(f"|sqrt|::pos(s, {fi})", add(power, add("square_gain(a, d)", "r")))
+        full = "requires " + ",\n        ".join(bounds) + "\n" + claim
+        controls = [control(machine, full, "requires " + ",\n        ".join(bounds[:i] + bounds[i+1:]) + "\n" + claim,
+                            missing) for i in range(len(bounds))]
+        backwards = "root_bound_of_" + operation
+        positive_square = eq("|sqrt|::pos(s, n)", add(power, "d"))
+        sign = eq("|sqrt|::neg(s, n)", zero)
+        controls.append(control(backwards, f"requires {sign},\n        {positive_square}\n",
+                                f"requires {sign}\n", missing))
+        yield port(theorem, wrapper, controls)
+
+
 def integer_sqrt_ports():
     zero = "|nat|::Nat::Zero"
     def control(machine, old, new, reason="no available equality proves"):
@@ -2391,6 +2444,7 @@ PORTS = (
     *positive_nonzero_ports(),
     *positive_interval_ports(),
     *integer_sqrt_ports(),
+    *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),
