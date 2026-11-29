@@ -1,0 +1,15 @@
+// The caller provides the same raw bytes as the production entry. The reader
+// identifies their exact independent statement without a supplied judgment.
+fn verify_tiny_key(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32>,budget:&mut Budget)
+    ->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),u32::MAX<usize::MAX,obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>()
+    ensures r.is_ok() ==> match tiny_read(key@) {
+        Some(wanted)=>requested(*actual,source@,wanted,grants@),None=>true
+    }
+{
+    let verdict=verify_mathematical_proof_actual(actual,source,key,grants,budget);
+    proof {if verdict.is_ok() {
+        if let Some(wanted)=tiny_read(key@) {exact_request(*actual,source@,key@,wanted,grants@);}
+    }}
+    verdict
+}
