@@ -46,8 +46,8 @@ def boolean_equation_ports():
     names_by_arity = (
         (0, "not_false not_true"),
         (1, "and_false and_not_self and_self and_true false_and false_or not_and_self not_not "
-            "not_or_self or_false or_not_self or_true true_and true_or"),
-        (2, "and_self_left and_self_right or_comm"),
+            "not_or_self or_false or_not_self or_self or_true true_and true_or"),
+        (2, "and_self_left and_self_right or_comm or_self_left or_self_right"),
         (3, "and_left_comm and_right_comm or_assoc or_left_comm or_right_comm"),
     )
     for arity, names in names_by_arity:
