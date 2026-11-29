@@ -31,9 +31,6 @@ private theorem projected_case {bs s a d c last} (ok : invocation.ops.arena.comp
   obtain ⟨row,mem,hs,ha,hd,hc,hb,hp,missing⟩ := compare_observed ret
   exact ⟨row,mem,hs,ha,hd,hc,hb,by rw [←window_before nz]; exact congrArg (·+1) hp,missing⟩
 
-private def childCtx (rs : List (Fin ids.length)) (ok : (readBindings (view.graph ds) rs).isSome) : Locals :=
-  (readBindings (view.graph ds) rs).get ok
-
 private abbrev HandleSnapshot := ObservedHandleStep.Snapshot Locals Key
 
 -- The Rust driver emits physical stack tags top first. Both carrier calls in
@@ -71,47 +68,12 @@ theorem carrier_segments :
     carrierSlice (key 23) = expectedLeaf ⟨NamedCheckDriver.locals [key 11],key 23,true,0⟩ (key 24) secondCaller := by
   exact ⟨rfl,rfl⟩
 
-private theorem literalChild (events : List ScopeSession.Event)
-    (st0 st1 : Idx) (bs : List Key) (rs : List (Fin ids.length)) (h k : Key) (l : Nat)
-    (ct : (readBindings (view.graph ds) rs).isSome)
-    (names : rs.map (fun i => ids[i.val]) = bs)
-    (required : invocation.ops.cache.required h (65536,st0) = some 0)
-    (termRow : rd h = some (.sort l)) (outRow : rd k = some (.sort (l+1)))
-    (level : l < 2^32-1) (t : Table Key) (caller : List (Slot Locals Key))
-    (ran : let q : Request Locals Key := ⟨childCtx rs ct,h,true,0⟩
-      Invocation Compiled.operands DriverFlow.Compiled.program caller q t
-        ⟨.inferred k,caller,put t (0,h) k⟩ [⟨q,k⟩]) :
-    Nonempty (ArenaComparison.Child rd view pre ds invocation.ops.arena events
-      (65536,st0,t) bs h k (65536,st1,put t (0,h) k)) := by
-  let ctx := childCtx rs ct
-  let q : Request Locals Key := ⟨ctx,h,true,0⟩
-  have found : readBindings (view.graph ds) rs = some ctx := (Option.some_get ct).symm
-  refine ⟨⟨rs,q,caller,[⟨q,k⟩],names,found,rfl,ran,?_⟩⟩
-  intro w mem
-  obtain rfl := List.mem_singleton.mp mem
-  refine ⟨rs,(65536,st0),?_,by intro no; contradiction,found,.literal termRow level outRow⟩
-  change true = (_ == some 0)
-  rw [required]
-  rfl
-
 private def three (h k : Key) : List NamedCheckHeap.Stamp :=
   [⟨.miss,0,0,0,h,none⟩,⟨.beforeStore,0,0,0,h,some k⟩,⟨.afterStore,0,0,0,h,some k⟩]
 
 private theorem three_steps (h k : Key) (t : Table Key) (missing : t (0,h) = none) :
     (three h k).foldlM tableStep t = some (put t (0,h) k) := by
   simp [three,tableStep,List.foldlM,missing]
-
-private theorem firstCarrierRun (t : Table Key) (miss : t (0,key 21) = none) :
-    let q : Request Locals Key := ⟨NamedCheckDriver.locals [],key 21,true,0⟩
-    Invocation Compiled.operands DriverFlow.Compiled.program firstCaller q t
-      ⟨.inferred (key 22),firstCaller,put t q.key (key 22)⟩ [⟨q,key 22⟩] :=
-  (ObservedInvocation.fresh_leaf_segment _ firstCaller _ t (key 22) carrier_segments.1 miss).2
-
-private theorem secondCarrierRun (t : Table Key) (miss : t (0,key 23) = none) :
-    let q : Request Locals Key := ⟨NamedCheckDriver.locals [key 11],key 23,true,0⟩
-    Invocation Compiled.operands DriverFlow.Compiled.program secondCaller q t
-      ⟨.inferred (key 24),secondCaller,put t q.key (key 24)⟩ [⟨q,key 24⟩] :=
-  (ObservedInvocation.fresh_leaf_segment _ secondCaller _ t (key 24) carrier_segments.2 miss).2
 
 -- Use the complete incoming and outgoing tables from the stamped Check
 -- callbacks. Each observed slice writes just its own returned type.
@@ -206,7 +168,10 @@ private theorem receiptOne (events : List ScopeSession.Event) (t : Table Key) (m
   let after : Projected := (65536,pos 23,put t (0,key 21) (key 22))
   refine ⟨key 22,some after,65536,after.2,65536,after.2,.complete true,?_,rfl,rfl,rfl,rfl⟩
   exact ⟨_,after,rfl,rfl,projectedInferOne t miss,
-    literalChild events _ _ [] [] _ _ 0 (by decide) rfl rfl rfl rfl (by decide) t firstCaller (firstCarrierRun t miss)⟩
+    ObservedLeafReturn.child (hs:=[]) (q:=⟨NamedCheckDriver.locals [],key 21,true,0⟩)
+      NamedCheckHistory.history.receipt (by rw [carrier_segments.1]; rfl)
+      (ObservedInvocation.fresh_leaf_segment _ firstCaller _ t (key 22) carrier_segments.1 miss).1
+      rfl rfl (by intro no; contradiction) rfl⟩
 
 private theorem receiptTwo (events : List ScopeSession.Event) (t : Table Key) (miss : t (0,key 23) = none) :
     Root.PiReceipt rd pre view ds invocation.ops.core.heads
@@ -217,7 +182,10 @@ private theorem receiptTwo (events : List ScopeSession.Event) (t : Table Key) (m
   let after : Projected := (65536,pos 25,put t (0,key 23) (key 24))
   refine ⟨key 24,some after,65536,after.2,65536,after.2,.complete true,?_,rfl,rfl,rfl,rfl⟩
   exact ⟨_,after,rfl,rfl,projectedInferTwo t miss,
-    literalChild events _ _ [key 11] [⟨10,by decide⟩] _ _ 1 (by decide) rfl rfl rfl rfl (by decide) t secondCaller (secondCarrierRun t miss)⟩
+    ObservedLeafReturn.child (hs:=[⟨10,by decide⟩]) (q:=⟨NamedCheckDriver.locals [key 11],key 23,true,0⟩)
+      NamedCheckHistory.history.receipt (by rw [carrier_segments.2]; rfl)
+      (ObservedInvocation.fresh_leaf_segment _ secondCaller _ t (key 24) carrier_segments.2 miss).1
+      rfl rfl (by intro no; contradiction) rfl⟩
 
 theorem compared (events : List ScopeSession.Event) {bs : List Key} {s : Projected} {a d c : Key} {last : Projected}
     (ok : invocation.ops.arena.compare bs s a d c = some (true,last)) :
@@ -243,6 +211,52 @@ theorem compared (events : List ScopeSession.Event) {bs : List Key} {s : Project
     cases out
     exact ⟨1,receiptTwo events t miss⟩
 
+-- The saved literal delivery is a fresh allocation. Keeping its returned key
+-- but claiming the original heap would omit the successor row.
+theorem observed_literal_heap :
+    let q : Request Locals Key := ⟨NamedCheckDriver.locals [],key 21,true,0⟩
+    let result := ObservedLeafReturn.fresh invocation.ops.arena view pre [] q (pos 22)
+    result = some (key 22,pos 23) ∧ result ≠ some (key 22,pos 22) := by decide
+
+
+-- Two live cells in this call both store universe zero. Only the first is
+-- the type handle in the physical declaration selected by the constant.
+theorem observed_name_return :
+    let r := allRecords[1]'(by decide)
+    let before := fun h => baseArena.read h r.initial.2.1
+    let after := fun h => baseArena.read h r.final.2.1
+    ObservedLeafReturn.fresh baseArena view pre [] ⟨NamedCheckDriver.locals [],r.term,true,0⟩ r.initial.2.1 =
+      some (r.returned,r.final.2.1) ∧
+    ObservedLeafReturn.check before after view pre [] r.term r.returned = true ∧
+    after (key 2) = some (.sort 0) ∧
+    ObservedLeafReturn.check before after view pre [] r.term (key 2) = false := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+-- The public open-variable run read its stored Pi two scopes higher. Its
+-- returned Pi contains the lifted indices. Returning the original stored
+-- handle or replaying against a shorter stack fails the same row check.
+theorem observed_variable_return :
+    let before : Reader := fun h => varbefore.lookup h
+    ObservedLeafReturn.check before localRead localView [] localStack ⟨6,1⟩ ⟨11,1⟩ = true ∧
+    ObservedLeafReturn.check before localRead localView [] localStack ⟨6,1⟩ ⟨5,1⟩ = false ∧
+    ObservedLeafReturn.check before localRead localView [] localStack.dropLast ⟨6,1⟩ ⟨11,1⟩ = false := by
+  let stored := localRank ⟨5,1⟩ (by decide)
+  let outer := localRank ⟨1,1⟩ (by decide)
+  have live : reindex localRead localIds = some localView := rfl
+  have storedTree : treeAt (localView.graph []) stored = .pi (.var 0) (.var 1) :=
+    unique_read (view_reads live [] stored) (.pi rfl (.var rfl) (.var rfl))
+  have outerTree : treeAt (localView.graph []) outer = .univ 0 :=
+    unique_read (view_reads live [] outer) (.univ rfl)
+  let before : Reader := fun h => varbefore.lookup h
+  change VariableWrites.checked before localRead 1 ⟨5,1⟩ ⟨11,1⟩ (treeAt (localView.graph []) stored) = true ∧
+    VariableWrites.checked before localRead 1 ⟨5,1⟩ ⟨5,1⟩ (treeAt (localView.graph []) stored) = false ∧
+    VariableWrites.checked before localRead 1 ⟨1,1⟩ ⟨11,1⟩ (treeAt (localView.graph []) outer) = false
+  rw [storedTree,outerTree]
+  decide
+
+#print axioms observed_literal_heap
+#print axioms observed_name_return
+#print axioms observed_variable_return
 #print axioms measured_carrier_returns
 #print axioms compared
 end Omega.Strengthening.Runtime.Example.NamedCheckLogged

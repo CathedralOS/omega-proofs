@@ -3,6 +3,10 @@ import AcceptedCheckGrants
 import ObservedInvocation
 import PairedRoutes
 import SchedulerCapture
+import ValidateInference
+import StampedInference
+import ObservedLeafReturn
+import InferenceAlignmentReplay
 import SessionInference
 import RecursiveComparison
 import ScopeHistory
