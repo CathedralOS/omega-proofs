@@ -1,0 +1,356 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+
+// None has code Zero. Some(n) has code Succ(n). Every natural code decodes to exactly one optional value.
+
+machine none() -> |nat|::Nat {
+    transition { _ -> |nat|::Nat::Zero }
+}
+
+machine some(n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> |nat|::Nat::Succ { prev: n } }
+}
+
+machine ppred(n: |nat|::Nat) -> |nat|::Nat {
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: prev }
+    }
+}
+
+machine bind_pred(o: |nat|::Nat) -> |nat|::Nat {
+    transition o {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (ppred(prev))
+    }
+}
+
+machine psub(m: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> (some(m)),
+        |nat|::Nat::Succ { prev } -> (bind_pred(psub(m, prev)))
+    }
+}
+
+machine get_or_zero(o: |nat|::Nat) -> |nat|::Nat {
+    transition o {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (prev)
+    }
+}
+
+machine bind_sub(o: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat {
+    transition o {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (psub(prev, n))
+    }
+}
+
+public machine pred_zero()
+ensures |proof|::Identity::<|nat|::Nat>(ppred(|nat|::Nat::Zero), none())
+{}
+
+public machine pred_succ(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(ppred(|nat|::Nat::Succ { prev: n }), some(n))
+{}
+
+public machine sub_zero(m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(psub(m, |nat|::Nat::Zero), some(m))
+{}
+
+public machine sub_succ(m: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(psub(m, |nat|::Nat::Succ { prev: n }), bind_pred(psub(m, n)))
+{}
+
+public machine pred_default(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::pred(n), get_or_zero(ppred(n)))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine default_step(o: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::pred(get_or_zero(o)), get_or_zero(bind_pred(o)))
+{
+    transition o {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> pred_default(prev)
+    }
+}
+
+public machine sub_default(m: |nat|::Nat, n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(m, n), get_or_zero(psub(m, n)))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(m, prev)
+    }
+    machine step(m: |nat|::Nat, n: |nat|::Nat) {
+        sub_default(m, n);
+        default_step(psub(m, n));
+    }
+}
+
+machine bind_step(o: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(bind_sub(o, |nat|::Nat::Succ { prev: n }), bind_pred(bind_sub(o, n)))
+{
+    transition o {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine bind_zero(o: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(bind_sub(o, |nat|::Nat::Zero), o)
+{
+    transition o {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine sub_add(m: |nat|::Nat, n: |nat|::Nat, k: |nat|::Nat)
+terminates by k
+ensures |proof|::Identity::<|nat|::Nat>(psub(m, |nat|::add(n, k)), bind_sub(psub(m, n), k))
+{
+    transition k {
+        |nat|::Nat::Zero -> bind_zero(psub(m, n)),
+        |nat|::Nat::Succ { prev } -> step(m, n, prev)
+    }
+    machine step(m: |nat|::Nat, n: |nat|::Nat, k: |nat|::Nat) {
+        sub_add(m, n, k);
+        bind_step(psub(m, n), k);
+    }
+}
+
+public machine pred_code(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(ppred(n), n)
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine step_code(o: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(bind_pred(o), |difference|::pred(o))
+{
+    transition o {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> pred_code(prev)
+    }
+}
+
+public machine sub_code(m: |nat|::Nat, n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(psub(m, n), |difference|::sub(|nat|::Nat::Succ { prev: m }, n))
+{
+    transition n {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(m, prev)
+    }
+    machine step(m: |nat|::Nat, n: |nat|::Nat) {
+    sub_code(m, n);
+    step_code(psub(m, n));
+    }
+}
+
+machine chain(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b),
+        |proof|::Identity::<|nat|::Nat>(b, c)
+ensures |proof|::Identity::<|nat|::Nat>(a, c)
+{}
+
+machine peel(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |difference|::pred_succ(a);
+    |difference|::pred_succ(b);
+}
+
+public machine in_range(k: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(psub(|nat|::add(k, n), n), some(k))
+{
+    sub_code(|nat|::add(k, n), n);
+    |nat|::succ_add(k, n);
+    subtract_equal(|nat|::Nat::Succ { prev: |nat|::add(k, n) }, |nat|::add(|nat|::Nat::Succ { prev: k }, n), n);
+    |difference|::add_sub_cancel(|nat|::Nat::Succ { prev: k }, n);
+    chain(psub(|nat|::add(k, n), n), |difference|::sub(|nat|::Nat::Succ { prev: |nat|::add(k, n) }, n), |difference|::sub(|nat|::add(|nat|::Nat::Succ { prev: k }, n), n));
+    chain(psub(|nat|::add(k, n), n), |difference|::sub(|nat|::add(|nat|::Nat::Succ { prev: k }, n), n), |nat|::Nat::Succ { prev: k });
+}
+
+machine subtract_equal(a: |nat|::Nat, b: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, n), |difference|::sub(b, n))
+{}
+
+public machine out_of_range(m: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), none())
+{
+    sub_code(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k));
+    |difference|::sub_add_eq(|nat|::Nat::Succ { prev: m }, |nat|::Nat::Succ { prev: m }, k);
+    |difference|::sub_self(|nat|::Nat::Succ { prev: m });
+    subtract_equal(|difference|::sub(|nat|::Nat::Succ { prev: m }, |nat|::Nat::Succ { prev: m }), |nat|::Nat::Zero, k);
+    |difference|::zero_sub(k);
+    chain(psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), |difference|::sub(|nat|::Nat::Succ { prev: m }, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), |difference|::sub(|difference|::sub(|nat|::Nat::Succ { prev: m }, |nat|::Nat::Succ { prev: m }), k));
+    chain(psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), |difference|::sub(|difference|::sub(|nat|::Nat::Succ { prev: m }, |nat|::Nat::Succ { prev: m }), k), |difference|::sub(|nat|::Nat::Zero, k));
+    chain(psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), |difference|::sub(|nat|::Nat::Zero, k), |nat|::Nat::Zero);
+}
+
+public machine pred_is_none(n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(ppred(n), none())
+ensures |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+{
+    pred_code(n);
+}
+
+public machine none_is_pred(n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(ppred(n), none())
+{
+    pred_code(n);
+}
+
+public machine pred_is_some(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(ppred(n), some(m))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: m }, n)
+{
+    pred_code(n);
+}
+
+public machine some_is_pred(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: m }, n)
+ensures |proof|::Identity::<|nat|::Nat>(ppred(n), some(m))
+{
+    pred_code(n);
+}
+
+public machine pred_of_positive(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(ppred(|nat|::Nat::Succ { prev: k }), some(|difference|::pred(|nat|::Nat::Succ { prev: k })))
+{}
+
+public machine sub_of_in_range(k: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(psub(|nat|::add(k, n), n), some(|difference|::sub(|nat|::add(k, n), n)))
+{
+    in_range(k, n);
+    |difference|::add_sub_cancel(k, n);
+}
+
+machine tag(o: |nat|::Nat) -> |nat|::Nat
+{
+    transition o {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+    }
+}
+
+machine same_tag(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(tag(a), tag(b))
+{}
+
+public machine disjoint(k: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(none(), some(k))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+{
+    same_tag(none(), some(k));
+}
+
+public machine present_value(k: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(psub(|nat|::add(k, n), n), some(t))
+ensures |proof|::Identity::<|nat|::Nat>(t, k)
+{
+    in_range(k, n);
+    chain(some(t), psub(|nat|::add(k, n), n), some(k));
+    peel(t, k);
+}
+
+public machine cannot_be_none(k: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(psub(|nat|::add(k, n), n), none())
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+{
+    in_range(k, n);
+    chain(none(), psub(|nat|::add(k, n), n), some(k));
+    disjoint(k);
+}
+
+public machine cannot_be_some(m: |nat|::Nat, k: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), some(t))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+{
+    out_of_range(m, k);
+    chain(none(), psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), some(t));
+    disjoint(t);
+}
+
+machine choose(flag: |nat|::Nat, yes: |nat|::Nat, no: |nat|::Nat) -> |nat|::Nat
+{
+    transition flag {
+        |nat|::Nat::Zero -> (yes),
+        |nat|::Nat::Succ { prev } -> (no)
+    }
+}
+
+machine guarded(m: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (choose(|difference|::sub(n, m), some(|difference|::sub(m, n)), none())) }
+}
+
+public machine guarded_definition(m: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(guarded(m, n), choose(|difference|::sub(n, m), some(|difference|::sub(m, n)), none()))
+{}
+
+public machine sub_absorbed(n: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(n, |nat|::add(k, n)), |nat|::Nat::Zero)
+{
+    |nat|::add_comm(k, n);
+    subtract_from(n, |nat|::add(k, n), |nat|::add(n, k));
+    |difference|::sub_add_eq(n, n, k);
+    |difference|::sub_self(n);
+    subtract_equal(|difference|::sub(n, n), |nat|::Nat::Zero, k);
+    |difference|::zero_sub(k);
+    chain(|difference|::sub(n, |nat|::add(k, n)), |difference|::sub(n, |nat|::add(n, k)), |difference|::sub(|difference|::sub(n, n), k));
+    chain(|difference|::sub(n, |nat|::add(k, n)), |difference|::sub(|difference|::sub(n, n), k), |difference|::sub(|nat|::Nat::Zero, k));
+    chain(|difference|::sub(n, |nat|::add(k, n)), |difference|::sub(|nat|::Nat::Zero, k), |nat|::Nat::Zero);
+}
+
+machine subtract_from(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(b, c)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |difference|::sub(a, c))
+{}
+
+machine choose_zero(a: |nat|::Nat, y: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(choose(a, y, n), y)
+{}
+
+machine choose_positive(a: |nat|::Nat, k: |nat|::Nat, y: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Succ { prev: k })
+ensures |proof|::Identity::<|nat|::Nat>(choose(a, y, n), n)
+{}
+
+public machine guarded_present(k: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(guarded(|nat|::add(k, n), n), psub(|nat|::add(k, n), n))
+{
+    sub_absorbed(n, k);
+    choose_zero(|difference|::sub(n, |nat|::add(k, n)), some(|difference|::sub(|nat|::add(k, n), n)), none());
+    sub_of_in_range(k, n);
+}
+
+public machine guarded_absent(m: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(guarded(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)), psub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k)))
+{
+    |nat|::succ_add(m, k);
+    subtract_equal(|nat|::add(|nat|::Nat::Succ { prev: m }, k), |nat|::add(m, |nat|::Nat::Succ { prev: k }), m);
+    |difference|::add_sub_cancel_left(m, |nat|::Nat::Succ { prev: k });
+    chain(|difference|::sub(|nat|::add(|nat|::Nat::Succ { prev: m }, k), m), |difference|::sub(|nat|::add(m, |nat|::Nat::Succ { prev: k }), m), |nat|::Nat::Succ { prev: k });
+    choose_positive(|difference|::sub(|nat|::add(|nat|::Nat::Succ { prev: m }, k), m), k, some(|difference|::sub(m, |nat|::add(|nat|::Nat::Succ { prev: m }, k))), none());
+    out_of_range(m, k);
+}

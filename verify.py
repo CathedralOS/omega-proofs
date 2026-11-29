@@ -1199,6 +1199,84 @@ def natural_square_root_ports():
     yield port("sqrt_lt'._simp_1_1", "sqrt_ltPow_simp1_1", "exclude_opposite strict_of_exclusion")
 
 
+def partial_subtraction_ports():
+    module = "Mathlib.Data.Nat.PSub"
+    zero, ty = "|nat|::Nat::Zero", "|nat|::Nat"
+    def succ(n):
+        return f"|nat|::Nat::Succ {{ prev: {n} }}"
+    def eq(a, b):
+        return f"|proof|::Identity::<{ty}>({a}, {b})"
+    def result(machine, a, b, wrong):
+        return NegativeControl("ensures " + eq(a, b), "ensures " + eq(a, wrong),
+                               (f"cannot prove ensures contract for `{machine}`", "no available equality proves"))
+    def missing(machine, a, b, reason="a cited law's premise"):
+        return NegativeControl("requires " + eq(a, b) + "\n", "", (f"cannot prove ensures contract for `{machine}`", reason))
+    advanced, past = "|nat|::add(k, n)", f"|nat|::add({succ('m')}, k)"
+    present, absent = f"psub({advanced}, n)", f"psub(m, {past})"
+    none, some_zero = "none()", f"some({zero})"
+    checks = {
+        "pred_zero": result("pred_zero", f"ppred({zero})", none, some_zero),
+        "pred_succ": result("pred_succ", f"ppred({succ('n')})", "some(n)", none),
+        "sub_zero": result("sub_zero", f"psub(m, {zero})", "some(m)", none),
+        "sub_succ": result("sub_succ", f"psub(m, {succ('n')})", "bind_pred(psub(m, n))", "psub(m, n)"),
+        "pred_default": result("pred_default", "|difference|::pred(n)", "get_or_zero(ppred(n))", "ppred(n)"),
+        "sub_default": result("sub_default", "|difference|::sub(m, n)", "get_or_zero(psub(m, n))", "psub(m, n)"),
+        "sub_add": result("sub_add", "psub(m, |nat|::add(n, k))", "bind_sub(psub(m, n), k)", "psub(m, n)"),
+        "pred_is_none": missing("pred_is_none", "ppred(n)", none, "no available equality proves"),
+        "none_is_pred": missing("none_is_pred", "n", zero, "no available equality proves"),
+        "pred_is_some": missing("pred_is_some", "ppred(n)", "some(m)", "no available equality proves"),
+        "some_is_pred": missing("some_is_pred", succ("m"), "n", "no available equality proves"),
+        "pred_of_positive": result("pred_of_positive", f"ppred({succ('k')})", f"some(|difference|::pred({succ('k')}))", none),
+        "in_range": result("in_range", present, "some(k)", none),
+        "out_of_range": result("out_of_range", absent, none, some_zero),
+        "sub_of_in_range": result("sub_of_in_range", present, f"some(|difference|::sub({advanced}, n))", none),
+        "present_value": missing("present_value", present, "some(t)"),
+        "cannot_be_none": missing("cannot_be_none", present, none),
+        "cannot_be_some": missing("cannot_be_some", absent, "some(t)"),
+        "disjoint": missing("disjoint", none, "some(k)"),
+        "guarded_definition": result("guarded_definition", "guarded(m, n)", "choose(|difference|::sub(n, m), some(|difference|::sub(m, n)), none())",
+                                     "choose(|difference|::sub(n, m), none(), some(|difference|::sub(m, n)))"),
+        "guarded_present": result("guarded_present", f"guarded({advanced}, n)", present, none),
+        "guarded_absent": result("guarded_absent", f"guarded(m, {past})", absent, some_zero),
+    }
+    def port(name, wrapper, methods, axioms):
+        upstream = f"_private.{module}.0.Nat.{name}" if "._proof_" in name else "Nat." + name
+        return Port(upstream, "MathlibPartialSubtraction", "PartialSubtraction." + wrapper,
+                    [checks[m] for m in methods.split()], source_directory="Nat.multiplication",
+                    source_name="partial_subtraction.omg", source_dependencies=("law.omg", "subtraction.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+    yield port("ppred_eq_none", "ppred_eq_none", "pred_is_none none_is_pred", ('propext',))
+    yield port("ppred_eq_none._simp_1", "ppred_eq_none_simp_1", "pred_is_none none_is_pred", ('propext',))
+    yield port("ppred_eq_pred", "ppred_eq_pred", "pred_of_positive", ())
+    yield port("ppred_eq_some", "ppred_eq_some", "pred_is_some some_is_pred", ())
+    yield port("ppred_eq_some._simp_1", "ppred_eq_some_simp_1", "pred_is_some some_is_pred", ('propext',))
+    yield port("ppred_succ", "ppred_succ", "pred_succ", ())
+    yield port("ppred_zero", "ppred_zero", "pred_zero", ())
+    yield port("pred_eq_ppred", "pred_eq_ppred", "pred_default", ())
+    yield port("psub'.eq_1", "psubGuarded_eq_1", "guarded_definition", ())
+    yield port("psub'_eq_psub", "psubGuarded_eq_psub", "guarded_present guarded_absent", ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("psub.eq_1", "psub_eq_1", "sub_zero", ())
+    yield port("psub.eq_2", "psub_eq_2", "sub_succ", ())
+    yield port("psub_add", "psub_add", "sub_add", ('propext', 'Quot.sound'))
+    yield port("psub_eq_none", "psub_eq_none", "out_of_range cannot_be_none", ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("psub_eq_some", "psub_eq_some", "in_range present_value cannot_be_some", ('propext', 'Quot.sound'))
+    yield port("psub_eq_sub", "psub_eq_sub", "sub_of_in_range", ('propext', 'Quot.sound'))
+    yield port("psub_succ", "psub_succ", "sub_succ", ())
+    yield port("psub_zero", "psub_zero", "sub_zero", ())
+    yield port("sub_eq_psub", "sub_eq_psub", "sub_default", ())
+    yield port("psub_eq_none._proof_1_1", "psub_eq_none_proof_1_1", "disjoint cannot_be_some", ('propext', 'Classical.choice', 'Quot.sound'))
+
+    symmetric = "psub_eq_some._simp_1_3"
+    original = "reverse_pair::<v>(p(a), p(b), q, select));"
+    wrong = "reverse_pair::<v>(p(b), p(a), q, select));"
+    controls = [NegativeControl(original, wrong, ("mathematical declaration `reverse_data`", "ArgumentTypeMismatch")),
+                NegativeControl(original.replace("select", "choose"), wrong.replace("select", "choose"),
+                                ("mathematical declaration `reverse_proof`", "ArgumentTypeMismatch"))]
+    yield Port(f"_private.{module}.0.Nat.{symmetric}", "MathlibPartialSubtraction",
+               "PartialSubtraction.psub_eq_some_simp_1_3", controls, source_directory="Equality.transport",
+               mathlib_module=module, axiom_dependencies=("propext",), replay=False)
+
+
 def integer_square_order_ports():
     ty, zero = "|nat|::Nat", "|nat|::Nat::Zero"
     def eq(a, b):
@@ -2753,6 +2831,7 @@ PORTS = (
     *positive_interval_ports(),
     *integer_sqrt_ports(),
     *natural_square_root_ports(),
+    *partial_subtraction_ports(),
     *integer_square_order_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
