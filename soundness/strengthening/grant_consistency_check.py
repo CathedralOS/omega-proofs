@@ -76,6 +76,7 @@ def module_runner(lean, out, module_dirs):
             "StoredGraph",
             "OrdinarySynthesis",
             "DecodedCache",
+            "SessionCache",
             "Table",
             "Framing",
             "OrdinaryWire",
