@@ -34,9 +34,44 @@ class Port:
     replay: bool = True
     source_directory: str = ""
     mathlib_module: str = ""
+    compiled_bool_equation: bool = False
+
+
+def boolean_parameters(arity):
+    return ", ".join(f"b{i}: bool" for i in range(arity))
+
+
+def boolean_equation_ports():
+    names_by_arity = (
+        (0, "not_false not_true"),
+        (1, "and_false and_not_self and_self and_true false_and false_or not_and_self not_not "
+            "not_or_self or_false or_not_self or_true true_and true_or"),
+        (2, "and_self_left and_self_right or_comm"),
+        (3, "and_left_comm and_right_comm or_assoc or_left_comm or_right_comm"),
+    )
+    for arity, names in names_by_arity:
+        for name in names.split():
+            prefix = f"public machine {name}({boolean_parameters(arity)})\nensures "
+            yield Port(f"Bool.{name}", "BoolConnectives", name, [
+                NegativeControl(prefix + "(", prefix + "!(",
+                                (f"cannot prove ensures contract for exit from {name} at statement",)),
+            ], source_directory="Bool.connectives", replay=False, compiled_bool_equation=True)
+
+
+def check_boolean_equation(port, report, source):
+    rows = [json.loads(line) for line in report.splitlines()]
+    matches = [row for row in rows if row["name"] == port.name]
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one compiled Lean equation for {port.name}")
+    row = matches[0]
+    parameters = boolean_parameters(row["arity"])
+    header = f"public machine {port.lean_theorem}({parameters})\nensures ({row['left']} == {row['right']})"
+    if source.count(header + "\n{") != 1 or tuple(row["axioms"]) != port.axiom_dependencies:
+        raise RuntimeError(f"Omega statement or assumptions differ from Lean for {port.name}: {row}")
 
 
 PORTS = (
+    *boolean_equation_ports(),
     Port(
         "Eq.symm", "EqSymm", "eqSymm",
         [
@@ -704,21 +739,31 @@ def prepare_compiler(revision=None):
     raise RuntimeError(f"The build did not report an omega executable.\n{build[-3000:]}")
 
 
-def verify_port(port, lean, version, omega, out, mathlib=None):
+def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None):
     source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
     wrapper = ROOT / "lean" / f"{port.lean_file}.lean"
-    if port.mathlib_module:
-        if mathlib is None:
-            raise RuntimeError(f"{port.name} requires the pinned mathlib checkout.")
-        checkout, lake, env = mathlib
-        lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
-    else:
-        lean_report = run([lean, wrapper])
+    if lean_reports is None:
+        lean_reports = {}
+    key = (wrapper, bool(port.mathlib_module))
+    if key not in lean_reports:
+        if port.mathlib_module:
+            if mathlib is None:
+                raise RuntimeError(f"{port.name} requires the pinned mathlib checkout.")
+            checkout, lake, env = mathlib
+            lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
+        else:
+            lean_report = run([lean, wrapper])
+        lean_reports[key] = lean_report
+    lean_report = lean_reports[key]
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
-    dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
-                    if port.axiom_dependencies else "does not depend on any axioms")
-    if f"'OmegaProofs.{port.lean_theorem}' {dependencies}" not in lean_report.splitlines():
-        raise RuntimeError(f"Unexpected Lean axiom report for {port.name}:\n{lean_report}")
+    text = source.read_text(encoding="utf-8")
+    if port.compiled_bool_equation:
+        check_boolean_equation(port, lean_report, text)
+    else:
+        dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
+                        if port.axiom_dependencies else "does not depend on any axioms")
+        if f"'OmegaProofs.{port.lean_theorem}' {dependencies}" not in lean_report.splitlines():
+            raise RuntimeError(f"Unexpected Lean axiom report for {port.name}:\n{lean_report}")
     env = dict(os.environ, OMEGA_LIBRARY_ROOT=str(COMPILER / "source" / "library"))
 
     def compiler(*args, expected=(0,)):
@@ -726,7 +771,6 @@ def verify_port(port, lean, version, omega, out, mathlib=None):
 
     report = compiler("--check", source.name)
     (out / "omega-check.log").write_text(report, encoding="utf-8")
-    text = source.read_text(encoding="utf-8")
     for index, control in enumerate(port.controls, 1):
         if text.count(control.original) != 1:
             raise RuntimeError(f"Expected one occurrence of {control.original!r} in {source}.")
@@ -759,10 +803,11 @@ def verify(omega_revision=None):
     output_base = ROOT / ".out"
     output_base.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="verification-", dir=output_base))
+    lean_reports = {}
     for port in PORTS:
         directory = out / port.name
         directory.mkdir()
-        verify_port(port, lean, version, omega, directory, mathlib)
+        verify_port(port, lean, version, omega, directory, mathlib, lean_reports)
 
     # These artifacts have the same three Boolean inputs. The supplied proof
     # must still match the theorem the receiver was asked to verify.
