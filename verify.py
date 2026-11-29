@@ -1,5 +1,7 @@
 """Verify the Lean declarations and their Omega ports against the pinned compilers and upstream libraries."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -10,11 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 from dataclasses import dataclass, replace
 
 
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT / ".omega"
+PROGRESS_LOCK = Lock()
 LEAN_COMMIT = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
 
 
@@ -3504,7 +3508,12 @@ class PositiveSourceChecks:
         return report
 
 
-def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None, positive_checks=None, receiver=None):
+def report_progress(message):
+    with PROGRESS_LOCK:
+        print(message, flush=True)
+
+
+def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None, positive_checks=None, receiver=None, *, lean_lock=None):
     source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
     wrapper = ROOT / "lean" / f"{port.lean_file}.lean"
     if lean_reports is None:
@@ -3515,14 +3524,15 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     if port.mathlib_module:
         checkout, lake, env = mathlib
         lean_environment = (checkout, lake, tuple(sorted(env.items())))
-    key = (wrapper, wrapper.read_bytes(), lean, version, lean_environment)
-    if key not in lean_reports:
-        if port.mathlib_module:
-            lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
-        else:
-            lean_report = run([lean, wrapper])
-        lean_reports[key] = lean_report
-    lean_report = lean_reports[key]
+    with lean_lock if lean_lock is not None else nullcontext():
+        key = (wrapper, wrapper.read_bytes(), lean, version, lean_environment)
+        if key not in lean_reports:
+            if port.mathlib_module:
+                lean_report = run([lake, "env", lean, wrapper], cwd=checkout, env=env)
+            else:
+                lean_report = run([lean, wrapper])
+            lean_reports[key] = lean_report
+        lean_report = lean_reports[key]
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
     if port.lean_type:
         signature = f"OmegaProofs.{port.lean_theorem} : {port.lean_type}"
@@ -3565,8 +3575,8 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         if not all(fragment in refusal for fragment in control.refusal):
             raise RuntimeError(f"Unexpected negative-control diagnostic for {twin}.\n{refusal}")
     if not (port.replay or port.run_source):
-        print(f"{port.name} passed Lean and Omega source checks and its negative controls. "
-              f"Evidence: {out}", flush=True)
+        report_progress(f"{port.name} passed Lean and Omega source checks and its negative controls. "
+              f"Evidence: {out}")
         return
     artifact = out / "theorem.psi"
     compiler("--emit-psi", str(artifact), source.name if port.run_source else port.saved_caller)
@@ -3575,18 +3585,33 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     if "Psi exit 0" not in execution.splitlines():
         raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
     if not port.replay:
-        print(f"{port.name} passed Lean, Omega and its negative controls. Its saved caller returned Psi exit 0. "
-              f"Evidence: {out}", flush=True)
+        report_progress(f"{port.name} passed Lean, Omega and its negative controls. Its saved caller returned Psi exit 0. "
+              f"Evidence: {out}")
         return
     if receiver is None:
         receiver = prepare_receiver()
     replay = run(["mbx", "exec", receiver, port.name, artifact], cwd=COMPILER, env=env)
     (out / "omega-replay.log").write_text(replay, encoding="utf-8")
-    print(f"{port.name} passed Lean verification, Psi execution, saved-proof replay, "
-          f"and its negative controls. Evidence: {out}", flush=True)
+    report_progress(f"{port.name} passed Lean verification, Psi execution, saved-proof replay, "
+          f"and its negative controls. Evidence: {out}")
 
 
-def verify(omega_revision=None):
+def source_batches(ports, jobs):
+    if jobs < 1:
+        raise ValueError("jobs must be positive")
+    if jobs == 1 or not ports:
+        return [ports]
+    groups = {}
+    for port in ports:
+        key = (port.source_directory or port.name, port.source_name)
+        groups.setdefault(key, []).append(port)
+    batches = [[] for _ in range(min(jobs, len(groups)))]
+    for group in sorted(groups.values(), key=len, reverse=True):
+        min(batches, key=len).extend(group)
+    return batches
+
+
+def verify(omega_revision=None, jobs=1):
     lean, version = lean_toolchain()
     omega = prepare_compiler(omega_revision)
     receiver = prepare_receiver()
@@ -3596,17 +3621,30 @@ def verify(omega_revision=None):
     output_base = ROOT / ".out"
     output_base.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="verification-", dir=output_base))
-    lean_reports = {}
-    positive_checks = PositiveSourceChecks(omega, COMPILER / "source" / "library")
-    for port in PORTS:
-        directory = out / port.name
-        directory.mkdir()
-        verify_port(port, lean, version, omega, directory, mathlib, lean_reports, positive_checks, receiver)
+    batches = source_batches(PORTS, jobs)
+    # One lock per wrapper lets independent Lean modules compile concurrently.
+    upstream = {name: ({}, Lock()) for name in {port.lean_file for port in PORTS}}
+    checks = [PositiveSourceChecks(omega, COMPILER / "source" / "library") for _ in batches]
+
+    def check_batch(ports, positive_checks):
+        for port in ports:
+            directory = out / port.name
+            directory.mkdir()
+            reports, lock = upstream[port.lean_file]
+            verify_port(port, lean, version, omega, directory, mathlib, reports, positive_checks, receiver,
+                        lean_lock=lock)
+
+    if len(batches) == 1:
+        check_batch(batches[0], checks[0])
+    else:
+        with ThreadPoolExecutor(max_workers=len(batches)) as workers:
+            list(workers.map(check_batch, batches, checks))
 
     verify_artifact_substitutions(out, receiver)
     if executable_identity(receiver) != receiver_identity:
         raise RuntimeError(f"The proof receiver changed during verification: {receiver}")
-    positive_checks.finish()
+    for cache in checks:
+        cache.finish()
 
 
 def verify_artifact_substitutions(out, receiver=None):
@@ -3648,8 +3686,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--omega-revision", metavar="COMMIT",
                         help="Check this full Omega commit hash instead of the repository pin")
+    parser.add_argument("--jobs", type=int, default=1, help="Number of proof batches to check concurrently")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     try:
-        verify(args.omega_revision)
+        verify(args.omega_revision, args.jobs)
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))
