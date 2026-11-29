@@ -113,9 +113,10 @@ pub(super) fn run() {
     emit(&arena, carrier, &mut seen);
     emit(&arena, carrier_type, &mut seen);
     emit(&arena, pi_result, &mut seen);
+    emit(&arena, bad_argument, &mut seen);
     emit_declarations(&decls);
     println!(
-        "physical roots {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        "physical roots {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
         key(u0),
         key(u1),
         key(sort_alias),
@@ -129,6 +130,7 @@ pub(super) fn run() {
         key(wrong),
         key(carrier),
         key(carrier_type),
-        key(pi_result)
+        key(pi_result),
+        key(bad_argument)
     );
 }

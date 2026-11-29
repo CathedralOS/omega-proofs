@@ -1,3 +1,4 @@
+import SharedCacheExecution
 import PhysicalApplicationMiss
 import RecursiveBinder
 import RuntimeGrantPaths
@@ -59,6 +60,8 @@ example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR
 @@CACHE_EXECUTION@@
 
 @@INFERENCE_TREE@@
+
+@@SHARED_CACHE@@
 
 -- The same open argument occurs at two binder depths. The result comes from
 -- the compiled normalizer; every older row is read again after it returns.
