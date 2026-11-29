@@ -75,7 +75,12 @@ With a standalone Lean installation, set `LEAN` to its executable. The runner
 checks Lean's commit, fetches the revision in `omega-revision` into `.omega/`,
 and builds Omega. Each run writes the Lean axiom reports, Omega diagnostics,
 and applicable Psi files and replay logs under a fresh `.out/verification-*/`
-directory. Each theorem's negative test runs on a separate copy of its source.
+directory. Within one run, entries with identical Omega source, local dependencies,
+compiler settings and environment share the successful positive check. Each entry
+gets its own log. The runner checks each Lean theorem binding and runs each negative
+on its own source copy. It also emits, runs and replays each registered Psi artifact
+separately. It checks that the compiler and bundled library are unchanged before
+reporting a successful run.
 
 To test a candidate Omega compiler, run
 `python verify.py --omega-revision <full-commit-hash>`. The runner builds that
