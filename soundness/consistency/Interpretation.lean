@@ -6,6 +6,8 @@ open Omega.Dependent Omega.FormationLevels Omega.FormationTyping Declarative Dep
 abbrev VEnv (n : Nat) := Sub n 1
 abbrev push (σ : VEnv n) (x : Value) : VEnv (n+1) := Coherence.push x σ
 
+variable [w : World]
+
 def At (ρ : Nat → Nat) (L R x y : Value) : Prop :=
   ∃ n k r, Meaning ρ n k L R r ∧ r x y
 
@@ -35,6 +37,7 @@ theorem Envs.left (h : Envs ρ Γ σ τ) : Envs ρ Γ σ σ := by
 
 theorem Envs.right (h : Envs ρ Γ σ τ) : Envs ρ Γ τ τ := h.symm.left
 
+omit w in
 private theorem pop (σ : VEnv n) (x : Value) (a : Tm n) : sub (push σ x) (wk a) = sub σ a := by
   rw [wk,sub_ren]; rfl
 
@@ -91,7 +94,7 @@ structure PiView (ρ : Nat → Nat) (n : Nat) (k : Kind) (A C : Value) (B D : Tm
 theorem pi_view (p : Meaning ρ n k (.pi A B) (.pi C D) r) : PiView ρ n k A C B D r := by
   rw [unfold_meaning] at p
   cases p with
-  | empty h _ => exact False.elim (no_pi_empty h)
+  | atom _ h _ => exact False.elim (w.noPi h)
   | univ h _ _ => exact False.elim (no_sort_pi h.symm)
   | pi left right dom fiber coherent =>
     obtain ⟨a,b⟩ := PiEquality.pi_injective left

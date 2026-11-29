@@ -4,29 +4,34 @@ import ProductSeparation
 namespace Omega.Consistency.TypingShape
 open Omega.Dependent Omega.FormationTyping Declarative DependentRules DependentPiInversion ProductReflection
 open ContextualReduction (Path)
+variable [w : World]
 
 -- An observation applies actual arguments to successive function types and
--- asks whether the remaining type is a universe (false) or a product (true).
+-- distinguishes a remaining universe (false) from a product or opaque atom (true).
 inductive Probe (ρ : Nat → Nat) : Value → List Value → Bool → Prop where
   | sort : Equal t (.univ k l) → Probe ρ t [] false
+  | atom : w.atom t → Probe ρ t [] true
   | product : Equal t (.pi A B) → Probe ρ t [] true
   | arg : Equal t (.pi A B) → At ρ A A x x → Probe ρ (plug x B) xs b → Probe ρ t (x::xs) b
 
 private theorem Probe.replace (p : Probe ρ t xs b) (e : Equal t v) : Probe ρ v xs b := by
   cases p with
   | sort h => exact .sort (e.symm.trans h)
+  | atom h => exact .atom (w.move h e)
   | product h => exact .product (e.symm.trans h)
   | arg h a tail => exact .arg (e.symm.trans h) a tail
 
 private theorem from_sort (h : Probe ρ (.univ k l) xs b) : xs = [] ∧ b = false := by
   cases h with
   | sort => exact ⟨rfl,rfl⟩
+  | atom a => exact False.elim (w.noSort a)
   | product e | arg e => exact False.elim (no_sort_pi e)
 
 private theorem from_product (h : Probe ρ (.pi A B) [] b) : b = true := by
   cases h with
   | sort e => exact False.elim (no_sort_pi e.symm)
   | product => rfl
+  | atom a => exact False.elim (w.noPi a)
 
 private theorem from_argument (h : Probe ρ (.pi A B) (x::xs) b) :
     At ρ A A x x ∧ Probe ρ (plug x B) xs b := by
@@ -38,6 +43,10 @@ private theorem from_argument (h : Probe ρ (.pi A B) (x::xs) b) :
 private theorem same_answer (p : Probe ρ t xs i) (q : Probe ρ t xs j) : i = j := by
   induction p with
   | sort e => exact (from_sort (q.replace e)).2.symm
+  | atom h =>
+    cases q with
+    | sort e => exact False.elim (w.noSort (w.move h e))
+    | atom | product => rfl
   | product e => exact (from_product (q.replace e)).symm
   | arg e _ _ ih => exact ih (from_argument (q.replace e)).2
 
@@ -46,19 +55,25 @@ private theorem Probe.semantic (p : Probe ρ L xs b) (code : Meaning ρ n k L R 
   | sort e =>
     rw [unfold_meaning] at code
     cases code with
-    | empty h _ => exact False.elim (no_sort_empty (e.symm.trans h))
+    | atom _ h _ => exact False.elim (w.noSort (w.move h e))
     | univ _ h _ => exact .sort h
     | pi h _ _ _ _ => exact False.elim (no_sort_pi (e.symm.trans h))
+  | atom h =>
+    rw [unfold_meaning] at code
+    cases code with
+    | atom _ _ right => exact .atom right
+    | univ left _ _ => exact False.elim (w.noSort (w.move h left))
+    | pi left _ _ _ _ => exact False.elim (w.noPi (w.move h left))
   | product e =>
     rw [unfold_meaning] at code
     cases code with
-    | empty h _ => exact False.elim (no_pi_empty (e.symm.trans h))
+    | atom _ h _ => exact False.elim (w.noPi (w.move h e))
     | univ h _ _ => exact False.elim (no_sort_pi (h.symm.trans e))
     | pi _ h _ _ _ => exact .product h
   | @arg t A B x xs b e argument tail ih =>
     rw [unfold_meaning] at code
     cases code with
-    | empty h _ => exact False.elim (no_pi_empty (e.symm.trans h))
+    | atom _ h _ => exact False.elim (w.noPi (w.move h e))
     | univ h _ _ => exact False.elim (no_sort_pi (h.symm.trans e))
     | pi left right dom fiber _ =>
       obtain ⟨ac,bd⟩ := PiEquality.pi_injective (e.symm.trans left)
@@ -119,20 +134,16 @@ theorem function_disjoint (formed : DependentRules.Formed u Γ) (env : Envs ρ �
   have clash := typings_agree t formed env type fn (.sort (.beta .refl)) (.product (.beta .refl))
   cases clash
 
-private theorem strict_member (p : Meaning ρ rank .strict T R r) (member : r x y) :
-    ∃ A B, Equal T (.pi A B) := by
+private theorem strict_head (p : Meaning ρ rank .strict T R r) : Probe ρ T [] true := by
   rw [unfold_meaning] at p
   cases p with
-  | empty => exact False.elim member
-  | pi h _ _ _ _ => exact ⟨_,_,h⟩
+  | atom _ h _ => exact .atom h
+  | pi h _ _ _ _ => exact .product h
 
 theorem strict_disjoint (formed : DependentRules.Formed u Γ) (env : Envs ρ Γ σ σ)
     (type : HasD u Γ t (.univ k l)) (proof : HasD u Γ t P) (strict : HasD u Γ P (.univ .strict q)) : False := by
   obtain ⟨r,code⟩ := at_universe.mp (fundamental strict ρ env)
-  obtain ⟨_,_,_,other,member⟩ := fundamental proof ρ env
-  cases unique other code (.beta .refl)
-  obtain ⟨A,B,h⟩ := strict_member code member
-  have clash := typings_agree t formed env type proof (.sort (.beta .refl)) (.product h)
+  have clash := typings_agree t formed env type proof (.sort (.beta .refl)) (strict_head code)
   cases clash
 
 -- Both surrounding paths and the orientation of the original application
@@ -162,6 +173,7 @@ theorem components_or_application (formed : DependentRules.Formed u Γ) (env : E
   · exact .inl parts
   · exact .inr ⟨x,y,k,l,head,eq,tail,edge.imp (application_edge formed env eq) (application_edge formed env (.symm eq))⟩
 
+omit w in
 theorem closed_components_or_application (path : Path u .empty (.pi A B) (.pi R S)) :
     (Path u .empty A R ∧ Path u (.ext .empty A) B S) ∨ ApplicationCrossing u .empty A B (.pi A B) (.pi R S) :=
   components_or_application .empty (Envs.empty (ρ := fun _ => 0) (σ := Fin.elim0) (τ := Fin.elim0)) path

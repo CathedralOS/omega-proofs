@@ -15,7 +15,7 @@ def Simple.term (a : Simple) (n : Nat) : Tm n :=
   | .sort k l => .univ k l
   | .arrow d c => .pi (d.term n) (c.term (n+1))
 
-private theorem term_sub (a : Simple) (s : Sub m n) : sub s (a.term m) = a.term n := by
+theorem Simple.term_sub (a : Simple) (s : Sub m n) : sub s (a.term m) = a.term n := by
   induction a generalizing m n with
   | sort => rfl
   | arrow _ _ lhs rhs => simp only [Simple.term,sub,lhs,rhs]
@@ -50,7 +50,7 @@ private theorem sample_member (a : Simple)
     obtain ⟨_,rel,fiber,rfl,_,cods,_⟩ := (pi_view typed).parts
     intro x y related
     have cod := cods x y related
-    simp only [plug,term_sub] at cod
+    simp only [plug,Simple.term_sub] at cod
     have member := ih cod
     have step (x : Value) : Equal (.app (sample (.arrow d c)) x) (sample c) := by
       have e : Equal (.app (.lam (d.term 1) (wk (sample c))) x) (plug x (wk (sample c))) := .beta .contract
@@ -73,22 +73,26 @@ private theorem same_terms {a b : Simple} (h : Same a b) (n : Nat) : Equal (a.te
     | sort => exact False.elim h
     | arrow c d => exact .pi (left h.1 _) (right h.2 _)
 
+section
+variable [w : World]
+
 private theorem sort_pair (typed : Meaning ρ n k (.univ j l) (.univ h m) r) :
     Equal (Tm.univ j l : Value) (.univ h m) := by
   rw [unfold_meaning] at typed
   cases typed with
   | univ a b _ => exact a.trans b.symm
   | pi a _ _ _ _ => exact False.elim (no_sort_pi a)
-  | empty a _ => exact False.elim (no_sort_empty a)
+  | atom _ a _ => exact False.elim (w.noSort a)
 
 private theorem mixed_pair (typed : Meaning ρ n k (.univ j l) (.pi X Y) r) : False := by
   rw [unfold_meaning] at typed
   cases typed with
   | univ _ b _ => exact no_sort_pi b.symm
   | pi a _ _ _ _ => exact no_sort_pi a
-  | empty _ b => exact no_pi_empty b
+  | atom _ _ b => exact w.noPi b
 
-private theorem reflect (a b : Simple) (typed : Meaning ρ n k (a.term 1) (b.term 1) r) :
+private theorem reflect (points : ∀ {n k r} (a : Simple), Meaning ρ n k (a.term 1) (a.term 1) r → ∃ x, r x x)
+    (a b : Simple) (typed : Meaning ρ n k (a.term 1) (b.term 1) r) :
     Same a b := by
   induction a generalizing b n k r with
   | sort j l =>
@@ -101,14 +105,23 @@ private theorem reflect (a b : Simple) (typed : Meaning ρ n k (a.term 1) (b.ter
     | arrow x y =>
       obtain ⟨_,_,_,_,dom,cods,_⟩ := (pi_view typed).parts
       have self := (meaning_laws _ dom).comp (meaning_laws _ dom).reverse (.beta .refl)
-      have chosen := sample_member d self
-      have cod := cods _ _ chosen
-      simp only [plug,term_sub] at cod
+      obtain ⟨arg,chosen⟩ := points d self
+      have cod := cods arg arg chosen
+      simp only [plug,Simple.term_sub] at cod
       exact ⟨idom x dom,icod y cod⟩
+
+theorem reflect_with_points (points : ∀ {n k r} (a : Simple), Meaning ρ n k (a.term 1) (a.term 1) r → ∃ x, r x x)
+    (a b : Simple) (typed : Meaning ρ n k (a.term 1) (b.term 1) r) (m : Nat) : Equal (a.term m) (b.term m) :=
+  same_terms (reflect points a b typed) m
+
+end
 
 theorem decoded_terms_equal (a b : Simple)
     (typed : Meaning ρ n k (a.term 1) (b.term 1) r) (m : Nat) : Equal (a.term m) (b.term m) :=
-  same_terms (reflect a b typed) m
+  reflect_with_points (fun shape code => ⟨_,sample_member shape code⟩) a b typed m
+
+section
+variable [w : World]
 
 def RelatedCodes (ρ : Nat → Nat) (t v : Value) : Prop := ∃ n k r, Meaning ρ n k t v r
 
@@ -150,14 +163,16 @@ theorem interpret_path (p : ContextualReduction.Path u Γ t v) (typed : Dependen
   · exact ⟨_,_,r,replace_code h (.beta .refl) e⟩
   · exact RelatedCodes.trans ⟨_,_,r,h⟩ c
 
+end
+
 theorem path_at_simple_types {Γ : Ctx n} (a b : Simple)
     (env : Envs ρ Γ σ σ) (p : ContextualReduction.Path u Γ (a.term n) (b.term n)) :
     Equal (a.term n) (b.term n) := by
   rcases path_image p env with eq|⟨_,_,_,code⟩
-  · simp only [term_sub] at eq
+  · simp only [Simple.term_sub] at eq
     let collapse : Sub 1 n := fun _ => .univ .strict (.lit 0)
-    simpa only [term_sub] using eq.subst collapse
-  · simp only [term_sub] at code
+    simpa only [Simple.term_sub] using eq.subst collapse
+  · simp only [Simple.term_sub] at code
     exact decoded_terms_equal a b code n
 
 -- No restriction on the intervening terms, ranks, strict, or eta rules.

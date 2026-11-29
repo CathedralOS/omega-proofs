@@ -10,7 +10,7 @@ theorem universe_shape (p : Meaning ρ rank h (.univ k l) (.univ j m) r) :
     h = .relevant ∧ k = j ∧ denote ρ l = denote ρ m ∧ denote ρ l < rank := by
   rw [unfold_meaning] at p
   cases p with
-  | empty left _ => exact False.elim (no_sort_empty left)
+  | atom _ left _ => exact False.elim (no_sort_empty left)
   | pi left _ _ _ _ => exact False.elim (no_sort_pi left)
   | univ left right bound =>
     obtain ⟨a,b⟩ := PiEquality.univ_injective left

@@ -3,6 +3,8 @@ import Interpretation
 namespace Omega.Consistency
 open Omega.Dependent Omega.FormationLevels Omega.FormationTyping Declarative DependentRules Contextual
 
+variable [w : World]
+
 def Holds (ρ : Nat → Nat) (σ τ : VEnv n) : Claim n → Prop
   | .typing t T => At ρ (sub σ T) (sub τ T) (sub σ t) (sub τ t)
   | .conversion a b T => At ρ (sub σ T) (sub τ T) (sub σ a) (sub τ b)
@@ -35,6 +37,7 @@ private theorem product (dom : Valid ρ Γ (.typing A (.univ ka i)))
   exact ⟨_, pi_code (.beta .refl) (.beta .refl) (upward domain (Nat.le_max_left _ (denote ρ j)))
     (fun x y h => upward (fiber x y h) (Nat.le_max_right (denote ρ i) _)) agree⟩
 
+omit w in
 private theorem applied_lambda (σ : VEnv n) (A : Tm n) (t : Tm (n+1)) (x : Value) :
     Equal (.app (sub σ (.lam A t)) x) (sub (push σ x) t) := by
   rw [← Coherence.instantiate]
@@ -55,6 +58,7 @@ private theorem lambdaPair (dom : Valid ρ Γ (.typing A (.univ ka i)))
   cases unique code fiber (.beta .refl)
   exact (meaning_laws _ code).relation.respects terms (applied_lambda σ A t x).symm (applied_lambda τ A v y).symm
 
+omit w in
 private theorem eta_result (σ : VEnv n) (A f : Tm n) (x : Value) :
     Equal (.app (sub σ (.lam A (FunctionEta.freshApp f))) x) (.app (sub σ f) x) := by
   have pop : sub (push σ x) (wk f) = sub σ f := by rw [wk,sub_ren]; rfl
