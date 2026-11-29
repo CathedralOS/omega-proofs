@@ -56,6 +56,21 @@ def project(compiler, mutation=None):
         for name in ("heads", "ctors", "walk")
     ]
     code = "\n".join(parts)
+    # The three occurrence decisions classify whole fields, then separately
+    # exclude mutual ordinals in recursive input domains and family indices.
+    for operand, projected in (
+        ("domain", "domain"),
+        ("arg_dom", "arg_dom"),
+        ("idx", "index_terms[j]"),
+    ):
+        condition = one(
+            source,
+            rf"if (false && |)contains_any_inductive\(arena, {operand}, base, num_mutual\) \{{",
+        )
+        guard = (
+            f"if block_occurrence::contains_any_inductive(arena,{projected},base,nm)"
+        )
+        code = change(code, guard, guard.replace("if ", "if " + condition, 1))
     field_index = one(source, r"let field_index = field_types\.len\(\)([^;]*);")
     field_index = {
         "": "fields.len()",
@@ -100,6 +115,27 @@ def controls(verus, compiler, program, out):
     good = project(compiler)
     for name, before, after, function, message in (
         (
+            "skip_recursive_metadata",
+            "if contains_any_inductive(arena, domain, base, num_mutual) {",
+            "if false && contains_any_inductive(arena, domain, base, num_mutual) {",
+            "parse_constructor",
+            "precondition not satisfied",
+        ),
+        (
+            "retain_a_recursive_input_domain",
+            "if contains_any_inductive(arena, arg_dom, base, num_mutual) {",
+            "if false && contains_any_inductive(arena, arg_dom, base, num_mutual) {",
+            "recursive_field",
+            "invariant not satisfied",
+        ),
+        (
+            "retain_a_recursive_index",
+            "if contains_any_inductive(arena, idx, base, num_mutual) {",
+            "if false && contains_any_inductive(arena, idx, base, num_mutual) {",
+            "inductive_head",
+            "assertion failed",
+        ),
+        (
             "unbounded_family_ordinal",
             "let matched_m = (declaration - base) as usize;",
             "let matched_m = (declaration) as usize;",
@@ -111,7 +147,7 @@ def controls(verus, compiler, program, out):
             "let field_index = field_types.len();",
             "let field_index = field_types.len().wrapping_add(1);",
             "parse_constructor",
-            "invariant not satisfied",
+            "precondition not satisfied",
         ),
         (
             "allow_sibling_constructor_result",

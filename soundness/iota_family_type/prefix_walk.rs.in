@@ -2,6 +2,46 @@ pub(super) closed spec fn row_roots(arena:&TermArena,c:&Certificate,base:int,end
     forall|i:int|base<=i<end && 0<=i<c.signature.len() ==> known(&arena.terms,physical((#[trigger] c.signature@[i]).ty))
 }
 
+pub(super) closed spec fn classified_block(a:&Arena,b:&Block)->bool {
+    forall|k:int|0<=k<b.ctors.len() ==> {
+        let c=#[trigger] b.ctors@[k]; let nm=b.indices.len() as u32;
+        classified(a,c.field_types@,c.recursive_fields@,b.base,nm) && block_free(a,c.output_indices@,b.base,nm)
+    }
+}
+
+proof fn retain_free(a:&Arena,z:&Arena,hs:Seq<Handle>,base:u32,nm:u32)
+    requires extends(a,z),represented(a,hs),block_free(a,hs,base,nm)
+    ensures block_free(z,hs,base,nm)
+{
+    assert forall|i:int|0<=i<hs.len() implies !block_occurrence::occurs(z,#[trigger] hs[i],base,nm) by {
+        assert(known(a,hs[i]));block_occurrence::same_tree(a,z,hs[i],base,nm);
+    }
+}
+
+proof fn retain_classification(a:&Arena,z:&Arena,b:&Block)
+    requires extends(a,z),b.valid(a),classified_block(a,b)
+    ensures classified_block(z,b)
+{
+    let nm=b.indices.len() as u32;
+    assert forall|k:int|0<=k<b.ctors.len() implies {
+        let c=#[trigger] b.ctors@[k]; classified(z,c.field_types@,c.recursive_fields@,b.base,nm) &&
+            block_free(z,c.output_indices@,b.base,nm)
+    } by {
+        let c=b.ctors@[k];let fs=c.field_types@;let rs=c.recursive_fields@;
+        assert(parsed(a,&c,b.sizes()));assert(classified(a,fs,rs,b.base,nm));
+        retain_free(a,z,c.output_indices@,b.base,nm);
+        assert forall|i:int|0<=i<fs.len() implies
+            block_occurrence::occurs(a,#[trigger] fs[i],b.base,nm)==block_occurrence::occurs(z,fs[i],b.base,nm) by {
+            assert(known(a,fs[i]));block_occurrence::same_tree(a,z,fs[i],b.base,nm);
+        }
+        assert forall|i:int|0<=i<rs.len() implies {
+            let f=#[trigger] rs[i]; block_free(z,f.arg_binders@,b.base,nm) && block_free(z,f.index_args@,b.base,nm)
+        } by {
+            let f=rs[i];retain_free(a,z,f.arg_binders@,b.base,nm);retain_free(a,z,f.index_args@,b.base,nm);
+        }
+    }
+}
+
 // A successful earlier read may be replayed at the handoff after Rust appends
 // scratch terms. For live handles, arena retention keeps the exact row and its
 // physical child handles, including handles returned by normalization.
@@ -20,7 +60,8 @@ fn parse_block<E:HeadResults>(arena:&TermArena,heads:&mut E,c:&Certificate,pos:u
     requires all_known(&arena.terms),pos as int+2*nm+nc<=usize::MAX, pos as int+2*nm+nc<=u32::MAX as int+1,
         row_roots(arena,c,pos as int,pos as int+2*nm+nc)
     ensures r matches Ok(b) ==> nm>0 && b.base==pos && b.indices.len()==nm && b.params.len()==np && b.ctors.len()==nc &&
-        b.valid(&arena.terms) && position(&b,nm as int)<=c.signature.len() && b.level==c.signature@[pos as int].level_arity
+        b.valid(&arena.terms) && classified_block(&arena.terms,&b) &&
+        position(&b,nm as int)<=c.signature.len() && b.level==c.signature@[pos as int].level_arity
 {
     let end=pos+2*(nm as usize)+nc as usize;
     if nm==0 || end>c.signature.len(){return Err(());}
@@ -42,6 +83,8 @@ fn parse_block<E:HeadResults>(arena:&TermArena,heads:&mut E,c:&Certificate,pos:u
     let ghost sizes=Counts{base,level,nm:nm as usize,np:np as usize,nc:nc as usize};
     for k in 0..nc as usize
         invariant ctors.len()==k,forall|i:int|0<=i<ctors.len() ==> parsed(&arena.terms,&(#[trigger] ctors@[i]),sizes),
+            forall|i:int|0<=i<ctors.len() ==> {let p=#[trigger] ctors@[i]; classified(&arena.terms,p.field_types@,p.recursive_fields@,base,nm) &&
+                block_free(&arena.terms,p.output_indices@,base,nm)},
     {
         let row=&c.signature[pos+nm as usize+k];
         let (p,_returned)=parse_constructor(arena,heads,row,base,nm,k,level,np as usize,&indices)?;
@@ -61,7 +104,8 @@ pub(super) fn check_block_recursors<E:HeadResults>(arena:&mut TermArena,heads:&m
         fields_in(c,syntax_set(&old(arena).terms)),
         0<=pos<c.signature.len() ==> c.signature@[pos as int].level_arity<u32::MAX
     ensures r matches Ok((b,hs)) ==> layout(&b,pos,nm,np,nc) &&
-        admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b)
+        admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b) &&
+        classified_block(&old(arena).terms,&b) && classified_block(&final(arena).terms,&b)
 {
     proof {
         assert forall|i:int|pos<=i<pos as int+2*nm+nc && 0<=i<c.signature.len() implies
@@ -74,7 +118,10 @@ pub(super) fn check_block_recursors<E:HeadResults>(arena:&mut TermArena,heads:&m
             assert(known(&arena.terms,physical(c.signature@[position(&b,i)].ty)));}
         assert(inputs(arena,c,&b));
     }
-    let hs=check_recursors(arena,c,&b)?;Ok((b,hs))
+    let ghost before=arena.terms;
+    let hs=check_recursors(arena,c,&b)?;
+    proof {retain_classification(&before,&arena.terms,&b);}
+    Ok((b,hs))
 }
 pub(super) closed spec fn starts_block(c:&Certificate,b:&Block,pos:usize)->bool {
     pos<c.signature.len() && b.base==pos && match c.signature@[pos as int].kind {
@@ -91,7 +138,8 @@ pub(super) fn native_signature_step<E:HeadResults>(arena:&mut TermArena,heads:&m
     requires pos<c.signature.len(),c.signature.len()<=u32::MAX,ready(old(arena)),all_known(&old(arena).terms),
         fields_in(c,syntax_set(&old(arena).terms)),c.signature@[pos as int].level_arity<u32::MAX
     ensures r matches Ok((next,b,hs)) ==> starts_block(c,&b,pos) && next==position(&b,hs@.len() as int) &&
-        next<=c.signature.len() && admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b)
+        next<=c.signature.len() && admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b) &&
+        classified_block(&old(arena).terms,&b) && classified_block(&final(arena).terms,&b)
 {
     let (nm,np,nc)=match c.signature[pos].kind {
         DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}=>{

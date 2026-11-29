@@ -1,0 +1,153 @@
+// The stored witness follows the full child handles of the actual row. A block
+// occurrence is a constant leaf anywhere in that finite tree.
+spec fn mentions_block(t:Tree,base:u32,end:u32)->bool decreases t {
+    (t->Node_label matches Label::Global(i,_) && base<=i<end) ||
+        exists|j:int| 0<=j<t->Node_children.len() && mentions_block(#[trigger] t->Node_children[j],base,end)
+}
+pub(super) closed spec fn occurs(a:&Arena,h:Handle,base:u32,count:u32)->bool {
+    mentions_block(witness(a,h).0,base,base.saturating_add(count))
+}
+pub(super) proof fn same_tree(a:&Arena,z:&Arena,h:Handle,base:u32,count:u32)
+    requires witness(a,h).0==witness(z,h).0
+    ensures occurs(a,h,base,count)==occurs(z,h,base,count)
+{}
+spec fn at_target(a:&Arena,h:Handle,base:u32,end:u32)->bool {
+    read(a,h) matches Some(Term::Constant{declaration:i,..}) && base<=i<end
+}
+spec fn children(a:&Arena,h:Handle)->Seq<Handle> {
+    edges(&read(a,h).unwrap()).map_values(|e:Edge|e.0)
+}
+proof fn shape(a:&Arena,h:Handle,base:u32,end:u32)
+    requires known(a,h)
+    ensures mentions_block(witness(a,h).0,base,end)==(at_target(a,h,base,end) ||
+        exists|j:int| 0<=j<children(a,h).len() &&
+            mentions_block(witness(a,#[trigger] children(a,h)[j]).0,base,end)),
+        forall|j:int| 0<=j<children(a,h).len() ==> known(a,#[trigger] children(a,h)[j])
+{
+    witness_valid(a,h);let w=witness(a,h);unfold(a,h,w.0,w.1);
+    let t=w.0;let cs=children(a,h);
+    assert forall|j:int| 0<=j<cs.len() implies known(a,#[trigger] cs[j]) && witness(a,cs[j]).0==t->Node_children[j] by {
+        assert(denotes(a,cs[j],t->Node_children[j],(w.1-1) as nat));
+        assert(known(a,cs[j]));witness_valid(a,cs[j]);
+        unique_tree(a,cs[j],t->Node_children[j],witness(a,cs[j]).0,(w.1-1) as nat,witness(a,cs[j]).1);
+    }
+    assert((t->Node_label matches Label::Global(i,_) && base<=i<end)==at_target(a,h,base,end)) by {
+        match read(a,h).unwrap() {Term::Constant{..}=>{},_=>{}}
+    }
+    reveal_with_fuel(mentions_block,1);
+    if exists|j:int|0<=j<t->Node_children.len() && mentions_block(#[trigger] t->Node_children[j],base,end) {
+        let j=choose|j:int|0<=j<t->Node_children.len() && mentions_block(#[trigger] t->Node_children[j],base,end);
+        assert(mentions_block(witness(a,cs[j]).0,base,end));
+    }
+    if exists|j:int|0<=j<cs.len() && mentions_block(witness(a,#[trigger] cs[j]).0,base,end) {
+        let j=choose|j:int|0<=j<cs.len() && mentions_block(witness(a,#[trigger] cs[j]).0,base,end);
+        assert(mentions_block(t->Node_children[j],base,end));
+    }
+}
+
+spec fn key(h:Handle)->int {h.arena_index*4294967296+h.generation}
+fn packed_handle(h:Handle)->(k:u64) ensures k==key(h) {
+    (h.arena_index as u64)*4294967296u64+(h.generation as u64)
+}
+
+spec fn reached(seen:Set<u64>,pending:Seq<Handle>,h:Handle)->bool {
+    seen.contains(key(h) as u64) || pending.contains(h)
+}
+spec fn frontier(a:&Arena,root:Handle,b:u32,e:u32,seen:Set<u64>,pending:Seq<Handle>)->bool {
+    &&& reached(seen,pending,root)
+    &&& forall|h:Handle| #[trigger] reached(seen,pending,h) ==> known(a,h) &&
+        (mentions_block(witness(a,h).0,b,e) ==> mentions_block(witness(a,root).0,b,e))
+    &&& forall|h:Handle| #[trigger] seen.contains(key(h) as u64) ==> !at_target(a,h,b,e) &&
+        forall|j:int| 0<=j<children(a,h).len() ==> reached(seen,pending,#[trigger] children(a,h)[j])
+}
+proof fn exhausted(a:&Arena,seen:Set<u64>,root:Handle,h:Handle,b:u32,e:u32,t:Tree,d:nat)
+    requires frontier(a,root,b,e,seen,Seq::empty()),seen.contains(key(h) as u64),denotes(a,h,t,d)
+    ensures !mentions_block(t,b,e)
+    decreases d,
+{
+    unfold(a,h,t,d);
+    assert(!at_target(a,h,b,e));
+    assert(!(t->Node_label matches Label::Global(i,_) && b<=i<e)) by {
+        match read(a,h).unwrap() {Term::Constant{..}=>{},_=>{}}
+    }
+    assert forall|j:int| 0<=j<t->Node_children.len() implies !mentions_block(#[trigger] t->Node_children[j],b,e) by {
+        let ch=children(a,h)[j];assert(reached(seen,Seq::empty(),ch));
+        exhausted(a,seen,root,ch,b,e,t->Node_children[j],(d-1) as nat);
+    }
+    reveal_with_fuel(mentions_block,1);
+}
+
+// Model Vec::extend on the initialized subterm prefix in its original order.
+fn append_children(pending:&mut Vec<Handle>,row:&Term)
+    ensures final(pending)@==old(pending)@+edges(row).map_values(|e:Edge|e.0)
+{
+    let es=row.ordered_edges();let ghost start=pending@;
+    for j in 0..es.len()
+        invariant pending@==start+es@.take(j as int).map_values(|e:Edge|e.0),
+    {
+        pending.push(es[j].0);
+        proof {assert(es@.take(j as int+1).map_values(|e:Edge|e.0) =~=
+            es@.take(j as int).map_values(|e:Edge|e.0).push(es@[j as int].0));}
+    }
+    assert(es@.take(es.len() as int) =~= es@);
+}
+
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+pub(super) fn contains_any_inductive(arena:&TermArena,root:Handle,base:u32,num_mutual:u32)->(result:bool)
+    requires known(&arena.terms,root)
+    ensures result==occurs(&arena.terms,root,base,num_mutual)
+{
+    broadcast use {vstd::std_specs::hash::group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let a=&arena.terms;
+    @@START@@
+    proof {assert(pending@ =~= seq![root]);}
+    while pending.len()>0
+        invariant end==base.saturating_add(num_mutual),vstd::std_specs::hash::hash_set_inv(&seen),
+            frontier(a,root,base,end,seen@,pending@),
+    {
+        let ghost initial=pending@;let ghost visited=seen@;
+        let term=pending.pop().unwrap();
+        assert(initial =~= pending@.push(term));
+        let ghost rest=pending@;
+        assert(reached(visited,initial,term));
+        let k=packed_handle(term);
+        if !seen.insert(k) {
+            assert forall|h:Handle| reached(visited,initial,h)==#[trigger] reached(seen@,rest,h) by {}
+            continue;
+        }
+        proof {shape(a,term,base,end);}
+        let node=arena.represented_row(term);
+        if let Term::Constant{declaration,..}=node {
+            if @@RANGE@@ {return true;}
+            proof {reveal(edges);assert(children(a,term).len()==0);}
+        } else {
+            @@CHILDREN@@
+        }
+        proof {
+            let cs=children(a,term);let after=pending@;
+            assert(after =~= rest+cs);
+            assert forall|h:Handle| reached(seen@,after,h)==
+                (reached(visited,initial,h)||cs.contains(h)) by {
+                assert((key(term) as u64==key(h) as u64)==(term==h));
+                assert(after.contains(h)==(rest.contains(h)||cs.contains(h)));
+            }
+            assert forall|h:Handle| #[trigger] reached(seen@,after,h) implies known(a,h) &&
+                (mentions_block(witness(a,h).0,base,end) ==> mentions_block(witness(a,root).0,base,end)) by {
+                if cs.contains(h) {let j=choose|j:int|0<=j<cs.len() && #[trigger] cs[j]==h;assert(known(a,cs[j]));}
+            }
+            assert forall|h:Handle| #[trigger] seen@.contains(key(h) as u64) implies !at_target(a,h,base,end) &&
+                forall|j:int|0<=j<children(a,h).len() ==> reached(seen@,after,#[trigger] children(a,h)[j]) by {
+                if h!=term {assert(visited.contains(key(h) as u64));}
+                assert forall|j:int|0<=j<children(a,h).len() implies reached(seen@,after,#[trigger] children(a,h)[j]) by {
+                    let ch=children(a,h)[j];if h==term {assert(cs.contains(ch));} else {assert(reached(visited,initial,ch));}
+                }
+            }
+        }
+    }
+    proof {
+        assert(pending@ =~= Seq::<Handle>::empty());assert(reached(seen@,pending@,root));
+        witness_valid(a,root);let w=witness(a,root);exhausted(a,seen@,root,root,base,end,w.0,w.1);
+    }
+    false
+}

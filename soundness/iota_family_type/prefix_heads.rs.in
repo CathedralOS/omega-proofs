@@ -1,11 +1,14 @@
 // Observe heads in the physical arena at the recursor handoff. The caller must
-// account for any allocation by normalization. All choices of recursive fields
-// are covered, so the positivity predicate needs no semantic assumption here.
+// account for any allocation by normalization. Recursive-field classification
+// uses the physical occurrence walk on these same rows.
 pub(super) trait HeadResults {
     fn whnf(&mut self, arena:&TermArena, term:Handle)->(r:Result<Handle,()>)
         requires known(&arena.terms,term);
     fn identity_levels(&mut self, levels:&[Level],arity:u32)->bool;
-    fn contains_inductive(&mut self, arena:&TermArena, term:Handle, base:u32, count:u32)->bool;
+}
+
+spec fn block_free(a:&Arena,hs:Seq<Handle>,base:u32,nm:u32)->bool {
+    forall|i:int|0<=i<hs.len() ==> !block_occurrence::occurs(a,#[trigger] hs[i],base,nm)
 }
 
 // Each caller asks for a Pi, relevant sort, variable, or inductive-headed
@@ -48,7 +51,7 @@ fn inductive_head<E:HeadResults>(arena:&TermArena,heads:&mut E,mut term:Handle,b
         expected:Option<usize>)->(r:Result<(usize,Vec<Handle>),()>)
     requires all_known(&arena.terms),known(&arena.terms,term),indices.len()==nm
     ensures r matches Ok((m,v)) ==> m<nm && (expected.is_some() ==> expected==Some(m)) &&
-        represented(&arena.terms,v@) && v.len()==indices@[m as int].len()
+        represented(&arena.terms,v@) && v.len()==indices@[m as int].len() && block_free(&arena.terms,v@,base,nm)
 {
     let mut args=Vec::new();
     loop
@@ -72,7 +75,14 @@ fn inductive_head<E:HeadResults>(arena:&TermArena,heads:&mut E,mut term:Handle,b
         if !matches!(arena.represented_row(arg),Term::Variable(n) if *n==expected_var){return Err(());}
     }
     let index_terms=args.split_off(np);
-    for arg in &index_terms {if heads.contains_inductive(arena,*arg,base,nm){return Err(());}}
+    for j in 0..index_terms.len()
+        invariant block_free(&arena.terms,index_terms@.take(j as int),base,nm),
+    {
+        if block_occurrence::contains_any_inductive(arena,index_terms[j],base,nm){return Err(());}
+        assert forall|k:int|0<=k<=j implies !block_occurrence::occurs(&arena.terms,#[trigger] index_terms@.take(j as int+1)[k],base,nm)
+            by {if k<j {assert(index_terms@.take(j as int)[k]==index_terms@[k]);}}
+    }
+    assert(index_terms@.take(index_terms.len() as int) =~= index_terms@);
     Ok((matched,index_terms))
 }
 
