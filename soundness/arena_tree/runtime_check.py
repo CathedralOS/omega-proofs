@@ -357,6 +357,21 @@ def check(lean, compiler, out, modules):
         "arena_application_return",
     )
     mir = compile_mir(compiler)
+    # Build the positive checker that subsequent Lean modules import from
+    # the same Rust MIR and operand schedule used for the negative controls.
+    kernel = compiler / KERNEL
+    check_schedule = Schedule(Graph(driver_body(mir)), (kernel / "typing.rs").read_text(encoding="utf8"),
+                              (kernel / "term.rs").read_text(encoding="utf8"))
+    public_entries.check_wrappers(mir)
+    check_formed.handoffs(check_schedule)
+    generated_check = check_formed.render(check_schedule)
+    status, log = run("CheckFormed", generated_check)
+    if status or "sorryAx" in log:
+        raise RuntimeError(log)
+    protocol = (HERE.parent / "driver_flow/check_formed_protocol.lean").read_text(encoding="utf-8-sig")
+    status, log = run("CheckFormedProtocol", protocol)
+    if status or "sorryAx" in log:
+        raise RuntimeError(log)
     arena_cache_access.check(mir)
     signature_check.check(run, compiler, CACHE, mir)
     sort_calls.check(run, compiler, CACHE, mir)
@@ -517,10 +532,7 @@ def check(lean, compiler, out, modules):
         ns + "CheckFormedSound.formed_goal": ("propext", "Quot.sound"),
     }, CACHE)
 
-    kernel = compiler / KERNEL
-    check_schedule = Schedule(Graph(driver_body(mir)), (kernel / "typing.rs").read_text(encoding="utf8"),
-                              (kernel / "term.rs").read_text(encoding="utf8"))
-    check_formed_mutations.check(run, check_formed.render(check_schedule))
+    check_formed_mutations.check(run, generated_check)
     effect = ns + "CheckFormedEffects."
     check_module(run, "CheckFormedEffects", {
         **{effect + name: usual for name in ("head_reduces", "sort_reduces", "effects_of_primitives", "effects", "ordinary")},
@@ -581,6 +593,7 @@ def check(lean, compiler, out, modules):
         **{"NamedCheckDriver." + name: exact for name in ("compiled_check", "physical_check", "cache_stamps",
             "public_question", "changed_store_refused")},
         **{"NamedCheckAlignment." + name: exact for name in ("driver_forest", "direct", "direct_ordered")},
+        "NamedCheckReturn.replay_of_acceptance": usual,
         "NamedCheckReturn.actual_check": exact,
         "NamedCheckReturn.captured": usual,
         "NamedCheckReturn.checked": usual,

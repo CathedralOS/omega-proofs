@@ -45,6 +45,18 @@ def check(run, compiler, out):
         log + name: EXACT for name in
         ("record_check", "erase_check", "actual_calls", "replay_check", "Example.finite_replay")
     }, DRIVER)
+    support = "Omega.DriverFlow.CheckSupport."
+    call_source = check_module(run, "CheckSupport", {
+        support + name: EXACT for name in ("run_support", "run_recorded_support")
+    }, DRIVER)
+    reject_in_theorem(run, call_source, "DropCheckPrimitiveCalls", "calls.reverse ++ past", "past",
+                      "run_recorded_support")
+    projection = "Omega.DriverFlow.CheckProjection."
+    projected = check_module(run, "CheckProjection", {
+        projection + name: EXACT for name in ("run_projected", "check_projected")
+    }, DRIVER)
+    reject_in_theorem(run, projected, "ReverseProjectedCheckCalls",
+                      "records.map (mapRecord mapState)", "records.reverse.map (mapRecord mapState)", "check_projected")
     scope = RUNTIME + "ScopeSession."
     check_module(run, "PhysicalScopeLookup", {scope + name: USUAL for name in
         ("physical_lookup_exact", "PhysicalReturn.activeSnapshot", "unrelated_allocation_refused")}, HERE)
@@ -121,10 +133,25 @@ def check(run, compiler, out):
     reject_in_theorem(run, transcript, "CheckTranscriptAgainstWitness",
                       "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
     external = RUNTIME + "PhysicalCheckReturn."
+    check_module(run, "PhysicalCheckWindow", {}, HERE)
+    head_states = RUNTIME + "HeadSupport."
+    check_module(run, "HeadSupport", {
+        **{head_states + name: EXACT for name in ("evaluate_on", "normalizeFinite_on", "normalizeFinite_support")},
+        **{head_states + name: ("propext",) for name in ("finiteStates_start", "finiteStates_end")},
+    }, HERE)
+    heads = RUNTIME + "HeadProjection."
+    head_source = check_module(run, "HeadProjection", {
+        heads + name: EXACT for name in ("evaluate", "normalizeFinite")
+    }, HERE)
+    reject_in_theorem(run, head_source, "AddOneToProjectedHeadBudget",
+                      "some (k,left,after)", "some (k,left+1,after)", "normalizeFinite")
+    check_module(run, "WindowHead", {
+        external + "Window." + name: EXACT for name in ("head_return", "sort_return")
+    }, HERE)
     endpoint = check_module(run, "PhysicalCheckReturn", {
         **{external + name: EXACT for name in ("Window.restrict_exact", "Window.insert_exact",
             "Window.scope_exact", "Window.instantiate_exact", "Window.outside", "Return.raw_output",
-            "Return.unique_output", "Return.recorded_output")},
+            "Return.unique_output", "Return.recorded_output", "Window.check_effects", "Execution.projected", "Execution.actual")},
         **{external + name: ("propext",) for name in ("Window.reads", "Window.allocator_law",
             "Window.duplicate_and_absent", "Invocation.allocator_law")},
         external + "Return.checked": USUAL, external + "authorized_external": USUAL,
@@ -133,3 +160,20 @@ def check(run, compiler, out):
                       "after = r.evaluate r.entry", "Return.unique_output")
     reject_in_theorem(run, endpoint, "ReturnIncomingBudget", "left = r.remaining",
                       "left = r.budget", "Return.unique_output")
+    check_module(run, "WindowSupport", {
+        external + "Window.call_support": EXACT, external + "Window.check_readers": ("propext",),
+        external + "Window.Example.intermediate": ("propext",),
+    }, HERE)
+    finite = check_module(run, "FiniteCheckExecution", {
+        external + "Window.check_support": EXACT,
+        **{external + name: USUAL for name in (
+            "execution_covering_of_accepted", "execution_of_accepted", "accepted_iff_execution")},
+    }, HERE)
+    reject_in_theorem(run, finite, "ChangeRawGoalInExecution",
+                      "src.check read v pre 0 w goal start", "src.check read v pre 0 w w start", "accepted_iff_execution")
+    grants = check_module(run, "AcceptedCheckGrants", {
+        external + "calls_accepted": ("propext",), external + "Execution.certify": EXACT,
+        external + "authorized_accepted": USUAL,
+    }, HERE)
+    reject_in_theorem(run, grants, "UseDeclarationExitAtEntry",
+                      "q.goal q.start = (true,q.finish)", "q.goal q.finish = (true,q.finish)", "calls_accepted")
