@@ -38,6 +38,15 @@ def leaf_code(values, caller="arity"):
     return change(code, "@@CALLER@@", caller)
 
 
+def unfold_body(conversion):
+    operand = one(
+        conversion,
+        r"current = instantiate_levels\(arena, (body|declaration\.ty), &levels\)\.map_err",
+    )
+    exact(conversion, "if let Some(body) = declaration.body { budget.consume()?;")
+    return change(template("unfold_body"), "@@OPERAND@@", "body" if operand == "body" else "row.ty")
+
+
 def attach(program, compiler):
     typing, term, remap = [
         (compiler / KERNEL / f).read_text(encoding="utf8")
@@ -79,6 +88,7 @@ def attach(program, compiler):
         polymorphic.attach(program, compiler)
         + "\nmod physical_leaves {use super::*;verus! {\n"
         + template("monomorphic_walk")
+        + "\n" + unfold_body((compiler / KERNEL / "conversion.rs").read_text(encoding="utf8"))
         + "\n"
         + leaf_code(operands(typing, term), polymorphic.caller_operand(typing))
         + "\n}}\n"
@@ -129,6 +139,11 @@ def check(verus, compiler, program, out):
             module="physical_leaves",
             function="infer",
         )
+
+    conversion = (compiler / KERNEL / "conversion.rs").read_text(encoding="utf8")
+    wrong = change(conversion, "instantiate_levels(arena, body, &levels)", "instantiate_levels(arena, declaration.ty, &levels)")
+    verify_case(verus, out, "unfold_declaration_type", change(program, unfold_body(conversion), unfold_body(wrong)),
+                "postcondition not satisfied", module="physical_leaves", function="unfold_ordinary_body")
 
     run_example(compiler, out, "ordinary_leaf_types")
     polymorphic.controls(verus, compiler, program, out / "universe-arguments")

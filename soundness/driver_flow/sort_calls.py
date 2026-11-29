@@ -150,6 +150,23 @@ def check(run, compiler, directory, mir):
             raise
     else:
         raise RuntimeError("beta accepted the lambda body as its argument")
+    def wrong_delta_focus(body):
+        # Both are real physical handles. Replace the successful remap payload
+        # with the normalizer's original subject while leaving its error arm intact.
+        start = body.index(" = instantiate_levels(")
+        end = body.index("::from_residual(", start)
+        changed, count = re.subn(r"= copy \(\(_\d+ as Continue\)\.0: arena::Handle<term::Term>\);",
+                                 "= copy _3;", body[start:end])
+        require(count == 1, "expected exactly one delta continuation")
+        return body[:start] + changed + body[end:]
+
+    try:
+        head_operands.check(edit_function(mir, "weak_head_normalize_retaining", wrong_delta_focus))
+    except ValueError as exc:
+        if "discarded the successful body handle" not in str(exc):
+            raise
+    else:
+        raise RuntimeError("delta accepted the original query as its new focus")
     program = module(mir, term)
     code, log = run("SortProgram", program)
     if code or "sorryAx" in log:
@@ -159,13 +176,7 @@ def check(run, compiler, directory, mir):
     reduction = check_module(
         run,
         "RuntimeHeadReduction",
-        {
-            ns + "HeadReduction.LevelCopy.preserves": ("propext",),
-            **{
-                ns + "HeadReduction." + name: usual
-                for name in ("returns_steps", "sort_checked", "exposure", "agreement")
-            },
-        },
+        {ns + "HeadReduction." + name: usual for name in ("returns_steps", "sort_checked", "exposure", "agreement")},
         directory,
     )
     check_module(

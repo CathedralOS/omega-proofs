@@ -17,6 +17,47 @@ def result_source(graph, temp, name):
     return tuple(graph.origin(arg) for arg in value[len(prefix) : -1].split(", "))
 
 
+def delta_return(graph, inst, current, focus_row):
+    """Follow map_err and ? from the remap call to the next descent or error return."""
+    pc = only((n for n in graph.normal if inst[0] in graph.blocks[n]), "empty instantiation site")
+    pc = graph.edges[pc]["return"]
+    mapped = re.fullmatch(
+        r"(_\d+) = Result::<Handle<Term>, u32>::map_err::<.*>\(move (_\d+), move _\d+\) -> .*",
+        graph.blocks[pc][-1],
+    )
+    require(mapped and mapped[2] == inst[1], "delta mapped a different remap result")
+    pc = graph.edges[pc]["return"]
+    branch = re.fullmatch(r"(_\d+) = <Result<Handle<Term>, CoreError> as Try>::branch\(move (_\d+)\) -> .*",
+                          graph.blocks[pc][-1])
+    require(branch and branch[2] == mapped[1], "delta inspected a different result")
+    pc = graph.edges[pc]["return"]
+    switch = re.fullmatch(r"switchInt\(move (_\d+)\) -> .*", graph.blocks[pc][-1])
+    require(switch and graph.origin(switch[1]) == f"discriminant({branch[1]})", "delta switched on another result")
+    success, error = (graph.edges[pc][tag] for tag in ("0", "1"))
+    focus = only((line for line in graph.blocks[success] if line.startswith(current + " = ")), "new delta focus")
+    rhs = focus.split(" = ", 1)[1].removesuffix(";")
+    require(graph.origin(rhs) == f"(({branch[1]} as Continue).0: arena::Handle<term::Term>)",
+            "delta discarded the successful body handle")
+    observed = only((n for n in graph.normal if any(line.startswith(focus_row + " = term::TermArena::get(")
+                                                     for line in graph.blocks[n])), "descent read")
+    def boundary(n):
+        if n == observed:
+            return "descend"
+        if any(line.startswith((current + " = ", "_0 = ")) for line in graph.blocks[n]):
+            return "replaced"
+        if graph.blocks[n][-1] == "return;":
+            return "returned"
+        return None
+
+    require(graph.walk(graph.edges[success]["return"], boundary) == {"descend"},
+            "delta did not resume descent with the returned body")
+    residual = re.fullmatch(r"_0 = <Result<Handle<Term>, CoreError> as FromResidual<Result<!, CoreError>>>"
+                            r"::from_residual\(move (_\d+)\) -> .*", graph.blocks[error][-1])
+    require(residual and graph.origin(residual[1]) == f"(({branch[1]} as Break).0: std::result::Result<!, typing::CoreError>)"
+            and graph.walk(graph.edges[error]["return"], boundary) == {"returned"},
+            "failed delta instantiation did not return its error")
+
+
 def check(mir):
     graph = function(mir, "weak_head_normalize_retaining")
     current = graph.binding("current")
@@ -107,6 +148,7 @@ def check(mir):
         == f"(({case} as Constant).1: std::vec::Vec<term::Level>)",
         "delta changed the declaration body or levels",
     )
+    delta_return(graph, inst, current, case)
     returned = returns(
         graph, r"_0 = Result::<Handle<Term>, CoreError>::Ok\(move (_\d+)\);"
     )

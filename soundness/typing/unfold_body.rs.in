@@ -1,0 +1,16 @@
+// After retention and fuel admit an ordinary definition step, follow the actual
+// ordinal and optional body. A successful empty-level walk returns that physical key.
+pub(super) fn unfold_ordinary_body(arena:&TermArena,decls:&[Declaration],focus:Handle)->(r:Result<Handle,()>)
+    requires known(&arena.terms,focus),
+        read(&arena.terms,focus) matches Some(Term::Constant{levels,..}) && levels@.len()==0,
+        forall|i:int|0<=i<decls.len() ==> known(&arena.terms,physical(#[trigger] decls@[i].ty)) &&
+            (decls@[i].body matches Some(b) ==> known(&arena.terms,physical(b))),
+    ensures r matches Ok(out) ==> read(&arena.terms,focus) matches Some(Term::Constant{declaration,levels})
+        && levels@.len()==0 && declaration<decls.len() && (decls@[declaration as int].body matches Some(body) && out==physical(body))
+{
+    let Term::Constant{declaration,levels}=arena.represented_row(focus) else {return Err(());};
+    let row=decls.get(*declaration as usize).ok_or(())?;
+    let Some(body)=row.body else {return Err(());};
+    proof {assert(known(&arena.terms,physical(decls@[*declaration as int].ty)));}
+    empty_instantiation(arena,unpack(@@OPERAND@@),levels)
+}
