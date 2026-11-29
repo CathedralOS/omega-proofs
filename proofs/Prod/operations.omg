@@ -1,0 +1,20 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Pair<A, B> { case Mk(first: A, second: B); }
+
+public let make<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A, b: B): Pair<A, B> =
+    Pair::Mk { first: a, second: b };
+
+public let first<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): A =
+    match p { Pair::Mk { first, second } -> first };
+
+public let second<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): B =
+    match p { Pair::Mk { first, second } -> second };
+
+public let swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): Pair<B, A> =
+    match p { Pair::Mk { first, second } -> Pair::Mk { first: second, second: first } };
+
+public let map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(f: A -> C, g: B -> D, p: Pair<A, B>): Pair<C, D> =
+    match p { Pair::Mk { first, second } -> Pair::Mk { first: f(first), second: g(second) } };
+
+public let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(g: B -> C, f: A -> B, x: A): C = g(f(x));

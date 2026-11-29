@@ -1,0 +1,13 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+let map_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, y: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, E: |proof|::Type<y>, F: |proof|::Type<z>>(p: |prod|::Pair<A, B>): |proof|::Type<max(u, max(v, max(w, max(x, max(y, z)))))> =
+    (f: A -> C) -> (g: B -> D) -> (h: C -> E) -> (i: D -> F) -> |proof|::Identity::<|prod|::Pair<E, F>>(
+        |prod|::map::<C, D, E, F>(h, i, |prod|::map::<A, B, C, D>(f, g, p)),
+        |prod|::map::<A, B, E, F>(|prod|::compose::<A, C, E>(h, f), |prod|::compose::<B, D, F>(i, g), p));
+
+public machine map_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, y: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, E: |proof|::Type<y>, F: |proof|::Type<z>>(p [erased]: |prod|::Pair<A, B>)
+ensures map_map_statement::<A, B, C, D, E, F>(p)
+{
+    transition p { |prod|::Pair::Mk { first, second } -> {} }
+}

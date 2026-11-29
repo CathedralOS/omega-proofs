@@ -40,6 +40,48 @@ class Port:
     lean_type: str = ""
 
 
+def product_ports():
+    first = "|prod|::first::<A, B>(p)"
+    second = "|prod|::second::<A, B>(p)"
+    make = "|prod|::make::<A, B>"
+    pair = "|prod|::Pair<A, B>"
+
+    def port(name, changes):
+        if name in ("eta", "swap_swap", "map_map"):
+            changes.append(("    transition p { |prod|::Pair::Mk { first, second } -> {} }", ""))
+        controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{name}`",
+                                                     "no available equality proves the stated Identity"))
+                    for before, after in changes]
+        return Port(f"Prod.{name}", "ProdLaws", f"Products.{name}", controls, source_directory="Prod",
+                    source_name=f"{name}.omg", source_dependencies=("operations.omg",), replay=False)
+
+    # An arbitrary endomorphism can alter a component even when its type stays the same.
+    for name, result_type, left, right, wrong in [
+        ("eta", pair, f"{make}({first}, {second})", "p", f"{make}(other({first}), {second})"),
+        ("swap_swap", pair, "|prod|::swap::<B, A>(|prod|::swap::<A, B>(p))", "p",
+         f"{make}(other({first}), {second})"),
+        ("swap_prod_mk", "|prod|::Pair<B, A>", f"|prod|::swap::<A, B>({make}(a, b))",
+         "|prod|::make::<B, A>(b, a)", "|prod|::make::<B, A>(b, other(a))"),
+    ]:
+        equality = f"|proof|::Identity::<{result_type}>({left}, "
+        yield port(name, [(equality + right + ");", "(other: A -> A) -> " + equality + wrong + ");")])
+
+    def changed_maps(name, arguments, pair, left, right, changes):
+        equality = arguments + f"|proof|::Identity::<{pair}>(\n        {left},\n        "
+        statement = equality + right + ");"
+        return port(name, [(statement, f"(other: {domain}) -> " + equality + right.replace(original, replacement) + ");")
+                           for domain, original, replacement in changes])
+
+    maps = "(f: A -> C) -> (g: B -> D) -> "
+    yield changed_maps("map_apply", maps, "|prod|::Pair<C, D>",
+                       f"|prod|::map::<A, B, C, D>(f, g, {make}(a, b))",
+                       "|prod|::make::<C, D>(f(a), g(b))", [("A -> C", "f(a)", "other(a)"), ("B -> D", "g(b)", "other(b)")])
+    yield changed_maps("map_map", maps + "(h: C -> E) -> (i: D -> F) -> ", "|prod|::Pair<E, F>",
+                       "|prod|::map::<C, D, E, F>(h, i, |prod|::map::<A, B, C, D>(f, g, p))",
+                       "|prod|::map::<A, B, E, F>(|prod|::compose::<A, C, E>(h, f), |prod|::compose::<B, D, F>(i, g), p)",
+                       [("C -> E", "(h, f)", "(other, f)"), ("D -> F", "(i, g)", "(other, g)")])
+
+
 def option_consumer_ports():
     def equation(name, group, original, replacement, *, case=None, axioms=()):
         diagnostic = f"cannot prove ensures contract for `{name}`"
@@ -632,6 +674,7 @@ PORTS = (
         ],
     ),
     *option_consumer_ports(),
+    *product_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
