@@ -1,0 +1,51 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let identity<u: |proof|::Level, A: |proof|::Type<u>>(x: A): A = x;
+
+let join_map_eq_map_join_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<|opt|::Option<A>>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::join::<B>(|opt|::map::<|opt|::Option<A>, |opt|::Option<B>>(|opt|::map::<A, B>(f), x)),
+        |opt|::map::<A, B>(f, |ops|::join::<A>(x)));
+
+public machine join_map_eq_map_join<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<|opt|::Option<A>>)
+ensures join_map_eq_map_join_statement::<A, B>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
+
+let join_join_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<|opt|::Option<|opt|::Option<A>>>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        |ops|::join::<A>(|ops|::join::<|opt|::Option<A>>(x)),
+        |ops|::join::<A>(|opt|::map::<|opt|::Option<|opt|::Option<A>>, |opt|::Option<A>>(|ops|::join::<A>(), x)));
+
+public machine join_join<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<|opt|::Option<|opt|::Option<A>>>)
+ensures join_join_statement::<A>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
+
+let bind_map_comm_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<|opt|::Option<A>>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::bind::<|opt|::Option<A>, B>(|opt|::map::<A, B>(f), x),
+        |ops|::bind::<|opt|::Option<B>, B>(identity::<|opt|::Option<B>>(), |opt|::map::<|opt|::Option<A>, |opt|::Option<B>>(|opt|::map::<A, B>(f), x)));
+
+public machine bind_map_comm<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<|opt|::Option<A>>)
+ensures bind_map_comm_statement::<A, B>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}
