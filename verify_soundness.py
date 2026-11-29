@@ -25,6 +25,7 @@ from soundness.conversion.check import check as check_conversion
 from soundness.conversion_heads.check import check as check_conversion_heads
 from soundness.dependent.check import check as check_dependent
 from soundness.indexed_roots.check import check as check_indexed_roots
+from soundness.module_roster.check import check as check_module_roster
 from soundness.identity.check import check as check_identity
 from soundness.ground.check import check as check_ground
 from soundness.typed_beta.check import check as check_typed_beta
@@ -142,6 +143,7 @@ def checks():
     check_application_typed(lean, verus, verify.COMPILER, out / "application-typed")
     check_typed_beta(lean, verus, verify.COMPILER, out / "typed-beta")
     check_indexed_roots(verus, verify.COMPILER, out / "indexed-roots")
+    check_module_roster(verus, verify.COMPILER, out / "module-roster", omega)
     check_inference_cache(verus, verify.COMPILER, out / "inference-cache", lean)
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")

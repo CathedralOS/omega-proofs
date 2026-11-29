@@ -1,5 +1,7 @@
 """Follow successful checks of closed kernel atoms through the certificate receiver."""
 
+import argparse
+import os
 from pathlib import Path
 
 import verify
@@ -184,3 +186,11 @@ def check(verus, compiler, out):
     } <= set(result.splitlines()):
         raise RuntimeError(result)
     (out / "compiled-ground.log").write_text(result, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verus", default=os.environ.get("VERUS", "verus"))
+    parser.add_argument("--out", type=Path, default=verify.ROOT / ".out" / "ground")
+    args = parser.parse_args()
+    check(args.verus, verify.COMPILER, args.out)

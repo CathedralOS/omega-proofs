@@ -1,0 +1,36 @@
+# Receiving proof arguments at module call sites
+
+A successful module receipt covers every collected call exactly once and every proof argument at its declared position. A concrete proof or theorem application must pass the joint kernel batch and its own assumption-grant check. A forwarded formal must identify an allowed source slot and obtain permission from the caller. Ordinary evidence can take the unchecked branch only when its destination has no mathematical carrier and the receiver finds no mathematical evidence nested in the supplied term.
+
+Omega exposes this operation as `verify_module_mathematical_actuals` at line 874 of `source-rust/subsystems/compiler/psi/artifact/wire/src/mathematical_proof_actual.rs`, revision `67cc23a6d86eb0a2c88f6bdc08e139ab9367dddd`. The claim covers a consumer calling that API with a trusted expected module. [Production receiver](https://github.com/CathedralOS/Omega/blob/67cc23a6d86eb0a2c88f6bdc08e139ab9367dddd/source-rust/subsystems/compiler/psi/artifact/wire/src/mathematical_proof_actual.rs)
+
+## What the theorem checks
+
+After collecting the calls and binding the module rosters, the receiver compares the number of calls. Each supplied call must have exactly one requested match with the same call key, and each requested match may be used only once. The theorem proves coverage of the requested roster as well as uniqueness. For each match the receiver binds the two calls, checks that both actual lists have the requested formal count, and examines the supplied term, requested formal and requested source term at the same index.
+
+| Destination and supplied evidence | Property established on success |
+| --- | --- |
+| Mathematical, concrete | The supplied carrier table agrees with the expected carrier. The decoded term has the requested source name, empty context, zero universe arity and the selected full carrier key. For a generic theorem formal, the matching trusted source proof supplies the full signature. Its implication key must first agree with the requested carrier. The callback receives the full carrier that its returned ordinals authorize. |
+| Mathematical, application | The supplied name matches, the two carrier tables agree, and the trusted application at the same position specifies the same arguments and block or invocation scope. Starting at the supplied function's expected type, each argument exposes one Pi binder. The domain must be well-sorted and have the argument's carrier key. The next step takes that binder's codomain. The final type must be well-sorted and have the requested result key. The original closed, universe-arity-zero function proof enters the batch with the destination carrier's grants. |
+| Mathematical, forwarded | The receiver resolves the exact position in the supplied block or invocation formal list and requires the destination type name. A generic destination additionally requires an invocation formal, the exact trusted forwarding term, and a generic source slot. The permission callback must succeed on the requested carrier. The forwarded branch supplies no new certificate and does not inspect the callback's set of assumption ordinals. |
+| Nonmathematical destination | The receiver accepts only if its nested-evidence classifier reports false. Any other term offered to a mathematical formal is refused. |
+
+`complete_module` relates every call and position to its branch outcome. The pending batch contains exactly the mathematical certificates selected above, in call and argument order. For each one, the batch checks the supplied witness in its own arena, and the receiver checks its dependencies against the grant set from that position. Reordering the modules' call lists is allowed. Reordering arguments within a matched call changes which formal and source term they must satisfy. [Contracts and Verus program](Roster.rs.in)
+
+## What remains trusted
+
+The proof starts from the two outputs of `slots::collect`. Their correspondence to all relevant instructions and edges in raw Psi remains a premise. `bind_rosters` and `bind_slot` carry their production success conditions as contracts. The former checks relevant machine and block formals in both directions. The latter binds the target, owning declaration, optional callee, and the ordered owner, destination and block formals. Name lookup and identity comparison are trusted here. The proof represents exact call keys, identity text, submitted bytes and ordered argument lists by lossless handles for the current run. Permission receipts record which carrier the callback evaluated at each call and position. The choice of policy belongs to the receiver's host.
+
+The application proof covers iteration, Pi-domain selection, carrier-key checks at every step, taking each codomain, the final result check and returning the original certificate. Resolving each formal or scalar argument to its carrier, the semantics of weak-head normalization and sort inference, and preservation of old terms when the arena grows remain contracts. The source performs no substitution operation while stepping from a Pi to its codomain. This result establishes the checks made by this receiver and the typing of the original supplied function. A proof that it constructs a specialized application witness would require a different postcondition. The implication-key helper's signature-prefix computation, dependency-closure computation, and the batch's existing kernel and representation premises also remain in scope as assumptions. [Batch and import](../batch_import/README.md) [Carrier binding](../key_binding/README.md)
+
+The runner pins the working Rust blob, checks the order and operands of the dispatch, source-carrier, forwarding, and application paths, and extracts the positional operands from the production zip. The Verus program translates the remaining control flow by hand. Its auxiliary per-position outcomes retain evidence that the production code discards. Filtering those outcomes is proved to reproduce the pending certificates in order. The proof concerns successful receipt. Exact error variants and resource exhaustion are outside its formal contract. [Source audit](source.py)
+
+## Reproduction
+
+Run from the proof repository root with the pinned compiler checkout in `.omega`.
+
+```text
+python -B -m soundness.module_roster.check --verus <path-to-verus> --out .out/module-roster
+```
+
+The runner checks the full Verus program and named mutants. It then builds the pinned Omega compiler through `mbx` or uses the supplied `--omega` executable. It emits the two-slot program independently for the supplied and requested modules, compiles the Rust probe, and runs it against the public receiver. Both theorem carriers must request authorization. Dropping a supplied or trusted actual, adding an extra actual, changing the concrete type, swapping the two distinct proof arguments at the correct arity, or changing a concrete proof into a block forward must produce `SourceCarrierMismatch`. Verus controls additionally exercise application domains, forwarded identity, batch omission and per-item grants. The compiled fixture exercises concrete theorem parameters. [Source fixture](example.omg) [Compiled probe](Probe.rs)

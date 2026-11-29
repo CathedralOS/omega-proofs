@@ -1,0 +1,448 @@
+verus! {
+// Interned names, carrier identities, call keys and argument lists represent exact equality.
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum SlotTerm {Concrete(u64), Application{payload:u64,name:u64,args:u64,block:bool},
+               Forward{position:u32,block:bool},Other(u64)}
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct GrantKey {id:u64,bytes:u64}
+#[derive(Copy,Clone)]
+struct Formal {name:u64,generic:bool,carrier:Option<GrantKey>}
+struct Call {id:u64,key:u64,actuals:Vec<SlotTerm>,formals:Vec<Formal>,block:Vec<Formal>,invocation:Vec<Formal>}
+struct Roster {module:u64,calls:Vec<Call>}
+struct Job {decoded:DecodedCertificate,permission:BTreeSet<u32>}
+enum Outcome {Proof(Job),Forwarded(BTreeSet<u32>),Ordinary}
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct Site {run:u64,call:usize,pos:usize}
+uninterp spec fn text_value(name:u64)->Seq<char>;
+uninterp spec fn byte_value(handle:u64)->Seq<u8>;
+uninterp spec fn mathematical_term(handle:u64)->ProofTerm;
+uninterp spec fn granted_at(s:Site,k:GrantKey,g:Set<u32>)->bool;
+uninterp spec fn table_agrees(module:u64,name:u64,key:u64)->bool;
+uninterp spec fn nested_math(module:u64,c:&Call,t:SlotTerm)->bool;
+uninterp spec fn argument_list(args:u64)->Seq<u64>;
+uninterp spec fn argument_carrier(a:u64,c:&Call,e:u64,t:&Call,block:bool,arg:u64,key:u64)->bool;
+uninterp spec fn exposes_pi(j:Judgment,head:int,domain:int,codomain:int)->bool;
+uninterp spec fn sorted_operand(j:Judgment,term:int)->bool;
+spec fn operand_key(j:Judgment,term:int,key:u64)->bool {
+    sorted_operand(j,term) && structural_read(byte_value(key))==Some(Judgment{term,expected:term,..j})
+}
+spec fn argument_step(a:u64,c:&Call,e:u64,t:&Call,block:bool,j:Judgment,arg:u64,from:int,to:int)->bool {
+    exists|domain:int,k:u64| #[trigger] exposes_pi(j,from,domain,to) && #[trigger] argument_carrier(a,c,e,t,block,arg,k)
+        && operand_key(j,domain,k)
+}
+spec fn telescope(a:u64,c:&Call,e:u64,t:&Call,b:bool,j:Judgment,args:Seq<u64>,path:Seq<int>)->bool {
+    path.len()==args.len()+1 && path[0]==j.expected &&
+        forall|n:int| 0<=n<args.len() ==> #[trigger] argument_step(a,c,e,t,b,j,args[n],path[n],path[n+1])
+}
+spec fn application_result(a:u64,c:&Call,e:u64,t:&Call,payload:u64,args:u64,b:bool,key:u64,j:Judgment)->bool {
+    argument_list(args).len()>0 && structural_read(byte_value(payload))==Some(j) &&
+        exists|path:Seq<int>| #[trigger] telescope(a,c,e,t,b,j,argument_list(args),path) && operand_key(j,path.last(),key)
+}
+uninterp spec fn trusted_implication(j:Judgment,encoded:Seq<u8>)->bool;
+uninterp spec fn rosters_bound(a:&Roster,e:&Roster)->bool;
+uninterp spec fn calls_bound(a:u64,c:&Call,e:u64,t:&Call)->bool;
+#[verifier::external_body]
+fn actual_term(id:u64)->(t:ProofTerm) ensures t==mathematical_term(id) {unimplemented!()}
+#[verifier::external_body]
+fn string_for(id:u64)->(s:String) ensures s@==text_value(id) {unimplemented!()}
+#[verifier::external_body]
+fn bytes_for(id:u64)->(s:Vec<u8>) ensures s@==byte_value(id) {unimplemented!()}
+#[verifier::external_body]
+fn intern_bytes(s:&Vec<u8>)->(r:Result<u64,()>) ensures r is Ok ==> byte_value(r->Ok_0)==s@ {unimplemented!()}
+#[verifier::external_body]
+fn implication(d:&DecodedCertificate)->(r:Result<Vec<u8>,()>) ensures r is Ok ==> trusted_implication(value(*d),(r->Ok_0)@) {unimplemented!()}
+#[verifier::external_body]
+fn bind_global(a:&Roster,e:&Roster)->(r:Result<(),()>) ensures r is Ok ==> rosters_bound(a,e) {unimplemented!()}
+#[verifier::external_body]
+fn bind_call(a:u64,c:&Call,e:u64,t:&Call)->(r:Result<(),()>) ensures r is Ok ==> calls_bound(a,c,e,t) {unimplemented!()}
+#[verifier::external_body]
+fn agrees(a:u64,name:u64,k:u64)->(r:bool) ensures r==table_agrees(a,name,k) {unimplemented!()}
+#[verifier::external_body]
+fn contains_math(a:u64,c:&Call,t:SlotTerm)->(r:bool) ensures r==nested_math(a,c,t) {unimplemented!()}
+#[verifier::external_body]
+fn read_arguments(args:u64)->(r:Vec<u64>) ensures r@==argument_list(args) {unimplemented!()}
+#[verifier::external_body]
+fn resolve_argument(a:u64,c:&Call,e:u64,t:&Call,b:bool,arg:u64)->(r:Result<u64,()>)
+    ensures r is Ok ==> argument_carrier(a,c,e,t,b,arg,r->Ok_0) {unimplemented!()}
+#[verifier::external_body]
+fn normalize_pi(d:&DecodedCertificate,h:H)->(r:Result<(H,H),()>) ensures r is Ok ==>
+    exposes_pi(value(*d),foreign(d.arena.initial,h),foreign(d.arena.initial,r->Ok_0.0),foreign(d.arena.initial,r->Ok_0.1))
+{unimplemented!()}
+#[verifier::external_body]
+fn sort_operand(d:&DecodedCertificate,h:H)->(r:Result<(),()>) ensures r is Ok ==> sorted_operand(value(*d),foreign(d.arena.initial,h))
+{unimplemented!()}
+fn check_operand(d:&DecodedCertificate,h:H,k:u64)->(r:Result<(),()>) ensures r is Ok ==> operand_key(value(*d),foreign(d.arena.initial,h),k)
+{
+    sort_operand(d,h)?;
+    let mut probe=d.certificate.clone();probe.term=h;probe.expected=h;
+    let seen=mathematical_carrier_key(&d.arena,&probe).map_err(|_|())?;
+    if diff_key(&seen,bytes_for(k).as_slice()){return Err(());} Ok(())
+}
+#[verifier::loop_isolation(false)]
+fn application(a:u64,c:&Call,e:u64,t:&Call,payload:u64,args:u64,block:bool,key:u64)->(r:Result<DecodedCertificate,()>)
+    ensures r is Ok ==> application_result(a,c,e,t,payload,args,block,key,value(r->Ok_0))
+        && structural_read(byte_value(payload))==Some(value(r->Ok_0))
+        && value(r->Ok_0).arity==0 && value(r->Ok_0).context.len()==0
+{
+    let list=read_arguments(args);
+    if list.is_empty(){return Err(());}
+    let d=decode_mathematical_certificate(&bytes_for(payload)).map_err(|_|())?;
+    if d.certificate.level_arity!=0 || !d.certificate.context.is_empty(){return Err(());}
+    let mut h=d.certificate.expected;let mut i=0;
+    let ghost mut path=seq![value(d).expected];
+    while i<list.len()
+        invariant i<=list.len(),path.len()==i+1,path[0]==value(d).expected,path.last()==foreign(d.arena.initial,h),
+            forall|n:int| 0<=n<i ==> #[trigger] argument_step(a,c,e,t,block,value(d),list@[n],path[n],path[n+1])
+        decreases list.len()-i
+    {
+        let k=resolve_argument(a,c,e,t,block,list[i])?;
+        let (domain,codomain)=normalize_pi(&d,h)?;
+        check_operand(&d,domain,k)?;
+        assert(exposes_pi(value(d),foreign(d.arena.initial,h),foreign(d.arena.initial,domain),foreign(d.arena.initial,codomain)));
+        assert(argument_carrier(a,c,e,t,block,list@[i as int],k));
+        assert(argument_step(a,c,e,t,block,value(d),list@[i as int],path.last(),foreign(d.arena.initial,codomain)));
+        h=codomain;proof {path=path.push(foreign(d.arena.initial,h));} i+=1;
+    }
+    check_operand(&d,h,key)?;
+    assert(telescope(a,c,e,t,block,value(d),argument_list(args),path));
+    assert(application_result(a,c,e,t,payload,args,block,key,value(d)));Ok(d)
+}
+#[verifier::external_body]
+fn permission(s:Site,k:GrantKey)->(r:Result<BTreeSet<u32>,()>)
+    ensures r is Ok ==> granted_at(s,k,(r->Ok_0)@) && btree_set_wf(&r->Ok_0) {unimplemented!()}
+
+spec fn source_key(t:SlotTerm,name:u64,expected:GrantKey,full:GrantKey)->bool {
+    full.id==expected.id && match t {SlotTerm::Concrete(h)=> match mathematical_term(h) {
+        ProofTerm::Mathematical{type_identity,certificate}=> type_identity@==text_value(name) &&
+            match structural_read(certificate@) {Some(j)=>trusted_implication(j,byte_value(expected.bytes)) &&
+                structural_read(byte_value(full.bytes))==Some(carrier(j)),None=>false},_=>false},_=>false}
+}
+fn grant_carrier(t:SlotTerm,name:u64,expected:GrantKey)->(r:Result<GrantKey,()>)
+    ensures r is Ok ==> source_key(t,name,expected,r->Ok_0)
+{
+    let SlotTerm::Concrete(h)=t else{return Err(());};
+    let ProofTerm::Mathematical{type_identity,certificate}=actual_term(h) else{return Err(());};
+    let identity=string_for(name);
+    if type_identity.as_str()!=identity.as_str(){return Err(());}
+    let trusted=decode_mathematical_certificate(&certificate).map_err(|_|())?;
+    let k=implication(&trusted)?;
+    if diff_key(&k,bytes_for(expected.bytes).as_slice()){return Err(());}
+    let b=mathematical_carrier_key(&trusted.arena,&trusted.certificate).map_err(|_|())?;
+    Ok(GrantKey{id:expected.id,bytes:intern_bytes(&b)?})
+}
+spec fn forwarded(c:&Call,term:SlotTerm,src:SlotTerm,f:Formal)->bool {
+    match term {SlotTerm::Forward{position,block}=>{
+        let fs=if block {c.block@} else {c.invocation@};
+        position<fs.len() && fs[position as int].name==f.name &&
+            (!f.generic || (!block && term==src && fs[position as int].generic))
+    },_=>false}
+}
+fn forward(c:&Call,term:SlotTerm,src:SlotTerm,f:Formal)->(ok:Result<(),()>) ensures ok is Ok ==> forwarded(c,term,src,f) {
+    let SlotTerm::Forward{position,block}=term else{return Err(());};
+    let fs=if block {&c.block} else {&c.invocation};
+    if position as usize>=fs.len(){return Err(());}
+    let origin=fs[position as usize];
+    if f.generic && (block || term!=src || !origin.generic){return Err(());}
+    if origin.name!=f.name{return Err(());} Ok(())
+}
+spec fn handles(a:u64,c:&Call,e:u64,t:&Call,s:Site,o:Outcome)->bool {
+    let term=c.actuals@[s.pos as int];let f=t.formals@[s.pos as int];let src=t.actuals@[s.pos as int];
+    match (term,f.carrier,o) {
+        (SlotTerm::Concrete(h),Some(k),Outcome::Proof(job))=>table_agrees(a,f.name,k.bytes) &&
+            exists|gk:GrantKey| #[trigger] granted_at(s,gk,job.permission@) &&
+                (if f.generic {source_key(src,f.name,k,gk)} else {gk==k}) &&
+                attached(mathematical_term(h),text_value(f.name),byte_value(gk.bytes),value(job.decoded)),
+        (SlotTerm::Application{payload,name,args,block},Some(k),Outcome::Proof(job))=>
+            name==f.name && table_agrees(a,f.name,k.bytes) && (match src {
+                SlotTerm::Application{args:sa,block:sb,..}=>args==sa && block==sb,_=>false}) &&
+            application_result(a,c,e,t,payload,args,block,k.bytes,value(job.decoded)) &&
+            structural_read(byte_value(payload))==Some(value(job.decoded)) &&
+            value(job.decoded).context.len()==0 && value(job.decoded).arity==0 && granted_at(s,k,job.permission@),
+        (SlotTerm::Forward{..},Some(k),Outcome::Forwarded(auth))=>forwarded(c,term,src,f) && granted_at(s,k,auth@),
+        (_,None,Outcome::Ordinary)=>!nested_math(a,c,term),
+        _=>false
+    }
+}
+spec fn good_set(o:Outcome)->bool {match o {Outcome::Proof(j)=>btree_set_wf(&j.permission),_=>true}}
+fn classify(a:u64,c:&Call,e:u64,t:&Call,s:Site)->(r:Result<Outcome,()>)
+    requires s.pos<c.actuals.len(),s.pos<t.actuals.len(),s.pos<t.formals.len()
+    ensures r is Ok ==> handles(a,c,e,t,s,r->Ok_0) && good_set(r->Ok_0)
+{
+    let term=@@TERM@@; let f=@@FORMAL@@;let src=@@SOURCE@@;
+    match (term,f.carrier) {
+        (SlotTerm::Concrete(h),Some(k))=>{
+            if !agrees(a,f.name,k.bytes){return Err(());}
+            let gk=if f.generic {grant_carrier(src,f.name,k)?} else {k};
+            let d=prepare_mathematical_proof_actual(&actual_term(h),string_for(f.name).as_str(),bytes_for(gk.bytes).as_slice()).map_err(|_|())?;
+            let g=permission(s,gk)?;
+            let o=Outcome::Proof(Job{decoded:d,permission:g});
+            assert(granted_at(s,gk,(o->Proof_0).permission@));
+            assert(handles(a,c,e,t,s,o));Ok(o)
+        }
+        (SlotTerm::Application{payload,name,args,block},Some(k))=>{
+            if name!=f.name || !agrees(a,f.name,k.bytes){return Err(());}
+            let SlotTerm::Application{args:sa,block:sb,..}=src else{return Err(());};
+            if args!=sa || block!=sb{return Err(());}
+            let d=application(a,c,e,t,payload,args,block,k.bytes)?;
+            let g=permission(s,k)?;
+            let o=Outcome::Proof(Job{decoded:d,permission:g});
+            assert(handles(a,c,e,t,s,o));Ok(o)
+        }
+        (SlotTerm::Forward{..},Some(k))=>{
+            forward(c,term,src,f)?;
+            Ok(Outcome::Forwarded(permission(s,k)?))
+        }
+        (_,Some(_))=>Err(()),
+        (_,None)=>{if contains_math(a,c,term){Err(())}else{Ok(Outcome::Ordinary)}}
+    }
+}
+spec fn ordered_slots(a:&Roster,i:usize,e:&Roster,k:usize,run:u64,os:Seq<Outcome>)->bool {
+    let c=&a.calls@[i as int]; let t=&e.calls@[k as int];
+    &&& calls_bound(a.module,c,e.module,t)
+    &&& os.len()==c.actuals.len() && os.len()==t.formals.len() && os.len()==t.actuals.len()
+    &&& forall|p:int| 0<=p<os.len() ==> #[trigger] handles(a.module,c,e.module,t,
+          Site{run,call:i,pos:p as usize},os[p]) && good_set(os[p])
+}
+#[verifier::loop_isolation(false)]
+fn positions(a:&Roster,i:usize,e:&Roster,k:usize,run:u64)->(r:Result<Vec<Outcome>,()>)
+    requires i<a.calls.len(),k<e.calls.len()
+    ensures r is Ok ==> ordered_slots(a,i,e,k,run,(r->Ok_0)@)
+{
+    let c=&a.calls[i];let t=&e.calls[k];
+    bind_call(a.module,c,e.module,t)?;
+    if c.actuals.len()!=t.formals.len() || t.actuals.len()!=t.formals.len(){return Err(());}
+    let mut out=Vec::<Outcome>::new();
+    let mut p=0;
+    while p<c.actuals.len()
+        invariant p<=c.actuals.len(),out.len()==p,
+            forall|n:int| 0<=n<p ==> #[trigger] handles(a.module,c,e.module,t,Site{run,call:i,pos:n as usize},out@[n]) && good_set(out@[n])
+        decreases c.actuals.len()-p
+    {out.push(classify(a.module,c,e.module,t,Site{run,call:i,pos:p})?);p+=1;}
+    assert forall|n:int| 0<=n<out.len() implies #[trigger] handles(a.module,c,e.module,t,Site{run,call:i,pos:n as usize},out@[n]) && good_set(out@[n]) by {
+        assert(handles(a.module,c,e.module,t,Site{run,call:i,pos:n as usize},out@[n]));
+    }
+    assert(calls_bound(a.module,c,e.module,t));
+    assert(out.len()==c.actuals.len() && out.len()==t.formals.len() && out.len()==t.actuals.len());
+    assert(ordered_slots(a,i,e,k,run,out@));
+    Ok(out)
+}
+struct CallResult {position:usize,slots:Vec<Outcome>}
+spec fn only_key(e:&Roster,key:u64,p:usize)->bool {
+    p<e.calls.len() && e.calls@[p as int].key==key &&
+        forall|i:int| 0<=i<e.calls.len() && #[trigger] e.calls@[i].key==key ==> i==p
+}
+fn find_key(e:&Roster,key:u64)->(r:Result<usize,()>) ensures r is Ok ==> only_key(e,key,r->Ok_0)
+{
+    let mut single:Option<usize>=None;
+    let mut p=0;
+    while p<e.calls.len()
+        invariant p<=e.calls.len(),
+            match single {Some(k)=>k<p && e.calls@[k as int].key==key,None=>true},
+            forall|i:int| 0<=i<p && #[trigger] e.calls@[i].key==key ==> single==Some(i as usize)
+        decreases e.calls.len()-p
+    {if e.calls[p].key==key {if single.is_some(){return Err(());}single=Some(p);}p+=1;}
+    single.ok_or(())
+}
+@@MARK_LEMMAS@@
+spec fn seen(v:Seq<CallResult>,k:int)->bool {exists|i:int| 0<=i<v.len() && #[trigger] v[i].position==k}
+spec fn distinct(v:Seq<CallResult>)->bool {forall|i:int,k:int| 0<=i<k<v.len() ==> #[trigger] v[i].position!=#[trigger] v[k].position}
+spec fn call_result(a:&Roster,i:int,e:&Roster,run:u64,r:CallResult)->bool {
+    only_key(e,a.calls@[i].key,r.position) && ordered_slots(a,i as usize,e,r.position,run,r.slots@)
+}
+spec fn roster_result(a:&Roster,e:&Roster,run:u64,v:Seq<CallResult>)->bool {
+    &&& rosters_bound(a,e) && a.calls.len()==v.len() && e.calls.len()==v.len() && distinct(v)
+    &&& forall|i:int| 0<=i<v.len() ==> #[trigger] call_result(a,i,e,run,v[i])
+    &&& forall|k:int| 0<=k<e.calls.len() ==> #[trigger] seen(v,k)
+}
+#[verifier::loop_isolation(false)]
+fn match_calls(a:&Roster,e:&Roster,run:u64)->(r:Result<Vec<CallResult>,()>)
+    ensures r is Ok ==> roster_result(a,e,run,(r->Ok_0)@)
+{
+    bind_global(a,e)?;
+    if a.calls.len()!=e.calls.len(){return Err(());}
+    let mut used=vec![false;e.calls.len()];let mut out=Vec::<CallResult>::new();
+    proof {empty_marks(used@);}
+    let mut i=0;
+    while i<a.calls.len()
+        invariant i<=a.calls.len(),out.len()==i,used.len()==e.calls.len(),missing(used@)+i==used.len(),distinct(out@),
+            forall|n:int| 0<=n<i ==> #[trigger] call_result(a,n,e,run,out@[n]),
+            forall|k:int| 0<=k<used.len() ==> #[trigger] used@[k]==seen(out@,k)
+        decreases a.calls.len()-i
+    {
+        let k=find_key(e,a.calls[i].key)?;
+        if used[k]{return Err(());}
+        proof {mark(used@,k as int);}
+        used.set(k,true);
+        let slots=positions(a,i,e,k,run)?;
+        let ghost old=out@;
+        out.push(CallResult{position:k,slots});
+        proof {
+            assert(call_result(a,i as int,e,run,out@[i as int]));
+            assert forall|n:int| 0<=n<used.len() implies #[trigger] used@[n]==seen(out@,n) by {
+                if n==k {assert(out@[i as int].position==n);} else {
+                    if seen(old,n){let h=choose|h:int| 0<=h<old.len() && #[trigger] old[h].position==n;assert(out@[h].position==n);}
+                    if seen(out@,n){let h=choose|h:int| 0<=h<out.len() && #[trigger] out@[h].position==n;assert(old[h].position==n);}
+                }
+            }
+            assert forall|n:int| 0<=n<i implies #[trigger] old[n].position!=k by {
+                if old[n].position==k {assert(seen(old,k as int));}
+            }
+        }
+        i+=1;
+    }
+    proof {complete_marks(used@);
+        assert forall|n:int| 0<=n<e.calls.len() implies #[trigger] seen(out@,n) by {assert(used@[n]);}
+    }
+    Ok(out)
+}
+spec fn row_jobs(xs:Seq<Outcome>)->Seq<Job> decreases xs.len() {
+    if xs.len()==0 {Seq::empty()} else {let prior=row_jobs(xs.drop_last());match xs.last() {Outcome::Proof(j)=>prior.push(j),_=>prior}}
+}
+spec fn all_jobs(xs:Seq<CallResult>)->Seq<Job> decreases xs.len() {
+    if xs.len()==0 {Seq::empty()} else {all_jobs(xs.drop_last())+row_jobs(xs.last().slots@)}
+}
+fn row_queue<'a>(xs:&'a Vec<Outcome>,q:&mut Vec<&'a Job>)
+    ensures final(q)@.unref()==old(q)@.unref()+row_jobs(xs@)
+{
+    let mut i=0;
+    while i<xs.len()
+        invariant i<=xs.len(),q@.unref()==old(q)@.unref()+row_jobs(xs@.take(i as int))
+        decreases xs.len()-i
+    {
+        let ghost prev=q@;
+        if let Outcome::Proof(j)=&xs[i] {q.push(j);assert(q@.unref() =~= prev.unref().push(*j));}
+        proof {assert(xs@.take(i+1).drop_last() =~=xs@.take(i as int));
+               assert(q@.unref() =~= old(q)@.unref()+row_jobs(xs@.take(i+1)));}
+        i+=1;
+    }
+    assert(xs@.take(i as int)=~=xs@);
+}
+fn all_queue(xs:&Vec<CallResult>)->(q:Vec<&Job>) ensures q@.unref()==all_jobs(xs@)
+{
+    let mut q=Vec::<&Job>::new();let mut i=0;
+    while i<xs.len()
+        invariant i<=xs.len(),q@.unref()==all_jobs(xs@.take(i as int))
+        decreases xs.len()-i
+    {
+        row_queue(&xs[i].slots,&mut q);
+        assert(xs@.take(i+1).drop_last() =~= xs@.take(i as int));
+        i+=1;
+    }
+    assert(xs@.take(i as int)=~=xs@);q
+}
+spec fn authorized_job(j:Job)->bool {
+    kernel_checked(value(j.decoded)) && dependencies(value(j.decoded)).subset_of(j.permission@)
+}
+#[verifier::loop_isolation(false)]
+fn finish_module(arena:&TermArena,budget:&mut Budget,q:&Vec<&Job>)->(r:Result<(),()>)
+    requires obeys_key_model::<H>(),syntax_key_laws(),forall|n:int| 0<=n<q.len() ==> #[trigger] btree_set_wf(&q@[n].permission)
+    ensures r is Ok ==> forall|n:int| 0<=n<q.len() ==> #[trigger] authorized_job(*q@[n])
+{
+    let mut inputs=Vec::<(u64,Certificate)>::new();let mut i=0;
+    while i<q.len()
+        invariant i<=q.len(),inputs.len()==i,forall|n:int| 0<=n<i ==> #[trigger] original(inputs@[n].0,&inputs@[n].1)==value(q@[n].decoded)
+        decreases q.len()-i
+    {let d=&q[i].decoded;inputs.push((d.arena.initial,d.certificate.clone()));i+=1;}
+    batch(arena,budget,&inputs).map_err(|_|())?;
+    let mut i=0;
+    while i<q.len()
+        invariant i<=q.len(),forall|n:int| 0<=n<i ==> #[trigger] authorized_job(*q@[n])
+        decreases q.len()-i
+    {
+        let j=q[i];check_grants(&j.decoded,&j.permission).map_err(|_|())?;
+        assert(kernel_checked(original(inputs@[i as int].0,&inputs@[i as int].1)));
+        i+=1;
+    } Ok(())
+}
+proof fn wf_row(xs:Seq<Outcome>)
+    requires forall|i:int| 0<=i<xs.len() ==> #[trigger] good_set(xs[i])
+    ensures forall|k:int| 0<=k<row_jobs(xs).len() ==> #[trigger] btree_set_wf(&row_jobs(xs)[k].permission)
+    decreases xs.len()
+{
+    if xs.len()>0 {
+        assert forall|i:int| 0<=i<xs.drop_last().len() implies #[trigger] good_set(xs.drop_last()[i]) by {assert(good_set(xs[i]));}
+        wf_row(xs.drop_last());assert(good_set(xs[xs.len()-1]));
+        assert forall|k:int| 0<=k<row_jobs(xs).len() implies #[trigger] btree_set_wf(&row_jobs(xs)[k].permission) by {
+            if k<row_jobs(xs.drop_last()).len() {
+                assert(btree_set_wf(&row_jobs(xs.drop_last())[k].permission));
+            } else {match xs.last() {Outcome::Proof(j)=>{assert(btree_set_wf(&j.permission));},_=>{}}}
+        }
+    }
+}
+proof fn wf_rows(xs:Seq<CallResult>)
+    requires forall|i:int,p:int| 0<=i<xs.len() && 0<=p<xs[i].slots.len() ==> #[trigger] good_set(xs[i].slots@[p])
+    ensures forall|k:int| 0<=k<all_jobs(xs).len() ==> #[trigger] btree_set_wf(&all_jobs(xs)[k].permission)
+    decreases xs.len()
+{
+    if xs.len()>0 {
+        assert forall|i:int,p:int| 0<=i<xs.drop_last().len() && 0<=p<xs.drop_last()[i].slots.len() implies #[trigger] good_set(xs.drop_last()[i].slots@[p]) by {assert(good_set(xs[i].slots@[p]));}
+        wf_rows(xs.drop_last());
+        assert forall|p:int| 0<=p<xs.last().slots.len() implies #[trigger] good_set(xs.last().slots@[p]) by {assert(good_set(xs[xs.len()-1].slots@[p]));}
+        wf_row(xs.last().slots@);
+        assert forall|k:int| 0<=k<all_jobs(xs).len() implies #[trigger] btree_set_wf(&all_jobs(xs)[k].permission) by {
+            let n=all_jobs(xs.drop_last()).len() as int;
+            if k>=n {assert(btree_set_wf(&row_jobs(xs.last().slots@)[k-n].permission));}
+            else {assert(btree_set_wf(&all_jobs(xs.drop_last())[k].permission));}
+        }
+    }
+}
+spec fn complete_module(a:&Roster,e:&Roster,run:u64)->bool {
+    exists|xs:Seq<CallResult>| #[trigger] roster_result(a,e,run,xs) &&
+        (forall|n:int| 0<=n<all_jobs(xs).len() ==> #[trigger] authorized_job(all_jobs(xs)[n])) &&
+        (forall|i:int,p:int| 0<=i<xs.len() && 0<=p<xs[i].slots.len() ==> #[trigger] slot_checked(xs[i].slots@[p]))
+}
+spec fn slot_checked(o:Outcome)->bool {match o {Outcome::Proof(j)=>authorized_job(j),_=>true}}
+proof fn in_queue(xs:Seq<Outcome>,p:int,j:Job)
+    requires 0<=p<xs.len(),xs[p]==Outcome::Proof(j)
+    ensures row_jobs(xs).contains(j)
+    decreases xs.len()
+{
+    if p==xs.len()-1 {assert(row_jobs(xs)[row_jobs(xs).len()-1]==j);}
+    else {
+        in_queue(xs.drop_last(),p,j);
+        let k=choose|k:int| 0<=k<row_jobs(xs.drop_last()).len() && #[trigger] row_jobs(xs.drop_last())[k]==j;
+        assert(row_jobs(xs)[k]==j);
+    }
+}
+proof fn in_all(xs:Seq<CallResult>,i:int,j:Job)
+    requires 0<=i<xs.len(),row_jobs(xs[i].slots@).contains(j)
+    ensures all_jobs(xs).contains(j)
+    decreases xs.len()
+{
+    if i==xs.len()-1 {
+        let k=choose|k:int| 0<=k<row_jobs(xs[i].slots@).len() && #[trigger] row_jobs(xs[i].slots@)[k]==j;
+        assert(all_jobs(xs)[all_jobs(xs.drop_last()).len()+k]==j);
+    } else {
+        in_all(xs.drop_last(),i,j);
+        let k=choose|k:int| 0<=k<all_jobs(xs.drop_last()).len() && #[trigger] all_jobs(xs.drop_last())[k]==j;
+        assert(all_jobs(xs)[k]==j);
+    }
+}
+fn module_receiver(a:&Roster,e:&Roster,run:u64,arena:&TermArena,budget:&mut Budget)->(r:Result<(),()>)
+    requires obeys_key_model::<H>(),syntax_key_laws()
+    ensures r is Ok ==> complete_module(a,e,run)
+{
+    let xs=match_calls(a,e,run)?;let q=all_queue(&xs);
+    proof {
+        assert forall|i:int,p:int| 0<=i<xs.len() && 0<=p<xs@[i].slots.len() implies #[trigger] good_set(xs@[i].slots@[p]) by {
+            assert(call_result(a,i,e,run,xs@[i]));
+            assert(handles(a.module,&a.calls@[i],e.module,&e.calls@[xs@[i].position as int],Site{run,call:i as usize,pos:p as usize},xs@[i].slots@[p]));
+        }
+        wf_rows(xs@);
+        assert forall|n:int| 0<=n<q.len() implies #[trigger] btree_set_wf(&q@[n].permission) by {assert(all_jobs(xs@)[n]==*q@[n]);}
+    }
+    finish_module(arena,budget,&q)?;
+    proof {
+        assert forall|n:int| 0<=n<all_jobs(xs@).len() implies #[trigger] authorized_job(all_jobs(xs@)[n]) by {assert(authorized_job(*q@[n]));}
+        assert forall|i:int,p:int| 0<=i<xs.len() && 0<=p<xs@[i].slots.len() implies #[trigger] slot_checked(xs@[i].slots@[p]) by {
+            if let Outcome::Proof(j)=xs@[i].slots@[p] {
+                in_queue(xs@[i].slots@,p,j);in_all(xs@,i,j);
+                let k=choose|k:int| 0<=k<all_jobs(xs@).len() && #[trigger] all_jobs(xs@)[k]==j;
+                assert(authorized_job(all_jobs(xs@)[k]));
+            }
+        }
+        assert(complete_module(a,e,run));
+    }
+    Ok(())
+}
+}

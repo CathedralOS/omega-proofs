@@ -133,7 +133,7 @@ fn main() {
                 type_identity: "ground".into(),
                 certificate: encode_mathematical_certificate(&incoming, &certificate).unwrap(),
             };
-            let check = |key: &[u8]| {
+            let refusal = |key: &[u8]| {
                 verify_mathematical_proof_actual(
                     &actual,
                     "ground",
@@ -141,9 +141,10 @@ fn main() {
                     &BTreeSet::new(),
                     &mut Budget::default(),
                 )
+                .err()
             };
-            let verdict = check(&keys[i]);
-            let result = verdict.is_ok();
+            let error = refusal(&keys[i]);
+            let result = error.is_none();
             let derivable = term.declared_type() == Some(expected);
             assert!(!result || derivable, "accepted {term:?} at {expected:?}");
             if term.small() && expected.small() {
@@ -151,18 +152,18 @@ fn main() {
             } else if derivable {
                 assert!(
                     matches!(
-                        verdict,
-                        Err(MathematicalProofActualError::Kernel(
+                        error,
+                        Some(MathematicalProofActualError::Kernel(
                             CoreError::LevelOverflow
                         ))
                     ),
-                    "unexpected verdict for {term:?} at {expected:?}: {verdict:?}"
+                    "unexpected verdict for {term:?} at {expected:?}: {error:?}"
                 );
             }
             assert!(
                 matches!(
-                    check(&keys[(i + 1) % keys.len()]),
-                    Err(MathematicalProofActualError::KernelCarrierMismatch)
+                    refusal(&keys[(i + 1) % keys.len()]),
+                    Some(MathematicalProofActualError::KernelCarrierMismatch)
                 ),
                 "retargeted {term:?} at {expected:?}"
             );
