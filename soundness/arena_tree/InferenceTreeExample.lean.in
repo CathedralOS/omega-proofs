@@ -24,84 +24,89 @@ private def calls : Omega.DriverFlow.PiProgram.Calls (Root.ComparisonState Unit)
   sort := fun _ _ _ _ _ _ => False
   insert := fun _ _ _ _ => False
 private abbrev st : Root.ComparisonState Unit := some (0,())
-private theorem annotation (hs) : obs hs @@TREE_A@@ @@TREE_S@@ :=
-  .name (ordinal:=1) (e:=pre[1]) rfl rfl
+-- The two independent public calls allocated their own universe at level zero.
+private def leafOps (piCall : Bool) : LeafCache.Primitives Unit where
+  required _ _ := none
+  scope _ s := (0,s)
+  read h _ := reader h
+  shift h d s := if h = @@TREE_A@@ ∧ d = 1 then some (@@TREE_A@@,s) else none
+  insertSort l s := if l = 0 then some (if piCall then @@TREE_PI_RESULT@@ else @@TREE_CARRIER@@,s)
+    else if l = 1 then some (@@TREE_CARRIER_TYPE@@,s) else none
+  instantiate b s := (.ok b,s)
 
-private theorem variableResult : obs [a] @@TREE_VAR@@ @@TREE_A@@ :=
-  .var x a (n:=0) (stored:=@@TREE_A@@) rfl (by decide) rfl
-    ⟨reader,reader,.const 1,fun _ _ ok => ok,fun _ _ ok => ok,by decide⟩
-
-private def applicationCalls : Application.Calls Unit where
-  infer s h :=
-    if h = @@TREE_F@@ then some (@@TREE_PI@@,s)
-    else if h = @@TREE_VAR@@ then some (@@TREE_A@@,s)
-    else if h = @@TREE_A@@ then some (@@TREE_S@@,s) else none
-  insert l s := if l = 0 then some (@@TREE_CARRIER@@,s) else none
-  compare s x d c :=
-    if s = (0,()) ∧ x = @@TREE_A@@ ∧ d = @@TREE_A@@ ∧ c = @@TREE_CARRIER@@ then some (true,s) else none
+private def publicOps (piCall : Bool) : RecursiveInference.Operations Unit where
+  leaves := leafOps piCall
+  heads := ops
+  insertPi d b s := if d = @@TREE_A@@ ∧ b = @@TREE_A@@ then some (@@TREE_RESULT@@,s) else none
+  compare hs s actual expected c :=
+    if hs = [@@TREE_A@@] ∧ s = (0,()) ∧ actual = @@TREE_A@@ ∧ expected = @@TREE_A@@ ∧ c = @@TREE_CARRIER@@ then some (true,s) else none
   replace B arg s := if B = @@TREE_A@@ ∧ arg = @@TREE_VAR@@ then some (@@TREE_A@@,s) else none
 
-private def contracts : Application.Contracts reader v pre ds [a] ops applicationCalls where
-  primitives := prim
+private theorem leafEffects (piCall) : LeafCache.PrimitiveReads reader ids (leafOps piCall) := by
+  constructor
+  · exact fun h => h
+  · intro l s k after ok
+    dsimp [leafOps] at ok
+    split at ok
+    · subst l; cases piCall <;> cases ok <;> exact ⟨by decide,rfl⟩
+    split at ok
+    · subst l; cases ok; exact ⟨by decide,rfl⟩
+    contradiction
+  · intro b i s k next ok
+    dsimp [leafOps] at ok
+    split at ok
+    · rename_i hit
+      obtain ⟨rfl,dist⟩ := hit
+      have zero : i = 0 := by omega
+      subst i; cases ok
+      exact ⟨by decide,⟨reader,reader,.const 1,fun _ _ yes => yes,fun _ _ yes => yes,by decide⟩⟩
+    contradiction
+  · intro b s k next ok; cases ok; rfl
+
+private def effects (piCall) : RecursiveInference.Effects reader v pre ds (publicOps piCall) where
+  leaves := leafEffects piCall
+  heads := prim
+  inserted := by
+    intro d b s k after ok
+    dsimp [publicOps] at ok
+    split at ok
+    · rename_i hit; obtain ⟨rfl,rfl⟩ := hit; cases ok; rfl
+    contradiction
   Levels := Nat
   sortCall := sort
   compared := calls
-  infer s h k out ok := by
-    dsimp [applicationCalls] at ok
-    split at ok
-    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
-      subst h
-      exact .name (ordinal:=2) (e:=pre[2]) rfl rfl
-    split at ok
-    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
-      subst h
-      exact variableResult
-    split at ok
-    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
-      subst h
-      exact annotation [a]
-    contradiction
-  insert l _ k _ ok := by
-    dsimp [applicationCalls] at ok
-    split at ok
-    · subst l
-      cases ok
-      rfl
-    contradiction
-  compare s x d c out ok := by
-    dsimp [applicationCalls] at ok
+  comparison := by
+    intro hs s x d c after ok
+    dsimp [publicOps] at ok
     split at ok
     · rename_i hit
-      obtain ⟨rfl,rfl,rfl,rfl⟩ := hit
+      obtain ⟨rfl,rfl,rfl,rfl,rfl⟩ := hit
       cases ok
       exact ⟨1,@@TREE_CARRIER_TYPE@@,st,0,(),0,(),.complete true,⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,rfl⟩
     contradiction
-  replace B arg s k out ok := by
-    dsimp [applicationCalls] at ok
+  substituted := by
+    intro B arg s k after ok
+    dsimp [publicOps] at ok
     split at ok
-    · rename_i hit
-      obtain ⟨rfl,rfl⟩ := hit
-      cases ok
+    · rename_i hit; obtain ⟨rfl,rfl⟩ := hit; cases ok
       exact BetaReadback.Event.at_session (B:=.const 1) (x:=.var 0) (by decide)
     contradiction
 
-private theorem application : obs [a] @@TREE_APP@@ @@TREE_A@@ :=
-  Application.observed contracts (by decide :
-    Application.runAt reader ids pre ops applicationCalls (1,()) @@TREE_APP@@ = some (.returned @@TREE_A@@,(0,())))
+private abbrev infer (piCall) := RecursiveInference.run reader ids pre (publicOps piCall)
 
-private def domainSort : PhysicalBinderWrites.SortReturn reader ids pre @@TREE_S@@ 0 :=
-  ⟨Unit,ops,prim,1,(),@@TREE_U0@@,0,(),by decide,rfl⟩
-
-private theorem lambdaResult : obs [] @@TREE_LAMBDA@@ @@TREE_RESULT@@ :=
-  .lambda a rfl (annotation []) domainSort application rfl
-
+-- The same program supplies the lambda's domain, body, function, argument and
+-- domain type. The two alias unfoldings consume the shared contraction budget.
+private theorem lambdaRun : infer false 3 [] @@TREE_LAMBDA@@ (2,()) = some (@@TREE_RESULT@@,(0,())) := by decide
 example : PhysicalTyping reader (signature (v.graph ds)) ⟨0,.empty⟩ @@TREE_LAMBDA@@ @@TREE_RESULT@@ :=
-  typed (ds:=ds) rfl rfl lambdaResult rfl
-
+  RecursiveInference.typed (v:=v) (ds:=ds) rfl rfl (effects false) rfl lambdaRun
+example : infer false 2 [] @@TREE_LAMBDA@@ (2,()) = none := by decide
+example : infer false 3 [] @@TREE_LAMBDA@@ (1,()) = none := by decide
 example : obs [] @@TREE_PI@@ @@TREE_PI_RESULT@@ :=
-  .pi a rfl (annotation []) domainSort (annotation [a]) domainSort rfl
-
-example : obs [a] @@TREE_CARRIER@@ @@TREE_CARRIER_TYPE@@ := .literal (l:=0) rfl (by decide) rfl
+  RecursiveInference.observed (v:=v) (ds:=ds) rfl (effects true) 2
+    (by decide : infer true 2 [] @@TREE_PI@@ (2,()) = some (@@TREE_PI_RESULT@@,(0,())))
+example : obs [a] @@TREE_CARRIER@@ @@TREE_CARRIER_TYPE@@ :=
+  RecursiveInference.observed (v:=v) (ds:=ds) rfl (effects false) 1
+    (by decide : infer false 1 [a] @@TREE_CARRIER@@ (0,()) = some (@@TREE_CARRIER_TYPE@@,(0,())))
 
 -- The domain's inferred alias reduces to a universe. The comparator receives
 -- the newly allocated universe handle; the fixture refuses the alias itself.

@@ -1,0 +1,157 @@
+namespace RecursiveCacheExample
+open Omega.DriverFlow.Handles
+
+-- The public Rust call emits its input lambda, its returned Pi and both
+-- child handles. Require a unique matching row in that emitted arena.
+private def uniqueRow (matchesRow : TermRow Key → Bool) : Option Key :=
+  match leafcache.filterMap (fun (h,r) => if matchesRow r then some h else none) with
+  | [h] => some h
+  | _ => none
+
+private def input := (uniqueRow (fun
+  | .lambda d b => d == @@LEAF_SORT@@ && b == @@LEAF_SORT@@
+  | _ => false)).get (by decide)
+private def output := (uniqueRow (fun
+  | .pi d b => d == @@LEAF_SORT@@ && b == @@LEAF_SUCCESSOR@@
+  | _ => false)).get (by decide)
+
+private abbrev World := Nat × Table Key
+private def cache : LeafCache.Primitives (Nat × Nat) where
+  required h _ := if h = input ∨ h = @@LEAF_SORT@@ then some 0 else none
+  scope hs s := (hs.length + 1,s)
+  read h _ := leafRead h
+  shift _ _ _ := none
+  insertSort _ _ := none
+  instantiate _ s := (.error 0,s)
+
+private def ops : RecursiveInference.Operations World where
+  leaves := {
+    required := fun _ _ => none, scope := fun hs s => (hs.length+1,s), read := fun h _ => leafRead h
+    shift := fun _ _ _ => none
+    insertSort := fun level (count,table) =>
+      if level = 1 then some (@@LEAF_SUCCESSOR@@,count+1,table) else none
+    instantiate := fun _ s => (.error 0,s) }
+  heads := ⟨fun _ s => (none,s),fun _ _ _ => none,fun _ _ _ => none⟩
+  insertPi d b := fun (count,table) =>
+    if d = @@LEAF_SORT@@ ∧ b = @@LEAF_SUCCESSOR@@ then some (output,count+1,table) else none
+  compare _ _ _ _ _ := none
+  replace _ _ _ := none
+
+private abbrev empty : Table Key := fun _ => none
+private abbrev afterDomain := put empty (0,@@LEAF_SORT@@) @@LEAF_SUCCESSOR@@
+private abbrev afterLambda := put afterDomain (0,input) output
+private abbrev recursive := RecursiveInference.memoized leafRead leafIds [] ops cache
+
+-- The same compiled cache wrapper stores the domain and then serves the body
+-- below the pushed parameter without allocating a second successor.
+example : (RecursiveInference.cachedStep leafRead leafIds [] ops cache (recursive 0) [] @@LEAF_SORT@@
+    (0,0,empty)).map (fun r => (r.event,r.heap.2)) =
+    some (.stored @@LEAF_SUCCESSOR@@,1) := by rfl
+example : (RecursiveInference.cachedStep leafRead leafIds [] ops cache (recursive 0) [childSortIndex] @@LEAF_SORT@@
+    (0,1,afterDomain)).map (fun r => (r.event,r.heap.2)) =
+    some (.hit @@LEAF_SUCCESSOR@@,1) := by rfl
+
+-- The whole execution threads that child entry through the parent write. The
+-- physical allocation count is the same two that the Rust fixture measures.
+private theorem ran : recursive 2 [] input (0,0,empty) = some (output,0,2,afterLambda) := by rfl
+example : (recursive 2 [] input (0,0,empty)).map (fun (k,_,allocations,table) =>
+    (k,allocations,table (0,@@LEAF_SORT@@),table (0,input),table (0,@@SECOND_SORT@@))) =
+    some (output,2,some @@LEAF_SUCCESSOR@@,some output,none) := by rw [ran]; rfl
+example : recursive 1 [] input (0,0,empty) = none := by rfl
+private def effects : RecursiveInference.Effects leafRead leafView [] [] ops where
+  leaves := by
+    constructor
+    · exact fun r => r
+    · intro l s out after ok
+      dsimp [ops] at ok
+      split at ok
+      · subst l; cases ok; exact ⟨by decide,rfl⟩
+      contradiction
+    · intro b i s k after ok; cases ok
+    · intro b s out after ok; cases ok
+  heads := by
+    constructor
+    · intro b s k after ok; cases ok
+    · intro b x s k after ok; cases ok
+    · intro f x s k after ok; cases ok
+  inserted := by
+    intro d b s k after ok
+    dsimp [ops] at ok
+    split at ok
+    · rename_i pair
+      obtain ⟨rfl,rfl⟩ := pair; cases ok; rfl
+    contradiction
+  Levels := Nat
+  sortCall := fun _ s _ _ => (s,.error ())
+  compared := ⟨fun _ _ _ _ _ => False,fun _ _ _ _ _ _ => False,fun _ _ _ _ => False⟩
+  comparison := by intro _ _ _ _ _ _ ok; cases ok
+  substituted := by intro _ _ _ _ _ ok; cases ok
+
+private def permit (xs : List (Fin leafIds.length)) (scope : Nat) (h k : Key) : Bool :=
+  decide (xs = [childSortIndex] ∧ scope = 0 ∧ h = @@LEAF_SORT@@ ∧ k = @@LEAF_SUCCESSOR@@)
+
+open CacheScope.Session in
+private theorem tickets {xs sc h k} (admit : permit xs sc h k = true) :
+    RecursiveInference.Hit leafRead leafView [] xs sc h k := by
+  obtain ⟨rfl,rfl,rfl,rfl⟩ := of_decide_eq_true admit
+  let localCtx : Locals := ⟨1,.ext .empty (.univ 0)⟩
+  have seen (ctx : Locals) (hs : List Key) (s : Nat) :
+      RecordedRequest leafView [] 4294967295 (fun _ => none) (closedRequest ctx hs s) := by
+    refine ⟨childSortIndex,rfl,by rw [CacheScope.graphBound]; rfl,?_⟩
+    intro impossible
+    change true = false at impossible
+    contradiction
+  have domain := LeafCache.checked (v:=leafView) (ds:=[]) (pre:=[]) rfl rfl
+    (hs:=[]) rfl closedReads (initial:=emptyCache) PhysicalHistory.empty
+    (seen ⟨0,.empty⟩ [] 0) (result:=⟨0,1,closedTable,.stored @@LEAF_SUCCESSOR@@⟩) rfl
+  exact ⟨closedRequest localCtx [@@LEAF_SORT@@] 1,4294967295,fun _ => none,afterDomain,
+    rfl,rfl,rfl,seen ..,domain.1,rfl⟩
+
+-- The closed body really requires a ticket: disabling hits refuses this
+-- replay even though the original memoized inference returned the Pi.
+example : RecursiveInference.replay leafRead leafIds [] ops cache (fun _ _ _ _ => false)
+    2 [] input (0,0,empty) = none := by rfl
+
+-- Certify the body hit using the history created by its sibling's real store.
+-- The replay traverses the same two allocations as the unguarded evaluator.
+example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩ input output := by
+  have replayed : RecursiveInference.replay leafRead leafIds [] ops cache permit 2 [] input (0,0,empty) =
+      some (output,0,2,afterLambda) := by rfl
+  exact (RecursiveInference.checked (v:=leafView) rfl rfl effects tickets (fun eq => eq) rfl replayed).2
+-- The joined signature and witness checker needs evidence of the parent's
+-- fresh write. A cached child here is part of the same computation.
+private def parentWrite : Write CacheScope.Session.Locals Key :=
+  ⟨LeafCache.request cache [] ⟨0,.empty⟩ input (0,0),output⟩
+
+private def parentMiss : RecursiveInference.Miss leafRead leafView [] [] parentWrite where
+  State := Nat
+  ops := ops
+  cache := cache
+  effects := effects
+  row := fun eq => eq
+  permit := permit
+  tickets := tickets
+  hs := []
+  context := rfl
+  initial := (0,0,empty)
+  submitted := rfl
+  depth := 1
+  result := ⟨0,(0,2),afterLambda,.stored output⟩
+  ran := rfl
+  stored := rfl
+
+example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 (fun _ => none) [parentWrite] := by
+  intro w hw
+  obtain rfl := List.mem_singleton.mp hw
+  let p : Fin leafIds.length := ⟨leafIds.idxOf input,by decide⟩
+  let d : Fin p.val := ⟨childSortIndex.val,by decide⟩
+  have row : (leafView.graph []).sourceRow p = .lambda d d := by rfl
+  have childBound : CacheScope.graphBound (leafView.graph []) 4294967295 (widen p d) = some 0 := by
+    rw [CacheScope.graphBound]; rfl
+  refine ⟨⟨p,rfl,?_,by decide⟩,?_⟩
+  · change true = (CacheScope.graphBound (leafView.graph []) 4294967295 p == some 0)
+    rw [CacheScope.graphBound,row]
+    simp only [CacheScope.rowBound,childBound]
+    rfl
+  · exact ⟨by decide,⟨parentMiss⟩⟩
+end RecursiveCacheExample

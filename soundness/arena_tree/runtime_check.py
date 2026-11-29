@@ -134,6 +134,7 @@ def fixture(output):
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@RECURSIVE_CACHE@@", (HERE / "RecursiveCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SHARED_CACHE@@", (HERE / "SharedCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@CACHE_EXECUTION@@", (HERE / "CacheExecutionExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
@@ -432,6 +433,19 @@ def check(lean, compiler, out, modules):
     binder_program.check(run, compiler, CACHE, mir)
     leaf_cache.check(run, compiler, CACHE, mir)
     shared_cache.check(run, compiler, CACHE, mir)
+    recursive = ns + "RecursiveInference."
+    proof = check_module(run, "RecursiveInference", {recursive + name: usual for name in
+        ("step_observed", "observed", "typed", "cached_observed", "replay_observed", "miss_observed")}, CACHE)
+    reject_in_theorem(run, proof, "UseUnpermittedHit",
+        "permit xs scope h k = true", "permit xs scope h k = false", "replay_observed")
+    exact = ("propext", "Quot.sound")
+    check_module(run, "RecursiveRefinement", {recursive + name: exact for name in
+        ("dispatch_extends", "step_extends")}, CACHE)
+    agreement = check_module(run, "RecursiveCacheReplay", {
+        recursive + "replay_agrees": exact, recursive + "checked": usual}, CACHE)
+    reject_in_theorem(run, agreement, "ReturnInitialCache",
+        "memoized read ids pre ops cache depth hs h st = some (k,last)",
+        "memoized read ids pre ops cache depth hs h st = some (k,last.1,last.2.1,st.2.2)", "replay_agrees")
     public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
