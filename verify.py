@@ -1740,7 +1740,8 @@ def fixed_width_comparison_ports():
                     weak = [premise.replace(" < ", " <= ") for premise in premises]
                     controls.append(NegativeControl(original, header(weak, goal), failure))
                 if name == "le_total":
-                    controls.append(NegativeControl("    transition { x <= y -> {}, _ -> {} }", "", failure))
+                    split = original + "\n    transition { x <= y -> {}, _ -> {} }"
+                    controls.append(NegativeControl(split, original, failure))
                 axioms = ("propext",)
                 if prefix == "UInt" and name == "le_antisymm":
                     axioms = ()
