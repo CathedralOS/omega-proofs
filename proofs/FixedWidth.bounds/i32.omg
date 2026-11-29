@@ -1,0 +1,27 @@
+public machine minValue_le(a: i32)
+ensures -2147483648 <= a
+{}
+
+public machine le_maxValue(a: i32)
+ensures a <= 2147483647
+{}
+
+public machine not_lt_minValue(a: i32)
+ensures !(a < -2147483648)
+{}
+
+public machine not_maxValue_lt(a: i32)
+ensures !(2147483647 < a)
+{}
+
+public machine le_minValue_iff(a: i32)
+ensures (a <= -2147483648) == (a == -2147483648)
+{
+    transition { a == -2147483648 -> {}, _ -> {} }
+}
+
+public machine maxValue_le_iff(a: i32)
+ensures (2147483647 <= a) == (a == 2147483647)
+{
+    transition { a == 2147483647 -> {}, _ -> {} }
+}

@@ -1,0 +1,25 @@
+public machine zero_le(a: u64)
+ensures 0 <= a
+{}
+
+public machine not_lt_zero(a: u64)
+ensures !(a < 0)
+{}
+
+public machine lt_one_iff(a: u64)
+ensures (a < 1) == (a == 0)
+{
+    transition { a == 0 -> {}, _ -> {} }
+}
+
+public machine le_zero_iff(a: u64)
+ensures (a <= 0) == (a == 0)
+{
+    transition { a == 0 -> {}, _ -> {} }
+}
+
+public machine pos_iff_ne_zero(a: u64)
+ensures (0 < a) == (a != 0)
+{
+    transition { a == 0 -> {}, _ -> {} }
+}

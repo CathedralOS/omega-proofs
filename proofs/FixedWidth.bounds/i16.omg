@@ -1,0 +1,27 @@
+public machine minValue_le(a: i16)
+ensures -32768 <= a
+{}
+
+public machine le_maxValue(a: i16)
+ensures a <= 32767
+{}
+
+public machine not_lt_minValue(a: i16)
+ensures !(a < -32768)
+{}
+
+public machine not_maxValue_lt(a: i16)
+ensures !(32767 < a)
+{}
+
+public machine le_minValue_iff(a: i16)
+ensures (a <= -32768) == (a == -32768)
+{
+    transition { a == -32768 -> {}, _ -> {} }
+}
+
+public machine maxValue_le_iff(a: i16)
+ensures (32767 <= a) == (a == 32767)
+{
+    transition { a == 32767 -> {}, _ -> {} }
+}
