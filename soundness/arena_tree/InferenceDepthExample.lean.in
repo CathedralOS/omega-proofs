@@ -34,6 +34,18 @@ theorem observed_variable_scopes :
 example : RecordedScopes.replay variableBase [] []
     (variableCalls.map fun call => {call with scope := 0}) = none := rfl
 
+private def snapshots : List PhysicalScopeReadback.Sample := @@VARIABLE_SAMPLES@@
+private abbrev readScopes := PhysicalScopeReadback.verify variableBase [] (PhysicalScopeReadback.requests variableLambda)
+
+-- Rust reports the full map and active vector at each open lookup. A closed
+-- lookup has no snapshot, even when it occurs between the two open lookups.
+theorem observed_physical_scopes :
+    readScopes snapshots = some @@VARIABLE_EDGES@@ ∧ readScopes snapshots.reverse = none ∧
+    readScopes (snapshots.map fun s => {s with result := {s.result with active := []}}) = none ∧
+    readScopes (snapshots ++ snapshots) = none := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+#print axioms observed_physical_scopes
 #print axioms observed_variable_scopes
 #print axioms observed_profiles
 end Omega.Strengthening.Runtime.Example.InferenceDepthExample

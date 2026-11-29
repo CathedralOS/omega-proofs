@@ -199,18 +199,21 @@ def public_result(baseline):
     return parent
 
 
+def lean_lookup(call):
+    key = cache_journal.lean_key
+    edges = ",".join(f"({parent},{key(binding)})" for _, parent, binding in call.edges)
+    active = ",".join(f"({key(binding)},{scope})" for binding, scope in call.active)
+    return f"⟨[{edges}],[{active}],{call.scope}⟩"
+
+
 def render(base, calls, result):
     def key(h):
         return f"⟨{h[0]},{h[1]}⟩"
     def stack(hs):
         return "[" + ",".join(map(key, hs)) + "]"
-    def lookup(call):
-        edges = ",".join(f"({parent},{key(h)})" for _, parent, h in call.edges)
-        active = ",".join(f"({key(h)},{i})" for h, i in call.active)
-        return f"⟨[{edges}],[{active}],{call.scope}⟩"
     observed = "[" + ",".join(f"({key(c.subject)},⟨{stack(c.stack)},{c.scope}⟩)" for c in calls) + "]"
     template = (HERE / "ObservedScopeExample.lean.in").read_text(encoding="utf8")
     return (template.replace("@@OBSERVED_BASE@@", stack(base)).replace("@@OBSERVED_CALLS@@", observed)
-        .replace("@@PARENT_SNAPSHOT@@", lookup(calls[0])).replace("@@CHILD_SNAPSHOT@@", lookup(calls[1]))
+        .replace("@@PARENT_SNAPSHOT@@", lean_lookup(calls[0])).replace("@@CHILD_SNAPSHOT@@", lean_lookup(calls[1]))
         .replace("@@OBSERVED_PARENT@@", key(calls[0].subject)).replace("@@OBSERVED_CHILD@@", key(calls[1].subject))
         .replace("@@OBSERVED_BINDER@@", key(calls[1].stack[-1])).replace("@@OBSERVED_RESULT@@", key(result)))
