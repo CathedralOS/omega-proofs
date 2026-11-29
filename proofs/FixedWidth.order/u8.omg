@@ -81,3 +81,21 @@ ensures x < y || x == y
 {
     transition { x < y -> {}, _ -> {} }
 }
+
+public machine lt_iff_le_and_ne(x: u8, y: u8)
+ensures (x < y) == (x <= y && x != y)
+{
+    transition { x < y -> {}, x == y -> {}, _ -> {} }
+}
+
+public machine le_iff_lt_or_eq(x: u8, y: u8)
+ensures (x <= y) == (x < y || x == y)
+{
+    transition { x < y -> {}, x == y -> {}, _ -> {} }
+}
+
+public machine le_antisymm_iff(x: u8, y: u8)
+ensures (x == y) == (x <= y && y <= x)
+{
+    transition { x < y -> {}, x == y -> {}, _ -> {} }
+}

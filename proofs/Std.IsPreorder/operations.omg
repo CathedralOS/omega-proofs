@@ -1,0 +1,10 @@
+use {omega}/language/core/foundation.omg as proof;
+
+// The caller chooses a proposition and supplies a function proving it from both laws.
+public let make_order<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    r: A -> A -> |proof|::Strict<v>,
+    reflexive: (x: A) -> r(x, x),
+    transitive: (x: A) -> (y: A) -> (z: A) -> r(x, y) -> r(y, z) -> r(x, z),
+    q: |proof|::Strict<v>,
+    select: ((x: A) -> r(x, x)) -> ((x: A) -> (y: A) -> (z: A) -> r(x, y) -> r(y, z) -> r(x, z)) -> q
+): q = select(reflexive, transitive);

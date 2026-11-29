@@ -478,7 +478,11 @@ def boolean_ports():
                 diagnostic = (f"cannot prove ensures contract for exit from {name} at statement",)
                 controls = [NegativeControl(prefix + "(", prefix + "!(", diagnostic)]
                 if name == "and_xor_distrib_left":
-                    controls.append(NegativeControl("    and_xor_distrib_right(b1, b2, b0);\n", "", diagnostic))
+                    controls.append(NegativeControl(
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) != (b0 && b2)))",
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) || (b0 && b2)))",
+                        diagnostic,
+                    ))
                 if name in ("not_xor_not", "or_eq_true_iff"):
                     axioms = ("propext", "Quot.sound")
                 elif name in propext_only:
@@ -1327,6 +1331,40 @@ def fixed_width_comparison_ports():
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
 
 
+def fixed_width_order_equivalences():
+    # Each false conclusion tests an endpoint or direction of the equivalence.
+    shapes = (
+        ("lt_iff_le_and_ne", "(x < y) == (x <= y && x != y)",
+         "(x <= y) == (x <= y && x != y)", "(x < y) == (x <= y && x == y)",
+         "x < y ↔ x ≤ y ∧ x ≠ y"),
+        ("le_iff_lt_or_eq", "(x <= y) == (x < y || x == y)",
+         "(x < y) == (x < y || x == y)", "(x <= y) == (y < x || x == y)",
+         "x ≤ y ↔ x < y ∨ x = y"),
+        ("le_antisymm_iff", "(x == y) == (x <= y && y <= x)",
+         "(x != y) == (x <= y && y <= x)", "(x == y) == (x <= y && x <= y)",
+         "x = y ↔ x ≤ y ∧ y ≤ x"),
+    )
+    for prefix, primitive in (("UInt", "u"), ("Int", "i")):
+        for width in INTEGER_WIDTHS:
+            carrier, scalar = f"{prefix}{width}", f"{primitive}{width}"
+            for name, goal, false_left, false_right, statement in shapes:
+                declaration = f"{carrier}.{name}"
+                header = f"public machine {name}(x: {scalar}, y: {scalar})\nensures "
+                diagnostic = (f"cannot prove ensures contract for exit from {name}",)
+                controls = [NegativeControl(header + goal, header + wrong, diagnostic)
+                            for wrong in (false_left, false_right)]
+                if prefix == "UInt":
+                    axioms = () if name == "le_antisymm_iff" else ("propext",)
+                elif name == "le_iff_lt_or_eq":
+                    axioms = ("propext", "Classical.choice", "Quot.sound")
+                else:
+                    axioms = ("propext", "Quot.sound")
+                yield Port(declaration, "FixedWidthOrder", declaration, controls,
+                           source_directory="FixedWidth.order", source_name=f"{scalar}.omg",
+                           axiom_dependencies=axioms, lean_type=f"∀ {{x y : {carrier}}}, {statement}",
+                           replay=False)
+
+
 def fixed_width_bound_ports():
     # The Lean file checks each signed minimum and maximum against its decimal literal.
     for width in INTEGER_WIDTHS:
@@ -1434,6 +1472,22 @@ PORTS = (
     *mathlib_product_map_ports(),
     *product_ports(),
     *product_projection_ports(),
+    Port("Std.IsPreorder.le_refl", "StdPreorder", "StdPreorder.reflexivity", [
+        NegativeControl("a: A\n): r(a, a) = order", "a: A, b: A\n): r(a, b) = order",
+                        ("`project_refl` is not well formed", "TypeMismatch")),
+        NegativeControl("): r(a, a) = reflexive(a);", "): r(a, a) = a;",
+                        ("`use_refl` is not well formed", "TypeMismatch")),
+    ], source_directory="Std.IsPreorder", source_name="le_refl.omg",
+         source_dependencies=("operations.omg",), replay=False),
+    Port("Std.IsPreorder.le_trans", "StdPreorder", "StdPreorder.transitivity", [
+        NegativeControl("): r(a, c) = order", "): r(c, a) = order",
+                        ("`project_trans` is not well formed", "TypeMismatch")),
+        NegativeControl("transitive(a, b, c, ab, bc);", "transitive(a, b, c, ab, ab);",
+                        ("`use_trans` is not well formed", "ArgumentTypeMismatch")),
+        NegativeControl("bc: r(b, c)\n): r(a, c) = order", "bc: r(c, b)\n): r(a, c) = order",
+                        ("`project_trans` is not well formed", "ArgumentTypeMismatch")),
+    ], source_directory="Std.IsPreorder", source_name="le_trans.omg",
+         source_dependencies=("operations.omg",), replay=False),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
@@ -2045,6 +2099,7 @@ PORTS = (
         "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
     *fixed_width_comparison_ports(),
+    *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),

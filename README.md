@@ -24,6 +24,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Four mathlib product map and inverse laws](lean/MathlibProductMaps.lean) | [Map an arbitrary pair, exchange its component maps by swapping, and reverse either swap](proofs/Prod/) | Lean checks both inverse APIs against the same pointwise double-swap proof. |
 | [Four product projection laws](lean/ProdProjections.lean) | [Project a component after swapping a pair or mapping a function over each component](proofs/Prod/projections.omg) | The two map laws quantify over independent functions and all four carrier universes. |
 | [Five product laws](lean/ProdLaws.lean) | [Rebuild a pair from its projections, swap its components, and map and compose component functions](proofs/Prod/) | The source proofs quantify over two, four or six independent universes and arbitrary mathematical functions. |
+| [Std.IsPreorder.le_refl and le_trans](lean/StdPreorder.lean) | [Reflexivity](proofs/Std.IsPreorder/le_refl.omg) and [transitivity](proofs/Std.IsPreorder/le_trans.omg) for any proposition-valued relation with both preorder laws | Each projection uses the same bundle interface. Lean checks its equivalence to the two fields of the standard preorder class. |
 | [Option.map_map](lean/OptionMap.lean) | [Mapping twice is mapping the composition, for arbitrary functions between types in three independent universes](proofs/Option.map_map/law.omg) | Omega checks both constructor cases during compilation |
 | [List.append_nil](lean/ListAppendNil.lean) | [Appending an empty list on the right preserves the list](proofs/List.append_nil/law.omg) | Omega checks the induction during compilation |
 | [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
@@ -60,7 +61,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [Fixed-width integer bounds](lean/FixedWidthBounds.lean) | [Signed minimum and maximum and unsigned comparisons with zero and one](proofs/FixedWidth.bounds/) | The 44 source proofs check all four widths. Lean checks each signed endpoint against the literal used in Omega. |
-| [Order laws for eight fixed-width integers](lean/FixedWidthOrder.lean) | [Reflexivity, strict comparison, antisymmetry, mixed transitivity, totality, and the alternatives for ordered or unequal values](proofs/FixedWidth.order/) | Lean checks each of the 120 upstream constants against its complete type. Omega checks each signed or unsigned machine and its individual negative controls. |
+| [Order laws for eight fixed-width integers](lean/FixedWidthOrder.lean) | [Reflexivity, strict comparison, antisymmetry, mixed transitivity, totality, order alternatives, and equivalences between comparison tests](proofs/FixedWidth.order/) | Lean checks each of the 144 upstream constants against its complete type. Omega checks each signed or unsigned machine and its individual negative controls. |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [UInt8, UInt16, UInt32, Int8, Int16, Int32 and Int64 transitivity](lean/FixedWidthLeTrans.lean) | If x ≤ y and y ≤ z, then x ≤ z at each width, for [unsigned](proofs/UInt8.le_trans/law.omg) and [signed](proofs/Int8.le_trans/law.omg) integers | Receiver checks each saved proof against its declared integer type and both premises |
 | [Strict order transitivity for all eight integer types](lean/FixedWidthLtTrans.lean) | If x < y and y < z, then x < z for [unsigned](proofs/UInt8.lt_trans/law.omg) and [signed](proofs/Int8.lt_trans/law.omg) integers | Receiver replays both strict premises and rejects substitutions with the non-strict theorem |
@@ -245,8 +246,9 @@ Lean defines Boolean exclusive OR as inequality. The reader checks that
 definition and translates its two operands to Omega’s Boolean `!=`.
 Omega verifies all 16 additional declarations, including associativity and
 both distributive laws for AND over exclusive OR. The left distributive law
-cites the right distributive law with its arguments reordered. Removing
-that citation makes the left law fail. Lean reports `propext` and `Quot.sound`
+cites the right distributive law with its arguments reordered. Replacing
+the exclusive OR on the right with inclusive OR gives a false equality
+when all three inputs are true. Omega rejects that change. Lean reports `propext` and `Quot.sound`
 for `Bool.not_xor_not` and zero axioms for the other 15.
 
 **Boolean conjunction.** Omega sorts and flattens pure conjunctions. The
