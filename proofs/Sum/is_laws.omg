@@ -1,0 +1,56 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/option.omg as opt;
+use operations.omg as sum;
+use observations.omg as obs;
+
+let is_left_inl_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_left::<A, B>(|sum|::inl::<A, B>(a)), true);
+
+public machine is_left_inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures is_left_inl_statement::<A, B>(a)
+{}
+
+let is_left_inr_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b: B): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_left::<A, B>(|sum|::inr::<A, B>(b)), false);
+
+public machine is_left_inr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b [erased]: B)
+ensures is_left_inr_statement::<A, B>(b)
+{}
+
+let is_left_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_left::<B, A>(|sum|::swap::<A, B>(s)), |obs|::is_right::<A, B>(s));
+
+public machine is_left_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s [erased]: |sum|::Sum<A, B>)
+ensures is_left_swap_statement::<A, B>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}
+
+let is_right_inl_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_right::<A, B>(|sum|::inl::<A, B>(a)), false);
+
+public machine is_right_inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures is_right_inl_statement::<A, B>(a)
+{}
+
+let is_right_inr_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b: B): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_right::<A, B>(|sum|::inr::<A, B>(b)), true);
+
+public machine is_right_inr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(b [erased]: B)
+ensures is_right_inr_statement::<A, B>(b)
+{}
+
+let is_right_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): |proof|::Type<0> =
+    |proof|::Identity::<bool>(|obs|::is_right::<B, A>(|sum|::swap::<A, B>(s)), |obs|::is_left::<A, B>(s));
+
+public machine is_right_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s [erased]: |sum|::Sum<A, B>)
+ensures is_right_swap_statement::<A, B>(s)
+{
+    transition s {
+        |sum|::Sum::Inl { value } -> {},
+        |sum|::Sum::Inr { value } -> {}
+    }
+}

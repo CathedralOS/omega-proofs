@@ -279,6 +279,28 @@ def sum_ports():
               case_parameters="A, B, C, D, E, F")
 
 
+def sum_observer_ports():
+    for side, other in (("left", "right"), ("right", "left")):
+        for case, var in (("inl", "a"), ("inr", "b"), ("swap", "s")):
+            name = f"is_{side}_{case}"
+            if case == "swap":
+                observed = f"|obs|::is_{side}::<B, A>(|sum|::swap::<A, B>(s))"
+                expected = f"|obs|::is_{other}::<A, B>(s)"
+                wrong = f"|obs|::is_{side}::<A, B>(s)"
+            else:
+                observed = f"|obs|::is_{side}::<A, B>(|sum|::{case}::<A, B>({var}))"
+                expected, wrong = (("true", "false") if (side == "left") == (case == "inl")
+                                   else ("false", "true"))
+            controls = [NegativeControl(f"{observed}, {expected}", f"{observed}, {wrong}",
+                                        (f"cannot prove ensures contract for `{name}`",
+                                         "no available equality proves the stated Identity"))]
+            if case == "swap":
+                controls.extend(missing_sum_cases(name, "A, B"))
+            yield Port(f"Sum.is{side.title()}_{case}", "SumObservers", f"SumObservers.{side}{case.title()}",
+                       controls, source_directory="Sum", source_name="is_laws.omg",
+                       source_dependencies=("observations.omg", "operations.omg"), replay=False)
+
+
 def sum_getter_ports():
     for side, opposite, output, other, level, other_level in [
         ("left", "right", "A", "B", "u", "v"), ("right", "left", "B", "A", "v", "u"),
@@ -472,6 +494,34 @@ def padded_prefix_ports():
         ("    take_d_left::<T>(prefix, suffix, pad);\n", ""),
         ("    take_left::<T>(prefix, suffix);\n", ""),
     ], ())
+
+
+def list_map_ports():
+    def equation(name, original, replacement, axioms=(), case=None, arguments=None):
+        refusal = f"cannot prove ensures contract for `{name}`"
+        if case:
+            refusal += f" in the case `{case}`"
+        controls = [NegativeControl(original, replacement, (refusal, "no available equality proves the stated Identity"))]
+        if arguments:
+            call = f"{name}::<{arguments}>(tail);"
+            controls.extend((
+                NegativeControl(call, "", (f"cannot prove ensures contract for `{name}` in the case `Cons`",)),
+                NegativeControl(call, call.replace("(tail)", "(xs)"), ("not a field of the dispatched case",)),
+            ))
+        return Port(f"List.{name}", "ListMap", f"ListMap.{name}", controls,
+                    source_directory="List.map", axiom_dependencies=axioms, replay=False)
+
+    yield equation(
+        "map_nil",
+        "(f: A -> B) -> |proof|::Identity::<List<B>>(\n        map::<A, B>(f, nil::<A>()),\n        nil::<B>());",
+        "(f: A -> B) -> (ys: List<B>) -> |proof|::Identity::<List<B>>(\n        map::<A, B>(f, nil::<A>()),\n        ys);",
+    )
+    yield equation("map_cons", "        cons::<B>(f(a), map::<A, B>(f, xs)));", "        map::<A, B>(f, xs));")
+    yield equation("map_append", "        append::<B>(map::<A, B>(f, xs), map::<A, B>(f, ys)));",
+                   "        map::<A, B>(f, xs));", ("propext",), case="Nil", arguments="u, v, A, B")
+    yield equation("map_id", "        xs);", "        nil::<A>());", ("propext", "Quot.sound"), case="Cons", arguments="u, A")
+    yield equation("map_map", "        map::<A, C>(compose::<A, B, C>(g, f), xs));",
+                   "        nil::<C>());", ("propext",), case="Cons", arguments="u, v, w, A, B, C")
 
 
 def list_flatten_ports():
@@ -1076,6 +1126,7 @@ PORTS = (
     *option_consumer_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
     *product_projection_ports(),
@@ -1266,6 +1317,7 @@ PORTS = (
     *padded_prefix_ports(),
     *list_slice_ports(),
     *list_flatten_ports(),
+    *list_map_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
