@@ -4,13 +4,16 @@ import re
 
 from soundness.driver_flow.envelope import require
 from soundness.driver_flow.mir import Graph, driver_body, only
+from soundness.driver_flow.signature_mir import State, execute
 from soundness.typing.physical import operands
 
 
 def function(mir, pattern):
     return only(
         re.findall(
-            rf"^fn ({pattern}\([^\n]*?\) -> [^\n]+? \{{\n.*?^\}})$", mir, re.MULTILINE | re.DOTALL
+            rf"^fn ({pattern}\([^\n]*?\) -> [^\n]+? \{{\n.*?^\}})$",
+            mir,
+            re.MULTILINE | re.DOTALL,
         ),
         pattern,
     )
@@ -90,6 +93,119 @@ def scheduled_leaf(drive):
     return scheduled
 
 
+class BindingLookup(State):
+    """Follow binding_position and Context::lookup from the physical bindings vector."""
+
+    def __init__(self, position, failure):
+        super().__init__(
+            {
+                "_1": ("typing::Context", "bindings", "arity", "signature"),
+                "_2": "arena",
+                "_3": "index",
+            }
+        )
+        self.position = position
+        self.failure = failure
+        self.steps = []
+        self.increment = self.amount = None
+
+    def assignment(self, rhs):
+        pair = re.fullmatch(r"\((move _\d+), (move _\d+)\)", rhs)
+        if pair:
+            return ("payload", self.value(pair[1]), self.value(pair[2]))
+        return super().assignment(rhs)
+
+    def call(self, name, args):
+        def checked(step, expected, value):
+            require(args == expected, f"variable {step} operands changed: {args}")
+            self.steps.append(step)
+            return value
+
+        if name == "Vec::<Handle<Term>>::len":
+            return checked("length", ("bindings",), "depth")
+        if name == "binding_position":
+            checked("position", ("depth", "index"), None)
+            caller = self.env
+            self.env = {"_1": args[0], "_2": args[1]}
+            try:
+                return execute(self.position, self)
+            finally:
+                self.env = caller
+        if name == "core::num::<impl u32>::checked_add":
+            self.increment = args[1]
+            require(type(self.increment) is int, "variable increment is not a literal")
+            return checked(
+                "add",
+                ("index", self.increment),
+                ("None",) if self.failure == "add" else ("Some", "distance"),
+            )
+        if name == "<usize as TryFrom<u32>>::try_from":
+            return checked(
+                "cast",
+                ("distance",),
+                ("Err", "range") if self.failure == "cast" else ("Ok", "offset"),
+            )
+        if name == "Result::<usize, TryFromIntError>::ok":
+            require(
+                args in ((("Ok", "offset"),), (("Err", "range"),)),
+                "variable lookup discarded the checked conversion",
+            )
+            return ("Some", args[0][1]) if args[0][0] == "Ok" else ("None",)
+        if name == "core::num::<impl usize>::checked_sub":
+            return checked(
+                "subtract",
+                ("depth", "offset"),
+                ("None",) if self.failure == "subtract" else ("Some", "position"),
+            )
+        if name == "<Vec<Handle<Term>> as Index<usize>>::index":
+            return checked("index", ("bindings", "position"), "stored")
+        if name == "shift":
+            self.amount = args[3]
+            return checked("shift", ("arena", "stored", 0, self.amount), "lifted")
+        if name.startswith("Option::<") and name.endswith(">::Some"):
+            return ("Some", *args)
+        if name.startswith("<Option<") and name.endswith(" as Try>::branch"):
+            require(
+                len(args) == 1
+                and (
+                    args[0] == ("None",)
+                    or (
+                        isinstance(args[0], tuple)
+                        and len(args[0]) == 2
+                        and args[0][0] == "Some"
+                    )
+                ),
+                "variable lookup branched on a different result",
+            )
+            return (
+                ("Continue", args[0][1])
+                if args[0][0] == "Some"
+                else ("Break", ("None",))
+            )
+        if name.startswith("<Option<") and name.endswith(
+            " as FromResidual<Option<!>>>::from_residual"
+        ):
+            require(
+                args == (("None",),), "variable lookup returned a different residual"
+            )
+            return args[0]
+        return super().call(name, args)
+
+
+def binding_operands(lookup, position):
+    steps = ["length", "position", "add", "cast", "subtract", "index", "shift"]
+    for failure in ("add", "cast", "subtract", None):
+        state = BindingLookup(position, failure)
+        result = execute(lookup, state)
+        expected = ("None",) if failure else ("Some", "lifted")
+        visited = steps[: steps.index(failure) + 1] if failure else steps
+        require(
+            result == expected and state.steps == visited,
+            f"wrong variable lookup return or primitive effects on {failure or 'success'}",
+        )
+    return str(state.increment), str(state.amount)
+
+
 def analyze(mir, typing, term):
     patterns = {
         "leaf": "infer_leaf_type",
@@ -100,59 +216,8 @@ def analyze(mir, typing, term):
         "public": "infer_type",
     }
     f = {n: Graph(function(mir, r)) for n, r in patterns.items()}
-    lookup = f["lookup"]
-    pos = f["position"]
     leaf = f["leaf"]
-    depth = call(lookup, r"Vec::<Handle<Term>>::len")
-    slot = call(lookup, r"<Vec<Handle<Term>> as Index<usize>>::index")
-    place = arguments(lookup, depth)[0]
-    require(
-        place == "((*_1).0: std::vec::Vec<arena::Handle<term::Term>>)"
-        and arguments(lookup, slot)
-        == (place, lookup.origin(lookup.binding("position"))),
-        "lookup did not index the caller's bindings",
-    )
-    choose = call(lookup, "binding_position")
-    require(
-        arguments(lookup, choose) == (lookup.origin(depth[1]), "_3"),
-        "lookup used a different depth or index",
-    )
-    addition = call(pos, r"core::num::<impl u32>::checked_add")
-    distance = arguments(pos, addition)
-    require(distance[0] == "_2", "binding distance starts at another index")
-    require(
-        arguments(pos, call(pos, r"<usize as TryFrom<u32>>::try_from"))
-        == (pos.origin(pos.binding("distance")),),
-        "checked offset is not the binder distance",
-    )
-    require(
-        arguments(pos, call(pos, r"core::num::<impl usize>::checked_sub"))[0] == "_1",
-        "slot is not computed from context depth",
-    )
-    pair = returns(pos, r"(_\d+) = \(move (_\d+), move (_\d+)\);")
-    require(
-        [pos.origin(v) for v in pair.groups()[1:]]
-        == [pos.origin(pos.binding(n)) for n in ("position", "distance")],
-        "reversed lookup outputs",
-    )
-    returned = returns(pos, r"_0 = Option::<\(usize, u32\)>::Some\(move (_\d+)\);")
-    require(returned[1] == pair[1], "wrong returned position pair")
-    lifted = call(lookup, "shift")
-    actual = arguments(lookup, lifted)
-    require(
-        actual[:3] == ("_2", lookup.origin(slot[1]), "const 0_u32"),
-        "lookup shifted another type or cutoff",
-    )
-    require(
-        returns(lookup, r"_0 = Option::<Handle<Term>>::Some\(move (_\d+)\);")[1]
-        == lifted[1],
-        "lookup did not return the physical shift result",
-    )
-    distance_arg = (
-        "distance"
-        if actual[3] == lookup.origin(lookup.binding("distance"))
-        else actual[3].removeprefix("const ").removesuffix("_u32")
-    )
+    increment_index, distance_arg = binding_operands(f["lookup"], f["position"])
     var = call(leaf, r"typing::Context::lookup")
     require(
         arguments(leaf, var) == ("_2", "_1", "((_3 as Variable).0: u32)"),
@@ -275,7 +340,7 @@ def analyze(mir, typing, term):
     )
 
     observed = (
-        distance[1].removeprefix("const ").removesuffix("_u32"),
+        increment_index,
         distance_arg,
         increment.removeprefix("const ").removesuffix("_u32"),
         "*declaration"

@@ -7,17 +7,17 @@ open ReturnSequence
 
 abbrev Child := Nat × Key × Key
 
-private def literal (rd : Reader) (h : Key) : Option Nat :=
+def literal (rd : Reader) (h : Key) : Option Nat :=
   match rd h with
   | some (.sort i) => some i
   | _ => none
 
-private theorem literal_row {rd : Reader} (hit : literal rd h = some i) :
+theorem literal_row {rd : Reader} (hit : literal rd h = some i) :
     rd h = some (.sort i) := by
   unfold literal at hit
   split at hit <;> simp_all
 
-private def childSort (rd : Reader) (table : Table Key) (h : Key) (child : Child) : Option Nat :=
+def childSort (rd : Reader) (table : Table Key) (h : Key) (child : Child) : Option Nat :=
   if child.2.1 = h ∧ table (child.1,h) = some child.2.2 then literal rd child.2.2 else none
 
 -- Only a Pi consumes two child returns, in domain then codomain order.
@@ -69,13 +69,14 @@ theorem snapshot_declarations {rows : List (Key × TermRow Key)} {later : Reader
   have same := unique_read (Reader.retain retain localTree) ty
   exact ⟨d,signed,same ▸ localTree⟩
 
-private theorem sort_child {rd : Reader} {table : Table Key}
-    (prior : WellTyped rd sig table) (ok : childSort rd table h child = some i) (ctx : Locals) :
+theorem sort_child {rd : Reader} {table : Table Key} {ctx : Locals}
+    (prior : ∀ scope a k, table (scope,a) = some k → PhysicalTyping rd sig ctx a k)
+    (ok : childSort rd table h child = some i) :
     ∃ a : Tm ctx.depth, Reads rd h (erase a) ∧ Synth sig ctx.ctx a (.univ i) := by
   unfold childSort at ok
   split at ok
   · rename_i selected
-    obtain ⟨a,T,read,result,typed⟩ := prior _ _ _ selected.2 ctx
+    obtain ⟨a,T,read,result,typed⟩ := prior _ _ _ selected.2
     have row := literal_row ok
     have same := unique_read result (Reads.univ row)
     have eq : T = .univ i := Option.some.inj (((scope_exact _ _ T).mpr rfl).symm.trans
@@ -105,8 +106,8 @@ theorem verified {rd : Reader} {sig : Sig} {table : Table Key} {entries : List D
   · rename_i d b x y subject
     split at ok
     · rename_i i j first second
-      obtain ⟨A,domain,domainType⟩ := sort_child prior first ctx
-      obtain ⟨B,body,bodyType⟩ := sort_child prior second ⟨ctx.depth+1,.ext ctx.ctx A⟩
+      obtain ⟨A,domain,domainType⟩ := sort_child (ctx:=ctx) (fun s h k seen => prior s h k seen ctx) first
+      obtain ⟨B,body,bodyType⟩ := sort_child (ctx:=⟨ctx.depth+1,.ext ctx.ctx A⟩) (fun s h k seen => prior s h k seen _) second
       exact ⟨.pi A B,.univ (max i j),.pi subject domain body,.univ (literal_row (beq_iff_eq.mp ok)),
         .pi domainType .refl bodyType .refl⟩
     · contradiction

@@ -72,28 +72,31 @@ def sample(s):
                            lean_list(map(journal.lean_key,s.bindings)))) + "⟩"
 
 
-def render(runs, pairs):
+def render_run(name, run, pairs):
     alternatives = {}
     for index, (row, _) in enumerate(pairs):
         alternatives.setdefault(row, []).append(index)
-    texts = []
-    for case, name in (("lambda","positive"),("wrong","negative")):
-        run = runs[case]
-        steps = []
-        for before, after in zip(run.snapshots,run.snapshots[1:]):
-            signature = control(before,after)
-            if signature not in alternatives:
-                raise ValueError(f"no compiled scheduler route for {signature}")
-            choices = lean_list(map(str,alternatives[signature]))
-            steps.append(f"({choices},{sample(after)})")
-        if run.outcome.tag == "TypeMismatch":
-            want, actual = run.outcome.args
-            result = f".mismatch {key(want)} {key(actual)}"
-        elif run.outcome.tag == "checked" and not run.outcome.args:
-            result = ".checked"
-        else:
-            raise ValueError("unreviewed public check outcome")
-        transfers = ",\n  ".join(steps)
-        texts.append(f"def {name} : Omega.DriverFlow.RecordedScheduler.Trace Key :=\n"
-                     f"  ⟨{sample(run.snapshots[0])},[\n  {transfers}\n  ],{result}⟩")
-    return "\n\n".join(texts)
+    steps = []
+    for before, after in zip(run.snapshots,run.snapshots[1:]):
+        signature = control(before,after)
+        if signature not in alternatives:
+            raise ValueError(f"no compiled scheduler route for {signature}")
+        choices = lean_list(map(str,alternatives[signature]))
+        steps.append(f"({choices},{sample(after)})")
+    if run.outcome.tag == "TypeMismatch":
+        want, actual = run.outcome.args
+        result = f".mismatch {key(want)} {key(actual)}"
+    elif run.outcome.tag == "checked" and not run.outcome.args:
+        result = ".checked"
+    else:
+        raise ValueError("unreviewed public check outcome")
+    transfers = ",\n  ".join(steps)
+    return (
+        f"def {name} : Omega.DriverFlow.RecordedScheduler.Trace Key :=\n"
+        f"  ⟨{sample(run.snapshots[0])},[\n  {transfers}\n  ],{result}⟩"
+    )
+
+
+def render(runs, pairs):
+    return "\n\n".join(render_run(name, runs[case], pairs)
+                        for case, name in (("lambda", "positive"), ("wrong", "negative")))

@@ -21,6 +21,22 @@ CACHE = HERE.parent / "inference_cache"
 DRIVER = HERE.parent / "driver_flow"
 
 
+def physical_rows(heap):
+    return journal.lean_list(
+        f"({journal.lean_key(h)},{arena_summary.render_row(r)})" for h, r in heap.items()
+    )
+
+
+def return_samples(case):
+    key, seq = journal.lean_key, journal.lean_list
+    returns = (e for e in case.events if e.kind in ("hit", "after"))
+    return seq(
+        f"(⟨.{'hit' if e.kind == 'hit' else 'store'},{seq(map(key, e.bindings))},"
+        f"{e.key[0]},{key(e.key[1])},{key(e.result)}⟩,{physical_rows(snapshot)})"
+        for e, snapshot in zip(returns, case.return_rows, strict=True)
+    )
+
+
 def fixture(capture, pairs):
     case, wrong = capture.cases["lambda"], capture.cases["wrong"]
     key, seq = journal.lean_key, journal.lean_list
@@ -52,14 +68,6 @@ def fixture(capture, pairs):
             stamps.append(f"(.{e.kind if e.kind != 'after' else 'store'},{scope},{key(subject)},{result})")
         return seq(stamps)
 
-    def physical_rows(heap):
-        return seq(f"({key(h)},{arena_summary.render_row(r)})" for h, r in heap.items())
-
-    captures = seq(
-        f"(⟨.{'hit' if e.kind == 'hit' else 'store'},{seq(map(key, e.bindings))},"
-        f"{e.key[0]},{key(e.key[1])},{key(e.result)}⟩,{physical_rows(snapshot)})"
-        for e, snapshot in zip(returns, case.return_rows, strict=True)
-    )
     values = {
         "TRACES": scheduler_trace.render(capture.runs, pairs),
         "POSITIVE_EVENTS": observed_events(case),
@@ -71,7 +79,7 @@ def fixture(capture, pairs):
         "DECLARATIONS": seq(map(declaration, case.declarations)),
         "BOUNDS": bounds(case.exit),
         "WRONG_BOUNDS": bounds(wrong.exit),
-        "RETURNS": captures,
+        "RETURNS": return_samples(case),
         "W_RANK": str(ids.index(witness)),
         "G_RANK": str(ids.index(goal)),
         "LEVEL": str(rows[domain_type][1][0]),
@@ -116,7 +124,7 @@ def check_axioms(report, namespace, expected):
             raise RuntimeError(f"Unexpected proof dependencies for {theorem}")
 
 
-def prove(lean, out, modules, sources, capture, pairs):
+def compile_model(lean, out, modules, sources, extra=()):
     # Recompile the dependency chain rooted at this compiler's generated
     # program. The external directories supply its unchanged mathematical dependencies.
     driver = (
@@ -142,7 +150,7 @@ def prove(lean, out, modules, sources, capture, pairs):
         "ReturnRules",
         "CallChildren",
         "TypedReturns",
-    )
+    ) + extra
     usual = "propext, Classical.choice, Quot.sound"
     sequence = "propext, Quot.sound"
     controls = {
@@ -153,6 +161,16 @@ def prove(lean, out, modules, sources, capture, pairs):
             "Example.structural_controls": "",
             "Example.hit_typed": sequence,
         },
+        "ContextReturns": {
+            "check_sound": usual, "return_at_final": usual, "hit_origin": usual,
+            "locals_stack": usual, "stack_unique": sequence, "cache_typed": sequence,
+            "uniform_typed": sequence, "Example.base_scope": sequence, "Example.same_and_other": usual,
+        },
+        "VariableReturnRule": {
+            "verified": usual, "Examples.shifted_middle": usual, "Examples.changed_return_refused": sequence,
+        },
+        "ScopeObservations": {"lookup_path": usual, "same_scope": usual},
+        "ContextFormation": {"sound": usual},
         "ReturnRules": {
             "verified": usual,
             "snapshot_declarations": usual,
@@ -173,10 +191,16 @@ def prove(lean, out, modules, sources, capture, pairs):
                 raise ValueError(report)
             if name in controls:
                 check_axioms(report, f"Omega.Strengthening.Runtime.{name}", controls[name])
+    return run
+
+
+def prove(lean, out, modules, sources, capture, pairs):
+    run = compile_model(lean, out, modules, sources)
     source = fixture(capture, pairs)
     status, report = run("OptimizedCheck", source)
     if status or "sorryAx" in report:
         raise ValueError(report)
+    usual = "propext, Classical.choice, Quot.sound"
     axioms = dict.fromkeys(
         (
             "all_cache_events", "same_returns", "source_children", "mismatched_children_or_heaps",

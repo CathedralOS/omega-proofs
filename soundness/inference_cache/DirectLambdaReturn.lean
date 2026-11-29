@@ -27,9 +27,6 @@ def direct (samples : List (RecordedScheduler.Sample Key)) : List Comparison :=
     | .convert l r c, .converted true, some f => some ⟨f.name,before.bindings,l,r,c⟩
     | _,_,_ => none
 
-private theorem exact_term {x y : Tm n} (first : Reads rd h (erase x)) (second : Reads rd h (erase y)) : x = y :=
-  Option.some.inj (((scope_exact _ _ x).mpr rfl).symm.trans ((scope_exact _ _ y).mpr (unique_read first second)))
-
 private theorem direct_equal {rules : RecordedScheduler.Rules} {host : Host Key (List Key) Key}
     {trace : RecordedScheduler.Trace Key} {q : Comparison}
     (accepted : RecordedScheduler.accepts rules host w goal trace = some result)
@@ -63,7 +60,7 @@ theorem checked
   have eqB : k = cod := direct_equal accepted comparison
   obtain ⟨A,X,readA,readX,dom⟩ := domainType _ _ domainCall
   obtain ⟨body,T,readB,readT,typed⟩ := bodyType A readA _ _ bodyCall
-  have eqX := exact_term readX (show Reads rd u (erase (.univ level : Tm 0)) from sortRow)
+  have eqX := Reads.same_term readX (show Reads rd u (erase (.univ level : Tm 0)) from sortRow)
   subst X; subst d'; subst cod
   exact ⟨RecordedScheduler.accepts_sound accepted, .lam A body, .pi A T,
     .lam witnessRow readA readB,.pi goalRow readA readT,_,.lam dom .refl typed,_,.refl,.refl⟩
