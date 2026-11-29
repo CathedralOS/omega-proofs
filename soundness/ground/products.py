@@ -4,7 +4,7 @@ from pathlib import Path
 
 from soundness.application.check import change
 from soundness.ground.declarations import KERNEL
-from soundness.ground.driver import matching
+from soundness.ground.driver import change_in_module, matching
 from soundness.ground.product_frames import audit_children, frames
 from soundness.receiver.example import run_example
 from soundness.verus_run import verify_case
@@ -170,17 +170,11 @@ def check_controls(verus, compiler, code, out):
             None,
         ),
     ):
-        if module == "product_driver":
-            start = code.index("mod product_driver {")
-            stop = matching(code, code.index("{", start))
-            mutant = code[:start] + change(code[start:stop], before, after) + code[stop:]
-        else:
-            mutant = change(code, before, after)
         verify_case(
             verus,
             out,
             label,
-            mutant,
+            change_in_module(code, module, before, after),
             diagnostic,
             function=function,
             module=module,

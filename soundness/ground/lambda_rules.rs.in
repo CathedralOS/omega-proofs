@@ -1,0 +1,75 @@
+#[derive(Clone,Copy,PartialEq,Eq,Structural)]
+struct Abstraction {domain:Atom,body:Fiber}
+#[derive(Clone,Copy,PartialEq,Eq,Structural)]
+struct LambdaApplication {abstraction:Abstraction,argument:Atom}
+#[derive(Clone,Copy,PartialEq,Eq,Structural)]
+struct LambdaInput {root:H,function:H,argument:H,domain:H,body:H,shape:LambdaApplication}
+
+spec fn abstraction_shape(t:Option<Tree>)->Option<Abstraction> {
+    let l=t.unwrap();
+    if t.is_some() && l->Node_label==Label::Compound(1) && l->Node_children.len()==2 && l->Node_binders==seq![0u32,1] {
+        match (atom_of(Some(l->Node_children[0])),fiber_of(Some(l->Node_children[1]))) {
+          (Some(d),Some(b))=>Some(Abstraction{domain:d,body:b}),_=>None,
+        }
+    } else {None}
+}
+spec fn lambda_application(t:Option<Tree>)->Option<LambdaApplication>{
+    let l=t.unwrap();
+    if t.is_some() && l->Node_label==Label::Compound(2) && l->Node_children.len()==2 && l->Node_binders==seq![0u32,0]{
+        match (abstraction_shape(Some(l->Node_children[0])),atom_of(Some(l->Node_children[1]))) {
+            (Some(abstraction),Some(argument))=>Some(LambdaApplication{abstraction,argument}),_=>None,
+        }
+    } else {None}
+}
+spec fn lambda_body_type(a:Abstraction,b:Atom)->bool {
+    match a.body {Fiber::Variable(i)=>i==0 && b==a.domain,Fiber::Literal(t)=>proves_atom(t,b)}
+}
+spec fn lambda_rule(l:LambdaApplication,out:Atom)->bool {
+    (exists|u:Atom| u is Universe && #[trigger] proves_atom(l.abstraction.domain,u)) &&
+    lambda_body_type(l.abstraction,out) && proves_atom(l.argument,l.abstraction.domain)
+}
+spec fn lambda_data(s:&Arena,l:LambdaInput)->bool {
+    &&& lambda_application(tree_at(s,l.root))==Some(l.shape)
+    &&& abstraction_shape(tree_at(s,l.function))==Some(l.shape.abstraction)
+    &&& atom_of(tree_at(s,l.argument))==Some(l.shape.argument)
+    &&& atom_of(tree_at(s,l.domain))==Some(l.shape.abstraction.domain)
+    &&& fiber_of(tree_at(s,l.body))==Some(l.shape.abstraction.body)
+}
+fn observe_lambda_application(a:&TermArena,h:H)->(r:Option<LambdaInput>)
+    requires known(&a.terms,physical(h))
+    ensures r.is_some()==lambda_application(tree_at(&a.terms,h)).is_some(),
+        r matches Some(l) ==> l.root==h && lambda_data(&a.terms,l)
+{
+    let t=a.represented_row(unpack(h));
+    proof {root_equation(&a.terms,physical(h));reveal(edges);}
+    let Term::Apply{function,argument}=t else {return None;};
+    proof {assert(edges(t) =~= seq![(*function,0u32),(*argument,0u32)]);
+        assert(known(&a.terms,*function));assert(known(&a.terms,*argument));
+        assert(node(t,associated(&a.terms,edges(t)))->Node_binders =~= seq![0u32,0]);}
+    let f=pack(*function);let x=pack(*argument);
+    let left=a.represented_row(unpack(f));
+    proof {root_equation(&a.terms,physical(f));reveal(edges);}
+    let Term::Lambda{domain,body}=left else {return None;};
+    proof {assert(edges(left) =~= seq![(*domain,0u32),(*body,1u32)]);
+        assert(known(&a.terms,*domain));assert(known(&a.terms,*body));
+        assert(node(left,associated(&a.terms,edges(left)))->Node_binders =~= seq![0u32,1]);}
+    let d=pack(*domain);let b=pack(*body);
+    let domain=observe(a,d)?;let body=observe_fiber(a,b)?;let argument=observe(a,x)?;
+    Some(LambdaInput{root:h,function:f,argument:x,domain:d,body:b,shape:LambdaApplication{abstraction:Abstraction{domain,body},argument}})
+}
+
+fn verify_lambda_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+        grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@) &&
+        match *actual {ProofTerm::Mathematical{certificate,..}=>{
+            let j=structural_read(certificate@).unwrap();
+            let wanted=judgment(chosen.arena,chosen.certificate);
+            match (lambda_application(j.term),atom_of(wanted.expected)) {
+                (Some(l),Some(t)) if wanted.context.len()==0=>lambda_rule(l,t),_=>true,
+            }
+        },_=>false}
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;
+    Ok(())
+}
