@@ -1,6 +1,6 @@
 import Init.Data.Sum
 
-universe u v
+universe u v w x
 
 namespace OmegaProofs.SumObservers
 
@@ -19,5 +19,25 @@ theorem rightSwap (s : A ⊕ B) : s.swap.isRight = s.isLeft := Sum.isRight_swap 
 #print axioms rightInl
 #print axioms rightInr
 #print axioms rightSwap
+
+
+variable {C : Type w} {D : Type x}
+
+theorem leftMap (f : A → C) (g : B → D) (s : A ⊕ B) :
+    (s.map f g).isLeft = s.isLeft := Sum.isLeft_map f g s
+
+theorem rightMap (f : A → C) (g : B → D) (s : A ⊕ B) :
+    (s.map f g).isRight = s.isRight := Sum.isRight_map f g s
+
+theorem getLeftMap (f : A → C) (g : B → D) (s : A ⊕ B) :
+    (s.map f g).getLeft? = s.getLeft?.map f := Sum.getLeft?_map f g s
+
+theorem getRightMap (f : A → C) (g : B → D) (s : A ⊕ B) :
+    (s.map f g).getRight? = s.getRight?.map g := Sum.getRight?_map f g s
+
+#print axioms leftMap
+#print axioms rightMap
+#print axioms getLeftMap
+#print axioms getRightMap
 
 end OmegaProofs.SumObservers
