@@ -1,0 +1,105 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+// The elements of a natural-number interval are unbounded natural numbers.
+public data NatList {
+    case Nil;
+    case Cons(head: Nat, tail: NatList);
+}
+
+machine pred(n: Nat) -> Nat {
+    transition n {
+        Nat::Zero -> (Nat::Zero),
+        Nat::Succ { prev } -> (prev)
+    }
+}
+
+machine sub(m: Nat, n: Nat) -> Nat
+terminates by n
+{
+    transition n {
+        Nat::Zero -> (m),
+        Nat::Succ { prev } -> (sub(pred(m), prev))
+    }
+}
+
+machine length(xs: NatList) -> Nat
+terminates by xs
+{
+    transition xs {
+        NatList::Nil -> (Nat::Zero),
+        NatList::Cons { head, tail } -> Nat::Succ { prev: length(tail) }
+    }
+}
+
+// Lean's range' emits the current start, then increments it by the default step of one.
+machine range_from(start: Nat, count: Nat) -> NatList
+terminates by count
+{
+    transition count {
+        Nat::Zero -> NatList::Nil,
+        Nat::Succ { prev } -> NatList::Cons { head: start, tail: range_from(Nat::Succ { prev: start }, prev) }
+    }
+}
+
+machine ico(n: Nat, m: Nat) -> NatList {
+    transition { _ -> (range_from(n, sub(m, n))) }
+}
+
+machine range_length(start: Nat, count: Nat)
+terminates by count
+ensures |proof|::Identity::<Nat>(length(range_from(start, count)), count)
+{
+    transition count {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(start, prev)
+    }
+    machine done() {}
+    machine step(start: Nat, prev: Nat) { range_length(Nat::Succ { prev: start }, prev); }
+}
+
+public machine ico_length(n: Nat, m: Nat)
+ensures |proof|::Identity::<Nat>(length(ico(n, m)), sub(m, n))
+{
+    range_length(n, sub(m, n));
+}
+
+machine sub_self(n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(sub(n, n), Nat::Zero)
+{
+    transition n {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { sub_self(prev); }
+}
+
+public machine ico_self_empty(n: Nat)
+ensures |proof|::Identity::<NatList>(ico(n, n), NatList::Nil)
+{
+    sub_self(n);
+}
+
+machine sub_succ_self(n: Nat)
+terminates by n
+ensures |proof|::Identity::<Nat>(sub(Nat::Succ { prev: n }, n), Nat::Succ { prev: Nat::Zero })
+{
+    transition n {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { sub_succ_self(prev); }
+}
+
+public machine ico_succ_singleton(n: Nat)
+ensures |proof|::Identity::<NatList>(ico(n, Nat::Succ { prev: n }), NatList::Cons { head: n, tail: NatList::Nil })
+{
+    sub_succ_self(n);
+}
