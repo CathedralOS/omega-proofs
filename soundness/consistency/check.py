@@ -1,6 +1,7 @@
 """Check the model of dependent typing, its consistency theorem, and negative controls."""
 import argparse
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency")
+MODULES = ("UniverseModel", "Interpretation", "Fundamental", "Consistency", "ProductReflection", "TypingShape")
 AXIOMS = {
     "fundamental": "propext, Classical.choice, Quot.sound",
     "universe_shape": "propext, Quot.sound",
@@ -23,6 +24,19 @@ AXIOMS = {
     "no_generic_element": "propext, Classical.choice, Quot.sound",
     "polymorphic_identity": "propext",
 }
+REPORTS = {
+    "Consistency": AXIOMS,
+    "ProductReflection": {
+        "ProductReflection.decoded_terms_equal": "propext, Quot.sound",
+        **{f"ProductReflection.{name}": AXIOMS["fundamental"] for name in
+           ("interpret_path", "path_at_simple_types", "closed_simple_products")},
+    },
+    "TypingShape": {
+        f"TypingShape.{name}": AXIOMS["fundamental"] for name in
+        ("typings_agree", "function_disjoint", "strict_disjoint", "components_or_application", "closed_components_or_application")
+    },
+}
+
 
 
 def check(lean, out, module_dirs):
@@ -47,9 +61,9 @@ def check(lean, out, module_dirs):
         code, report = run(name, (HERE / (name + ".lean")).read_text(encoding="utf8"))
         expected = [
             f"'Omega.Consistency.{theorem}' depends on axioms: [{axioms}]"
-            for theorem, axioms in AXIOMS.items()
-        ] if name == "Consistency" else []
-        if code or report.splitlines() != expected:
+            for theorem, axioms in REPORTS.get(name, {}).items()
+        ]
+        if code or " ".join(report.split()) != " ".join(" ".join(expected).split()):
             raise RuntimeError(f"{name} failed its check:\n{report}")
 
     source = (HERE / "Consistency.lean").read_text(encoding="utf8")
@@ -74,7 +88,20 @@ def check(lean, out, module_dirs):
         failed = [line for line in report.splitlines() if f"'Omega.Consistency.{theorem}'" in line]
         if not code or len(failed) != 1 or "sorryAx" not in failed[0]:
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
-    print("Verified full dependent interpretation, closed consistency, and receiver refusal. Both changes failed their stated conclusions.", flush=True)
+    for module, name, old, new, theorem in (
+        ("ProductReflection", "IgnoreFunctionResult",
+         "Same a c ∧ Same b d", "Same a c ∧ True", "closed_simple_products"),
+        ("TypingShape", "InspectDomainInsteadOfCodomain",
+         "At ρ A A x x ∧ Probe ρ (plug x B) xs b", "At ρ A A x x ∧ Probe ρ A xs b", "typings_agree"),
+    ):
+        source = (HERE / (module + ".lean")).read_text(encoding="utf8")
+        if source.count(old) != 1:
+            raise ValueError(f"Review mutation sites for {name}")
+        code, report = run(name, source.replace(old, new))
+        target = re.escape("Omega.Consistency." + module + "." + theorem)
+        if not code or not re.search(rf"'{target}' depends on axioms: \[[^\]]*\bsorryAx\b", report):
+            raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
+    print("Verified full dependent interpretation, closed consistency, receiver refusal, product reflection, and typing shape separation. All four changes failed their stated conclusions.", flush=True)
 
 
 if __name__ == "__main__":

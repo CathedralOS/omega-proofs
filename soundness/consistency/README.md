@@ -20,3 +20,11 @@ Universe separation is also proved in an open context whenever the context admit
 After the formation typing stage has compiled its Lean modules, call `soundness.consistency.check.check(lean, out, module_dirs)` with that stage's import directories, including the stage's own output. The standalone command is `python -B -m soundness.consistency.check --lean <pinned-lean> --out <output> --module-path <prerequisite>`, repeating the last argument for each prerequisite directory.
 
 The runner rebuilds the four modules and compares the exact Lean axiom reports. The fundamental theorem, closed consistency and receiver refusal use `propext`, `Classical.choice` and `Quot.sound`. Two deliberate changes fail their named conclusions. One claims that a universe can be classified as strict. The other checks the attached type in place of the caller's request. [Runner](check.py)
+
+## Function types in the full contextual judgment
+
+For closed types built from universes and arbitrarily nested nondependent function types, every contextual type conversion gives ordinary equality of the domains and codomains. Only the endpoints have this syntactic restriction. The derivation may pass through arbitrary dependent types, proof irrelevance, eta and contextual transports. The model tests each constant codomain at an argument constructed from its domain, including types in the lowest relevant universe. [Reflection theorem](ProductReflection.lean)
+
+A term in the empty context cannot be both a type and a function, or both a type and an inhabitant of a strict proposition. This also holds in any context that admits an assignment in the model. The proof compares arbitrary typings of the same term by following a finite list of typed arguments. Applying a function adds its actual argument to the list. Opening a lambda consumes that argument in its original body. Both typings agree on whether the final type exposes a universe or a function type. [Typing separation](TypingShape.lean)
+
+Consequently, if inversion fails for two arbitrary dependent products in such a context, the conversion derivation contains an application comparison that changes its function or its argument beyond ordinary equality. The possibility remains open. The closed simple-types theorem above discharges it for its entire grammar. [Remaining application case](TypingShape.lean)
