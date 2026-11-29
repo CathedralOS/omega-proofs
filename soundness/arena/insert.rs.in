@@ -30,6 +30,10 @@ impl Arena {
             final(self).metadata.occupied@==if old(self).implicit_slot_metadata {old(self).metadata.occupied@}
                 else {old(self).metadata.occupied@.push(true)},
     { @@APPEND_METADATA@@ }
+    spec fn grew_by_at_most_one(&self,previous:&Arena)->bool {
+        self.items.len()<=previous.items.len()+1 &&
+        self.active_count<=previous.active_count+1 && self.rewrite_revision<=previous.rewrite_revision+1
+    }
     spec fn keeps(&self,previous:&Arena)->bool {
         forall|h:Handle| #[trigger] previous.live(h) ==> self.live(h) &&
             self.items@[h.arena_index-1]==previous.items@[h.arena_index-1]
@@ -39,7 +43,7 @@ impl Arena {
             old(self).metadata.free_indices.len()==0 ==> old(self).items.len()<u32::MAX && old(self).items.len()<usize::MAX,
             old(self).metadata.free_indices.len()>0 ==> old(self).rewrite_revision<u64::MAX,
         ensures final(self).live(r),final(self).items@[r.arena_index-1]==item,
-            !old(self).live(r),final(self).keeps(old(self)),final(self).valid_metadata(),
+            final(self).grew_by_at_most_one(old(self)),!old(self).live(r),final(self).keeps(old(self)),final(self).valid_metadata(),
             final(self).items.len()==old(self).items.len() + (if old(self).metadata.free_indices.len()==0 {1int} else {0int}),
             forall|h:Handle| #[trigger] old(self).live(h) ==> h.arena_index!=r.arena_index,
             forall|h:Handle| #[trigger] final(self).live(h) ==> h==r || old(self).live(h),

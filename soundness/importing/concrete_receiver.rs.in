@@ -1,0 +1,30 @@
+verus! {
+spec fn ready(a:&TermArena,c:&Certificate)->bool {
+    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && room(&a.terms,a.terms.items.len() as int)
+}
+
+// The receiver computes grants after kernel checking using its original certificate.
+// Every original declaration, binder and root must still denote the same tree.
+proof fn keep_certificate(a:&Arena,b:&Arena,c:&Certificate)
+    requires b.keeps(a),fields_in(c,syntax_set(a)),
+    ensures view(c,|h:H|tree_at(a,h))==view(c,|h:H|tree_at(b,h)),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let before=|h:H|tree_at(a,h);
+    let after=|h:H|tree_at(b,h);
+    old_witness(a,b,physical(c.term));old_witness(a,b,physical(c.expected));
+    assert forall|i:int| 0<=i<c.context.len() implies known(a,physical(#[trigger] c.context@[i])) by {
+        assert(syntax_set(a).contains(c.context@[i]));
+    }
+    keep_values(a,b,c.context@);
+    assert forall|i:int| 0<=i<c.signature.len() implies
+        declaration(#[trigger] c.signature@[i],before)==declaration(c.signature@[i],after) by {
+        let d=c.signature@[i];
+        assert(syntax_set(a).contains(d.ty));
+        old_witness(a,b,physical(d.ty));
+        if let Some(h)=d.body {assert(syntax_set(a).contains(h));old_witness(a,b,physical(h));}
+    }
+    assert(view(c,before).signature =~= view(c,after).signature);
+    assert(view(c,before).context =~= view(c,after).context);
+}
+}

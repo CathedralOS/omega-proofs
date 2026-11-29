@@ -52,7 +52,7 @@ fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,childre
         prepared(&key,&read(&old(a).terms,original).unwrap(),children@),
         hash_map_inv(old(table)), obeys_key_model::<Term>(), vstd::laws_eq::obeys_deep_eq::<Term>(),
         table_ok(&old(a).terms,old(table).deep_view()),
-    ensures final(a).terms.valid_metadata(),final(a).terms.keeps(&old(a).terms),
+    ensures final(a).terms.valid_metadata(),final(a).terms.grew_by_at_most_one(&old(a).terms),final(a).terms.keeps(&old(a).terms),
         known(&final(a).terms,h),witness(&final(a).terms,h).0==witness(&old(a).terms,original).0,
         hash_map_inv(final(table)),table_ok(&final(a).terms,final(table).deep_view()),
         final(table).deep_view().contains_key(key.deep_view()),final(table).deep_view()[key.deep_view()]==h,

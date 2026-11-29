@@ -35,7 +35,7 @@ impl TermArena {
             known(&old(self).terms,original),
             replacements(&old(self).terms,&read(&old(self).terms,original).unwrap(),children@),
             hit matches Some(h) ==> entry_matches(&old(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
-        ensures final(self).terms.valid_metadata(),final(self).terms.keeps(&old(self).terms),known(&final(self).terms,h),
+        ensures final(self).terms.valid_metadata(),final(self).terms.grew_by_at_most_one(&old(self).terms),final(self).terms.keeps(&old(self).terms),known(&final(self).terms,h),
             hit matches Some(v) ==> h==v,
             entry_matches(&final(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
             witness(&final(self).terms,h).0==witness(&old(self).terms,original).0,

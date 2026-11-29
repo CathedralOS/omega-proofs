@@ -1,0 +1,146 @@
+verus! {
+// The table owns its keys. The projection assumes Clone preserves every field;
+// with_children and generation-aware equality are verified separately.
+#[verifier::external_body]
+fn clone_for_entry(row:&Term)->(r:Term)
+    ensures label(&r)==label(row),edges(&r)==edges(row),
+{unimplemented!()}
+
+spec fn room(a:&Arena,steps:int)->bool {
+    a.items.len()+steps<=u32::MAX && a.active_count+steps<=usize::MAX &&
+    a.rewrite_revision+steps<=u64::MAX
+}
+spec fn translated(start:&Arena,now:&Arena,h:Handle,target:Handle)->bool {
+    known(start,h) && known(now,target) && witness(start,h).0==witness(now,target).0
+}
+spec fn prefix_ok(start:&Arena,now:&Arena,v:Seq<H>,n:int,table:Seq<Handle>)->bool {
+    forall|i:int| 0<=i<n ==> translated(start,now,physical(v[i]),#[trigger] table[v[i].0 as int])
+}
+
+proof fn keep_prefix(start:&Arena,before:&Arena,after:&Arena,v:Seq<H>,pos:int,table:Seq<Handle>)
+    requires after.keeps(before),prefix_ok(start,before,v,pos,table),
+    ensures prefix_ok(start,after,v,pos,table),
+{
+    assert forall|i:int| 0<=i<pos implies translated(start,after,physical(v[i]),#[trigger] table[v[i].0 as int]) by {
+        old_witness(before,after,table[v[i].0 as int]);
+    }
+}
+proof fn keeps_transitive(a:&Arena,b:&Arena,c:&Arena)
+    requires b.keeps(a),c.keeps(b),ensures c.keeps(a),
+{
+    assert forall|h:Handle| #[trigger] a.live(h) implies c.live(h) &&
+        c.items@[h.arena_index-1]==a.items@[h.arena_index-1] by {assert(b.live(h));}
+}
+
+proof fn count_slots(xs:Seq<int>)
+    requires xs.no_duplicates(), ensures xs.to_set().len()==xs.len(),
+    decreases xs.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties,vstd::set::group_set_lemmas};
+    if xs.len()>0 {
+        let p=xs.drop_last();
+        count_slots(p);
+        assert(!p.contains(xs.last()));
+        assert(xs.to_set() =~= p.to_set().insert(xs.last()));
+    } else {assert(xs.to_set() =~= Set::empty());}
+}
+proof fn order_fits(a:&TermArena,v:Seq<H>,n:int)
+    requires ordered(a,v,n), ensures v.len()<=a.terms.items.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let slots=v.map_values(|h:H|h.0 as int);
+    let available=Seq::<int>::new(a.terms.items.len() as nat,|i:int|i+1);
+    assert(slots.no_duplicates()) by {
+        assert forall|i:int,j:int| 0<=i<j<slots.len() implies slots[i]!=slots[j] by {assert(v[i].0!=v[j].0);}
+    }
+    assert(slots.to_set().subset_of(available.to_set())) by {
+        assert forall|k:int| slots.to_set().contains(k) implies available.to_set().contains(k) by {
+            let i=choose|i:int| 0<=i<slots.len() && slots[i]==k;
+            assert(a.terms.live(physical(v[i])));
+            assert(available[k-1]==k);
+        }
+    }
+    assert(available.no_duplicates());
+    count_slots(slots);count_slots(available);
+    vstd::set_lib::lemma_len_subset(slots.to_set(),available.to_set());
+    assert(slots.to_set().len()==slots.len());
+    assert(available.to_set().len()==available.len());
+}
+
+// The source chooses a complete child slice before it queries the syntax table.
+// The earlier traversal fixes the input arena and the order throughout this pass.
+fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Option<u32>,Option<bool>)])->(table:Vec<Handle>)
+    requires u32::MAX<usize::MAX, old(a).terms.valid_metadata(),room(&old(a).terms,order.len() as int),
+        ordered(old(a),order@,slots as int),without_dummy(old(a),order@),
+        obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures table.len()==slots,final(a).terms.keeps(&old(a).terms),
+        prefix_ok(&old(a).terms,&final(a).terms,order@,order.len() as int,table@),
+{
+    broadcast use group_hash_axioms;
+    let ghost start=*a;
+    proof {finite_prefix(a,order@,slots as int,order.len() as nat);}
+    let mut canonical=vec![Handle{arena_index:0,generation:0};slots];
+    let mut syntax=Table::with_capacity(order.len());
+    proof {reveal(vstd::std_specs::hash::hash_map_deep_view_impl);assert(syntax.deep_view() =~= Map::empty());}
+    for pos in iter: 0..order.len()
+        invariant u32::MAX<usize::MAX,canonical.len()==slots,ordered(&start,order@,slots as int),
+            forall|i:int| 0<=i<order.len() ==> known(&start.terms,physical(#[trigger] order@[i])),
+            a.terms.keeps(&start.terms),a.terms.valid_metadata(),room(&a.terms,order.len()-iter.index()),
+            obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+            hash_map_inv(&syntax),table_ok(&a.terms,syntax.deep_view()),
+            prefix_ok(&start.terms,&a.terms,order@,iter.index() as int,canonical@),
+    {
+        let ghost before=a.terms;
+        let original=unpack(order[pos]);
+        proof {old_witness(&start.terms,&before,original);known_is_live(&start.terms,original);}
+        let row=a.represented_row(original);
+        let es=row.ordered_edges();
+        assert(es.len()<=4) by {reveal(edges);}
+        let mut kids=[original;4];
+        let mut changed=false;
+        for k in ci: 0..es.len()
+            invariant es.len()<=4, *row==read(&start.terms,original).unwrap(),
+                ordered(&start,order@,slots as int), original==physical(order@[pos as int]),pos<order.len(),
+                canonical.len()==slots,prefix_ok(&start.terms,&before,order@,pos as int,canonical@),
+                es@==edges(row),before.keeps(&start.terms),
+                changed ==> ci.index()>0,
+                !changed ==> forall|j:int| 0<=j<ci.index() ==> #[trigger] kids@[j]==es@[j].0,
+                forall|j:int| 0<=j<ci.index() ==> known(&before,#[trigger] kids@[j]) &&
+                    witness(&before,kids@[j]).0==witness(&before,es@[j].0).0,
+        {
+            let child=es[k].0;
+            proof {
+                let h=pair(child);
+                assert(children_of(&start,order@[pos as int])[k as int]==h);
+                assert(child_before(order@,pos as int,h));
+                let j=choose|j:int| 0<=j<pos && #[trigger] order@[j]==h;
+                assert(order@[j].0<slots);
+                assert(translated(&start.terms,&before,physical(order@[j]),canonical@[order@[j].0 as int]));
+                old_witness(&start.terms,&before,child);
+            }
+            let ghost previous=kids@;
+            kids[k]=canonical[@@CHILD@@.arena_index() as usize];
+            assert forall|j:int| 0<=j<=k implies known(&before,#[trigger] kids@[j]) &&
+                    witness(&before,kids@[j]).0==witness(&before,es@[j].0).0 by {
+                if j<k {assert(kids@[j]==previous[j]);} else {assert(kids@[j]==canonical@[child.arena_index as int]);}
+            }
+            changed |= !kids[k].same_handle(&child);
+        }
+        let children=&kids[..es.len()];
+        let key=if changed {row.rebuilt(children)} else {clone_for_entry(row)};
+        assert(prepared(&key,row,children@));
+        let (bound,flag)=summaries.get(pos).copied().unwrap_or((None,None));
+        let h=intern_row(a,&mut syntax,key,original,children,bound,flag);
+        proof {
+            keeps_transitive(&start.terms,&before,&a.terms);
+            keep_prefix(&start.terms,&before,&a.terms,order@,pos as int,canonical@);
+        }
+        canonical[original.arena_index() as usize]=h;
+        assert forall|i:int| 0<=i<=pos implies translated(&start.terms,&a.terms,physical(order@[i]),
+            #[trigger] canonical@[order@[i].0 as int]) by {
+            if i<pos {assert(order@[i].0!=order@[pos as int].0);}
+        }
+    }
+    canonical
+}
+}

@@ -93,3 +93,4 @@ def check_store(verus, compiler, source, out):
         ),
     ):
         verify_case(verus, out, name, replace_once(program, before, after), diagnostic)
+    return program

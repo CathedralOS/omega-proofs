@@ -29,12 +29,16 @@ def arena_order_code(compiler):
         ):
             raise ValueError("Review the in-place certificate traversal")
     raw = (compiler / SOURCE).read_text(encoding="utf8")
+    return model(compiler) + "\n" + arena_order_fragment(raw)
+
+
+def arena_order_fragment(raw):
     traversal = postorder_code(raw)
     # A shared borrow fixes the snapshot for the whole DFS. The only changed
     # parameter supplies concrete reads for the original arena identity.
     traversal = traversal.replace("id:u64", "id:&TermArena")
     concrete = (HERE / "arena_order.rs.in").read_text(encoding="utf8")
-    return model(compiler) + "\n" + replace_once(concrete, "@@POSTORDER@@", traversal)
+    return replace_once(concrete, "@@POSTORDER@@", traversal)
 
 
 def check_arena_order(verus, compiler, out):

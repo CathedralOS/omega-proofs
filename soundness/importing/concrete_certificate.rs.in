@@ -1,0 +1,77 @@
+verus! {
+spec fn tree_at(a:&Arena,h:H)->Option<Tree> {
+    if known(a,physical(h)) {Some(witness(a,physical(h)).0)} else {None}
+}
+spec fn fields_in(c:&Certificate,s:Set<H>)->bool {
+    s.contains(c.term) && s.contains(c.expected) &&
+    (forall|i:int| 0<=i<c.context.len() ==> s.contains(#[trigger] c.context@[i])) &&
+    (forall|i:int| 0<=i<c.signature.len() ==> {
+        let d=#[trigger] c.signature@[i];s.contains(d.ty) && (d.body matches Some(b) ==> s.contains(b))
+    })
+}
+spec fn handles(a:&Arena)->Seq<H> {
+    Seq::new(a.items.len() as nat,|i:int|((i+1) as u32,if a.fresh {a.fresh_generation} else {a.metadata.generations@[i]}))
+}
+spec fn syntax_set(a:&Arena)->Set<H> { handles(a).to_set().filter(|h:H|known(a,physical(h))) }
+proof fn in_syntax_set(a:&Arena,h:H)
+    requires known(a,physical(h)),ensures syntax_set(a).contains(h),
+{
+    known_is_live(a,physical(h));
+    assert(handles(a)[h.0-1]==h);
+    assert(handles(a).contains(h));
+}
+
+// The set of represented handles is closed under every ordered child edge.
+proof fn represented_reachable(a:&TermArena,roots:Seq<H>,h:H)
+    requires roots.to_set().subset_of(syntax_set(&a.terms)),reachable(a,roots,h),
+    ensures known(&a.terms,physical(h)),
+{
+    let s=syntax_set(&a.terms);
+    assert forall|q:H,k:int| s.contains(q) && 0<=k<children_of(a,q).len()
+        implies s.contains(#[trigger] children_of(a,q)[k]) by {
+        root_equation(&a.terms,physical(q));
+        let r=read(&a.terms,physical(q)).unwrap();
+        assert(physical(children_of(a,q)[k])==edges(&r)[k].0);
+        in_syntax_set(&a.terms,children_of(a,q)[k]);
+    }
+    assert(s.contains(h));
+}
+
+fn shared(states:Ghost<(Arena,Arena)>,order:Ghost<Seq<H>>,table:&Vec<Handle>,h:H)->(r:H)
+    requires order@.contains(h),
+        forall|i:int| 0<=i<order@.len() ==> (#[trigger] order@[i]).0<table.len(),
+        prefix_ok(&states@.0,&states@.1,order@,order@.len() as int,table@),
+    ensures tree_at(&states@.1,r)==tree_at(&states@.0,h),
+{
+    proof {let j=choose|j:int| 0<=j<order@.len() && #[trigger] order@[j]==h;
+        assert(translated(&states@.0,&states@.1,physical(h),table@[h.0 as int]));
+    }
+    pack(table[h.0 as usize])
+}
+
+#[verifier::loop_isolation(false)]
+fn concrete_certificate(a:&mut TermArena,c:&Certificate,summaries:&[(Option<u32>,Option<bool>)])->(r:Result<Certificate,()>)
+    requires u32::MAX<usize::MAX,old(a).terms.valid_metadata(),
+        room(&old(a).terms,old(a).terms.items.len() as int),
+        fields_in(c,syntax_set(&old(a).terms)),
+        obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures r matches Ok(result) ==> final(a).terms.keeps(&old(a).terms) &&
+        view(&result,|h:H|tree_at(&final(a).terms,h))==view(c,|h:H|tree_at(&old(a).terms,h)),
+{
+    let ghost start=*a;
+    let roots=roots(c,Ghost(syntax_set(&a.terms)));
+    let (order,slots)=concrete_postorder(a,&roots)?;
+    proof {
+        assert forall|i:int| 0<=i<order.len() implies !(read(&a.terms,physical(#[trigger] order@[i])).unwrap() is Dummy) by {
+            assert(order@.contains(order@[i]));
+            represented_reachable(a,roots@,order@[i]);
+            known_is_live(&a.terms,physical(order@[i]));
+        }
+        order_fits(a,order@,slots as int);
+    }
+    let table=concrete_canonicalize(a,&order,slots,summaries);
+    let id=Ghost((start.terms,a.terms));
+    let rows=Ghost(order@);
+    let ghost from=|h:H|tree_at(&start.terms,h);
+    let ghost to=|h:H|tree_at(&a.terms,h);
+    @@REMAP@@

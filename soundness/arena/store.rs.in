@@ -7,7 +7,7 @@ impl TermArena {
             old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
             old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
         ensures final(self).terms.live(h), final(self).terms.items@[h.arena_index-1]==term,
-            final(self).terms.keeps(&old(self).terms),final(self).terms.valid_metadata(),
+            final(self).terms.grew_by_at_most_one(&old(self).terms),final(self).terms.keeps(&old(self).terms),final(self).terms.valid_metadata(),
             forall|new_h:Handle| #[trigger] final(self).terms.live(new_h) ==> new_h==h || old(self).terms.live(new_h),
             final(self).entry(h)==match (required,has_level_params) {
                 (Some(d),Some(p))=>Some((h.generation,d,p)),_=>None,
