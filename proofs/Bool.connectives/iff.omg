@@ -1,0 +1,185 @@
+public machine and_eq_false_iff(b0: bool, b1: bool)
+ensures ((!(b0 && b1)) == ((!b0) || (!b1)))
+{
+    transition (!(b0 && b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_eq_false_imp(b0: bool, b1: bool)
+ensures ((!(b0 && b1)) == ((!b0) || (!b1)))
+{
+    and_eq_false_iff(b0, b1);
+}
+
+public machine and_eq_left_iff_imp(b0: bool, b1: bool)
+ensures (((b0 && b1) == b0) == ((!b0) || b1))
+{
+    transition ((b0 && b1) == b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_eq_right_iff_imp(b0: bool, b1: bool)
+ensures (((b0 && b1) == b1) == ((!b1) || b0))
+{
+    transition ((!b1) || b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine and_eq_true_iff(b0: bool, b1: bool)
+ensures ((b0 && b1) == (b0 && b1))
+{
+    transition (b0 && b1) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine coe_false_iff_false(b0: bool, b1: bool)
+ensures (((!b0) == (!b1)) == ((!b0) == (!b1)))
+{
+    transition ((!b0) == (!b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine coe_false_iff_true(b0: bool, b1: bool)
+ensures (((!b0) == b1) == ((!b0) == b1))
+{
+    transition ((!b0) == b1) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine coe_iff_coe(b0: bool, b1: bool)
+ensures ((b0 == b1) == (b0 == b1))
+{
+    transition b0 { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine coe_true_iff_false(b0: bool, b1: bool)
+ensures ((b0 == (!b1)) == (b0 == (!b1)))
+{
+    transition (b0 == (!b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine eq_and_self(b0: bool, b1: bool)
+ensures ((b1 == (b0 && b1)) == ((!b1) || b0))
+{
+    transition ((!b1) || b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine eq_false_imp_eq_true(b0: bool)
+ensures (((!(!b0)) || b0) == b0)
+{
+    transition ((!(!b0)) || b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine eq_iff_iff(b0: bool, b1: bool)
+ensures ((b0 == b1) == (b0 == b1))
+{}
+
+public machine eq_self_and(b0: bool, b1: bool)
+ensures ((b0 == (b0 && b1)) == ((!b0) || b1))
+{
+    transition (b0 == (b0 && b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine eq_self_or(b0: bool, b1: bool)
+ensures ((b0 == (b0 || b1)) == ((!b1) || b0))
+{
+    transition (b0 == (b0 || b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine eq_true_imp_eq_false(b0: bool)
+ensures (((!b0) || (!b0)) == (!b0))
+{
+    transition ((!b0) || (!b0)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_eq_eq_eq_not(b0: bool, b1: bool)
+ensures (((!b0) == b1) == (b0 == (!b1)))
+{
+    transition ((!b0) == b1) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_eq_not(b0: bool, b1: bool)
+ensures ((!(b0 == (!b1))) == (b0 == b1))
+{
+    transition (!(b0 == (!b1))) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_inj_iff(b0: bool, b1: bool)
+ensures (((!b0) == (!b1)) == (b0 == b1))
+{
+    transition ((!b0) == (!b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine not_not_eq(b0: bool, b1: bool)
+ensures ((!((!b0) == b1)) == (b0 == b1))
+{
+    transition (!((!b0) == b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_eq_false_iff(b0: bool, b1: bool)
+ensures ((!(b0 || b1)) == ((!b0) && (!b1)))
+{
+    transition (!(b0 || b1)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_eq_left_iff_imp(b0: bool, b1: bool)
+ensures (((b0 || b1) == b0) == ((!b1) || b0))
+{
+    transition ((b0 || b1) == b0) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine or_eq_true_iff(b0: bool, b1: bool)
+ensures ((b0 || b1) == (b0 || b1))
+{
+    transition (b0 || b1) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine xor_left_inj(b0: bool, b1: bool, b2: bool)
+ensures (((b0 != b2) == (b1 != b2)) == (b0 == b1))
+{
+    transition ((b0 != b2) == (b1 != b2)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}
+
+public machine xor_right_inj(b0: bool, b1: bool, b2: bool)
+ensures (((b0 != b1) == (b0 != b2)) == (b1 == b2))
+{
+    transition ((b0 != b1) == (b0 != b2)) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}

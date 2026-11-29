@@ -55,7 +55,22 @@ def boolean_equation_ports():
         (2, "not_xor not_xor_not xor_comm xor_not"),
         (3, "and_xor_distrib_left and_xor_distrib_right xor_assoc xor_left_comm xor_right_comm"),
     )
-    for source, groups in (("law.omg", names_by_arity), ("xor.omg", xor_by_arity)):
+    iff_by_arity = (
+        (1, "eq_false_imp_eq_true eq_true_imp_eq_false"),
+        (2, "and_eq_false_iff and_eq_false_imp and_eq_left_iff_imp and_eq_right_iff_imp "
+            "and_eq_true_iff coe_false_iff_false coe_false_iff_true coe_iff_coe coe_true_iff_false "
+            "eq_and_self eq_iff_iff eq_self_and eq_self_or not_eq_eq_eq_not not_eq_not not_inj_iff "
+            "not_not_eq or_eq_false_iff or_eq_left_iff_imp or_eq_true_iff"),
+        (3, "xor_left_inj xor_right_inj"),
+    )
+    propext_only = {
+        "and_eq_true_iff",
+        "eq_iff_iff",
+        "not_eq_eq_eq_not",
+        "not_eq_not",
+        "not_not_eq",
+    }
+    for source, groups in (("law.omg", names_by_arity), ("xor.omg", xor_by_arity), ("iff.omg", iff_by_arity)):
         for arity, names in groups:
             for name in names.split():
                 prefix = f"public machine {name}({boolean_parameters(arity)})\nensures "
@@ -63,10 +78,16 @@ def boolean_equation_ports():
                 controls = [NegativeControl(prefix + "(", prefix + "!(", diagnostic)]
                 if name == "and_xor_distrib_left":
                     controls.append(NegativeControl("    and_xor_distrib_right(b1, b2, b0);\n", "", diagnostic))
+                if name in ("not_xor_not", "or_eq_true_iff"):
+                    axioms = ("propext", "Quot.sound")
+                elif name in propext_only:
+                    axioms = ("propext",)
+                else:
+                    axioms = ()
                 yield Port(
                     f"Bool.{name}", "BoolConnectives", name, controls, source_directory="Bool.connectives",
                     source_name=source, compiled_bool_equation=True, replay=False,
-                    axiom_dependencies=("propext", "Quot.sound") if name == "not_xor_not" else (),
+                    axiom_dependencies=axioms,
                 )
 
 
