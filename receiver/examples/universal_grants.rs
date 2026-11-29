@@ -127,7 +127,7 @@ struct Submission {
 impl Submission {
     fn build(
         level: u32,
-        signature: fn(&mut TermArena, &Types) -> Vec<Declaration>,
+        signature: impl Fn(&mut TermArena, &Types) -> Vec<Declaration>,
         witness: impl FnOnce(&mut TermArena, &Types) -> TermHandle,
         goal: Goal,
         required: &[u32],

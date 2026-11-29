@@ -54,27 +54,19 @@ pub(super) fn check() {
     for reverse in [false, true] {
         let good = Submission::build(
             0,
-            if reverse {
-                |a, t| signature(a, t, 1, true)
-            } else {
-                |a, t| signature(a, t, 1, false)
-            },
+            |a, t| signature(a, t, 1, reverse),
             |arena, _| name(arena, 4),
             Goal::Declaration(5),
             &[0, 1, 3, 4],
         );
         good.verify(&[0, 1, 3, 4]).unwrap();
         assert!(
-            matches!(good.verify(&[0,2,3,4]), Err(Error::UngrantedAssumptions(ref missing))
+            matches!(good.verify(&[0, 2, 3, 4]), Err(Error::UngrantedAssumptions(ref missing))
             if missing == &BTreeSet::from([1]))
         );
         let changed = Submission::build(
             0,
-            if reverse {
-                |a, t| signature(a, t, 2, true)
-            } else {
-                |a, t| signature(a, t, 2, false)
-            },
+            |a, t| signature(a, t, 2, reverse),
             |arena, _| name(arena, 4),
             Goal::Declaration(5),
             &[0, 1, 2, 3, 4],
