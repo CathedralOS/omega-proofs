@@ -1,0 +1,168 @@
+import DirectLambdaReturn
+import RuntimeGrantPaths
+import PairedRoutes
+
+namespace Omega.Strengthening.Runtime.OptimizedCheck
+open ArenaGrants StoredGraph CacheScope.Session DirectLambdaReturn
+open Omega.DriverFlow Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
+
+set_option maxRecDepth 18000
+set_option maxHeartbeats 5000000
+
+def cells : List (Key × TermRow Key) := @@ROWS@@
+def ids := cells.map Prod.fst
+def rd : Reader := fun h => cells.lookup h
+def view := (reindex rd ids).get (by decide)
+def prefixRows : List DeclarationEntry := @@DECLARATIONS@@
+def ds := (projectDeclarations view prefixRows).get (by decide)
+abbrev sig := signature (view.graph ds)
+
+def witness : Key := @@WITNESS@@
+def goal : Key := @@GOAL@@
+def domain : Key := @@DOMAIN@@
+def body : Key := @@BODY@@
+def codomain : Key := @@CODOMAIN@@
+def domainType : Key := @@DOMAIN_TYPE@@
+def bodyType : Key := @@BODY_TYPE@@
+def host (bounds : List (Key × Option Nat)) : Host Key (List Key) Key where
+  context := id
+  cacheKey _ h := (((bounds.find? (fun p => p.1 == h)).bind Prod.snd) == some 0,0)
+  sharedSort _ _ _ := none
+  observed := fun _ _ _ => False
+
+def acceptedHost := host @@BOUNDS@@
+def refusedHost := host @@WRONG_BOUNDS@@
+def rules : RecordedScheduler.Rules := ⟨PairedRoutes.routes,PairedRoutes.frameMode,PairedRoutes.compiled⟩
+
+@@TRACES@@
+
+def result := (RecordedScheduler.accepts rules acceptedHost witness goal positive).get (by decide)
+theorem accepted : RecordedScheduler.accepts rules acceptedHost witness goal positive = some result :=
+  (Option.some_get _).symm
+
+-- Compare the decoded scheduler writes and hits with the separately sampled
+-- operations on the Rust cache, including the binders of the issuing call.
+inductive Phase | miss | hit | store deriving DecidableEq
+
+private def stamp : CallTrace.Event Key (List Key) Key → Phase × Nat × Key × Option Key
+  | .miss _ q => (.miss,q.localScope,q.term,none)
+  | .hit _ q k => (.hit,q.localScope,q.term,some k)
+  | .store q k => (.store,q.localScope,q.term,some k)
+
+theorem all_cache_events :
+    result.events.map stamp = @@POSITIVE_EVENTS@@ ∧
+    ((RecordedScheduler.replay rules refusedHost negative).map fun r => r.events.map stamp) =
+      some @@NEGATIVE_EVENTS@@ := by decide
+
+structure ReturnHeap where
+  call : List Key × Key × Key
+  rows : List (Key × TermRow Key)
+
+def observed : List ReturnHeap := @@RETURNS@@
+theorem same_returns : returns result.events = observed.map ReturnHeap.call := by decide
+
+-- Each readback uses the arena Rust had when it returned this type.
+theorem at_return {r : ReturnHeap} (member : r ∈ observed) (ctx : Locals) :
+    PhysicalTyping (fun h => r.rows.lookup h) sig ctx r.call.2.1 r.call.2.2 := by
+  simp only [observed,List.mem_cons,List.not_mem_nil,or_false] at member
+  @@CASES@@
+  all_goals first
+@@TYPES@@
+
+theorem every_return {bs h t} (member : (bs,h,t) ∈ returns result.events) (ctx : Locals) :
+    PhysicalTyping rd sig ctx h t := by
+  rw [same_returns] at member
+  obtain ⟨r,seen,call⟩ := List.mem_map.mp member
+  have prefixRowsKept : cells.take r.rows.length = r.rows := by
+    have member := seen
+    simp only [observed,List.mem_cons,List.not_mem_nil,or_false] at member
+    @@CASES@@ <;> rfl
+  have kept := Reader.rows_kept prefixRowsKept
+  obtain ⟨x,X,subject,result,typing⟩ := at_return seen ctx
+  have hEq : r.call.2.1 = h := congrArg (fun c => c.2.1) call
+  have tEq : r.call.2.2 = t := congrArg (fun c => c.2.2) call
+  rw [← hEq,← tEq]
+  exact ⟨x,X,Reader.retain kept subject,Reader.retain kept result,typing⟩
+
+theorem checked :
+    CallTrace.Execution acceptedHost (.ready (publicCheck witness goal) [] (fun _ => none))
+      result.cursor.table result.writes result.events ∧ CheckedHandles rd sig witness goal := by
+  apply DirectLambdaReturn.checked (d:=domain) (b:=body) (d':=@@EXPECTED_DOMAIN@@)
+    (cod:=codomain) (k:=bodyType) (u:=domainType) (carrier:=@@CARRIER@@) (bodyCarrier:=@@BODY_CARRIER@@)
+    (level:=@@LEVEL@@) accepted rfl rfl (by decide) (by decide) (by decide) (by decide)
+  · exact .univ rfl
+  · intro h t member
+    exact every_return member _
+  · intro A _ h t member
+    exact every_return member _
+
+abbrev requested : Tm 0 := .pi (.const 1) (.univ 0)
+abbrev submitted : Tm 0 := .lam (.const 1) (.const 1)
+theorem roots : Reads rd witness (erase submitted) ∧ Reads rd goal (erase requested) :=
+  ⟨.lam rfl (.const rfl) (.const rfl),.pi rfl (.const rfl) (.univ rfl)⟩
+
+private def signatureAt : Sig
+  | 0 => some ⟨.univ 0,none⟩
+  | 1 => some ⟨.univ 0,some (.const 0)⟩
+  | _+2 => none
+
+private theorem formed : GoodSig sig := by
+  have eq : sig = signatureAt := by
+    funext i
+    match i with | 0 | 1 => rfl | n+2 => rfl
+  rw [eq]
+  intro i d row
+  match i with
+  | 0 =>
+    cases row
+    exact ⟨⟨1,_,.sort,_,.refl,.refl⟩,by intro b h; cases h⟩
+  | 1 =>
+    cases row
+    refine ⟨⟨1,_,.sort,_,.refl,.refl⟩,?_⟩
+    intro b h; cases h
+    exact ⟨_,.const (i:=0) (D:=⟨.univ 0,none⟩) rfl,_,.refl,.refl⟩
+  | n+2 => cases row
+
+-- Walk from the exact roots recovered above in the signature reported by
+-- Rust. Every assumption in the resulting typing derivation must be granted.
+private def visits := (walk (physicalNext rd prefixRows) (ids.length + prefixRows.length + 1)
+    [] (heapRoots [] witness goal)).get (by decide)
+
+private def used := visits.val.filterMap (onlyOpaque (physicalRows prefixRows))
+def granted : List Nat := @@GRANTED@@
+theorem grants_reported :
+    used = @@USED@@ ∧ used.filter (fun i => !([] : List Nat).contains i) = @@MISSING@@ ∧
+    used.all (fun i => granted.contains i) = true ∧ used.isEmpty = false := by decide
+
+theorem authorized :
+    ∃ s, GoodSig s ∧ Checks s .empty submitted requested ∧
+      ∀ i d, s i = some d → d.body = none → i ∈ granted := by
+  let h : Fin ids.length := ⟨@@W_RANK@@,by decide⟩
+  let e : Fin ids.length := ⟨@@G_RANK@@,by decide⟩
+  have report : PhysicalReport rd prefixRows (heapRoots [] witness goal) used :=
+    completed_physical_report visits.property
+  have walked := (key_report_iff (v:=view) (ds:=ds) (actual:=prefixRows) (read:=rd)
+    rfl rfl (heapRoots [] h e)).mp report
+  obtain ⟨t,physical,s,good,typing,allowed⟩ := authorized_checked_handles (v:=view) (read:=rd)
+    rfl prefixRows rfl formed h e requested roots.2 checked.2 walked granted grants_reported.2.2.1
+  have eq := unique_read physical roots.1
+  have term := Option.some.inj (((scope_exact _ _ t).mpr rfl).symm.trans ((scope_exact _ _ submitted).mpr eq))
+  exact ⟨s,good,term ▸ typing,allowed⟩
+
+theorem wrong_goal_refused :
+    ((RecordedScheduler.replay rules refusedHost negative).map fun r =>
+      (r.last.action,r.last.frames.head?.map (fun f => (f.name,f.args)))) =
+      some (.converted false,some ("Compared.Check",[@@EXPECTED_TEXT@@,@@ACTUAL_TEXT@@])) ∧
+    negative.outcome = .mismatch @@NEG_EXPECTED@@ @@NEG_ACTUAL@@ ∧
+    (RecordedScheduler.accepts rules refusedHost @@NEG_WITNESS@@ @@NEG_GOAL@@
+      {negative with outcome := .checked}).isNone = true := by decide
+
+#print axioms all_cache_events
+#print axioms grants_reported
+#print axioms same_returns
+#print axioms checked
+#print axioms at_return
+#print axioms every_return
+#print axioms authorized
+#print axioms wrong_goal_refused
+end Omega.Strengthening.Runtime.OptimizedCheck

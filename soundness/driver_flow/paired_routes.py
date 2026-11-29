@@ -3,9 +3,12 @@
 import json
 import re
 
-from soundness.driver_flow import certify, root_check, scopes
+from soundness.driver_flow import certify, handle_values, root_check, scopes
+from soundness.driver_flow.cache import check_cache
+from soundness.driver_flow.handoffs import handoffs
 from soundness.driver_flow.comparison_callbacks import callback_summary
-from soundness.driver_flow.mir import only
+from soundness.driver_flow.mir import Graph, driver_body, only
+from soundness.driver_flow.schedule import Schedule
 from soundness.driver_flow.signature_mir import require
 
 
@@ -30,13 +33,17 @@ def check_verdicts(schedule, mir):
         for arm, path in (("0", (("refuse",),)), ("otherwise", success)):
             paths = schedule.segments(graph.edges[guard][arm], {}, include_errors=True)
             require(paths == {path}, f"{frame} comparison has a different {arm} outcome")
+    return values
 
 
 def project(schedule, mir):
-    check_verdicts(schedule, mir)
     rows, profiles = certify.rules(schedule)
+    check_verdicts(schedule, mir)
+    return pair_profiles(schedule, rows, profiles, callback_summary(mir))
+
+
+def pair_profiles(schedule, rows, profiles, callback):
     scopes.check_context(schedule)
-    callback = callback_summary(mir)
     paired = set()
     for source, paths in profiles.items():
         for path in paths:
@@ -48,6 +55,47 @@ def project(schedule, mir):
             for scope in scopes.rule_literals(scopes.region(source, path), callback):
                 paired.add((control, scope))
     return sorted(paired)
+
+
+def bundle(mir, typing, term):
+    """Generate every program-dependent source from one compiler's driver."""
+    schedule = Schedule(Graph(driver_body(mir)), typing, term)
+    check_cache(schedule)
+    handoffs(schedule)
+    rows, profiles = certify.rules(schedule)
+    callback = callback_summary(mir)
+    fields = check_verdicts(schedule, mir)
+    pairs = pair_profiles(schedule, rows, profiles, callback)
+    operands, _ = handle_values.wiring(schedule, mir)
+    compiled = "import Scopes\n" + certify.lean_rules(rows) + scopes.lean_scopes(schedule, profiles, callback)
+    return {
+        "Compiled": compiled,
+        "CompiledHandles": handle_values.certificate(operands),
+        "RootCheck": root_check.source(fields),
+        "PairedRoutes": render(pairs),
+    }, pairs
+
+
+def bundle_controls(mir, typing, term):
+    """Keep the block graph intact while changing the node reader or returned cache value."""
+    body = driver_body(mir)
+    schedule = Schedule(Graph(body), typing, term)
+    graph = schedule.g
+    place, getter, _ = schedule.term_node
+    read = only(graph.defs[place], "inference row callback")
+    old = f"{place} = {read} ->"
+    require(body.count(old) == 1, "ambiguous inference row assignment")
+    wrong = body.replace(old, old.replace(f"::{getter}(", "::unreviewed_row("))
+    try:
+        Schedule(Graph(wrong), typing, term)
+    except ValueError as error:
+        require("inference term switch" in str(error), str(error))
+    else:
+        raise ValueError("accepted an unknown inference row reader")
+
+    wrong = handle_values.wrong_return(schedule, body, mir)
+    wiring, _ = handle_values.wiring(Schedule(Graph(wrong), typing, term), mir)
+    require(wiring == ("result", "result", "subject"), "wrong return after cache insertion escaped detection")
 
 
 def render(pairs):
@@ -71,6 +119,12 @@ theorem compiled (p) (member : p ∈ routes) :
   have allRows : routes.all (fun pair => Compiled.program.contains pair.1 &&
       DriverScope.Compiled.program.contains pair.2) = true := by decide
   simpa using Bool.and_eq_true_iff.mp (List.all_eq_true.mp allRows p member)
+
+-- Both imported programs must describe this compiler, including every route
+-- added or removed since a previous build.
+theorem programs_covered :
+    Compiled.program.all (fun r => (routes.map Prod.fst).contains r) = true ∧
+    DriverScope.Compiled.program.all (fun r => (routes.map Prod.snd).contains r) = true := by decide
 
 end Omega.DriverFlow.PairedRoutes
 """

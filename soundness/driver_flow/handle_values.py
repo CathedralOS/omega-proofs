@@ -3,13 +3,12 @@
 import re
 from pathlib import Path
 
-from soundness.driver_flow.cache import stored_pair
+from soundness.driver_flow.cache import access
 from soundness.driver_flow.envelope import require
 from soundness.driver_flow.mir import Graph, only
 from soundness.driver_flow.schedule import Schedule
 
 HERE = Path(__file__).resolve().parent
-TABLE = "HashMap::<(InferenceScope, Handle<Term>), Handle<Term>>::"
 HANDLE = "arena::Handle<term::Term>"
 
 
@@ -40,13 +39,16 @@ def uses(g, var):
     ]
 
 
-def check_aliases(s, mir, read, write):
+def check_aliases(s, mir, read, write, methods):
     g = s.g
     cache = g.binding("inferred_types")
     scope = g.find(" = InferredTypes::scope(")
-    field = g.origin(inputs(g.blocks[read][-1])[0])
-    require(field.startswith(f"((*{cache}).3: "), "inference table field changed")
-    permitted = {scope: f"&mut (*{cache})", read: "&" + field, write: "&mut " + field}
+    if methods:
+        storage = f"(*{cache})"
+    else:
+        storage = g.origin(inputs(g.blocks[read][-1])[0])
+        require(storage.startswith(f"((*{cache}).3: "), "inference table field changed")
+    permitted = {scope: f"&mut (*{cache})", read: "&" + storage, write: "&mut " + storage}
     sites = []
     for pc, line in uses(g, cache):
         require(pc in permitted, "driver inference table escapes")
@@ -104,7 +106,7 @@ def check_extractor(s, mir):
     )
 
 
-def check_key(s, mir, read):
+def check_key(s, mir, read, key):
     g = s.g
     probe = g.find("::required_bindings(")
     closed = g.find("<Option<u32> as PartialEq>::eq(")
@@ -165,7 +167,11 @@ def check_key(s, mir, read):
             == {"seen"},
             "inference bypassed its closedness guard",
         )
-    pool, _ = stored_pair(s, inputs(g.blocks[read][-1])[1])
+    pool = g.origin(key[0])
+    scope_site = g.find(" = InferredTypes::scope(")
+    scope_call = g.blocks[scope_site][-1].split(" = ", 1)[1].split(" -> ")[0]
+    require(g.defs[pool] == {"InferenceScope(const 0_usize)", scope_call}, "scope has another producer")
+    require(g.origin(inputs(scope_call)[1]) == g.origin(s.context), "interned a different context")
 
     def selection(pc):
         if pc == read:
@@ -191,7 +197,7 @@ def check_key(s, mir, read):
                 "scope changed before lookup",
             )
     require(
-        g.origin(inputs(g.origin(inputs(g.blocks[read][-1])[1]))[1]) == expected,
+        g.origin(key[1]) == expected,
         "cache lookup used another original handle",
     )
     return expected
@@ -227,15 +233,16 @@ def delivery(s, start):
 
 def wiring(s, mir):
     g = s.g
-    read, write = g.find(TABLE + "get::"), g.find(TABLE + "insert(")
-    check_aliases(s, mir, read, write)
+    read, write, (scope_key, term_key), (saved_scope, saved_term), stored, methods = access(g)
+    borrowed = "" if methods else "&"
+    check_aliases(s, mir, read, write, methods)
     check_extractor(s, mir)
-    subject = check_key(s, mir, read)
+    subject = check_key(s, mir, read, (scope_key, term_key))
     lookup = g.blocks[read][-1].split()[0]
     branch = g.edges[read]["return"]
     disc = g.blocks[branch][-2].split()[0]
     require(
-        g.blocks[branch][-1].startswith("switchInt(move " + disc + ")")
+        g.origin(disc) == f"discriminant({lookup})" and g.blocks[branch][-1].startswith("switchInt(move " + disc + ")")
         and set(g.edges[branch]) == {"1", "otherwise"},
         "lookup ignored its Option",
     )
@@ -245,20 +252,16 @@ def wiring(s, mir):
         "cache hit result",
     )
     require(
-        g.origin(inputs(installed)[0]) == f"(({lookup} as Some).0: &{HANDLE})",
+        g.origin(inputs(installed)[0]) == f"(({lookup} as Some).0: {borrowed}{HANDLE})",
         "cache hit uses another lookup",
     )
     _, payload = delivery(s, s.arm(s.op_switch, "Operation", "ReusedInference"))
     cached = f"(({s.current} as ReusedInference).0: {HANDLE})"
     require(g.origin(payload) == cached, "cache hit loses its payload")
-    insert = g.blocks[write][-1]
-    _, key, stored = inputs(insert)
-    key_term = inputs(g.origin(key))[1]
-    captured = g.origin(key_term)
+    captured = g.origin(saved_term)
     popped = f"(({s.popped} as Some).0: typing::judgments::Pending<'_>)"
-    pair = inputs(g.origin(key))
     require(
-        [g.origin(x) for x in pair]
+        [g.origin(saved_scope), g.origin(saved_term)]
         == [
             f"(({popped} as RememberInference).0: typing::judgments::InferenceScope)",
             f"(({popped} as RememberInference).1: {HANDLE})",
@@ -283,10 +286,9 @@ def wiring(s, mir):
     ]
     _, capture = only(remembers, "remember frame")
     scope, original = inputs(capture)
-    lookup_scope, lookup_term = inputs(g.origin(inputs(g.blocks[read][-1])[1]))
     require(
-        g.origin(original) == subject == g.origin(lookup_term)
-        and g.origin(scope) == g.origin(lookup_scope),
+        g.origin(original) == subject == g.origin(term_key)
+        and g.origin(scope) == g.origin(scope_key),
         "miss saved a different scope or subject",
     )
     for edge, event in (
@@ -302,7 +304,7 @@ def wiring(s, mir):
     return ("result", "result", sources[g.origin(forwarded)]), (
         after,
         forwarded,
-        key_term,
+        saved_term,
     )
 
 
@@ -313,8 +315,21 @@ def certificate(operands):
     return text
 
 
+def wrong_return(s, body, mir):
+    # The returned judgment keeps the same tag and the graph keeps every edge.
+    # Only its payload changes from the inferred type to the saved subject.
+    _, (after, forwarded, saved) = wiring(s, mir)
+    target = s.g.origin(saved)
+    subject = only((v for v, defs in s.g.defs.items() if "copy " + target in defs),
+                   "saved inference subject")
+    line = only((x for x in s.g.blocks[after] if x.startswith(forwarded + " = ")), "returned child value")
+    source = re.fullmatch(r"(_\d+ = (?:copy|move) )_\d+;", line)
+    require(source and body.count(line) == 1, "ambiguous return after cache insertion")
+    return body.replace(line, source[1] + subject + ";")
+
+
 def check_values(lean, out, s, body, typing, term, mir, run_lean, change_block):
-    operands, (after, forwarded, term_temp) = wiring(s, mir)
+    operands, _ = wiring(s, mir)
     run_lean(
         lean,
         out,
@@ -346,21 +361,7 @@ def check_values(lean, out, s, body, typing, term, mir, run_lean, change_block):
             or "does not depend on any axioms" in audit,
             audit,
         )
-    # Use the saved subject of this frame instead of its child. The return tag
-    # and every graph edge stay intact. Locate the live original MIR local.
-    target = s.g.origin(term_temp)
-    subject = only(
-        (k for k, defs in s.g.defs.items() if "copy " + target in defs),
-        "saved inference subject",
-    )
-    raw = change_block(
-        body,
-        s,
-        after,
-        lambda block: re.sub(
-            rf"({forwarded} = (?:copy|move) )_\d+;", rf"\g<1>{subject};", block
-        ),
-    )
+    raw = wrong_return(s, body, mir)
     wrong = Schedule(Graph(raw), typing, term)
     changed, _ = wiring(wrong, mir)
     require(

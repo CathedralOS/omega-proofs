@@ -350,8 +350,8 @@ private theorem infer_hit [DecidableEq H] {p : Host B C H} {cont : H → Script 
     Exec p (.ready (.issue (.infer h) cont) ctx m) m [] :=
   .issue (.tick (cached_step _ hit []) (cached_scope _ _) (.deliver (op := .infer h) x trivial rest))
 
--- The actual Convert dispatcher infers the submitted carrier before invoking
--- the comparison callback. A completed, no-write callback restores its scope.
+-- Construct the carrier-inference path through the compiled rule set.
+-- On a driver with direct reflexivity, identical handles take the other path.
 theorem cached_success [DecidableEq H] (p : Host B C H) (ctx : List B) (w goal g a carrier carrierType : H)
     (m : Table H) (goalHit : m (p.request ctx goal).key = some g)
     (witnessHit : m (p.request ctx w).key = some a) (carrierHit : m (p.request ctx carrier).key = some carrierType)

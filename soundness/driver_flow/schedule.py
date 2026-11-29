@@ -33,6 +33,7 @@ def variants(src, name):
 class Schedule:
     def __init__(self, graph, typing, term):
         self.g = graph
+        self.typing = typing
         self.variants = {
             n: variants(typing, n)
             for n in ("Operation", "Pending", "Compared", "JudgmentValue")
@@ -91,15 +92,15 @@ class Schedule:
             (
                 pc
                 for pc in graph.normal
-                if any(
-                    re.fullmatch(r"_\d+ = discriminant\(_\d+\);", x)
-                    for x in graph.blocks[pc]
-                )
-                and len(graph.edges[pc]) >= 16
+                if len(graph.edges[pc]) >= 16
                 and self.operand_enum(pc) == "Term"
             ),
             "inference term switch",
         )
+        self.term_node = self.switched_term(self.term_switch)
+        expected = f"(({self.current} as Infer).0: arena::Handle<term::Term>)"
+        if graph.origin(self.term_node[2]) != expected:
+            raise ValueError("inference inspected a different source term")
         self.compared_switch = only(
             (pc for pc in graph.normal if self.operand_enum(pc) == "Compared"),
             "comparison result switch",
@@ -118,16 +119,31 @@ class Schedule:
         )
         self.events = {pc: self.block_events(pc) for pc in graph.normal}
 
+    def switched_term(self, pc):
+        lines = self.g.blocks[pc]
+        switch = re.match(r"switchInt\((?:move|copy) (_\d+)\)", lines[-1])
+        if not switch:
+            return None
+        for line in lines:
+            match = re.fullmatch(rf"{switch[1]} = discriminant\((?:(_\d+)|\(\*(_\d+)\))\);", line)
+            if match:
+                place = match[1] or match[2]
+                getter = "get" if match[1] else "node"
+                call = re.fullmatch(rf"term::TermArena::{getter}\(move (_\d+), move (_\d+)\)", self.g.origin(place))
+                if call and self.g.origin(call[1]) == "_1":
+                    return place, getter, call[2]
+        return None
+
     def operand_enum(self, pc):
         lines = self.g.blocks[pc]
         if not lines[-1].startswith("switchInt"):
             return None
+        if self.switched_term(pc):
+            return "Term"
         for line in lines:
             m = re.fullmatch(r"_\d+ = discriminant\((_\d+)\);", line)
             if m is not None:
                 o = self.g.origin(m[1])
-                if o.startswith("term::TermArena::get("):
-                    return "Term"
                 if o.endswith(" as Compared).0: typing::judgments::Compared)"):
                     return "Compared"
         return None
