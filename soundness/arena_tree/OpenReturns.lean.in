@@ -1,10 +1,11 @@
 import ScopeObservations
 import ContextFormation
+import LambdaChecks
 import CallChildren
 import PairedRoutes
 import RuntimeGrantPaths
 
-namespace Omega.Strengthening.Runtime.OpenReturns
+namespace Omega.Strengthening.Runtime.@@MODULE@@
 open ArenaGrants StoredGraph CacheScope.Session ReturnSequence VariableWrites CallChildren
 open Omega.DriverFlow Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
 
@@ -33,8 +34,6 @@ def rules : RecordedScheduler.Rules := ⟨PairedRoutes.routes,PairedRoutes.frame
 def w : Key := @@WITNESS@@
 def g : Key := @@GOAL@@
 def u : Key := @@U@@
-def z : Key := @@ZERO@@
-def o : Key := @@ONE@@
 def result := (RecordedScheduler.accepts rules host w g positive).get (by decide)
 theorem accepted : RecordedScheduler.accepts rules host w g positive = some result := (Option.some_get _).symm
 
@@ -132,33 +131,22 @@ theorem at_final (member : (bs,h,k) ∈ DirectLambdaReturn.returns result.events
     (stack : Stack rd bs.reverse ctx) : PhysicalTyping rd sig ctx h k :=
   ContextReturns.return_at_final freshSound (by decide) replayed member stack
 
-abbrev A : Tm 0 := .univ 0
-abbrev B : Tm 1 := .var 0
-abbrev requested : Tm 0 := .pi A (.pi B (.var 1))
-abbrev submitted : Tm 0 := .lam A (.lam B (.var 0))
+abbrev identityType {n : Nat} : Tm n := .pi (.univ 0) (.pi (.var 0) (.var 1))
 
--- The same handle denotes the binder A in the annotation and x in the body.
--- At the body, its computed type and the requested type occupy different
--- rows. Both read as the outer variable in the two-binder context.
+@@CROSSING@@
+abbrev requested : Tm 0 := @@REQUESTED@@
+abbrev submitted : Tm 0 := @@SUBMITTED@@
+abbrev changed : Tm 0 := @@CHANGED@@
+
+private def view := (reindex rd (cells.map Prod.fst)).get (by decide)
+
 theorem checked : CheckedHandles rd sig w g ∧ Checks sig .empty submitted requested := by
-  have readA : Reads rd u (erase A) := .univ rfl
-  have readB : Reads rd z (erase B) := .var rfl
-  have first : Stack rd [u] ⟨1,.ext .empty A⟩ := .extend .empty readA
-  have second : Stack rd [z,u] ⟨2,.ext (.ext .empty A) B⟩ := .extend first readB
-  have outer := PhysicalTyping.at_reads (ctx:=⟨0,.empty⟩)
-    (at_final (bs:=[]) (h:=u) (k:=@@UTYPE@@) (by decide) .empty)
-    readA (show Reads rd @@UTYPE@@ (erase (.univ 1 : Tm 0)) from .univ rfl)
-  have inner := PhysicalTyping.at_reads (ctx:=⟨1,.ext .empty A⟩)
-    (at_final (bs:=[u]) (h:=z) (k:=u) (by decide) first)
-    readB (show Reads rd u (erase (.univ 0 : Tm 1)) from .univ rfl)
-  have body := PhysicalTyping.at_reads (ctx:=⟨2,.ext (.ext .empty A) B⟩)
-    (at_final (bs:=[u,z]) (h:=z) (k:=@@LIFTED@@) (by decide) second)
-    (show Reads rd z (erase (.var 0 : Tm 2)) from .var rfl)
-    (show Reads rd @@LIFTED@@ (erase (.var 1 : Tm 2)) from .var rfl)
-  have typing : Checks sig .empty submitted requested :=
-    ⟨_,.lam outer .refl (.lam inner .refl body),_,.refl,.refl⟩
-  exact ⟨⟨submitted,requested,.lam rfl readA (.lam rfl readB (.var rfl)),
-    .pi rfl readA (.pi rfl readB (.var rfl)),typing⟩,typing⟩
+  have roots := (LambdaChecks.public_check (v:=view) accepted rfl (fun mem stack => at_final mem stack) (by decide)).2
+  obtain ⟨t,T,witness,goal,typing⟩ := roots
+  have term : t = submitted := Reads.same_term witness (BetaReadback.follows_iff.mp (by decide))
+  have typeEq : T = requested := Reads.same_term goal (BetaReadback.follows_iff.mp (by decide))
+  subst t; subst T
+  exact ⟨⟨submitted,requested,witness,goal,typing⟩,typing⟩
 
 def caller : Rows := @@CALLER_ROWS@@
 def other : Rows := @@OTHER_ROWS@@
@@ -166,7 +154,6 @@ def callerGoal : Key := @@CALLER_GOAL@@
 def otherGoal : Key := @@OTHER_GOAL@@
 def grants : List Nat := @@GRANTS@@
 def used : List Nat := @@USED@@
-abbrev changed : Tm 0 := .pi A (.pi B (.univ 1))
 
 private def visits := (walk (physicalNext rd []) (cells.length + 1)
     [] (heapRoots [] w g)).get (by decide)
@@ -179,8 +166,8 @@ theorem wire_request :
     visits.val.filterMap (onlyOpaque (physicalRows [])) = used ∧ used = [] ∧ grants = [] ∧
     (∀ i d, sig i = some d → d.body = none → i ∈ grants) := by
   have distinct : requested ≠ changed := by intro eq; cases eq
-  refine ⟨.pi rfl (.univ rfl) (.pi rfl (.var rfl) (.var rfl)),
-    .pi rfl (.univ rfl) (.pi rfl (.var rfl) (.univ rfl)),distinct,by decide,?_,checked.2,
+  refine ⟨BetaReadback.follows_iff.mp (by decide),BetaReadback.follows_iff.mp (by decide),
+    distinct,by decide,?_,checked.2,
     by decide,rfl,rfl,?_⟩
   · intro i d absent; cases absent
   · intro i d absent; cases absent
@@ -192,4 +179,4 @@ theorem wire_request :
 #print axioms shift_calls
 #print axioms at_return
 #print axioms checked
-end Omega.Strengthening.Runtime.OpenReturns
+end Omega.Strengthening.Runtime.@@MODULE@@

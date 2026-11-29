@@ -108,6 +108,71 @@ theorem arena_handle_return (ok : reindex read ids = some v)
   (Compiled.decoded_reuse (physical_keys ok ds s limit scopes) wanted run
     (fun _ => previous_result ok past wanted) writes).2
 
+namespace StructuralRows
+open StoredGraph
+
+variable {read : Reader} {ids : List Key} {v : View ids} {ds : List (DeclRow (Fin ids.length))}
+
+-- Validate a structural comparison record by inspecting both physical trees.
+-- Missing keys fail, even when both are missing. Different keys may agree.
+private def sameTreeRows (g : Graph) : Nat → Fin g.size → Fin g.size → Bool
+  | 0,_,_ => false
+  | n+1,i,j =>
+    match g.sourceRow i,g.sourceRow j with
+    | .variable a,.variable b | .constant a,.constant b | .sort a,.sort b => a == b
+    | .pi a b,.pi c d | .lambda a b,.lambda c d | .apply a b,.apply c d =>
+      sameTreeRows g n (widen i a) (widen j c) && sameTreeRows g n (widen i b) (widen j d)
+    | _,_ => false
+
+private theorem sameTreeRows_iff (g : Graph) (i j : Fin g.size) (enough : i.val < fuel) :
+    sameTreeRows g fuel i j = true ↔ treeAt g i = treeAt g j := by
+  induction fuel generalizing i j with
+  | zero => omega
+  | succ n ih =>
+    have child (a : Fin i.val) (b : Fin j.val) :=
+      ih (widen i a) (widen j b) (show a.val < n by have := a.isLt; omega)
+    conv => rhs; lhs; rw [treeAt]
+    conv => rhs; rhs; rw [treeAt]
+    cases l : g.sourceRow i <;> cases r : g.sourceRow j <;> simp [sameTreeRows,l,r,child]
+
+def equalRows (v : View ids) (ds : List (DeclRow (Fin ids.length))) (left right : Key) : Bool :=
+  match rank ids left,rank ids right with
+  | some i,some j => sameTreeRows (v.graph ds) ids.length i j
+  | _,_ => false
+
+theorem equalRows_read (live : reindex read ids = some v)
+    (equal : equalRows v ds leftKey rightKey = true) (goal : Reads read rightKey t) : Reads read leftKey t := by
+  unfold equalRows at equal
+  split at equal
+  · rename_i i j left right
+    have trees := (sameTreeRows_iff (v.graph ds) (fuel:=ids.length) i j i.isLt).mp equal
+    have lhs := view_reads live ds i
+    have rhs := view_reads live ds j
+    rw [rank_sound left] at lhs
+    rw [rank_sound right] at rhs
+    rwa [trees,unique_read rhs goal] at lhs
+  · contradiction
+
+theorem equalRows_exact (live : reindex read ids = some v) (l : leftKey ∈ ids) (r : rightKey ∈ ids)
+    (lhs : Reads read leftKey a) (rhs : Reads read rightKey b) :
+    equalRows v ds leftKey rightKey = true ↔ a = b := by
+  constructor
+  · exact fun eq => unique_read lhs (equalRows_read live eq rhs)
+  · intro eq
+    let i : Fin ids.length := ⟨ids.idxOf leftKey,List.idxOf_lt_length_iff.mpr l⟩
+    let j : Fin ids.length := ⟨ids.idxOf rightKey,List.idxOf_lt_length_iff.mpr r⟩
+    have left : rank ids leftKey = some i := by simp [rank,handle,i,List.idxOf_lt_length_iff.mpr l]
+    have right : rank ids rightKey = some j := by simp [rank,handle,j,List.idxOf_lt_length_iff.mpr r]
+    simp only [equalRows,left,right]
+    apply (sameTreeRows_iff (v.graph ds) (fuel:=ids.length) i j i.isLt).mpr
+    have aRead := view_reads live ds i
+    have bRead := view_reads live ds j
+    rw [rank_sound left] at aRead
+    rw [rank_sound right] at bRead
+    exact (unique_read aRead lhs).trans (eq.trans (unique_read rhs bRead))
+
+end StructuralRows
+
 #print axioms physical_keys
 #print axioms arena_handle_return
 #print axioms physical_typing_iff

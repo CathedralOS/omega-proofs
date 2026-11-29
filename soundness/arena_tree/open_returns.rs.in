@@ -3,14 +3,14 @@ fn main() {
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let zero = arena.insert(Term::Variable(0));
     let one = arena.insert(Term::Variable(1));
-    let goal_body = arena.insert(Term::Pi { domain: zero, codomain: one });
+    @@TYPES@@
     let goal = arena.insert(Term::Pi { domain: u, codomain: goal_body });
-    let inner = arena.insert(Term::Lambda { domain: zero, body: zero });
+    let inner = arena.insert(Term::Lambda { domain: annotation, body: zero });
     let witness = arena.insert(Term::Lambda { domain: u, body: inner });
     let context = Context::empty();
     let mut budget = Budget::default();
-    println!("open roots {} {} {} {} {} {} {}", key(u), key(zero), key(one),
-             key(goal_body), key(goal), key(inner), key(witness));
+    let roots: Vec<_> = [u, zero, one].into_iter().chain(extra).chain([goal_body, goal, inner, witness]).collect();
+    println!("open roots {}", roots.into_iter().map(key).collect::<Vec<_>>().join(" "));
     let mut seen = Vec::new();
     for h in [goal, witness] { emit(&arena, h, &mut seen); }
     println!("open entry {} {}", arena.len(), budget.remaining());
@@ -18,13 +18,13 @@ fn main() {
     mathematical_kernel::check_type(&mut arena, &context, witness, goal, &mut budget).unwrap();
     @@END@@
     println!("open checked {} {}", arena.len(), budget.remaining());
-    let bad_inner = arena.insert(Term::Lambda { domain: zero, body: one });
+    let bad_inner = arena.insert(Term::Lambda { domain: annotation, body: one });
     let bad_witness = arena.insert(Term::Lambda { domain: u, body: bad_inner });
     let error = mathematical_kernel::check_type(
         &mut arena, &context, bad_witness, goal, &mut Budget::default()).unwrap_err();
     let CoreError::TypeMismatch { expected, actual } = error else {
         panic!("expected a type mismatch at the changed lambda body: {error:?}");
     };
-    assert_eq!((expected, actual), (one, u));
+    assert_eq!((expected, actual), (expected_body, u));
     println!("open mismatch {} {}", key(expected), key(actual));
 }

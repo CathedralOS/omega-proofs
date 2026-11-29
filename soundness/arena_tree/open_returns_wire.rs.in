@@ -8,7 +8,7 @@
     let closure = certificate_assumption_closure(&arena, &certificate);
     let bytes = encode_mathematical_certificate(&arena, &certificate).unwrap();
     let actual = ProofTerm::Mathematical {
-        type_identity: "polymorphic-identity".into(),
+        type_identity: "@@IDENTITY@@".into(),
         certificate: bytes,
     };
     let granted = BTreeSet::new();
@@ -19,10 +19,7 @@
     let u1 = caller.insert(Term::Sort(Sort::Type(Level::Constant(1))));
     let bound = caller.insert(Term::Variable(0));
     let sort = caller.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-    let other_body = caller.insert(Term::Pi { domain: bound, codomain: u1 });
-    let other = caller.insert(Term::Pi { domain: sort, codomain: other_body });
-    let requested_body = caller.insert(Term::Pi { domain: bound, codomain: earlier });
-    let requested = caller.insert(Term::Pi { domain: sort, codomain: requested_body });
+    @@CALLER@@
     assert_ne!(requested, goal);
     for root in [requested, other] {
         let ty = infer_type(&mut caller, &Context::empty(), root, &mut Budget::default()).unwrap();
@@ -34,10 +31,10 @@
     assert_eq!(mathematical_carrier_key(&arena, &certificate).unwrap(), required);
     assert_ne!(required, wrong);
 
-    verify_mathematical_proof_actual(&actual, "polymorphic-identity", &required, &granted,
+    verify_mathematical_proof_actual(&actual, "@@IDENTITY@@", &required, &granted,
         &mut Budget::default()).unwrap();
     assert!(matches!(
-        verify_mathematical_proof_actual(&actual, "polymorphic-identity", &wrong, &granted,
+        verify_mathematical_proof_actual(&actual, "@@IDENTITY@@", &wrong, &granted,
             &mut Budget::default()),
         Err(MathematicalProofActualError::KernelCarrierMismatch)
     ));

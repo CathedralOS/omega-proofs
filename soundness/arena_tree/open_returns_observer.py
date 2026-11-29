@@ -6,7 +6,7 @@ import json
 import shutil
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import verify
@@ -18,6 +18,9 @@ from soundness.arena_tree import scope_observer as scope
 HERE = Path(__file__).resolve().parent
 require = journal.require
 CURRENT = "c743869f90d4947077b25beef06319d0c6d82036"
+UPDATED = "3920009ee56c79107fff458c418b37316bd48e56"
+OPEN = "open_identity"
+CLOSED = "closed_dependent"
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,7 @@ class Capture:
     exit: current.Endpoint
     events: tuple
     return_rows: tuple
+    return_summaries: tuple
     opens: tuple[Open, ...]
     variables: tuple[Variable, ...]
     base: tuple
@@ -99,16 +103,37 @@ def scratch(compiler, work):
     return kernel
 
 
-def client(observed, *, collapsed=False, wire=False):
+def client(observed, *, collapsed=False, wire=False, fixture=OPEN):
     ordinary = (HERE / scope.SOURCE).read_text(encoding="utf8")
     helpers = ordinary[: ordinary.index("fn declaration_case()")]
     helpers = helpers.replace('include!("binder_writes.rs");', "")
     program = (HERE / "open_returns.rs.in").read_text(encoding="utf8")
+    require(fixture in (OPEN, CLOSED), "unknown public check fixture")
+    program = scope.replace_once(
+        program,
+        "@@TYPES@@",
+        (HERE / f"{fixture}_types.rs.in").read_text(encoding="utf8"),
+    )
     if wire:
+        request = (
+            (HERE / "open_returns_wire.rs.in")
+            .read_text(encoding="utf8")
+            .replace(
+                "@@IDENTITY@@",
+                "polymorphic-identity"
+                if fixture == OPEN
+                else "closed-dependent-identity",
+            )
+        )
+        request = scope.replace_once(
+            request,
+            "@@CALLER@@",
+            (HERE / f"{fixture}_caller.rs.in").read_text(encoding="utf8"),
+        )
         program = scope.replace_once(
             program,
             "@@END@@",
-            "@@END@@\n" + (HERE / "open_returns_wire.rs.in").read_text(encoding="utf8"),
+            "@@END@@\n" + request,
         )
     if collapsed:
         call = "mathematical_kernel::check_type(&mut arena, &context, witness, goal, &mut budget)"
@@ -145,13 +170,14 @@ def client(observed, *, collapsed=False, wire=False):
     )
 
 
-def measure(compiler, out):
+def measure(compiler, out, *, fixture=OPEN):
     revision, tree = subprocess.check_output(
         ["git", "-C", compiler, "rev-parse", "HEAD", f"HEAD:{scope.KERNEL.as_posix()}"],
         text=True,
     ).splitlines()
     require(
-        revision in (current.RESTORED, CURRENT) and tree == current.KERNEL_TREE,
+        revision in (current.RESTORED, CURRENT, UPDATED)
+        and tree == current.KERNEL_TREE,
         "unexpected compiler revision for the open variable check",
     )
     subprocess.run(
@@ -177,7 +203,7 @@ def measure(compiler, out):
         for name, kernel in (
             ("public", compiler / scope.KERNEL),
             ("observed", copy),
-            ("collapsed", copy),
+            ("collapsed" if fixture == OPEN else "scoped-closed", copy),
             ("wire", compiler / scope.KERNEL),
         ):
             if name == "collapsed":
@@ -190,14 +216,26 @@ def measure(compiler, out):
                     "self.types.get(&(InferenceScope(1), term)).copied()",
                 )
                 typing.write_text(altered, encoding="utf8")
+            if name == "scoped-closed":
+                # Make closed terms look open under every binder. The valid proof
+                # still passes, but its two dependent Pi lookups must now miss.
+                typing = kernel / "typing.rs"
+                old = "let closed = arena.required_bindings(term) == Some(0);"
+                altered = scope.replace_once(
+                    typing.read_text(encoding="utf8"),
+                    old,
+                    old[:-1] + " && context.bindings.is_empty();",
+                )
+                typing.write_text(altered, encoding="utf8")
             p = work / name
             p.mkdir()
             shutil.copyfile(HERE / "ordinary_row.rs", p / "ordinary_row.rs")
             (p / "client.rs").write_text(
                 client(
-                    name == "observed",
+                    name in ("observed", "scoped-closed"),
                     collapsed=name == "collapsed",
                     wire=name == "wire",
+                    fixture=fixture,
                 ),
                 encoding="utf8",
             )
@@ -257,13 +295,14 @@ def aligned_scopes(base, opened):
         previous = s.edges
 
 
-def capture(public, observed, wire_output=None):
+def capture_session(public, observed):
     lines = observed.splitlines()
     base, _, _ = journal.replay_forest(
         [l for l in lines if l.startswith((scope.MARK, journal.MARK))]
     )
     endpoints, events, opened, variables, returned, ordinary = {}, [], [], [], [], []
     all_heaps = []
+    return_summaries = []
     lookup, shifts = None, {}
     at = 0
     while at < len(lines):
@@ -282,6 +321,7 @@ def capture(public, observed, wire_output=None):
                 "return heap names another cache result",
             )
             returned.append(rows)
+            return_summaries.append(summaries)
             all_heaps.append((rows, summaries))
             continue
         if line.startswith("open shift "):
@@ -321,10 +361,10 @@ def capture(public, observed, wire_output=None):
                 "variable selected the wrong physical annotation",
             )
             tag, args = v.before[v.stored]
-            if tag == "univ":
+            if tag == "univ" or (tag == "pi" and all_heaps[-2][1][v.stored][0] == 0):
                 require(
                     v.output == v.stored and v.after == v.before,
-                    "shift changed a literal annotation",
+                    "shift changed a closed annotation",
                 )
             else:
                 require(
@@ -373,31 +413,19 @@ def capture(public, observed, wire_output=None):
     (roots,) = (
         scope.keys(l.split()[2:]) for l in ordinary if l.startswith("open roots ")
     )
-    u, zero, one, body_type, goal, body, witness = roots
-    fixture = {
-        u: ("univ", (0,)),
-        zero: ("var", (0,)),
-        one: ("var", (1,)),
-        body_type: ("pi", (zero, one)),
-        goal: ("pi", (u, body_type)),
-        body: ("lam", (zero, zero)),
-        witness: ("lam", (u, body)),
-    }
+    witness, goal = entry.witness, entry.goal
     require(
-        entry.rows == fixture
-        and (entry.witness, entry.goal) == (exit.witness, exit.goal) == (witness, goal)
-        and len(base) == 0
+        (exit.witness, exit.goal) == (witness, goal)
+        and not base
         and entry.declarations == exit.declarations == (),
-        "physical roots are not the closed polymorphic identity",
+        "changed public check, signature or context",
     )
 
     def header(phase, e):
         return f"open {phase} {len(e.rows)} {e.budget}"
 
     require(
-        header("entry", entry) in ordinary
-        and header("checked", exit) in ordinary
-        and f"open mismatch {one[0]} {one[1]} {u[0]} {u[1]}" in ordinary,
+        header("entry", entry) in ordinary and header("checked", exit) in ordinary,
         "public positive or negative endpoint changed",
     )
     yes = scheduler.Atom("checked", ())
@@ -444,6 +472,43 @@ def capture(public, observed, wire_output=None):
             ),
             "cache did not store the returned shift handle",
         )
+    return Capture(
+        tuple(roots),
+        entry,
+        exit,
+        tuple(events),
+        tuple(returned),
+        tuple(return_summaries),
+        tuple(opened),
+        tuple(variables),
+        base,
+        run,
+    )
+
+
+def capture(public, observed, wire_output=None):
+    case = capture_session(public, observed)
+    u, zero, one, body_type, goal, body, witness = case.roots
+    fixture = {
+        u: ("univ", (0,)),
+        zero: ("var", (0,)),
+        one: ("var", (1,)),
+        body_type: ("pi", (zero, one)),
+        goal: ("pi", (u, body_type)),
+        body: ("lam", (zero, zero)),
+        witness: ("lam", (u, body)),
+    }
+    require(
+        case.entry.rows == fixture
+        and (case.entry.witness, case.entry.goal) == (witness, goal),
+        "physical roots are not the closed polymorphic identity",
+    )
+    require(
+        f"open mismatch {one[0]} {one[1]} {u[0]} {u[1]}" in public.splitlines(),
+        "changed bad-witness type mismatch",
+    )
+    lookups = [(i, e) for i, e in enumerate(case.events) if e.kind in ("miss", "hit")]
+    variables = case.variables
     varzero = [
         (e.kind, e.key[0], e.bindings, e.result) for _, e in lookups if e.key[1] == zero
     ]
@@ -459,20 +524,11 @@ def capture(public, observed, wire_output=None):
         ),
         "check did not distinguish the same open variable under two binders",
     )
-    return Capture(
-        tuple(roots),
-        entry,
-        exit,
-        tuple(events),
-        tuple(returned),
-        tuple(opened),
-        tuple(variables),
-        base,
-        run,
-        wire_capture(public, wire_output, witness, goal)
-        if wire_output is not None
-        else None,
-    )
+    if wire_output is not None:
+        wire = wire_capture(public, wire_output, witness, goal)
+        verify_request(wire, case.entry, goal)
+        case = replace(case, wire=wire)
+    return case
 
 
 def run(compiler, out):
@@ -539,27 +595,47 @@ def wire_capture(public, output, witness, goal):
         read_request(verdict) for verdict in ("accepted", "KernelCarrierMismatch")
     )
 
-    def identity(request, last):
-        root, cells, _ = request
-        tag, (u, pi) = cells[root]
-        inner, (bound, cod) = cells[pi]
-        return tag == inner == "pi" and cells == {
-            root: ("pi", (u, pi)),
-            pi: ("pi", (bound, cod)),
-            u: ("univ", (0,)),
-            bound: ("var", (0,)),
-            cod: last,
-        }
-
     require(
-        at == end
-        and accepted[2] != other[2]
-        and accepted[0] != other[0]
-        and identity(accepted, ("var", (1,)))
-        and identity(other, ("univ", (1,))),
-        "wire check did not distinguish the changed inner codomain",
+        at == end and accepted[2] != other[2] and accepted[0] != other[0],
+        "wire changed requests or their canonical keys",
     )
     return Wire(w, g, 0, (), (), *accepted, *other)
+
+
+def request_tree(cells, root):
+    """Decode the rows emitted by the independent caller, visiting shared children in either context."""
+    seen = set()
+
+    def read(h, path):
+        require(h in cells and h not in path, "invalid physical request tree")
+        tag, args = cells[h]
+        seen.add(h)
+        if tag in ("univ", "var"):
+            return tag, args[0]
+        require(tag == "pi", "unexpected requested theorem constructor")
+        return tag, *(read(k, path | {h}) for k in args)
+
+    term = read(root, set())
+    return term, seen
+
+
+def verify_request(wire, entry, goal):
+    real, _ = request_tree(entry.rows, goal)
+    caller, seen = request_tree(wire.caller_rows, wire.caller_goal)
+    wrong, seen_wrong = request_tree(wire.wrong_rows, wire.wrong_goal)
+    require(
+        caller == real
+        and set(wire.caller_rows) == seen
+        and set(wire.wrong_rows) == seen_wrong,
+        "caller did not reconstruct the receiver goal",
+    )
+    outer, a, (inner, b, c) = caller
+    require(
+        outer == inner == "pi"
+        and c != ("univ", 1)
+        and wrong == ("pi", a, ("pi", b, ("univ", 1))),
+        "wire check did not distinguish the changed inner codomain",
+    )
 
 
 def controls(public, observed):
@@ -617,6 +693,7 @@ def save(case):
         "exit": endpoint(case.exit),
         "events": [{**asdict(e), "table": list(e.table.items())} for e in case.events],
         "return_rows": [rows(r) for r in case.return_rows],
+        "return_summaries": [rows(s) for s in case.return_summaries],
         "opens": [asdict(o) for o in case.opens],
         "variables": [
             {**asdict(v), "before": rows(v.before), "after": rows(v.after)}

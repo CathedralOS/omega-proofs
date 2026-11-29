@@ -1,0 +1,44 @@
+def dependent : Key := @@DEPENDENT@@
+private def writer := records[@@WRITE_INDEX@@]'(by decide)
+private def hit := records[@@HIT_INDEX@@]'(by decide)
+private def earlier := records.take @@HIT_INDEX@@
+private def tailRows := records.drop (@@HIT_INDEX@@+1)
+
+-- Rust selected scope zero on both calls. The first write was under the
+-- outer binder and the next lookup was under two. Extract the writer's
+-- uniform typing from the actual successful hit, then retain it in its heap.
+theorem crossed_contexts :
+    writer.kind = .store ∧ hit.kind = .hit ∧ writer.scope = 0 ∧ hit.scope = 0 ∧
+    writer.term = dependent ∧ hit.term = dependent ∧ writer.result = hit.result ∧
+    writer.bindings = [u] ∧ hit.bindings = [u,dependent] ∧
+    Uniform hit.read sig dependent hit.result := by
+  have cut : records = earlier ++ hit :: tailRows := rfl
+  obtain ⟨w,seen,_,_,term,_,usable⟩ :=
+    ContextReturns.hit_origin (sig:=sig) (cut ▸ freshSound) (cut ▸ replayed) (show hit.kind = .hit from rfl)
+  have found : w ∈ earlier.filter (fun r => r.term == hit.term) := List.mem_filter.mpr ⟨seen,beq_iff_eq.mpr term⟩
+  have unique : earlier.filter (fun r => r.term == hit.term) = [writer] := rfl
+  rw [unique,List.mem_singleton] at found
+  subst w
+  have uniform := usable.resolve_left (by decide : writer.bindings ≠ hit.bindings)
+  have kept : Reader.Keeps writer.read hit.read := Reader.rows_kept (by rfl)
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,uniform.retain kept⟩
+
+private def metadata : List (Key × Option Nat) := @@WRITER_BOUNDS@@
+
+-- The generation-bearing closure summaries were sampled at the writer.
+-- Check their child bounds in that heap before using the reported zero.
+theorem writer_type :
+    Reads writer.read writer.term (erase (identityType : Tm 0)) ∧
+    Reads writer.read writer.result (erase (.univ 1 : Tm 0)) ∧ Synth sig .empty identityType (.univ 1) := by
+  have seen : writer ∈ records := List.getElem_mem _
+  obtain ⟨ctx,_,_,typed,_,_⟩ := at_return writer seen
+  have observed : ClosedFormation.observed writer.rows (ClosedFormation.slotsOf metadata) writer.term writer.result = true := by decide
+  obtain ⟨t,T,source,result,judgment⟩ :=
+    ClosedFormation.closed_synthesis (ClosedFormation.check_of_stored observed) typed
+  have subjectEq : t = identityType := Reads.same_term source (BetaReadback.follows_iff.mp (by decide))
+  have resultEq : T = .univ 1 := Reads.same_term result (BetaReadback.follows_iff.mp (by decide))
+  subst t; subst T
+  exact ⟨source,result,judgment⟩
+
+#print axioms writer_type
+#print axioms crossed_contexts
