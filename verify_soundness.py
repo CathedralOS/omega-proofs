@@ -32,6 +32,7 @@ from soundness.arena_tree.runtime_check import check as check_runtime_readback
 from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
 from soundness.driver_flow.check import check as check_driver_flow
+from soundness.parametric_constant.check import check as check_parametric_constant
 from soundness.inference_cache.session_check import check_session_cache
 from soundness.index_family.check import check as check_index_family
 from soundness.index_receiver.check import check as check_index_receiver
@@ -110,6 +111,7 @@ def checks():
     print(f"Soundness evidence: {out}", flush=True)
     check_reduction(lean, verify.COMPILER, out / "reduction")
     check_dependent(lean, out / "dependent")
+    check_parametric_constant(lean, verify.COMPILER, out / "parametric-constant")
     check_driver_flow(lean, verify.COMPILER, out / "driver-flow")
     beta = ROOT / "soundness" / "reduction" / "Beta.lean"
     report = verify.run([lean, "-DwarningAsError=true", beta])
