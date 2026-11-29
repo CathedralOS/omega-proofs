@@ -41,7 +41,7 @@ class Port:
     lean_type: str = ""
     run_source: bool = False
     inventory_module: str = ""
-    compiled_ring_equation: bool = False
+    compiled_integer_form: str = ""
 
 
 def product_ports():
@@ -1515,12 +1515,32 @@ def fixed_width_ring_ports():
                 for name in names.split():
                     yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
                                source_directory="FixedWidth.ring", source_name=f"{scalar}.omg",
-                               axiom_dependencies=axioms, compiled_ring_equation=True)
+                               axiom_dependencies=axioms, compiled_integer_form="equation")
+
+
+def fixed_width_cancellation_ports():
+    laws = (
+        (("propext",), "add_eq_left add_eq_right add_left_inj add_right_inj eq_sub_iff_add_eq "
+         "left_eq_add right_eq_add sub_eq_iff_eq_add sub_left_inj"),
+        (("propext", "Quot.sound"), "neg_inj neg_ne_zero sub_right_inj"),
+    )
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar in ((f"Int{width}", f"i{width}"), (f"UInt{width}", f"u{width}")):
+            for axioms, names in laws:
+                for name in names.split():
+                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
+                               source_directory="FixedWidth.ring", source_name=f"{scalar}_cancellation.omg",
+                               source_dependencies=(f"{scalar}.omg",), axiom_dependencies=axioms,
+                               compiled_integer_form="equivalence")
 
 
 def check_ring_statement(port, report, source):
     row = compiled_statement(port, report)
     scalar = row["scalar"]
+    if row["form"] != port.compiled_integer_form:
+        raise RuntimeError(f"Lean statement has unexpected form for {port.name}")
+    if port.compiled_integer_form == "equivalence":
+        return check_cancellation_directions(port, row, source)
     if port.source_name != f"{scalar}.omg":
         raise RuntimeError(f"Omega carrier differs from Lean for {port.name}")
     parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
@@ -1530,6 +1550,28 @@ def check_ring_statement(port, report, source):
         raise RuntimeError(f"Omega modular equation differs from Lean for {port.name}")
     return [NegativeControl(header, prefix + f"({row['right']} +% 1{scalar})",
                             (f"cannot prove ensures contract for exit from {port.lean_theorem} at statement",))]
+
+
+def check_cancellation_directions(port, row, source):
+    scalar = row["scalar"]
+    parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
+    left, right = row["left"], row["right"]
+    reverse = ("backward", right, left)
+    if port.lean_theorem == "neg_ne_zero":
+        # Lean checks the contrapositive bridge for these decidable equalities.
+        if left.count(" != ") != 1 or right.count(" != ") != 1:
+            raise RuntimeError(f"Expected two disequalities for {port.name}")
+        reverse = ("backward_contrapositive", left.replace(" != ", " == "), right.replace(" != ", " == "))
+    controls = []
+    for direction, premise, conclusion in (("forward", left, right), reverse):
+        name = f"{port.lean_theorem}_{direction}"
+        prefix = f"public machine {name}({parameters})\nrequires {premise}\nensures "
+        header = prefix + conclusion
+        if source.count(header + "\n{") != 1:
+            raise RuntimeError(f"Omega {direction} implication differs from Lean for {port.name}")
+        controls.append(NegativeControl(header, prefix + f"!{conclusion}",
+                                        (f"cannot prove ensures contract for exit from {name} at statement",)))
+    return controls
 
 
 def fixed_width_bound_ports():
@@ -2272,6 +2314,7 @@ PORTS = (
     *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
     *fixed_width_ring_ports(),
+    *fixed_width_cancellation_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(
@@ -2759,7 +2802,7 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     controls = port.controls
     if port.compiled_boolean_form:
         controls = check_boolean_statement(port, lean_report, text)
-    elif port.compiled_ring_equation:
+    elif port.compiled_integer_form:
         controls = check_ring_statement(port, lean_report, text)
     else:
         dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
