@@ -113,6 +113,9 @@ fn apply_all(a: &mut TermArena, n: u32, wrong_last: bool) -> TermHandle {
     }
     f
 }
+#[path = "support/open_arguments.rs"]
+mod open_arguments;
+
 fn main() {
     let id = |a: &mut TermArena| plain(a, Term::Two, Term::Variable(0));
     let id_type = |a: &mut TermArena| arrow(a, Term::Two, Term::Two);
@@ -198,5 +201,6 @@ fn main() {
             Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
         ));
     }
+    open_arguments::check();
     println!("Direct and nested lambda applications: 38 public receiver decisions matched.");
 }

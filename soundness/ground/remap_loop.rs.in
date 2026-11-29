@@ -1,18 +1,19 @@
 #[verifier::exec_allows_no_decreases_clause]
 #[verifier::loop_isolation(false)]
 #[verifier::rlimit(50)]
-pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Result<Handle,()>)
-    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,root),closed_argument(old(s),x)
+fn walk(s:&mut TermArena,root:Handle,scope:u32,op:Operation)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,root),operation_ready(&old(s).terms,op)
     ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
-        leaf_identity(&old(s).terms,root,scope,x).is_some() ==> *final(s)==*old(s) && r.is_ok(),
+        (old(s).entry(root) matches Some(v) && v.1<=scope) ==> *final(s)==*old(s) && r==Ok(root),
+        leaf_identity(old(s),root,scope,op).is_some() ==> *final(s)==*old(s) && r.is_ok(),
         forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
         r matches Ok(h) ==> known(&final(s).terms,h) &&
-            view(&final(s).terms,h)==wanted(&old(s).terms,root,scope as nat,view(&old(s).terms,x)) &&
-            (leaf_identity(&old(s).terms,root,scope,x) matches Some(id) ==> h==id)
+            view(&final(s).terms,h)==wanted(&old(s).terms,root,scope as nat,meaning(&old(s).terms,op)) &&
+            (leaf_identity(old(s),root,scope,op) matches Some(id) ==> h==id)
 {
     broadcast use {vstd::std_specs::hash::group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
-    let ghost start=s.terms;let ghost arg=view(&start,x);let ghost goal=wanted(&start,root,scope as nat,arg);
-    let ghost exact=leaf_identity(&start,root,scope,x);
+    let ghost start=s.terms;let ghost arg=meaning(&start,op);let ghost goal=wanted(&start,root,scope as nat,arg);
+    let ghost exact=leaf_identity(s,root,scope,op);
     if permits_skip(s,root,scope,Ghost(arg)){return Ok(root);}
     let mut pending=vec![Work::Enter{term:root,scope}];
     let mut results=Vec::<Value>::new();
@@ -21,7 +22,7 @@ pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Resul
         assert(pending@ =~= p.push(Work::Enter{term:root,scope}));
         assert(values(results@) =~= v);assert(v.push(goal) =~= seq![goal]);enter(&start,arg,p,v,root,scope,goal);}
     loop
-        invariant allocation_ready(&s.terms),variable_bounds(s),s.terms.keeps(&start),closed_argument(s,x),view(&s.terms,x)==arg,
+        invariant allocation_ready(&s.terms),variable_bounds(s),s.terms.keeps(&start),operation_ready(&s.terms,op),meaning(&s.terms,op)==arg,
             forall|k:Handle| #[trigger] start.live(k) ==> s.entry(k)==old(s).entry(k),
             vstd::std_specs::hash::hash_map_inv(&mapped),memo_good(&start,&s.terms,arg,mapped@),
             valid_values(&s.terms,results@),completes(&start,arg,pending@,values(results@),goal),
@@ -53,7 +54,7 @@ pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Resul
                     let slots=s.represented_row(term).ordered_edges();
                     let ghost es=edges(&read(&start,term).unwrap());
                     if slots.is_empty() {
-                        let r=leaf(s,term,scope,x);
+                        let r=leaf(s,term,scope,op);
                         proof {keeps_transitive(&start,&before.terms,&s.terms);}
                         r?
                     } else {
@@ -113,7 +114,7 @@ pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Resul
         };
         proof {
             keeps_transitive(&start,&before.terms,&s.terms);
-            keep_argument(&before,s,x);
+            keep_operation(&before.terms,&s.terms,op);
             retain_values(&start,&before.terms,&s.terms,arg,results@,mapped@);
             assert(result.tree@==expect);assert(backed(&s.terms,result));
             pushed(results@,result);
@@ -121,4 +122,32 @@ pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Resul
         mapped.insert(encoded,Memo{term:Ghost(term),scope:Ghost(scope),value:result});
         results.push(result);
     }
+}
+#[verifier::exec_allows_no_decreases_clause]
+fn shift(s:&mut TermArena,x:Handle,cutoff:u32,amount:u32)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,x)
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        (amount==0 || closed_argument(old(s),x)) ==> *final(s)==*old(s) && r==Ok(x),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(h) ==> known(&final(s).terms,h) &&
+            view(&final(s).terms,h)==rewrite(view(&old(s).terms,x),Rewrite::Lift(amount as nat),cutoff as nat)
+{
+    if amount==0 {return Ok(x);}
+    proof {if atom_of(Some(view(&s.terms,x))).is_some() {
+        root_equation(&s.terms,x);reveal(edges);assert(leaf_identity(s,x,cutoff,Operation::Shift(amount))==Some(x));}}
+    walk(s,x,cutoff,Operation::Shift(amount))
+}
+pub(super) fn replace(s:&mut TermArena,root:Handle,scope:u32,x:Handle)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,root),known(&old(s).terms,x)
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        leaf_identity(old(s),root,scope,Operation::Substitute(x)).is_some() ==> *final(s)==*old(s) && r.is_ok(),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(h) ==> known(&final(s).terms,h) &&
+            no_dummy(view(&final(s).terms,h)) &&
+            view(&final(s).terms,h)==rewrite(view(&old(s).terms,root),Rewrite::Replace(view(&old(s).terms,x)),scope as nat) &&
+            (leaf_identity(old(s),root,scope,Operation::Substitute(x)) matches Some(id) ==> h==id)
+{
+    let h=walk(s,root,scope,Operation::Substitute(x))?;
+    proof {witness_valid(&s.terms,h);let w=witness(&s.terms,h);represented_no_dummy(&s.terms,h,w.0,w.1);}
+    Ok(h)
 }

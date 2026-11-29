@@ -231,4 +231,9 @@ def controls(verus, compiler, base, out):
         not in observed.splitlines()
     ):
         raise ValueError(observed)
+    if (
+        "Open replacements: 8 public receiver decisions matched."
+        not in observed.splitlines()
+    ):
+        raise ValueError(observed)
     (out / "compiled.log").write_text(observed, encoding="utf8")

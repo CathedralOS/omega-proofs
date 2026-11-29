@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from soundness.application.check import change
+from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL
 from soundness.ground.driver import matching
 from soundness.ground.product_frames import exact
@@ -35,7 +35,18 @@ def module(compiler, mutation=None):
         + ("0" if "mapped.get(&(term, 0))" in projected else "scope")
         + ")){values.push(result);continue;}",
     )
-    exact(source, "std::cmp::Ordering::Equal=>Ok(shift(arena,argument,0,scope)),")
+    exact(source, "remap(arena,term,cutoff,Remapping::Shift{amount})")
+    exact(source, "remap(arena,body,0,Remapping::Substitute{argument})")
+    comparison, increment = one(
+        source,
+        r"\(Self::Shift \{ amount \}, Term::Variable\(index\)\) if \*index (>=|>) scope => \{\s*"
+        r'let index = index\.checked_add\((amount|0)\)\.expect\("variable shift overflow"\);\s*'
+        r"Ok\(arena\.insert\(Term::Variable\(index\)\)\)\s*\}",
+    )
+    cutoff, amount = one(
+        source,
+        r"std::cmp::Ordering::Equal => Ok\(shift\(arena, argument, (0|scope), (scope|0)\)\),",
+    )
     exact(source, "let index=index-1;Ok(arena.insert(Term::Variable(index)))")
     exact(
         source,
@@ -69,12 +80,20 @@ def module(compiler, mutation=None):
     def template(name):
         return (HERE / name).read_text(encoding="utf8")
 
+    leaf = template("remap_storage.rs.in")
+    for name, value in (
+        ("CUTOFF", cutoff),
+        ("AMOUNT", amount),
+        ("COMPARISON", comparison),
+        ("INCREMENT", increment),
+    ):
+        leaf = change(leaf, "@@" + name + "@@", value)
     return (
         "\nverus! {\n"
         + template("structural_substitution.rs.in")
         + "\n}\nmod physical_remap {use super::*;verus! {\n"
         + template("remap_state.rs.in")
-        + template("remap_storage.rs.in")
+        + leaf
         + body
         + "\n}}\nverus! {\n"
         + template("remap_telescopes.rs.in")
@@ -126,7 +145,43 @@ def controls(verus, compiler, program, out):
     ):
         verdict = change(program, good, module(compiler, (before, after)))
         verify_case(
-            verus, out, name, verdict, msg, module="physical_remap", function="replace"
+            verus, out, name, verdict, msg, module="physical_remap", function="walk"
+        )
+    for name, before, after, diagnostic in (
+        (
+            "capture_the_open_replacement",
+            "shift(arena, argument, 0, scope)",
+            "shift(arena, argument, 0, 0)",
+            "assert(view(&s.terms,id)==wanted",
+        ),
+        (
+            "borrow_the_outer_cutoff",
+            "shift(arena, argument, 0, scope)",
+            "shift(arena, argument, scope, scope)",
+            "assert(view(&s.terms,id)==wanted",
+        ),
+        (
+            "skip_the_first_free_variable",
+            "if *index >= scope",
+            "if *index > scope",
+            "postcondition not satisfied",
+        ),
+        (
+            "forget_the_shift_amount",
+            "index.checked_add(amount)",
+            "index.checked_add(0)",
+            "assert(view(&s.terms,id)==wanted",
+        ),
+    ):
+        verdict = change(program, good, module(compiler, (before, after)))
+        verify_case(
+            verus,
+            out,
+            name,
+            verdict,
+            diagnostic,
+            module="physical_remap",
+            function="leaf",
         )
     before = "required=previous.max(child_bound.saturating_sub(binders));"
     verify_case(

@@ -1,24 +1,13 @@
 pub(super) open spec fn closed_argument(s:&TermArena,h:Handle)->bool{
     known(&s.terms,h) && ((s.entry(h) matches Some(v) && v.1==0) || atom_of(Some(view(&s.terms,h))).is_some())
 }
-proof fn keep_argument(before:&TermArena,now:&TermArena,h:Handle)
-    requires closed_argument(before,h),now.terms.keeps(&before.terms),
-        forall|k:Handle| #[trigger] before.terms.live(k) ==> before.entry(k)==now.entry(k)
-    ensures closed_argument(now,h),view(&before.terms,h)==view(&now.terms,h)
-{old_witness(&before.terms,&now.terms,h);known_is_live(&before.terms,h);}
-fn shift_closed(s:&TermArena,h:Handle,amount:u32)->(r:Handle)
-    requires closed_argument(s,h)
-    ensures r==h
-{
-    if amount==0 {return h;}
-    if s.required_bindings(h)==Some(0) {return h;}
-    let row=s.represented_row(h);
-    proof {root_equation(&s.terms,h);}
-    match row {Term::Two|Term::TwoZero|Term::TwoOne|Term::Empty|Term::Sort(_)=>h,_=>unreachable!()}
-}
-fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(x):Ghost<Tree>)->(r:bool)
+proof fn keep_operation(before:&Arena,now:&Arena,op:Operation)
+    requires operation_ready(before,op),now.keeps(before)
+    ensures operation_ready(now,op),meaning(before,op)==meaning(now,op)
+{if let Operation::Substitute(h)=op {old_witness(before,now,h);}}
+fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(x):Ghost<Rewrite>)->(r:bool)
     requires known(&s.terms,h),variable_bounds(s)
-    ensures r ==> wanted(&s.terms,h,d as nat,x)==view(&s.terms,h),
+    ensures r==(s.entry(h) matches Some(v) && v.1<=d),r ==> wanted(&s.terms,h,d as nat,x)==view(&s.terms,h),
         r ==> !(read(&s.terms,h) matches Some(Term::Variable(i)) && i>=d)
 {
     let r=match s.required_bindings(h) {Some(n)=>n<=d,None=>false};
@@ -40,23 +29,35 @@ fn insert(s:&mut TermArena,t:Term)->(r:Result<Handle,()>)
     proof {inserted_tree(&before,&s.terms,t,h);}
     Ok(h)
 }
-fn leaf(s:&mut TermArena,h:Handle,scope:u32,x:Handle)->(r:Result<Value,()>)
+#[verifier::exec_allows_no_decreases_clause]
+fn leaf(s:&mut TermArena,h:Handle,scope:u32,op:Operation)->(r:Result<Value,()>)
     requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,h),
-        closed_argument(old(s),x),edges(&read(&old(s).terms,h).unwrap()).len()==0
+        operation_ready(&old(s).terms,op),edges(&read(&old(s).terms,h).unwrap()).len()==0
     ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
-        leaf_identity(&old(s).terms,h,scope,x).is_some() ==> *final(s)==*old(s) && r.is_ok(),
+        leaf_identity(old(s),h,scope,op).is_some() ==> *final(s)==*old(s) && r.is_ok(),
         forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
-        r matches Ok(v) ==> backed(&final(s).terms,v) && v.tree@==wanted(&old(s).terms,h,scope as nat,view(&old(s).terms,x))
-            && (leaf_identity(&old(s).terms,h,scope,x) matches Some(id) ==> v.h==id)
+        r matches Ok(v) ==> backed(&final(s).terms,v) && v.tree@==wanted(&old(s).terms,h,scope as nat,meaning(&old(s).terms,op))
+            && (leaf_identity(old(s),h,scope,op) matches Some(id) ==> v.h==id)
 {
-    let ghost before=s.terms;let ghost arg=view(&s.terms,x);
+    let ghost before=s.terms;let ghost arg=meaning(&before,op);
     proof {root_equation(&s.terms,h);reveal(edges);}
     let row=s.represented_row(h);
     let result=match row {
         Term::Variable(i)=>{
-            if *i==scope {assert(wanted(&before,h,scope as nat,arg)==arg);shift_closed(s,x,scope)}
-            else if *i>scope {
-                let new=Term::Variable(*i-1);
+            let index=match op {
+                Operation::Shift(amount) if *i@@COMPARISON@@scope=>{
+                    Some(i.checked_add(@@INCREMENT@@).ok_or(())?)
+                },
+                Operation::Substitute(x) if *i==scope=>{
+                    let id=shift(s,x,@@CUTOFF@@,@@AMOUNT@@)?;
+                    assert(view(&s.terms,id)==wanted(&before,h,scope as nat,arg));
+                    return Ok(Value{h:id,tree:Ghost(wanted(&before,h,scope as nat,arg))});
+                },
+                Operation::Substitute(_) if *i>scope=>Some(*i-1),
+                _=>None,
+            };
+            if let Some(j)=index {
+                let new=Term::Variable(j);
                 let id=insert(s,new)?;
                 proof {assert(associated(&before,edges(&new)) =~= seq![]);
                     assert(edges(&new).map_values(|e:Edge|e.1) =~= seq![]);
@@ -66,7 +67,7 @@ fn leaf(s:&mut TermArena,h:Handle,scope:u32,x:Handle)->(r:Result<Value,()>)
         },_=>{
             proof {
                 assert(view(&before,h)->Node_children =~= seq![]);
-                assert(substituted(view(&before,h),arg,scope as nat)->Node_children =~= seq![]);
+                assert(rewrite(view(&before,h),arg,scope as nat)->Node_children =~= seq![]);
                 assert(wanted(&before,h,scope as nat,arg)==view(&before,h));
             }
             h
@@ -74,7 +75,7 @@ fn leaf(s:&mut TermArena,h:Handle,scope:u32,x:Handle)->(r:Result<Value,()>)
     };
     Ok(Value{h:result,tree:Ghost(wanted(&before,h,scope as nat,arg))})
 }
-fn finish(s:&mut TermArena,start:Ghost<Arena>,h:Handle,scope:u32,children:&[Handle],changed:bool,x:Ghost<Tree>)
+fn finish(s:&mut TermArena,start:Ghost<Arena>,h:Handle,scope:u32,children:&[Handle],changed:bool,x:Ghost<Rewrite>)
     ->(r:Result<Value,()>)
     requires allocation_ready(&old(s).terms),variable_bounds(old(s)),old(s).terms.keeps(&start@),known(&start@,h),
         children.len()>0,children.len()==edges(&read(&start@,h).unwrap()).len(),
