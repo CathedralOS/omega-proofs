@@ -31,6 +31,10 @@ private theorem origin (typed : Derives u Γ t T) : Origin u Γ t T := by
       obtain ⟨_,_,f,a,e⟩ := old
       exact ⟨_,_,f,a,e.trans eq⟩
 
+theorem app_function_typable (app : Derives u Γ (.app f a) T) : ∃ G, Derives u Γ f G := by
+  obtain ⟨_,_,fn,_,_⟩ := origin app
+  exact ⟨_,fn⟩
+
 -- Conversion may occur after any introduction or elimination. The type is
 -- unique up to compatible beta conversion and semantic universe equality.
 theorem type_unique (left : Derives u Γ t T) (right : Derives u Γ t S) : Equal T S := by

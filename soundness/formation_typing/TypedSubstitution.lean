@@ -5,8 +5,8 @@ open Omega.Dependent Declarative
 
 -- Every replacement has the type of the original binding after applying the
 -- same substitution. Passing beneath a binder keeps its new variable fresh.
-def TypedEnvironment (u : Nat) (Γ : Ctx m) (Δ : Ctx n) (σ : Sub m n) : Prop :=
-  ∀ i, Derives u Δ (σ i) (sub σ (Γ.get i))
+abbrev TypedEnvironment (u : Nat) (Γ : Ctx m) (Δ : Ctx n) (σ : Sub m n) :=
+  Coherence.Native u Γ Δ σ
 
 theorem TypedEnvironment.under {Γ : Ctx m} {Δ : Ctx n} {σ : Sub m n} (h : TypedEnvironment u Γ Δ σ) (A : Tm m) :
     TypedEnvironment u (.ext Γ A) (.ext Δ (sub σ A)) (upS σ) :=
@@ -45,29 +45,50 @@ theorem Converts.substitute {Γ : Ctx m} (eq : Converts u Γ a b T) (σ : Sub m 
 
 end FunctionEta
 
-namespace FunctionEtaCertificate
+namespace Contextual
 
-theorem Checked.regularity (ctx : Formed u Γ) (proof : Checked u Γ t T) : Sorted u Γ T := by
-  cases proof with
-  | base d => exact Declarative.regularity ctx d
-  | convert _ e => exact ⟨_,_,e.typed.2⟩
-  | coreConvert _ _ formed => exact ⟨_,_,formed⟩
-  | lam dom cod _ => exact ⟨_,_,.pi dom cod⟩
+def Claim.substitute (σ : Sub m n) : Claim m → Claim n
+  | .typing t T => .typing (sub σ t) (sub σ T)
+  | .conversion a b T => .conversion (sub σ a) (sub σ b) (sub σ T)
 
-theorem Checked.substitute {Γ : Ctx m} (proof : Checked u Γ t T) (σ : Sub m n) (Δ : Ctx n)
-    (env : TypedEnvironment u Γ Δ σ) : Checked u Δ (sub σ t) (sub σ T) := by
+theorem Judgment.substitute {Γ : Ctx m} (proof : Judgment u Γ claim) (σ : Sub m n) (Δ : Ctx n)
+    (env : TypedEnvironment u Γ Δ σ) : Judgment u Δ (claim.substitute σ) := by
   induction proof generalizing n with
   | base d => exact .base (Declarative.substitute d _ _ env)
-  | convert _ e ih => exact .convert (ih _ _ env) (e.substitute _ _ env)
+  | convert _ _ target ih jh => exact .convert (ih _ _ env) (jh _ _ env) (Declarative.substitute target _ _ env)
   | coreConvert _ eq target ih => exact .coreConvert (ih _ _ env) (eq.subst _) (Declarative.substitute target _ _ env)
   | lam dom cod _ ih =>
     exact .lam (Declarative.substitute dom _ _ env)
       (Declarative.substitute cod _ _ (env.under _)) (ih _ _ (env.under _))
+  | known eq => exact .known (eq.substitute _ _ env)
+  | strict sort _ _ ih jh => exact .strict (Declarative.substitute sort _ _ env) (ih _ _ env) (jh _ _ env)
+  | symm _ ih => exact .symm (ih _ _ env)
+  | trans _ _ ih jh => exact .trans (ih _ _ env) (jh _ _ env)
+  | transportEq _ _ target ih jh =>
+    exact .transportEq (ih _ _ env) (jh _ _ env) (Declarative.substitute target _ _ env)
+  | app _ _ _ _ funs args left right =>
+    have lt := left _ _ env
+    have rt := right _ _ env
+    simp only [Claim.substitute,sub,sub_plug] at lt rt ⊢
+    exact .app (funs _ _ env) (args _ _ env) lt rt
+  | atType _ eq target ih => exact .atType (ih _ _ env) (eq.subst _) (Declarative.substitute target _ _ env)
+
+end Contextual
+
+namespace FunctionEtaCertificate
+
+theorem Checked.regularity (ctx : Formed u Γ) (proof : Checked u Γ t T) : Sorted u Γ T :=
+  Contextual.has_sorted ctx proof
+
+theorem Checked.substitute {Γ : Ctx m} (proof : Checked u Γ t T) (σ : Sub m n) (Δ : Ctx n)
+    (env : TypedEnvironment u Γ Δ σ) : Checked u Δ (sub σ t) (sub σ T) :=
+  Contextual.Judgment.substitute proof σ Δ env
 
 end FunctionEtaCertificate
 
 #print axioms FunctionEta.fresh_substitute
 #print axioms FunctionEta.Converts.substitute
+#print axioms Contextual.Judgment.substitute
 #print axioms FunctionEtaCertificate.Checked.regularity
 #print axioms FunctionEtaCertificate.Checked.substitute
 end Omega.FormationTyping

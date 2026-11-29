@@ -1,0 +1,158 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle=u64;
+type Policy=u64;
+struct Budget {}
+struct CoreError {}
+@@TERM@@
+#[derive(Clone,Copy)]
+struct Terms {left:TermHandle,right:TermHandle}
+#[derive(Clone,Copy)]
+struct Query {terms:Terms,shared_type:TermHandle,retained:Policy}
+struct Context {sg:u64,arity:u32,bindings:Vec<TermHandle>}
+impl Context {
+    fn signature(&self)->(s:u64) ensures s==self.sg {self.sg}
+}
+struct TermArena {}
+uninterp spec fn node(h:TermHandle)->Term;
+uninterp spec fn whnf(sg:u64,h:TermHandle,p:Policy)->TermHandle;
+@@HELPERS@@
+enum Work {FunctionType{functions:Terms,arguments:Terms,retained:Policy},ThenCompare(Query)}
+#[allow(inconsistent_fields)]
+enum Step {Infer{term:TermHandle,next:Work},Compare{query:Query,next:Option<Work>},Complete(bool),Other}
+enum Value {Inferred(TermHandle),Converted(bool)}
+impl Value {
+    fn require_inferred(self)->(v:TermHandle) requires self is Inferred ensures v==self->Inferred_0
+    {match self {Self::Inferred(v)=>v,_=>unreachable!()}}
+    fn require_converted(self)->(v:bool) requires self is Converted ensures v==self->Converted_0
+    {match self {Self::Converted(v)=>v,_=>unreachable!()}}
+}
+fn infer(term:TermHandle,next:Work)->(s:Step) ensures s==(Step::Infer{term,next})
+@@INFER@@
+fn compare(query:Query,next:Option<Work>)->(s:Step) ensures s==(Step::Compare{query,next})
+@@COMPARE@@
+enum Pending {Conversion(Work),ConversionScope{prefix:usize}}
+enum Operation {Convert(Query),Infer(TermHandle)}
+fn drive_infer(pending:&mut Vec<Pending>,term:TermHandle,next:Work)->(r:Operation)
+    ensures r==Operation::Infer(term),final(pending)@==old(pending)@.push(Pending::Conversion(next))
+{let current; @@DRIVE_INFER@@ current}
+fn drive_complete(equal:bool)->(r:Value)
+    ensures r==Value::Converted(equal)
+{let value; @@DRIVE_COMPLETE@@ ;value}
+fn drive_compare(pending:&mut Vec<Pending>,query:Query,next:Option<Work>)->(r:Operation)
+    ensures r==Operation::Convert(query), final(pending)@==match next {
+        Some(w)=>old(pending)@.push(Pending::Conversion(w)),None=>old(pending)@}
+{let current; @@DISPATCH@@ current}
+
+spec fn applied(q:Query,result:Step)->bool {
+    match (node(q.terms.left),node(q.terms.right)) {
+        (Term::Apply{function:lf,argument:la},Term::Apply{function:rf,argument:ra})=>result==(Step::Infer{
+            term:lf,next:Work::FunctionType{functions:Terms{left:lf,right:rf},arguments:Terms{left:la,right:ra},retained:q.retained}}),
+        _=>false }
+}
+fn enter(arena:&mut TermArena,context:&Context,q:Query)->(s:Step)
+    requires node(q.terms.left) is Apply,node(q.terms.right) is Apply
+    ensures applied(q,s)
+{
+    let Query{terms:Terms{left,right},retained,..}=q;
+    match (arena.get(left),arena.get(right)) {
+        @@APP_ARM@@
+    }
+}
+
+// Record direct child calls in order. Recursive children supply their judgments;
+// the production continuations below determine their subjects, types and order.
+enum Event {Infer(Context,TermHandle,TermHandle),Compare(Context,Query,bool)}
+struct Audit {events:Ghost<Seq<Event>>}
+#[verifier::external_body]
+fn child_infer(_:&mut TermArena,c:&Context,h:TermHandle,_:&mut Budget,a:&mut Audit)
+    ->(r:Result<TermHandle,CoreError>) ensures r is Ok ==> final(a).events@==old(a).events@.push(Event::Infer(*c,h,r->Ok_0))
+{unimplemented!()}
+#[verifier::external_body]
+fn child_compare(_:&mut TermArena,c:&Context,q:Query,_:&mut Budget,a:&mut Audit)
+    ->(r:Result<bool,CoreError>) ensures r is Ok ==> final(a).events@==old(a).events@.push(Event::Compare(*c,q,r->Ok_0))
+{unimplemented!()}
+spec fn exact(c:Context,q:Query,trace:Seq<Event>,answer:bool)->bool {
+    match (node(q.terms.left),node(q.terms.right)) {
+        (Term::Apply{function:lf,argument:la},Term::Apply{function:rf,argument:ra})=>
+            {let ty=start_infer(trace,0);
+            trace.len()>0 && trace[0]==Event::Infer(c,lf,ty) &&
+            match node(whnf(c.sg,ty,q.retained)) {
+                Term::Pi{domain,..}=>{
+                    let args=Query{terms:Terms{left:la,right:ra},shared_type:domain,retained:q.retained};
+                    let functions=Query{terms:Terms{left:lf,right:rf},shared_type:ty,retained:q.retained};
+                    trace==seq![Event::Infer(c,lf,ty),Event::Compare(c,args,false)] && !answer ||
+                    trace==seq![Event::Infer(c,lf,ty),Event::Compare(c,args,true),Event::Compare(c,functions,answer)]
+                },
+                _=>trace==seq![Event::Infer(c,lf,ty)] && !answer
+            }},_=>false}
+}
+
+fn run(arena:&mut TermArena,context:&Context,q:Query,budget:&mut Budget,audit:&mut Audit,pending:&mut Vec<Pending>)
+    ->(r:Result<bool,CoreError>)
+    requires node(q.terms.left) is Apply,node(q.terms.right) is Apply
+    ensures r is Ok ==> exact(*context,q,final(audit).events@.skip(old(audit).events@.len() as int),r->Ok_0),
+            r is Ok ==> final(pending)@==old(pending)@
+{
+    let ghost start=audit.events@;
+    let Step::Infer{term,next}=enter(arena,context,q) else {unreachable!()};
+    let Operation::Infer(term)=drive_infer(pending,term,next) else {unreachable!()};
+    let witness=child_infer(arena,context,term,budget,audit)?;
+    let value=Value::Inferred(witness);
+    let Some(Pending::Conversion(next))=pending.pop() else {unreachable!()};
+    let Work::FunctionType{functions,arguments,retained}=next else {unreachable!()};
+    let step={@@FUNCTION@@};
+    match step {
+        Step::Complete(equal)=>{
+            assert(audit.events@.skip(start.len() as int)=~=seq![Event::Infer(*context,term,witness)]);
+            Ok(drive_complete(equal).require_converted())
+        },
+        Step::Compare{query:sub,next}=>{
+            let Operation::Convert(sub)=drive_compare(pending,sub,next) else {unreachable!()};
+            let argument_decision=child_compare(arena,context,sub,budget,audit)?;
+            let value=Value::Converted(argument_decision);
+            let Some(Pending::Conversion(tail))=pending.pop() else {unreachable!()};
+            let Work::ThenCompare(query)=tail else {unreachable!()};
+            let step={@@THEN@@};
+            match step {
+                Step::Complete(equal)=>{
+                    assert(audit.events@.skip(start.len() as int)=~=seq![
+                        Event::Infer(*context,term,start_infer(audit.events@,start.len())),Event::Compare(*context,sub,false)]);
+                    Ok(drive_complete(equal).require_converted())
+                },
+                Step::Compare{query:subfunction,next}=>{
+                    let Operation::Convert(subfunction)=drive_compare(pending,subfunction,next) else {unreachable!()};
+                    assert(pending@==old(pending)@);
+                    let result=child_compare(arena,context,subfunction,budget,audit)?;
+                    assert(audit.events@.skip(start.len() as int)=~=seq![
+                        Event::Infer(*context,term,start_infer(audit.events@,start.len())),
+                        Event::Compare(*context,sub,true),Event::Compare(*context,subfunction,result)]);
+                    Ok(result)
+                },
+                _=>unreachable!(),
+            }
+        },
+        _=>unreachable!(),
+    }
+}
+spec fn start_infer(trace:Seq<Event>,i:nat)->TermHandle {trace[i as int]->Infer_2}
+
+fn scope_result(context:&mut Context,prefix:usize,value:Value)->(r:Value)
+    requires value is Converted,prefix<=old(context).bindings.len()
+    ensures final(context).sg==old(context).sg,final(context).arity==old(context).arity,
+        final(context).bindings@==old(context).bindings@.take(prefix as int),r==value
+{let mut value=value; @@POP_SCOPE@@ value}
+fn scoped(arena:&mut TermArena,context:&mut Context,q:Query,budget:&mut Budget,audit:&mut Audit,pending:&mut Vec<Pending>)
+    ->(r:Result<bool,CoreError>)
+    requires node(q.terms.left) is Apply,node(q.terms.right) is Apply
+    ensures r is Ok ==> final(pending)@==old(pending)@ && final(context).bindings@==old(context).bindings@ && final(context).sg==old(context).sg && final(context).arity==old(context).arity &&
+        exact(*old(context),q,final(audit).events@.skip(old(audit).events@.len() as int),r->Ok_0)
+{
+    @@PUSH_SCOPE@@
+    let equal=run(arena,context,q,budget,audit,pending)?;
+    let Some(Pending::ConversionScope{prefix})=pending.pop() else {unreachable!()};
+    let result=scope_result(context,prefix,Value::Converted(equal));
+    assert(context.bindings@=~=old(context).bindings@);
+    Ok(result.require_converted())
+}
+}

@@ -39,6 +39,16 @@ CASES = (
     "cert-strict-changed-key",
     "cert-relevant-p-strict-output",
     "cert-strict-invalid-operand",
+    "eta-neutral-heads",
+    "eta-neutral-heads-reversed",
+    "eta-neutral-wrong-leaf",
+    "eta-neutral-wrong-head",
+    "eta-neutral-dependent",
+    "cross-fiber-strict",
+    "cross-fiber-relevant",
+    "cert-cross-fiber-strict",
+    "cert-cross-fiber-relevant",
+    "cert-cross-fiber-key",
 )
 
 
@@ -64,11 +74,22 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
     observed = verify.run([lean, "-DwarningAsError=true", HERE / "Cases.lean"], env=env)
     rows = [line.split("\t") for line in observed.splitlines()]
     if tuple(row[0] for row in rows) != CASES or any(
-        len(row) != (7 if row[0].startswith("eta-") else 5) for row in rows
+        len(row) != (7 if row[0].startswith(("eta-", "cross-fiber-")) else 5)
+        for row in rows
     ):
         raise ValueError(f"Unexpected Lean observations:\n{observed}")
-    strict, relevant, changed = rows[-5:-2]
-    if [row[-1] for row in rows[-5:]] != [
+    by_name = {row[0]: row for row in rows}
+    strict = by_name["cert-strict-family"]
+    relevant = by_name["cert-relevant-family"]
+    changed = by_name["cert-strict-changed-key"]
+    strict_rows = [
+        strict,
+        relevant,
+        changed,
+        by_name["cert-relevant-p-strict-output"],
+        by_name["cert-strict-invalid-operand"],
+    ]
+    if [row[-1] for row in strict_rows] != [
         "accepted",
         "type A v 3 v 1 A v 3 v 2",
         "carrier",
@@ -85,6 +106,29 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         raise ValueError(
             "The changed request must reuse the exact accepted certificate"
         )
+    strict_fiber, relevant_fiber = (
+        by_name["cross-fiber-strict"],
+        by_name["cross-fiber-relevant"],
+    )
+    if (
+        strict_fiber[1:2] + strict_fiber[3:6]
+        != relevant_fiber[1:2] + relevant_fiber[3:6]
+    ):
+        raise ValueError(
+            "Only the context may change between the two fiber observations"
+        )
+    if strict_fiber[2].replace("|P v 0 S l 0|", "|P v 0 T l 0|") != relevant_fiber[2]:
+        raise ValueError("The two fiber contexts must differ only in F's result sort")
+    strict_cert = by_name["cert-cross-fiber-strict"]
+    relevant_cert = by_name["cert-cross-fiber-relevant"]
+    key_control = by_name["cert-cross-fiber-key"]
+    for a, b in zip(strict_cert[1:4], relevant_cert[1:4], strict=True):
+        if a.replace("P v 0 S l 0", "P v 0 T l 0", 1) != b:
+            raise ValueError(
+                "The closed strict/relevant twins must differ only in F's output sort"
+            )
+    if key_control[1] == strict_cert[1] or key_control[2:4] != strict_cert[2:4]:
+        raise ValueError("The changed caller must reuse the exact strict certificate")
     inputs = out / "observations.tsv"
     inputs.write_text(observed, encoding="utf8")
     source = compiler / "source-rust/subsystems/compiler"
@@ -144,7 +188,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         )
     (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries, thirteen certificates and seven function eta comparisons.",
+        "Lean and Rust agree on seven inference queries, sixteen closed certificates and fourteen typed conversion comparisons.",
         flush=True,
     )
 

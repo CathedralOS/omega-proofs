@@ -1,6 +1,7 @@
 use mathematical_kernel::{
     Budget, Context, CoreError, Level, MathematicalCertificate, Sort, Term, TermArena, TermHandle,
-    convertible, infer_sort, infer_type, verify_mathematical_certificate, weak_head_normalize,
+    check_type, convertible, infer_sort, infer_type, verify_mathematical_certificate,
+    weak_head_normalize,
 };
 use semantic_vocabulary::ProofTerm;
 use std::{collections::BTreeSet, env, fs, str::SplitWhitespace};
@@ -224,6 +225,59 @@ fn compare_certificate([name, request, attached, witness, expected]: [&str; 5]) 
     println!("{name}\t{actual}");
 }
 
+fn check_fiber_operands(
+    arena: &mut TermArena,
+    ctx: &Context,
+    left: TermHandle,
+    right: TermHandle,
+    shared: TermHandle,
+    strict: bool,
+) {
+    let [(x, fp), (y, fq)] = [left, right].map(|node| {
+        let Term::Apply { function, argument } = arena.get(node) else {
+            panic!("expected nested application")
+        };
+        let complete = infer_type(arena, ctx, node, &mut Budget::default()).unwrap();
+        assert!(arena.structurally_equal(complete, shared));
+        let ft = infer_type(arena, ctx, function, &mut Budget::default()).unwrap();
+        let Term::Pi { domain, .. } = arena.get(ft) else {
+            panic!("expected inferred Pi")
+        };
+        let actual = infer_type(arena, ctx, argument, &mut Budget::default()).unwrap();
+        assert!(arena.structurally_equal(actual, domain));
+        assert_eq!(
+            infer_sort(arena, ctx, domain, &mut Budget::default())
+                .unwrap()
+                .is_strict(),
+            strict
+        );
+        (argument, domain)
+    });
+    assert!(!arena.structurally_equal(fp, fq));
+    let universe = arena.insert(Term::Sort(if strict {
+        Sort::Strict(Level::Constant(0))
+    } else {
+        Sort::Type(Level::Constant(0))
+    }));
+    assert_eq!(
+        convertible(arena, ctx, fp, fq, universe, &mut Budget::default()),
+        Ok(true)
+    );
+    for domain in [fp, fq] {
+        for value in [x, y] {
+            check_type(arena, ctx, value, domain, &mut Budget::default()).unwrap();
+        }
+        assert_eq!(
+            convertible(arena, ctx, x, y, domain, &mut Budget::default()),
+            Ok(strict)
+        );
+    }
+    assert_eq!(
+        convertible(arena, ctx, right, left, shared, &mut Budget::default()),
+        Ok(strict)
+    );
+}
+
 fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
     let mut arena = TermArena::new();
     let (ctx, depth) = import_context(&mut arena, arity, context);
@@ -232,6 +286,34 @@ fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
         assert_eq!(show(&arena, node), text);
         node
     });
+    if name.starts_with("eta-neutral-") {
+        let [lhs_head, rhs_head] = [left, right].map(|node| {
+            let inferred = infer_type(&mut arena, &ctx, node, &mut Budget::default()).unwrap();
+            assert!(arena.structurally_equal(inferred, ty));
+            let Term::Apply { function, .. } = arena.get(node) else {
+                panic!("expected application")
+            };
+            assert!(matches!(arena.get(function), Term::Apply { .. }));
+            function
+        });
+        assert!(!arena.structurally_equal(lhs_head, rhs_head));
+        let [lt, rt] = [lhs_head, rhs_head]
+            .map(|t| infer_type(&mut arena, &ctx, t, &mut Budget::default()).unwrap());
+        assert_eq!(
+            arena.structurally_equal(lt, rt),
+            name != "eta-neutral-dependent"
+        );
+    }
+    if name.starts_with("cross-fiber-") {
+        check_fiber_operands(
+            &mut arena,
+            &ctx,
+            left,
+            right,
+            ty,
+            name == "cross-fiber-strict",
+        );
+    }
     let actual = match convertible(&mut arena, &ctx, left, right, ty, &mut Budget::default()) {
         Ok(true) => "equal".to_owned(),
         Ok(false) => "different".to_owned(),
@@ -251,7 +333,7 @@ fn main() {
     let source = fs::read_to_string(path).unwrap();
     for row in source.lines() {
         let fields: Vec<_> = row.split('\t').collect();
-        if fields[0].starts_with("eta-") {
+        if fields[0].starts_with("eta-") || fields[0].starts_with("cross-fiber-") {
             compare_eta(fields.try_into().expect("seven conversion fields"));
         } else {
             let fields: [&str; 5] = fields.try_into().expect("five fields");

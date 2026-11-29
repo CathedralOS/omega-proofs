@@ -27,7 +27,7 @@ inductive Derives (u : Nat) : {n : Nat} → Ctx n → Tm n → Tm n → Prop whe
   | app : Derives u Γ f (.pi A B) → Derives u Γ a A → Derives u Γ (.app f a) (plug a B)
   | convert : Derives u Γ t A → Equal A B → Derives u Γ B (.univ k l) → Derives u Γ t B
 
-private theorem Equal.rename {a b : Tm m} (p : Equal a b) (ρ : Ren m n) :
+theorem Equal.rename {a b : Tm m} (p : Equal a b) (ρ : Ren m n) :
     Equal (ren ρ a) (ren ρ b) := by
   induction p generalizing n with
   | beta b => exact .beta (b.rename ρ)

@@ -1,17 +1,9 @@
-import FunctionEta
+import NeutralConversion
 
 namespace Omega.FormationTyping.FunctionEtaCertificate
 open Omega.Dependent Omega.IndexTyping Omega.FormationTyping.Declarative
-open Omega.FormationTyping.FunctionEta (Converts)
 
--- Typing can use the checked conversion of two types at a shared universe.
--- Each use carries the witness's previous typing and the conversion derivation.
-inductive Checked (u : Nat) : {n : Nat} → Ctx n → Tm n → Tm n → Prop where
-  | base : Derives u Γ t T → Checked u Γ t T
-  | convert : Checked u Γ t S → Converts u Γ S T (.univ k l) → Checked u Γ t T
-  | coreConvert : Checked u Γ t S → Equal S T → Derives u Γ T (.univ k l) → Checked u Γ t T
-  | lam : Derives u Γ A (.univ kd i) → Derives u (.ext Γ A) B (.univ kc j) →
-      Checked u (.ext Γ A) b B → Checked u Γ (.lam A b) (.pi A B)
+abbrev Checked (u : Nat) (Γ : Ctx n) (t T : Tm n) := Contextual.Has u Γ t T
 
 private abbrev Answer (u : Nat) (Γ : Ctx n) (t T : Tm n) :=
   Option { _left : Nat // Formed u Γ → Checked u Γ t T ∧ Sorted u Γ T }
@@ -24,17 +16,17 @@ private def inferSort (u steps depth : Nat) (Γ : Ctx n) (T : Tm n) (fuel : Nat)
     (sort_correct (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ formed) h).1⟩
 
 private def fallback (u limit steps depth rounds : Nat) (Γ : Ctx n) (t T : Tm n)
-    (k : Kind) (l : Level) (fuel : Nat) : Answer u Γ t T :=
+    (k : Kind) (l : Level) (sorted : Formed u Γ → Derives u Γ T (.univ k l)) (fuel : Nat) : Answer u Γ t T :=
   match h : Ordinary.engine u (ConversionDecision.decision steps) depth Γ t fuel with
   | none => none
   | some (actual,left) =>
-    match c : FunctionEta.publicCompare u limit steps depth rounds Γ actual T (.univ k l) left with
+    match c : NeutralConversion.publicCompare u limit steps depth rounds Γ actual T (.univ k l) left with
     | none => none
     | some remaining => some ⟨remaining,by
       intro formed
       have inferred := (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ formed h).1
-      have conv := (FunctionEta.public_sound formed c).2
-      exact ⟨.convert (.base inferred) conv,_,_,conv.typed.2⟩⟩
+      have conv := (NeutralConversion.public_sound formed c).2
+      exact ⟨.convert (.base inferred) conv (sorted formed),_,_,sorted formed⟩⟩
 
 -- An annotation equal to the expected domain already has its formation
 -- derivation. Every other annotation must first check at the same universe.
@@ -75,8 +67,8 @@ private def check (u limit steps depth rounds : Nat) : Nat → {n : Nat} →
       match exposed : Head.run left T [] with
       | none => none
       | some (.pi A B,_) => checkLambda u steps depth rounds (@check u limit steps depth rounds r) Γ D b T A B formed exposed
-      | some (_,more) => fallback u limit steps depth rounds Γ (.lam D b) T k l more
-    | t => fallback u limit steps depth rounds Γ t T k l left
+      | some (_,more) => fallback u limit steps depth rounds Γ (.lam D b) T k l formed more
+    | t => fallback u limit steps depth rounds Γ t T k l formed left
 
 def checkClosed (limit steps depth rounds fuel : Nat) (w T : Tm 0) : Option Nat :=
   (check 0 limit steps depth rounds rounds .empty w T fuel).map Subtype.val

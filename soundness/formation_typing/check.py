@@ -284,6 +284,10 @@ REPORTS = {
         "tree_injective *roots_read *write_closed *read_closed *checked_original_roots *checked_packet_at_requested_key *Example.identity_packet *Example.changed_key_refused Example.scoped_nodes",
     ),
     "TypeUniqueness": ("Declarative.", "+type_unique +application_parts"),
+    "ApplicationAgreement": (
+        "Declarative.",
+        "+agree_heads +Equal.plug_arg +Agree.right_type +agree_applications",
+    ),
     "TypedEta": (
         "FunctionEta.",
         "Converts.typed +cancel_fresh +fresh_typed +body_typed +expand +from_bodies",
@@ -292,6 +296,9 @@ REPORTS = {
         "FunctionEta.",
         "*public_sound *refuses_untyped +relevant_type_cannot_trigger_strict",
     ),
+    "Contextual": ("Contextual.", "+same_typed +has_sorted"),
+    "Coherence": ("Coherence.", "+instantiate +identity +native_push +extend"),
+    "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*check_closed_sound *exact_closed_request",
@@ -300,7 +307,7 @@ REPORTS = {
     "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
     "TypedSubstitution": (
         "",
-        "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +FunctionEtaCertificate.Checked.regularity +FunctionEtaCertificate.Checked.substitute",
+        "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +FunctionEtaCertificate.Checked.regularity +FunctionEtaCertificate.Checked.substitute",
     ),
 }
 
@@ -483,6 +490,12 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         replace(equality, ": Equal A C ∧ Equal B D := by", ": A = C ∧ Equal B D := by"),
         "PiEquality.pi_injective",
     )
+    coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
+    run(
+        "ReplaceEarlierBindings",
+        replace(coherence, ":= Fin.cases x σ", ":= Fin.cases x (fun _ => x)"),
+        "Coherence.instantiate",
+    )
     # Replace shared fuel with the original input in the executable model.
     # Check the independent trace of a success, including the second child's input.
     trace = (HERE / "FormationTrace.lean").read_text(encoding="utf8")
@@ -497,7 +510,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nine targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Ten targeted changes failed their named proofs.",
         flush=True,
     )
 

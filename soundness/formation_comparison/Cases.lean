@@ -1,6 +1,7 @@
 import FunctionCertificate
 import FunctionEta
 import FunctionEtaCertificate
+import NeutralConversion
 
 open Omega.Dependent Omega.FormationTyping
 
@@ -75,6 +76,9 @@ private inductive Receipt where
   | wrongType {n : Nat} (expected actual : Tm n)
   | wrongArgument {n : Nat} (expected actual : Tm n)
 
+private def writeCertificate (name : String) (request attached witness : Tm 0) (outcome : String) : IO Unit :=
+  IO.println (String.intercalate "\t" [name,term request,term attached,term witness,outcome])
+
 private def reportCertificate (name : String) (request attached witness : Tm 0)
     (decision : Option Nat) (want : Receipt) : IO Unit := do
   let observed ← match decision, want with
@@ -83,7 +87,7 @@ private def reportCertificate (name : String) (request attached witness : Tm 0)
     | none, .wrongType ex ac => pure ("type " ++ term ex ++ " " ++ term ac)
     | none, .wrongArgument ex ac => pure ("argument " ++ term ex ++ " " ++ term ac)
     | _,_ => throw (IO.userError s!"{name}: wrong certificate decision")
-  IO.println (String.intercalate "\t" [name,term request,term attached,term witness,observed])
+  writeCertificate name request attached witness observed
 
 private def emitCertificate (name : String) (request attached witness : Tm 0) (want : Receipt) : IO Unit :=
   reportCertificate name request attached witness (Certificate.receive 32 32 32 request attached witness 256) want
@@ -222,6 +226,123 @@ def certificates : IO Unit := do
 
 end StrictFamily
 
+namespace NeutralApplication
+
+private abbrev hiddenReturn : Tm n := .app (.lam V (.pi U U)) U
+-- In Γ, p and q are proofs of the same strict P. The functions h and k
+-- take either proof and return the same fixed (beta-hidden) function type.
+private abbrev proofs : Ctx 3 := .ext (.ext (.ext .empty (.univ .strict (.lit 0))) (.var 0)) (.var 1)
+private abbrev heads : Ctx 5 := .ext (.ext proofs (.pi (.var 2) hiddenReturn)) (.pi (.var 3) hiddenReturn)
+private abbrev locals : Ctx 7 := .ext (.ext heads U) U
+
+private abbrev source : Tm 7 := .app (.app (.var 3) (.var 5)) (.var 1)
+private abbrev target (head leaf : Fin 7) : Tm 7 :=
+  .app (.app (.var head) (.var 4)) (.app (.lam U (.var 0)) (.var leaf))
+
+-- Here h's intermediate function depends on its first argument through F.
+private abbrev depFamily : Ctx 2 := .ext (.ext .empty U) (.pi (.var 0) U)
+private abbrev depHead : Ctx 3 := .ext depFamily (.pi (.var 1) (.pi (.app (.var 1) (.var 0)) U))
+private abbrev depLocals : Ctx 5 := .ext (.ext depHead (.var 2)) (.app (.var 2) (.var 0))
+private abbrev reduced : Tm 5 := .var 1
+private abbrev redex : Tm 5 := .app (.lam (.var 4) (.var 0)) reduced
+private abbrev dependentHead (arg : Tm 5) := Tm.app (.var 2) arg
+private abbrev dependentApp (arg : Tm 5) := Tm.app (dependentHead arg) (.var 0)
+
+-- Counting is internal to the Lean comparison. Public Rust exposes a
+-- conversion verdict, with no counter for right-function typing queries.
+private def noRightRecheck (Γ : Ctx n) (lhs rhs : Tm n) : IO Unit := do
+  unless FunctionEta.publicRechecks 0 32 32 32 32 Γ lhs rhs U 256 == some 0 do
+    throw (IO.userError "a successful neutral comparison rechecked its right function")
+
+def fixtures : IO Unit := do
+  let matched := target 3 1
+  let wrongLeaf := target 3 0
+  let wrongHead := target 2 1
+  for t in [source, matched, wrongLeaf, wrongHead] do
+    let some (type,_) := infer 0 locals t | throw (IO.userError "ill-typed neutral application")
+    unless SpineInference.sameTerm type U do throw (IO.userError "wrong neutral application result type")
+  emitEta "eta-neutral-heads" locals source matched U .equal
+  emitEta "eta-neutral-heads-reversed" locals matched source U .equal
+  noRightRecheck locals source matched
+  noRightRecheck locals matched source
+  emitEta "eta-neutral-wrong-leaf" locals source wrongLeaf U .different
+  emitEta "eta-neutral-wrong-head" locals source wrongHead U .different
+  for arg in [reduced,redex] do
+    let some (T,_) := infer 0 depLocals (dependentHead arg) | throw (IO.userError "ill-typed dependent head")
+    unless SpineInference.sameTerm T (.pi (.app (.var 3) arg) U) do throw (IO.userError "lost dependent head domain")
+    let some (result,_) := infer 0 depLocals (dependentApp arg) | throw (IO.userError "ill-typed dependent application")
+    unless SpineInference.sameTerm result U do throw (IO.userError "wrong dependent application result")
+  emitEta "eta-neutral-dependent" depLocals (dependentApp reduced) (dependentApp redex) U .equal
+  noRightRecheck depLocals (dependentApp reduced) (dependentApp redex)
+
+end NeutralApplication
+
+namespace DependentFibers
+
+private abbrev family (k : Kind) : Ctx 2 :=
+  .ext (.ext .empty (.univ .strict (.lit 0))) (.pi (.var 0) (.univ k (.lit 0)))
+private abbrev proofs (k : Kind) : Ctx 4 := .ext (.ext (family k) (.var 1)) (.var 2)
+private abbrev withHead (k : Kind) : Ctx 5 :=
+  .ext (proofs k) (.pi (.var 3) (.pi (.app (.var 3) (.var 0)) U))
+private abbrev locals (k : Kind) : Ctx 7 :=
+  .ext (.ext (withHead k) (.app (.var 3) (.var 2))) (.app (.var 4) (.var 2))
+private abbrev left : Tm 7 := .app (.app (.var 2) (.var 4)) (.var 1)
+private abbrev right : Tm 7 := .app (.app (.var 2) (.var 3)) (.var 0)
+
+-- Check both the neutral application rule and the public comparison, which
+-- can fall back to ordinary conversion. Each operand retains its own type.
+private def emit (name : String) (kind : Kind) (want : Bool) : IO Unit := do
+  let Γ := locals kind
+  unless checkContext 0 Γ do throw (IO.userError "malformed fiber context")
+  for (node,expected) in [(left,U),(right,U),(.var 1,.app (.var 5) (.var 4)),(.var 0,.app (.var 5) (.var 3))] do
+    let some (actual,_) := infer 0 Γ node | throw (IO.userError "ill-typed fiber input")
+    unless SpineInference.sameTerm actual expected do throw (IO.userError "incorrect dependent fiber")
+  for (lhs,rhs) in [(left,right),(right,left)] do
+    let spine := NeutralConversion.spineCompare 0 32 32 32 32 Γ lhs rhs U 256
+    let publicResult := NeutralConversion.publicCompare 0 32 32 32 32 Γ lhs rhs U 256
+    unless spine.isSome == want && publicResult.isSome == want do
+      throw (IO.userError s!"{name}: wrong dependent comparison")
+  IO.println (String.intercalate "\t" [name,"0",String.intercalate "|" (context Γ),term left,term right,term (U : Tm 7),if want then "equal" else "different"])
+
+def observations : IO Unit := do
+  emit "cross-fiber-strict" .strict true
+  emit "cross-fiber-relevant" .relevant false
+
+-- Close the actual context's domains in their original order. The last
+-- binder receives evidence at the left application; the witness returns it.
+private def close (binder : {m : Nat} → Tm m → Tm (m+1) → Tm m) :
+    {n : Nat} → Ctx n → Tm n → Tm 0
+  | _,.empty,t => t
+  | _,.ext Γ A,t => close (@binder) Γ (binder A t)
+
+private def wrapper (kind : Kind) (conclusion : Tm 7) : Tm 0 :=
+  close (@Tm.pi) (locals kind) (.pi left (wk conclusion))
+
+private def evidence (kind : Kind) : Tm 0 :=
+  close (@Tm.lam) (locals kind) (.lam left (.var 0))
+
+private def checkShape (kind : Kind) : IO Unit := do
+  let inferred := infer 0 .empty (evidence kind)
+  let some (actual,_) := inferred | throw (IO.userError "closed evidence failed inference")
+  unless SpineInference.sameTerm actual (wrapper kind left) do throw (IO.userError "wrong source type of evidence")
+  unless (asSort (infer 0 .empty (wrapper kind right))).isSome do throw (IO.userError "unformed target statement")
+
+private def checkReceipt (name : String) (kind : Kind) (requested : Tm 7) (want : Receipt) : IO Unit := do
+  let request := wrapper kind requested
+  let attached := wrapper kind right
+  let witness := evidence kind
+  let result := FunctionEtaCertificate.receive 32 32 32 32 request attached witness 256
+  reportCertificate name request attached witness result want
+
+def certificates : IO Unit := do
+  checkShape .strict
+  checkShape .relevant
+  checkReceipt "cert-cross-fiber-strict" .strict right .accepted
+  checkReceipt "cert-cross-fiber-relevant" .relevant right (.wrongType (wk right) (wk left))
+  checkReceipt "cert-cross-fiber-key" .strict left .changedKey
+
+end DependentFibers
+
 end Omega.FormationComparison
 
 #eval Omega.FormationComparison.fixtures
@@ -233,3 +354,9 @@ end Omega.FormationComparison
 #eval Omega.FormationComparison.etaCertificates
 
 #eval Omega.FormationComparison.StrictFamily.certificates
+
+#eval Omega.FormationComparison.NeutralApplication.fixtures
+
+#eval Omega.FormationComparison.DependentFibers.observations
+
+#eval Omega.FormationComparison.DependentFibers.certificates
