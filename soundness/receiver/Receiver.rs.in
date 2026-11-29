@@ -1,0 +1,173 @@
+use std::collections::BTreeSet;
+use vstd::prelude::*;
+use vstd::std_specs::btree::*;
+use vstd::std_specs::iter::IteratorSpec;
+
+verus! {
+type TermHandle = u64;
+#[derive(Clone, Copy)]
+@@KIND@@
+#[derive(Clone, Copy)]
+@@DECLARATION@@
+#[derive(Clone)]
+@@CERTIFICATE@@
+struct TermArena { state:u64 }
+struct DecodedMathematicalCertificate { arena:TermArena, certificate:MathematicalCertificate }
+struct Budget {}
+struct CodecError {}
+struct CoreError {}
+enum MathematicalProofActualError {
+    NotMathematical, SourceCarrierMismatch, KernelCarrierMismatch, OpenContext,
+    UngrantedAssumptions(BTreeSet<u32>), Wire(CodecError), Kernel(CoreError)
+}
+enum ProofTerm {
+    Mathematical { type_identity:String, certificate: Vec<u8> },
+    Other
+}
+
+struct Decl { level_arity:u32, ty:int, body:Option<int>, kind:DeclarationKind }
+struct Judgment { signature:Seq<Decl>, level_arity:u32, context:Seq<int>, term:int, expected:int }
+uninterp spec fn denotes(a:TermArena,h:TermHandle)->int;
+spec fn declaration(a:TermArena,d:Declaration)->Decl {
+    Decl {level_arity:d.level_arity,ty:denotes(a,d.ty),kind:d.kind,
+          body:match d.body {Some(t)=>Some(denotes(a,t)),None=>None}}
+}
+spec fn judgment(a:TermArena,c:MathematicalCertificate)->Judgment {
+    Judgment{signature:c.signature@.map(|_,d:Declaration| declaration(a,d)),level_arity:c.level_arity,
+             context:c.context@.map(|_,t:TermHandle| denotes(a,t)),term:denotes(a,c.term),expected:denotes(a,c.expected)}
+}
+spec fn value(d:DecodedMathematicalCertificate)->Judgment { judgment(d.arena,d.certificate) }
+spec fn carrier(j:Judgment)->Judgment { Judgment{term:j.expected,..j} }
+uninterp spec fn read(bytes:Seq<u8>)->Judgment;
+uninterp spec fn encode(j:Judgment)->Seq<u8>;
+uninterp spec fn kernel_checked(j:Judgment)->bool;
+uninterp spec fn dependencies(j:Judgment)->Set<u32>;
+
+// Only the four lower-level operations are abstract. Their postconditions
+// say exactly what the production receiver uses on the successful path.
+#[verifier::external_body]
+fn decode_mathematical_certificate(bytes:&Vec<u8>)->(r:Result<DecodedMathematicalCertificate,CodecError>)
+    ensures r is Ok ==> value(r->Ok_0)==read(bytes@)
+{unimplemented!()}
+#[verifier::external_body]
+fn encode_mathematical_certificate(a:&TermArena,c:&MathematicalCertificate)->(r:Result<Vec<u8>,CodecError>)
+    ensures r is Ok ==> (r->Ok_0)@==encode(judgment(*a,*c))
+{unimplemented!()}
+#[verifier::external_body]
+fn verify_mathematical_certificate(a:&mut TermArena,c:&MathematicalCertificate,_:&mut Budget)->(r:Result<(),CoreError>)
+    ensures r is Ok ==> kernel_checked(judgment(*old(a),*c)) && judgment(*final(a),*c)==judgment(*old(a),*c)
+{unimplemented!()}
+#[verifier::external_body]
+fn certificate_assumption_closure(a:&TermArena,c:&MathematicalCertificate)->(r:BTreeSet<u32>)
+    ensures btree_set_wf(&r), r@==dependencies(judgment(*a,*c))
+{unimplemented!()}
+
+fn mathematical_carrier_key(arena:&TermArena,certificate:&MathematicalCertificate)->(r:Result<Vec<u8>,CodecError>)
+    ensures r is Ok ==> (r->Ok_0)@ == encode(carrier(judgment(*arena,*certificate)))
+@@KEY_BODY@@
+
+spec fn attached(actual:ProofTerm,source:Seq<char>,key:Seq<u8>,j:Judgment)->bool {
+    match actual {
+        ProofTerm::Other => false,
+        ProofTerm::Mathematical{type_identity,certificate} =>
+            type_identity@ == source && j==read(certificate@) && j.context.len()==0
+            && j.level_arity==0 && encode(carrier(j))==key
+    }
+}
+spec fn authorized(actual:ProofTerm,source:Seq<char>,key:Seq<u8>,granted:Set<u32>)->bool {
+    match actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=>{
+            let j=read(certificate@);
+            &&& attached(actual,source,key,j)
+            &&& kernel_checked(j)
+            &&& forall|i:u32| #[trigger] dependencies(j).contains(i) ==> granted.contains(i)
+        }
+    }
+}
+
+fn diff_key(a:&Vec<u8>,b:&[u8])->(r:bool) ensures r == (a@!=b@) {
+  if a.len() != b.len() { return true; }
+  let mut i=0;
+  while i < a.len()
+    invariant a.len()==b.len(), i<=a.len(), forall|j:int| 0<=j<i ==> a@[j]==b@[j]
+    decreases a.len()-i
+  { if a[i]!=b[i] {return true;} i+=1; }
+  assert(a@ =~= b@);false
+}
+fn difference(left:&BTreeSet<u32>,right:&BTreeSet<u32>)->(result:BTreeSet<u32>)
+    requires btree_set_wf(left),btree_set_wf(right)
+    ensures result@ == left@.difference(right@), btree_set_wf(&result)
+{
+    broadcast use vstd::std_specs::btree::group_btree_axioms;
+    let mut result=BTreeSet::new();
+    let mut it=left.iter();
+    let ghost goal=left@.difference(right@);
+    loop
+      invariant goal==left@.difference(right@),btree_set_wf(&result), btree_set_wf(right), it.decrease() is Some,
+        result@.union(it.remaining().unref().to_set().difference(right@)) == goal
+      decreases it.decrease()->Some_0
+    {
+        let ghost before=it.remaining();
+        match it.next() {
+            None => {assert(before.len()==0); assert(before.unref().to_set() =~= Set::empty()); assert(result@ =~= goal); return result;}
+            Some(item) => {
+                let ghost rest=it.remaining();
+                assert(before =~= seq![item] + rest);
+                assert(before.unref() =~= seq![*item]+rest.unref());
+                assert(before.unref().to_set() =~= rest.unref().to_set().insert(*item)) by {
+                    assert forall |v:u32| before.unref().contains(v) == (rest.unref().contains(v) || v == *item) by {
+                        if v == *item { assert(before.unref()[0] == v); } else if before.unref().contains(v) {
+                            let i=choose|i:int| 0<=i<before.len() && before.unref()[i]==v;
+                            if i>0 {assert(rest.unref()[i-1]==v);}
+                        } else if rest.unref().contains(v) {
+                            let i=choose|i:int| 0<=i<rest.len() && rest.unref()[i]==v;
+                            assert(before.unref()[i+1]==v);
+                        }
+                    }
+                }
+                let ghost old=result@;
+                let contains=right.contains(item);
+                assert(contains == right@.contains(*item));
+                if !contains {
+                    result.insert(*item);
+                    assert(result@ =~= old.insert(*item));
+                }
+                assert(result@.union(rest.unref().to_set().difference(right@)) =~= goal);
+            }
+        }
+    }
+}
+
+fn prepare_mathematical_proof_actual(actual:&ProofTerm,expected_source_identity:&str,expected_carrier_key:&[u8])
+    ->(r:Result<DecodedMathematicalCertificate,MathematicalProofActualError>)
+    ensures r is Ok ==> attached(*actual,expected_source_identity@,expected_carrier_key@,value(r->Ok_0))
+@@PREPARE_BODY@@
+
+fn check_grants(decoded:&DecodedMathematicalCertificate,granted_assumptions:&BTreeSet<u32>)
+    ->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(granted_assumptions)
+    ensures r is Ok ==> dependencies(value(*decoded)).subset_of(granted_assumptions@),
+            match r {Err(MathematicalProofActualError::UngrantedAssumptions(ref missing)) =>
+                 missing@ == dependencies(value(*decoded)).difference(granted_assumptions@), _=>true}
+@@GRANTS_BODY@@
+
+fn verify_mathematical_proof_actual(actual:&ProofTerm,expected_source_identity:&str,expected_carrier_key:&[u8],
+    granted_assumptions:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(granted_assumptions)
+    ensures r is Ok ==> authorized(*actual,expected_source_identity@,expected_carrier_key@,granted_assumptions@)
+@@VERIFY_BODY@@
+
+// To recover a unique independently chosen semantic judgment from bytes, the
+// caller additionally needs a faithful encoding for this particular key.
+proof fn exact_request(actual:ProofTerm,source:Seq<char>,wanted:Judgment,grants:Set<u32>)
+    requires authorized(actual,source,encode(wanted),grants),
+        forall|candidate:Judgment| #[trigger] encode(candidate)==encode(wanted) ==> candidate==wanted
+    ensures match actual { ProofTerm::Other=>false, ProofTerm::Mathematical{certificate,..}=>
+        carrier(read(certificate@))==wanted }
+{
+    if let ProofTerm::Mathematical{certificate,..}=actual {
+        assert(encode(carrier(read(certificate@))) == encode(wanted));
+    }
+}
+}

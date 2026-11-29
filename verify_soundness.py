@@ -10,6 +10,7 @@ from soundness.batch.check import check as check_batch
 from soundness.binders.check_level import check as check_level_scope, check_summaries
 from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
+from soundness.level_substitution.check import check as check_level_substitution
 from soundness.closure.check import checked_closure
 from soundness.levels.check_rust import check as check_universe_rust
 from soundness.levels.check_loop import check as check_universe_loop
@@ -18,6 +19,9 @@ from soundness.levels.check_equality import check as check_universe_equality
 from soundness.reduction.check import check as check_reduction
 from soundness.reduction.check_focus import check as check_focus
 from soundness.reduction.check_rebuild import check as check_rebuild
+from soundness.receiver.check import check as check_receiver
+from soundness.signature.check import check as check_signature
+from soundness.structural.check import check as check_structural
 from soundness.typing.check import check as check_leaf_typing
 
 
@@ -86,12 +90,16 @@ def checks():
     check_summaries(verus, verify.COMPILER, out / "scope-summary-rust")
     check_focus(verus, verify.COMPILER, out / "focus-rust")
     check_rebuild(verus, verify.COMPILER, out / "rebuild-rust")
+    check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")
+    check_level_substitution(verus, verify.COMPILER, out / "level-substitution-rust")
     check_certificate(verus, verify.COMPILER, out / "certificate-rust")
+    check_signature(verus, out / "signature")
     check_batch(verus, out / "batch")
     print("Universe-level equality passed its Lean proofs and compiled Rust comparison.", flush=True)
     checked_admission(lean, omega, out / "admission")
+    check_receiver(verus, verify.COMPILER, out / "receiver")
     checked_closure(lean, out / "closure")
 
 

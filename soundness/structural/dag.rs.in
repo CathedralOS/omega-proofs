@@ -1,0 +1,312 @@
+use std::collections::HashSet;
+use vstd::prelude::*;
+use vstd::std_specs::hash::{group_hash_axioms, hash_set_inv, obeys_key_model};
+use vstd::set_lib::lemma_len_subset;
+
+verus! {
+type TermHandle = usize;
+// Equality tokens for level and sort payloads. Their concrete comparators
+// are an explicit assumption of this graph-level proof.
+type Level = u64;
+type Sort = u64;
+type Handle = TermHandle;
+@@TERM@@
+
+enum Label {
+    Compound(nat), Dummy, Variable(u32), Sort(Sort), Constant(u32,Seq<Level>),
+    Two, Zero, One, Empty
+}
+impl Term {
+    spec fn label(&self) -> Label {
+        match self {
+            @@COMPOUNDS@@
+            Term::Dummy => Label::Dummy,
+            Term::Variable(i) => Label::Variable(*i),
+            Term::Sort(sort) => Label::Sort(*sort),
+            Term::Constant{declaration,levels} => Label::Constant(*declaration,levels@),
+            Term::Two => Label::Two,
+            Term::TwoZero => Label::Zero,
+            Term::TwoOne => Label::One,
+            Term::Empty => Label::Empty,
+        }
+    }
+    spec fn slots(&self) -> Seq<Handle> {
+        match self { @@SLOTS@@ _ => seq![], }
+    }
+    fn ordered_children(&self) -> (children:Vec<Handle>) ensures children@==self.slots() {
+        match self { @@CHILDREN@@ _ => vec![], }
+    }
+    fn payloads_equal(&self, other: &Term) -> (same: bool)
+        ensures same == (self.label()==other.label() && self.label()!=Label::Dummy),
+            same ==> self.slots().len()==other.slots().len(),
+    @@PAYLOAD@@
+}
+type Pair = (Handle, Handle);
+enum Tree { Node { label: Label, children: Seq<Tree> } }
+struct TermArena { rows: Vec<Term>, trees: Ghost<Seq<Tree>> }
+
+// A topological enumeration gives every live finite DAG an unfolding. Sharing
+// uses the same tree at each incoming edge. The algorithm can also use a
+// different enumeration whenever the same equations hold there.
+spec fn topological(rows: Seq<Term>) -> bool {
+    forall|k: int| 0 <= k < rows.len() ==> {
+        let row = #[trigger] rows[k];
+        &&& row.label() != Label::Dummy
+        &&& forall|i: int| 0 <= i < row.slots().len() ==> #[trigger] row.slots()[i] < k
+    }
+}
+
+spec fn unfolded(rows: Seq<Term>) -> Seq<Tree>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        seq![]
+    } else {
+        let previous = unfolded(rows.drop_last());
+        let row = rows.last();
+        previous.push(Tree::Node {
+            label: row.label(),
+            children: row.slots().map(|_i: int, h: Handle| previous[h as int]),
+        })
+    }
+}
+
+spec fn unfolding_of(rows: Seq<Term>, trees: Seq<Tree>) -> bool {
+    &&& rows.len() == trees.len()
+    &&& forall|k:int| 0 <= k < rows.len() ==> {
+        let row = #[trigger] rows[k];
+        let tree = trees[k];
+        &&& tree->label == row.label()
+        &&& row.label() != Label::Dummy
+        &&& tree->children.len() == row.slots().len()
+        &&& forall|i:int| 0 <= i < row.slots().len() ==>
+            #[trigger] row.slots()[i] < rows.len()
+            && tree->children[i] == trees[row.slots()[i] as int]
+    }
+}
+
+proof fn topological_unfolding(rows: Seq<Term>)
+    requires topological(rows),
+    ensures unfolding_of(rows, unfolded(rows)),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let prior = rows.drop_last();
+        assert(topological(prior)) by {
+            assert forall|k:int| 0<=k<prior.len() implies {
+                let row = #[trigger] prior[k];
+                &&& row.label()!=Label::Dummy
+                &&& forall|i:int| 0<=i<row.slots().len() ==> #[trigger] row.slots()[i]<k
+            } by {assert(rows[k]==prior[k]);}
+        }
+        topological_unfolding(prior);
+        let trees = unfolded(rows);
+        assert forall|k:int| 0<=k<rows.len() implies {
+            let row = #[trigger] rows[k];
+            let tree = trees[k];
+            &&& tree->label == row.label()
+            &&& row.label() != Label::Dummy
+            &&& tree->children.len() == row.slots().len()
+            &&& forall|i:int| 0 <= i < row.slots().len() ==>
+                #[trigger] row.slots()[i] < rows.len()
+                && tree->children[i] == trees[row.slots()[i] as int]
+        } by {
+            let row = rows[k];
+            if k < prior.len() {
+                assert(row == prior[k]);
+                assert(trees[k] == unfolded(prior)[k]);
+            } else {
+                assert(row == rows.last());
+                assert(trees[k] == trees.last());
+            }
+        }
+    }
+}
+
+// Enumerate all possible visited pairs for the termination measure. The two
+// coordinates remain independent even when the right graph shares a subtree.
+spec fn pair_row(left: Handle, width: nat) -> Set<Pair>
+    decreases width,
+{
+    if width == 0 { Set::empty() }
+    else { pair_row(left, (width - 1) as nat).insert((left, (width - 1) as usize)) }
+}
+
+proof fn row_contains(left: Handle, right: Handle, width: nat)
+    requires right < width,
+    ensures pair_row(left, width).contains((left, right)),
+    decreases width,
+{
+    if right < width - 1 { row_contains(left, right, (width - 1) as nat); }
+}
+
+spec fn pair_roster(height: nat, width: nat) -> Set<Pair>
+    decreases height,
+{
+    if height == 0 { Set::empty() }
+    else { pair_roster((height - 1) as nat, width).union(pair_row((height - 1) as usize, width)) }
+}
+
+proof fn roster_contains(pair: Pair, height: nat, width: nat)
+    requires pair.0 < height, pair.1 < width,
+    ensures pair_roster(height, width).contains(pair),
+    decreases height,
+{
+    if pair.0 < height - 1 { roster_contains(pair, (height - 1) as nat, width); }
+    else { row_contains(pair.0, pair.1, width); }
+}
+
+// A visited pair has already matched its payload and registered every child.
+// A registered child may still be pending. Treating a visit as an immediate
+// proof of equal subtrees would lose the case where a shared child differs.
+impl TermArena {
+    spec fn live(&self, p: Pair) -> bool {
+        p.0 < self.rows@.len() && p.1 < self.rows@.len()
+    }
+    spec fn equal(&self, p: Pair) -> bool { self.trees@[p.0 as int] == self.trees@[p.1 as int] }
+    spec fn arity(&self, l:Handle) -> nat { self.rows@[l as int].slots().len() }
+    spec fn child(&self,p:Pair,i:int) -> Pair {
+        (self.rows@[p.0 as int].slots()[i],self.rows@[p.1 as int].slots()[i])
+    }
+    spec fn labels(&self,p:Pair) -> bool {
+        self.rows@[p.0 as int].label() == self.rows@[p.1 as int].label()
+    }
+    spec fn valid(&self) -> bool {
+        unfolding_of(self.rows@, self.trees@)
+    }
+    spec fn covered(&self, done:Set<Pair>, todo:Seq<Pair>, p:Pair) -> bool {
+        p.0==p.1 || done.contains(p) || todo.contains(p)
+    }
+    spec fn expanded(&self, done:Set<Pair>, todo:Seq<Pair>, p:Pair) -> bool {
+        &&& self.live(p)
+        &&& self.labels(p)
+        &&& self.arity(p.0)==self.arity(p.1)
+        &&& forall|i:int| 0<=i<self.arity(p.0) ==> self.covered(done,todo,#[trigger] self.child(p,i))
+    }
+    spec fn frontier(&self, done:Set<Pair>,todo:Seq<Pair>,root:Pair) -> bool {
+        &&& self.covered(done,todo,root)
+        &&& forall|p:Pair| #[trigger] done.contains(p) ==> self.expanded(done,todo,p)
+        &&& forall|p:Pair| #[trigger] todo.contains(p) ==> self.live(p)
+        &&& self.equal(root) ==> forall|p:Pair| #[trigger] todo.contains(p) ==> self.equal(p)
+        &&& done.subset_of(pair_roster(self.rows@.len(), self.rows@.len()))
+    }
+
+    proof fn preserve_expanded_pairs(&self,old_done:Set<Pair>,old_todo:Seq<Pair>,done:Set<Pair>,todo:Seq<Pair>)
+        requires forall|p:Pair| #[trigger] self.covered(old_done,old_todo,p) ==> self.covered(done,todo,p),
+        ensures forall|p:Pair| #[trigger] self.expanded(old_done,old_todo,p) ==> self.expanded(done,todo,p),
+    {}
+
+    proof fn covered_trees_equal(&self, done:Set<Pair>,p:Pair)
+        requires self.valid(), self.live(p), self.covered(done,seq![],p),
+            forall|q:Pair| #[trigger] done.contains(q) ==> self.expanded(done,seq![],q),
+        ensures self.equal(p),
+        decreases self.trees@[p.0 as int],
+    {
+        if p.0==p.1 {return;}
+        assert(done.contains(p));
+        let a=self.trees@[p.0 as int];
+        let b=self.trees@[p.1 as int];
+        assert(self.expanded(done,seq![],p));
+        assert(self.rows@[p.0 as int].label() == self.rows@[p.1 as int].label());
+        assert(a->children =~= b->children) by {
+            assert forall|i:int| 0<=i<a->children.len() implies #[trigger] a->children[i]==b->children[i] by {
+                let c=self.child(p,i);
+                assert(self.covered(done,seq![],c));
+                assert(self.live(c));
+                assert(a->children[i]==self.trees@[c.0 as int]);
+                self.covered_trees_equal(done,c);
+            }
+        }
+    }
+
+    fn node(&self, h:Handle) -> (r:&Term) requires h < self.rows@.len(), ensures *r==self.rows@[h as int] {
+        &self.rows[h]
+    }
+
+    #[verifier::loop_isolation(false)]
+    fn structurally_equal_dag(&self,left:Handle,right:Handle) -> (result:bool)
+        requires self.valid(), self.live((left,right)), obeys_key_model::<Pair>(),
+        ensures result==self.equal((left,right)),
+    {
+        broadcast use {group_hash_axioms, vstd::seq::group_seq_axioms,
+            vstd::seq_lib::group_seq_properties, vstd::set::group_set_lemmas};
+        let ghost root=(left,right);
+        if @@ROOT_TEST@@ {return @@ROOT_RESULT@@;}
+        let mut pending=@@PENDING@@;
+        let mut complete=@@SET@@;
+        loop
+            invariant
+                hash_set_inv(&complete), self.valid(), self.live(root),
+                self.frontier(complete@, pending@, root),
+            decreases pair_roster(self.rows@.len(), self.rows@.len()).len() - complete@.len(), pending@.len(),
+        {
+            let ghost before=pending@;
+            let ghost seen=complete@;
+            let Some((l,r))=@@POP@@ else {break;};
+            let ghost pair=(l,r);
+            assert(before == pending@.push(pair));
+            let ghost rest=pending@;
+            assert(before.contains(pair));
+            assert forall|p: Pair| #[trigger] rest.contains(p)
+                implies self.live(p) && (self.equal(root) ==> self.equal(p)) by {
+                assert(before.contains(p));
+            }
+            assert(self.live(pair));
+            assert(self.equal(root)==>self.equal(pair));
+            if @@SEEN@@ {
+                proof {
+                    assert(complete@==seen);
+                    assert forall|p:Pair| #[trigger] self.covered(seen,before,p) implies self.covered(seen,rest,p) by {
+                        if p!=pair && before.contains(p) {assert(rest.contains(p));}
+                    }
+                    self.preserve_expanded_pairs(seen,before,seen,rest);
+                    assert(self.frontier(complete@,pending@,root));
+                }
+                continue;
+            }
+            assert(complete@ == seen.insert(pair));
+            assert(self.live(pair));
+            proof { roster_contains(pair, self.rows@.len(), self.rows@.len()); }
+            proof {lemma_len_subset(complete@,pair_roster(self.rows@.len(), self.rows@.len()));}
+            let left_node=@@LEFT_NODE@@;
+            let right_node=@@RIGHT_NODE@@;
+            if @@MISMATCH@@ {return @@MISMATCH_RESULT@@;}
+            assert(self.labels(pair));
+            assert(self.arity(l)==self.arity(r));
+            assert forall|p:Pair| #[trigger] self.covered(seen,before,p) implies self.covered(complete@,rest,p) by {
+                if p!=pair && before.contains(p) {assert(rest.contains(p));}
+            }
+            let left_slots=left_node.ordered_children();
+            let right_slots=right_node.ordered_children();
+            // The pinned iterator is zip(...).rev(). Matching payloads imply
+            // equal arities, so the same reverse slot indexes both vectors.
+            let mut n=left_slots.len();
+            while n>0
+                invariant n<=left_slots@.len(),
+                    forall|p:Pair| #[trigger] rest.contains(p) ==> pending@.contains(p),
+                    forall|p:Pair| #[trigger] pending@.contains(p) ==> self.live(p) && (self.equal(root)==>self.equal(p)),
+                    forall|i:int| n<=i<self.arity(l) ==> self.covered(complete@,pending@,#[trigger] self.child(pair,i)),
+                decreases n,
+            {
+                n-=1;
+                let lc=left_slots[n];
+                let rc=right_slots[n];
+                assert(self.child(pair,n as int)==(lc,rc));
+                assert(self.live((lc,rc)));
+                assert(self.equal(pair)==>self.equal((lc,rc)));
+                if @@CHILD_TEST@@ {@@PUSH@@;}
+            }
+            proof {
+                assert forall|p:Pair| #[trigger] self.covered(seen,before,p) implies self.covered(complete@,pending@,p) by {
+                    assert(self.covered(complete@,rest,p));
+                }
+                self.preserve_expanded_pairs(seen,before,complete@,pending@);
+                assert(self.expanded(complete@,pending@,pair));
+                assert(self.frontier(complete@,pending@,root));
+            }
+        }
+        proof {self.covered_trees_equal(complete@,root);}
+        @@SUCCESS@@
+    }
+}
+}

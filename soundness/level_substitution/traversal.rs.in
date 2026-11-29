@@ -1,0 +1,151 @@
+use vstd::prelude::*;
+use std::convert::Infallible;
+verus! {
+@@LEVEL@@
+@@WORK@@
+
+type Mapping<E> = spec_fn(u32) -> Result<Level,E>;
+
+spec fn mapped<E>(l:&Level, f:Mapping<E>) -> Result<Level,E>
+    decreases l,
+{
+    match l {
+        Level::Constant(n) => Ok(Level::Constant(*n)),
+        Level::Parameter(i) => f(*i),
+        Level::Successor(c) => match mapped(c,f) {
+            Ok(x) => Ok(Level::Successor(Box::new(x))), Err(e) => Err(e),
+        },
+        Level::Maximum(l,r) => match mapped(l,f) {
+            Err(e) => Err(e),
+            Ok(x) => match mapped(r,f) {
+                Err(e) => Err(e), Ok(y) => Ok(Level::Maximum(Box::new(x),Box::new(y))),
+            },
+        },
+    }
+}
+
+// None represents a malformed reconstruction stack. Some(Err(e)) is a
+// parameter error encountered before the remaining work.
+spec fn finish<E>(w:Seq<Work>, v:Seq<Level>, f:Mapping<E>) -> Option<Result<Level,E>>
+    decreases w.len(),
+{
+    if w.len() == 0 {
+        if v.len() == 1 {Some(Ok(v[0]))} else {None}
+    } else {
+        let rest = w.drop_last();
+        match w.last() {
+            Work::Visit(l) => match mapped(l,f) {
+                Err(e) => Some(Err(e)), Ok(x) => finish(rest,v.push(x),f),
+            },
+            Work::Successor => if v.len() < 1 {None} else {
+                finish(rest,v.drop_last().push(Level::Successor(Box::new(v.last()))),f)
+            },
+            Work::Maximum => if v.len() < 2 {None} else {
+                let left = v.drop_last().last();
+                finish(rest,v.drop_last().drop_last().push(Level::Maximum(Box::new(left),Box::new(v.last()))),f)
+            },
+        }
+    }
+}
+
+spec fn cost(l:&Level) -> nat
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => 1,
+        Level::Successor(c) => 2+cost(c),
+        Level::Maximum(l,r) => 2+cost(l)+cost(r),
+    }
+}
+
+spec fn remaining(w:Seq<Work>) -> nat
+    decreases w.len(),
+{
+    if w.len()==0 {0} else {remaining(w.drop_last()) + match w.last() {Work::Visit(l) => cost(l), _ => 1}}
+}
+
+proof fn step<E>(w:Seq<Work>, v:Seq<Level>, item:Work, f:Mapping<E>)
+    ensures finish(w.push(item),v,f) == match item {
+        Work::Visit(l) => match mapped(l,f) {Err(e) => Some(Err(e)), Ok(x) => finish(w,v.push(x),f)},
+        Work::Successor => if v.len() == 0 { None } else {
+            finish(w,v.drop_last().push(Level::Successor(Box::new(v.last()))),f)
+        },
+        Work::Maximum => if v.len() < 2 { None } else {
+            finish(w,v.drop_last().drop_last().push(Level::Maximum(Box::new(v.drop_last().last()),Box::new(v.last()))),f)
+        },
+    },
+{
+    assert(w.push(item).drop_last() =~= w);
+}
+
+broadcast proof fn push_cost(w:Seq<Work>, item:Work)
+    ensures #[trigger] remaining(w.push(item)) == remaining(w) +
+        match item {Work::Visit(l) => cost(l), _ => 1},
+{
+    assert(w.push(item).drop_last() =~= w);
+}
+
+proof fn visit_succ<E>(w:Seq<Work>, v:Seq<Level>, l:&Level, f:Mapping<E>)
+    ensures finish(w.push(Work::Visit(&Level::Successor(Box::new(*l)))),v,f) ==
+        finish(w.push(Work::Successor).push(Work::Visit(l)),v,f),
+{
+    step(w,v,Work::Visit(&Level::Successor(Box::new(*l))),f);
+    step(w.push(Work::Successor),v,Work::Visit(l),f);
+    if let Ok(x) = mapped(l,f) {
+        step(w,v.push(x),Work::Successor,f);
+        assert(v.push(x).drop_last() =~= v);
+    }
+}
+
+proof fn visit_max<E>(w:Seq<Work>, v:Seq<Level>, l:&Level, r:&Level, f:Mapping<E>)
+    ensures finish(w.push(Work::Visit(&Level::Maximum(Box::new(*l),Box::new(*r)))),v,f) ==
+        finish(w.push(Work::Maximum).push(Work::Visit(r)).push(Work::Visit(l)),v,f),
+{
+    step(w,v,Work::Visit(&Level::Maximum(Box::new(*l),Box::new(*r))),f);
+    step(w.push(Work::Maximum).push(Work::Visit(r)),v,Work::Visit(l),f);
+    if let Ok(x) = mapped(l,f) {
+        step(w.push(Work::Maximum),v.push(x),Work::Visit(r),f);
+        assert(v.push(x).drop_last() =~= v);
+        if let Ok(y) = mapped(r,f) {
+            step(w,v.push(x).push(y),Work::Maximum,f);
+            assert(v.push(x).push(y).drop_last() =~= v.push(x));
+        }
+    }
+}
+
+fn map_parameters<E>(
+    root:&Level, parameter:&impl Fn(u32) -> Result<Level,E>, Ghost(f): Ghost<Mapping<E>>,
+) -> (result:Result<Level,E>)
+    requires
+        forall|i:u32| parameter.requires((i,)),
+        forall|i:u32,r:Result<Level,E>| #[trigger] parameter.ensures((i,),r) ==> r == f(i),
+    ensures result == mapped(root,f),
+@@MAPPER@@
+
+spec fn identity() -> Mapping<Infallible> { |i:u32| Ok(Level::Parameter(i)) }
+
+proof fn copy_identity(l:&Level)
+    ensures mapped(l,identity()) == Ok::<Level,Infallible>(*l),
+    decreases l,
+{
+    match l {
+        Level::Successor(c) => copy_identity(c),
+        Level::Maximum(x,y) => {copy_identity(x);copy_identity(y);}
+        _ => {},
+    }
+}
+
+impl Clone for Level {
+    fn clone(&self) -> (r:Level)
+        ensures r == *self,
+    @@CLONE@@
+}
+
+spec fn argument(args:Seq<Level>,i:u32) -> Result<Level,u32> {
+    if i < args.len() {Ok(args[i as int])} else {Err(i)}
+}
+
+fn instantiate_level(level:&Level, arguments:&[Level]) -> (r:Result<Level,u32>)
+    ensures r == mapped(level,|i:u32| argument(arguments@,i)),
+@@INSTANTIATE@@
+}

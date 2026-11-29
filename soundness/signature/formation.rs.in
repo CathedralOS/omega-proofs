@@ -1,0 +1,109 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle = u64;
+#[derive(Copy,Clone)]
+@@KIND@@
+#[derive(Copy,Clone)]
+@@DECL@@
+struct Signature { entries: Ghost<Seq<Declaration>> }
+struct Context { arity:u32, sig:Signature }
+struct TermArena;
+struct Budget;
+enum CoreError { InvalidInductiveDeclaration }
+struct SignatureCheckError { declaration:usize, error:CoreError }
+
+// These are the obligations of the respective primitive checkers.
+uninterp spec fn has_sort(prefix:Seq<Declaration>, arity:u32, ty:u64) -> bool;
+uninterp spec fn has_type(prefix:Seq<Declaration>, arity:u32, term:u64, ty:u64) -> bool;
+uninterp spec fn native_formation(prefix:Seq<Declaration>, block:Seq<Declaration>,
+    families:u32, parameters:u32, constructors:u32) -> bool;
+
+spec fn legal_step(prefix:Seq<Declaration>, block:Seq<Declaration>) -> bool {
+    block.len() > 0 && match block[0].kind {
+        DeclarationKind::Ordinary => block.len() == 1 &&
+            has_sort(prefix,block[0].level_arity,block[0].ty) &&
+            match block[0].body {Some(b) => has_type(prefix,block[0].level_arity,b,block[0].ty), None => true},
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors} =>
+            num_mutual > 0 && mutual_index == 0 &&
+            native_formation(prefix,block,num_mutual,num_params,num_constructors),
+        _ => false,
+    }
+}
+
+// The witness partitions the entire ordered input into single ordinary
+// declarations and whole native blocks. Each step sees exactly its prefix.
+spec fn forms(s:Seq<Declaration>, widths:Seq<nat>) -> bool
+    decreases widths.len(),
+{
+    if widths.len() == 0 { s.len() == 0 }
+    else {
+        let n = widths.last();
+        let pos = s.len() - n;
+        n > 0 && 0 <= pos && forms(s.take(pos),widths.drop_last()) &&
+            legal_step(s.take(pos),s.skip(pos))
+    }
+}
+proof fn append(prefix:Seq<Declaration>, widths:Seq<nat>, block:Seq<Declaration>)
+    requires forms(prefix,widths), legal_step(prefix,block),
+    ensures forms(prefix+block,widths.push(block.len())),
+{
+    assert((prefix+block).take(prefix.len() as int) =~= prefix);
+    assert((prefix+block).skip(prefix.len() as int) =~= block);
+    assert(widths.push(block.len()).drop_last() =~= widths);
+}
+impl Signature {
+    fn new() -> (s:Self) ensures s.entries@.len() == 0 { Self{entries:Ghost(Seq::empty())} }
+    fn clone(&self) -> (s:Self) ensures s.entries == self.entries { Self{entries:self.entries} }
+    fn push(&mut self, d:Declaration)
+        ensures final(self).entries@ == old(self).entries@.push(d),
+    { self.entries = Ghost(self.entries@.push(d)); }
+}
+impl Context {
+    fn with_level_arity(arity:u32) -> (c:Self) ensures c.arity == arity
+    { Self{arity, sig:Signature{entries:Ghost(Seq::empty())}} }
+    fn with_signature(self, sig:Signature) -> (c:Self)
+        ensures c.arity == self.arity, c.sig.entries == sig.entries,
+    { Self{arity:self.arity, sig} }
+}
+#[verifier::external_body]
+fn infer_sort(a:&mut TermArena,c:&Context,ty:u64,b:&mut Budget)->(r:Result<(),CoreError>)
+    ensures r.is_ok() ==> has_sort(c.sig.entries@,c.arity,ty),
+{ unimplemented!() }
+#[verifier::external_body]
+fn check_type(a:&mut TermArena,c:&Context,t:u64,ty:u64,b:&mut Budget)->(r:Result<(),CoreError>)
+    ensures r.is_ok() ==> has_type(c.sig.entries@,c.arity,t,ty),
+{ unimplemented!() }
+#[verifier::external_body]
+fn check_inductive_block(a:&mut TermArena,s:&mut Signature,ds:&[Declaration],pos:usize,m:u32,p:u32,k:u32,b:&mut Budget)
+    -> (r:Result<usize,SignatureCheckError>)
+    ensures r matches Ok(n) ==> n > 0 && pos+n <= ds.len() &&
+        final(s).entries@ == old(s).entries@ + ds@.subrange(pos as int,pos+n) &&
+        native_formation(old(s).entries@,ds@.subrange(pos as int,pos+n),m,p,k),
+{ unimplemented!() }
+
+fn check_from(arena:&mut TermArena, mut signature:Signature, declarations:&[Declaration], mut position:usize, budget:&mut Budget)
+    -> (r:Result<Signature,SignatureCheckError>)
+    requires position <= declarations.len(), signature.entries@ == declarations@.take(position as int),
+        exists|w:Seq<nat>| forms(signature.entries@,w),
+    ensures r matches Ok(s) ==> s.entries@ == declarations@ && exists|w:Seq<nat>| forms(s.entries@,w),
+{
+    @@BODY@@
+}
+fn check_signature_with_attribution(arena:&mut TermArena,declarations:&[Declaration],budget:&mut Budget)
+    -> (r:Result<Signature,SignatureCheckError>)
+    ensures r matches Ok(s) ==> s.entries@ == declarations@ && exists|w:Seq<nat>| forms(s.entries@,w),
+{
+    let signature = Signature::new();
+    proof {
+        assert(signature.entries@ =~= declarations@.take(0));
+        assert(forms(signature.entries@,Seq::<nat>::empty()));
+    }
+    @@START@@
+}
+fn check_signature(arena:&mut TermArena,declarations:&[Declaration],budget:&mut Budget)
+    -> (r:Result<Signature,CoreError>)
+    ensures r matches Ok(s) ==> s.entries@ == declarations@ && exists|w:Seq<nat>| forms(s.entries@,w),
+{
+    match @@PUBLIC@@ { Ok(s) => Ok(s), Err(failure) => Err(failure.error) }
+}
+}

@@ -1,0 +1,26 @@
+verus! {
+proof fn substitution_agrees(l:&Level, args:Seq<Level>)
+    requires args.len() <= u32::MAX,
+    ensures
+        mapped(l,|i:u32| argument(args,i)).is_ok() == scoped(l,args.len() as u32),
+        scoped(l,args.len() as u32) ==>
+            mapped(l,|i:u32| argument(args,i)) == Ok::<Level,u32>(level_subst(l,args)),
+    decreases l,
+{
+    match l {
+        Level::Successor(c) => substitution_agrees(c,args),
+        Level::Maximum(x,y) => { substitution_agrees(x,args); substitution_agrees(y,args); }
+        _ => {},
+    }
+}
+
+fn instantiate_for_leaf(l:&Level, args:&[Level]) -> (r:Result<Level,u32>)
+    requires args@.len() <= u32::MAX,
+    ensures
+        r.is_ok() == scoped(l,args@.len() as u32),
+        r.is_ok() ==> r == Ok::<Level,u32>(level_subst(l,args@)),
+{
+    proof { substitution_agrees(l,args@); }
+    instantiate_level(l,args)
+}
+}

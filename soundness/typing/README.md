@@ -16,6 +16,8 @@ The [checker](check.py) extracts the Rust `infer_leaf_type` body, `Context::look
 
 The judgment uses a logical map from arena handles to mathematical terms. Its definitions of lifting and universe substitution recurse under constructors and track how many variables a child binds. Four implementation contracts remain explicit. Insertion must return a handle representing the inserted node, cloning a level must preserve it, shifting must produce the specified cutoff-sensitive lift when it returns, and successful universe instantiation must produce the specified substitution with all required parameters supplied. The proof also uses Verus's standard-library contracts for primitive arithmetic, collections, options and results. It proves neither storage representation for every generational handle nor termination of the two term-remapping operations. The projection models a signature as its ordered declarations and a context as its bindings, universe arity and signature.
 
+The [combined leaf and level proof](../level_substitution/README.md) replaces the standalone clone contract with the verified Rust implementation. It also proves that the operation on a single universe expression agrees with the substitution used in the leaf judgment. That still leaves the traversal of the complete stored declaration type in the term arena.
+
 Run from the repository root with the pinned Verus release used by the [universe proof](../levels/README.md).
 
 ```sh
