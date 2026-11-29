@@ -1,0 +1,42 @@
+use vstd::prelude::*;
+
+verus! {
+
+fn binding_position(depth: usize, index: u32) -> (result: Option<(usize, u32)>)
+    ensures
+        result.is_some() == ((index as int) < depth as int && index < u32::MAX),
+        result.is_some() ==> result.unwrap().0 as int + index as int + 1 == depth as int,
+        result.is_some() ==> result.unwrap().1 as int == index as int + 1,
+@@POSITION@@
+
+// Record the call so the proof can observe what lookup passes to shift.
+type TermHandle = u32;
+struct TermArena {
+    last_shift: Option<(TermHandle, u32, u32)>,
+    output: TermHandle,
+}
+
+fn shift(arena: &mut TermArena, stored: TermHandle, cutoff: u32, amount: u32) -> (result: TermHandle)
+    ensures
+        final(arena).last_shift == Some((stored, cutoff, amount)),
+        result == old(arena).output,
+{
+    arena.last_shift = Some((stored, cutoff, amount));
+    arena.output
+}
+
+struct Context { bindings: Vec<TermHandle> }
+
+impl Context {
+    fn lookup(&self, arena: &mut TermArena, index: u32) -> (result: Option<TermHandle>)
+        ensures
+            result.is_some() == ((index as int) < self.bindings@.len() && index < u32::MAX),
+            result.is_none() ==> final(arena).last_shift == old(arena).last_shift,
+            result.is_some() ==> result == Some(old(arena).output),
+            result.is_some() ==> final(arena).last_shift == Some((
+                self.bindings@[self.bindings@.len() - index as int - 1],
+                0, (index as int + 1) as u32)),
+@@LOOKUP@@
+}
+
+}
