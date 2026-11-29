@@ -12,8 +12,7 @@ private def read : Reader := fun h =>
   if h = a then some (.sort 0) else if h = b then some (.sort 1)
   else if h = x then some (.variable 0) else none
 
-private def v : View ids := ⟨fun i => if i.val = 0 then .sort 0
-  else if i.val = 1 then .sort 1 else .variable 0⟩
+private def v : View ids := (reindex read ids).get (by decide)
 private abbrev ctx : Locals := ⟨1,.ext .empty (.univ 0)⟩
 private abbrev g := v.graph []
 
@@ -39,6 +38,29 @@ theorem missing_summary_scoped :
   rw [CacheScope.graphBound]
   exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
 
+theorem restored_request_recorded :
+    RecordedRequest v [] 4294967295 (registry v [] [] [(0,a)])
+      (LeafCache.request calls [a] ctx a []) := by
+  let hs : List (Fin ids.length) := [0]
+  apply recorded (ids:=ids) (v:=v) (hs:=hs) (slots:=fun _ => none) (read:=read) (i:=0)
+  · rfl
+  · intro h r d present hit
+    simp [required,present] at hit
+  · rfl
+  · rfl
+  · rfl
+  · intro _
+    let ghost (i : Nat) := [some [],some [a]][i]?.join
+    refine ⟨[(0,a)],[],ghost,[a],rfl,?_,rfl,?_,by decide,rfl,rfl⟩
+    · intro i edge found
+      cases i <;> simp at found
+      cases found
+      decide
+    · intro i edge found
+      cases i <;> simp at found
+      cases found
+      rfl
+
 -- Missing metadata can classify a variable as open. A global claim about
 -- that same physical row violates both the stored bound and the request law.
 theorem cannot_promote_variable (scopes : Nat → Option Locals) :
@@ -63,5 +85,6 @@ example :
   exact ⟨rfl,rfl,rfl,rfl⟩
 
 #print axioms missing_summary_scoped
+#print axioms restored_request_recorded
 #print axioms cannot_promote_variable
 end Omega.Strengthening.Runtime.ScopeHistory.Example
