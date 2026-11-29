@@ -1342,12 +1342,18 @@ def integer_unit_classification_ports():
     possible = [eq(component(p, sign, product), bound) for p, bound in [("positive", one), ("negative", zero)]]
     claim = "ensures " + eq("n", one)
     before = "requires " + ",\n        ".join(possible) + "\n" + claim
-    classify = [NegativeControl(before, "requires " + keep + "\n" + claim,
-                                ("cannot prove ensures contract for `unit_magnitude`", "a cited law's premise"))
-                for keep in possible]
+    # A positive part of one already forces the negative part to zero.
+    # Give the purported product magnitude two with either sign instead.
+    double = f"|nat|::Nat::Succ {{ prev: {one} }}"
+    parts = [component(p, sign, product) for p in ("positive", "negative")]
+    classify = []
+    for bounds in ((double, zero), (zero, double)):
+        altered = ",\n        ".join(eq(p, value) for p, value in zip(parts, bounds))
+        classify.append(NegativeControl(before, "requires " + altered + "\n" + claim,
+                                        ("cannot prove ensures contract for `unit_magnitude`", "a cited law's premise")))
     conclusion = "ensures " + eq(component("positive", "s", "n"), component("positive", "|signed|::sign(s)", one))
     both_needed = "requires " + ",\n        ".join(possible) + "\n" + conclusion
-    classify.append(NegativeControl(both_needed, "requires " + possible[0] + "\n" + conclusion,
+    classify.append(NegativeControl(both_needed, "requires " + possible[1] + "\n" + conclusion,
                                     ("cannot prove ensures contract for `unit_classification`", "a cited law's premise")))
     opposite = "|signed|::flip(|signed|::act(s, |signed|::flip(t)))"
     wrong_sign = NegativeControl(eq(sign, opposite), eq(sign, "|signed|::act(s, |signed|::flip(t))"),
