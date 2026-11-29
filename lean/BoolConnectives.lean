@@ -3,7 +3,8 @@ import Init.Data.Bool
 
 open Lean Elab Command
 
--- Translate the two Boolean constants and the three connectives in this family.
+example (a b : Bool) : Bool.xor a b = (a != b) := rfl
+
 -- Bound variables use their position in the complete declaration telescope.
 def omegaBool (e : Expr) (arity : Nat) : Option String := do
   match e with
@@ -16,6 +17,7 @@ def omegaBool (e : Expr) (arity : Nat) : Option String := do
     let symbol ← match op with
       | ``Bool.and => some " && "
       | ``Bool.or => some " || "
+      | ``Bool.xor => some " != "
       | _ => none
     return "(" ++ (← omegaBool a arity) ++ symbol ++ (← omegaBool b arity) ++ ")"
   | _ => none
