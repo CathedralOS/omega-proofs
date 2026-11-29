@@ -1,0 +1,37 @@
+use {omega}/language/core/foundation.omg as proof;
+
+let replace_input<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    B: |proof|::Type<u>, A: |proof|::Type<v>>(
+    inputs: B -> B -> |proof|::Strict<w>, outputs: A -> A -> |proof|::Strict<w>,
+    f: B -> A, b: B, tag: B, y: A, Q: |proof|::Strict<w>,
+    cong: (x: B) -> (z: B) -> inputs(x, z) -> outputs(f(x), f(z)),
+    trans: (x: A) -> (z: A) -> (v: A) -> outputs(x, z) -> outputs(z, v) -> outputs(x, v),
+    at_b: outputs(y, f(b)), at_tag: outputs(y, f(tag)) -> Q, same: inputs(b, tag)
+): Q = at_tag(trans(y, f(b), f(tag), at_b, cong(b, tag, same)));
+
+// Splitting the Boolean witness shows which member of the pair equals y.
+public let image_to_pair<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    B: |proof|::Type<u>, A: |proof|::Type<v>>(
+    inputs: B -> B -> |proof|::Strict<w>, outputs: A -> A -> |proof|::Strict<w>,
+    f: B -> A, off: B, on: B, y: A, b: B, Q: |proof|::Strict<w>,
+    split: (inputs(b, off) -> Q) -> (inputs(b, on) -> Q) -> Q,
+    cong: (x: B) -> (z: B) -> inputs(x, z) -> outputs(f(x), f(z)),
+    trans: (x: A) -> (z: A) -> (v: A) -> outputs(x, z) -> outputs(z, v) -> outputs(x, v),
+    at_b: outputs(y, f(b)), left: outputs(y, f(off)) -> Q, right: outputs(y, f(on)) -> Q
+): Q = split(replace_input::<u,v,w,B,A>(inputs, outputs, f, b, off, y, Q, cong, trans, at_b, left),
+             replace_input::<u,v,w,B,A>(inputs, outputs, f, b, on, y, Q, cong, trans, at_b, right));
+
+// Each member of the pair provides its own Boolean witness in the image.
+let give_witness<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    B: |proof|::Type<u>, A: |proof|::Type<v>>(
+    outputs: A -> A -> |proof|::Strict<w>, f: B -> A, y: A, tag: B, Q: |proof|::Strict<w>,
+    receive: (b: B) -> outputs(y, f(b)) -> Q, found: outputs(y, f(tag))
+): Q = receive(tag, found);
+
+public let pair_to_image<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    B: |proof|::Type<u>, A: |proof|::Type<v>>(
+    outputs: A -> A -> |proof|::Strict<w>, f: B -> A, off: B, on: B, y: A, Q: |proof|::Strict<w>,
+    pair: (outputs(y, f(off)) -> Q) -> (outputs(y, f(on)) -> Q) -> Q,
+    receive: (b: B) -> outputs(y, f(b)) -> Q
+): Q = pair(give_witness::<u,v,w,B,A>(outputs, f, y, off, Q, receive),
+            give_witness::<u,v,w,B,A>(outputs, f, y, on, Q, receive));
