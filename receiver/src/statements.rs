@@ -4,12 +4,18 @@ use terminal_codec::contract_forms::{RepeatedClauses, clauses, conjunction, equa
 use crate::Result;
 
 #[derive(Clone, Copy)]
+pub(crate) enum Order {
+    NonStrict,
+    Strict,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Port {
     AndComm,
     AndAssoc,
     EqSymm,
     EqTrans,
-    IntegerLeTrans { name: &'static str, ty: IntegerType },
+    IntegerTransitivity { order: Order, ty: IntegerType },
 }
 
 pub(crate) struct Contract {
@@ -27,34 +33,29 @@ impl Port {
             "Eq.symm.Bool" => Ok(Self::EqSymm),
             "Eq.trans.Bool" => Ok(Self::EqTrans),
             _ => {
-                let (name, sign, width) = [
-                    ("UInt8.le_trans", IntegerSign::Unsigned, 8),
-                    ("UInt16.le_trans", IntegerSign::Unsigned, 16),
-                    ("UInt32.le_trans", IntegerSign::Unsigned, 32),
-                    ("UInt64.le_trans", IntegerSign::Unsigned, 64),
-                    ("Int8.le_trans", IntegerSign::Signed, 8),
-                    ("Int16.le_trans", IntegerSign::Signed, 16),
-                    ("Int32.le_trans", IntegerSign::Signed, 32),
-                    ("Int64.le_trans", IntegerSign::Signed, 64),
-                ]
-                .into_iter()
-                .find(|&(name, _, _)| name == id)
-                .ok_or_else(|| format!("unknown theorem {id:?}"))?;
-                Ok(Self::IntegerLeTrans {
-                    name,
+                let unknown = || format!("unknown theorem {id:?}");
+                let (carrier, theorem) = id.split_once('.').ok_or_else(unknown)?;
+                let order = match theorem {
+                    "le_trans" => Order::NonStrict,
+                    "lt_trans" => Order::Strict,
+                    _ => return Err(unknown().into()),
+                };
+                let (sign, width) = match carrier {
+                    "UInt8" => (IntegerSign::Unsigned, 8),
+                    "UInt16" => (IntegerSign::Unsigned, 16),
+                    "UInt32" => (IntegerSign::Unsigned, 32),
+                    "UInt64" => (IntegerSign::Unsigned, 64),
+                    "Int8" => (IntegerSign::Signed, 8),
+                    "Int16" => (IntegerSign::Signed, 16),
+                    "Int32" => (IntegerSign::Signed, 32),
+                    "Int64" => (IntegerSign::Signed, 64),
+                    _ => return Err(unknown().into()),
+                };
+                Ok(Self::IntegerTransitivity {
+                    order,
                     ty: IntegerType::new(sign, width)?,
                 })
             }
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::AndComm => "Bool.and_comm",
-            Self::AndAssoc => "Bool.and_assoc",
-            Self::EqSymm => "Eq.symm.Bool",
-            Self::EqTrans => "Eq.trans.Bool",
-            Self::IntegerLeTrans { name, .. } => name,
         }
     }
 
@@ -62,17 +63,17 @@ impl Port {
         match self {
             Self::AndComm | Self::AndAssoc => "the OR goal",
             Self::EqSymm | Self::EqTrans => "the disequality goal",
-            Self::IntegerLeTrans { .. } => "the reversed-order goal",
+            Self::IntegerTransitivity { .. } => "the reversed-order goal",
         }
     }
 
     pub(crate) fn contract(self) -> Result<Contract> {
         let arity = match self {
             Self::AndComm | Self::EqSymm => 2,
-            Self::AndAssoc | Self::EqTrans | Self::IntegerLeTrans { .. } => 3,
+            Self::AndAssoc | Self::EqTrans | Self::IntegerTransitivity { .. } => 3,
         };
         let ty = match self {
-            Self::IntegerLeTrans { ty, .. } => ScalarType::Integer(ty),
+            Self::IntegerTransitivity { ty, .. } => ScalarType::Integer(ty),
             _ => ScalarType::Boolean,
         };
         let subjects: Vec<_> = (1..=arity)
@@ -83,16 +84,18 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         let (premises, goal, false_goal) = match self {
-            Self::IntegerLeTrans { .. } => {
+            Self::IntegerTransitivity { order, .. } => {
                 let [x, y, z] = values.as_slice() else {
                     unreachable!()
                 };
-                let le =
-                    |a: &ScalarTerm, b: &ScalarTerm| Proposition::LessOrEqual(a.clone(), b.clone());
+                let compare = |a: &ScalarTerm, b: &ScalarTerm| match order {
+                    Order::NonStrict => Proposition::LessOrEqual(a.clone(), b.clone()),
+                    Order::Strict => Proposition::LessThan(a.clone(), b.clone()),
+                };
                 (
-                    clauses(vec![le(x, y), le(y, z)], RepeatedClauses::Refuse)?,
-                    le(x, z),
-                    le(z, x),
+                    clauses(vec![compare(x, y), compare(y, z)], RepeatedClauses::Refuse)?,
+                    compare(x, z),
+                    compare(z, x),
                 )
             }
             Self::EqSymm => {
@@ -166,15 +169,19 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         match self {
-            Self::IntegerLeTrans { .. } => {
+            Self::IntegerTransitivity { order, .. } => {
                 let [x, y, z] = vals.as_slice() else {
                     return false;
                 };
-                let le = |p: &Proposition, x: &ScalarTerm, y: &ScalarTerm| matches!(p, Proposition::LessOrEqual(a,b) if a == x && b == y);
+                let compares = |p: &Proposition, x: &ScalarTerm, y: &ScalarTerm| match (order, p) {
+                    (Order::NonStrict, Proposition::LessOrEqual(a, b))
+                    | (Order::Strict, Proposition::LessThan(a, b)) => a == x && b == y,
+                    _ => false,
+                };
                 premises.len() == 2
-                    && premises.iter().any(|p| le(p, x, y))
-                    && premises.iter().any(|p| le(p, y, z))
-                    && le(goal, x, z)
+                    && premises.iter().any(|p| compares(p, x, y))
+                    && premises.iter().any(|p| compares(p, y, z))
+                    && compares(goal, x, z)
             }
             Self::EqSymm => {
                 let ([x, y], [premise]) = (vals.as_slice(), premises) else {

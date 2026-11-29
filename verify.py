@@ -160,26 +160,29 @@ def natural_power_port(name, wrapper, operands, citation=None, axioms=()):
 INTEGER_WIDTHS = (8, 16, 32, 64)
 
 
-def integer_order_ports():
+def integer_order_ports(theorem, relation, suffix):
+    conclusion = f"ensures x {relation} z"
+    reversed_goal = f"ensures z {relation} x"
+    left, right = f"requires x {relation} y", f"requires y {relation} z"
+    failure = f"cannot prove ensures contract for exit from {theorem}"
+    unchanged_goal = (failure, f"x {relation} z.")
     controls = [
-        NegativeControl("ensures x <= z", "ensures x < z", (
-            "cannot prove ensures contract for exit from le_trans", "x < z.",
-        )),
-        NegativeControl("ensures x <= z", "ensures z <= x", (
-            "cannot prove ensures contract for exit from le_trans", "z <= x.",
-        )),
-        NegativeControl("requires x <= y", "", (
-            "cannot prove ensures contract for exit from le_trans", "x <= z.",
-        )),
-        NegativeControl("requires y <= z", "", (
-            "cannot prove ensures contract for exit from le_trans", "x <= z.",
-        )),
+        NegativeControl(conclusion, reversed_goal, (failure, f"z {relation} x.")),
+        NegativeControl(left, "", unchanged_goal),
+        NegativeControl(right, "", unchanged_goal),
     ]
+    if theorem == "le_trans":
+        controls.insert(0, NegativeControl(conclusion, "ensures x < z", (failure, "x < z.")))
+    else:
+        controls.append(NegativeControl(left + "\n" + right,
+                                        "requires x <= y\nrequires y <= z", unchanged_goal))
     for prefix in ("UInt", "Int"):
         for width in INTEGER_WIDTHS:
             carrier = f"{prefix}{width}"
-            wrapper = "UInt64LeTrans" if carrier == "UInt64" else "FixedWidthLeTrans"
-            yield Port(f"{carrier}.le_trans", wrapper, f"{carrier.lower()}LeTrans",
+            wrapper = "FixedWidth" + suffix
+            if carrier == "UInt64" and theorem == "le_trans":
+                wrapper = "UInt64LeTrans"
+            yield Port(f"{carrier}.{theorem}", wrapper, f"{carrier.lower()}{suffix}",
                        controls, axiom_dependencies=("propext",))
 
 
@@ -684,7 +687,8 @@ PORTS = (
         "mul_pow", "natMulPow",
         ("pow(mul(x, y), n)", "mul(pow(x, n), pow(y, n))"), "mul_pow(x, y, prev);", axioms=("propext",),
     ),
-    *integer_order_ports(),
+    *integer_order_ports("le_trans", "<=", "LeTrans"),
+    *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(
         "Nat.add_comm", "NatAddComm", "natAddComm",
         [
@@ -1159,10 +1163,15 @@ def verify_artifact_substitutions(out):
     for index, width in enumerate(INTEGER_WIDTHS):
         other_width = INTEGER_WIDTHS[(index + 1) % len(INTEGER_WIDTHS)]
         for prefix, other_prefix in (("UInt", "Int"), ("Int", "UInt")):
-            port = f"{prefix}{width}.le_trans"
-            refuse(port, f"{prefix}{other_width}.le_trans", out / port / "cross-width-refusal.log")
-            refuse(port, f"{other_prefix}{width}.le_trans", out / port / "cross-sign-refusal.log")
-    print("Receiver refused the cross-theorem, cross-width and cross-sign substitutions.", flush=True)
+            for theorem, other_relation in (("lt_trans", "le_trans"), ("le_trans", "lt_trans")):
+                port = f"{prefix}{width}.{theorem}"
+                for kind, supplied in (
+                    ("width", f"{prefix}{other_width}.{theorem}"),
+                    ("sign", f"{other_prefix}{width}.{theorem}"),
+                    ("relation", f"{prefix}{width}.{other_relation}"),
+                ):
+                    refuse(port, supplied, out / port / f"cross-{kind}-refusal.log")
+    print("Receiver refused the cross-theorem, cross-width, cross-sign and cross-relation substitutions.", flush=True)
 
 
 if __name__ == "__main__":

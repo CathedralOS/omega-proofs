@@ -3,7 +3,7 @@
 This repository checks ports from pinned Lean and mathlib releases with a
 pinned Omega compiler. Each port pairs a valid theorem with a small source
 change that Omega must refuse. A separate receiver also checks proofs saved in
-Psi, Omega's portable program format, for four Boolean laws and eight integer order laws.
+Psi, Omega's portable program format, for four Boolean laws and sixteen integer order laws.
 
 The [kernel soundness work](soundness/README.md) checks properties of the
 checker itself and records the remaining proof obligations. Run it with
@@ -31,6 +31,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [UInt8, UInt16, UInt32, Int8, Int16, Int32 and Int64 transitivity](lean/FixedWidthLeTrans.lean) | If x ≤ y and y ≤ z, then x ≤ z at each width, for [unsigned](proofs/UInt8.le_trans/law.omg) and [signed](proofs/Int8.le_trans/law.omg) integers | Receiver checks each saved proof against its declared integer type and both premises |
+| [Strict order transitivity for all eight integer types](lean/FixedWidthLtTrans.lean) | If x < y and y < z, then x < z for [unsigned](proofs/UInt8.lt_trans/law.omg) and [signed](proofs/Int8.lt_trans/law.omg) integers | Receiver replays both strict premises and rejects substitutions with the non-strict theorem |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
 | [24 logical equivalences on Booleans](lean/BoolConnectives.lean) | [When AND and OR are true or false, equality under negation, and cancellation of exclusive OR](proofs/Bool.connectives/iff.omg) | Lean checks the translation of decidable propositions to Boolean tests. Omega checks their equivalence for arbitrary Boolean inputs and refuses each negation. |
 | [12 further Boolean equivalences](lean/BoolConnectives.lean) | [Equality under AND and OR, including both cancellation laws](proofs/Bool.connectives/implications.omg) | Omega checks both implications and refuses a false conclusion for each. The cancellation proofs use the contrapositive of the reverse implication. |
@@ -146,23 +147,29 @@ itself still checks. Changing the distributive law to the false claim
 `a * (b + c) = a * b + c` makes Omega reject both the changed theorem and
 the proof that depends on it. [Lean multiplication proofs](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Nat/Basic.lean#L224-L242)
 
-**Integer order.** The eight signed and unsigned transitivity theorems cover
-8, 16, 32 and 64 bits. Removing either premise, reversing the conclusion or
-changing it to a strict inequality makes Omega refuse each theorem. Each
-signed caller applies the theorem across zero. The verifier runs every saved
-caller and checks that Psi exits successfully.
+**Integer order.** For signed and unsigned 8-, 16-, 32- and 64-bit integers,
+Lean proves transitivity for both `<` and `≤`. Each strict wrapper assigns
+the compiled Lean declaration directly to the type `x < y → y < z → x < z`.
+Omega refuses all 16 theorems when either premise is removed or the conclusion
+is reversed. It also refuses a strict conclusion when both premises use `≤`.
+Each signed caller applies the theorem across zero. The verifier runs every
+saved caller and checks that Psi exits successfully.
 
-For every width and sign, the receiver checks the saved proof against both
-premises and the exact integer type. It refuses the same proof at the reversed
-conclusion. Supplying an artifact for a different width or the opposite sign
-also fails. The receiver reconstructs the expected integer theory and compares
-its declarations and the assumptions the proof uses. For unsigned integers
-these are the integer type, its order, zero, the operation `n ↦ 2n + 1` used
-to build the upper bound, and transitivity of integer order. Signed integers
-use two more assumptions to express their minimum, doubling and negation. Lean reports
-`propext` for all eight upstream declarations.
-[Lean unsigned order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87)
-and [Lean signed order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/SInt/Lemmas.lean#L3242-L3249).
+For each saved theorem, the receiver checks its integer type, both premises
+and its conclusion, then replays the certificate and checks that the kernel
+refuses it at the reversed conclusion. Supplying a proof for a different
+width, sign or comparison also fails.
+
+The receiver compares the saved theory declarations and the assumptions the
+proof uses with its own reconstruction. Unsigned non-strict proofs use five
+assumptions. These introduce the integer type, non-strict order, zero,
+the operation `n ↦ 2n + 1` used in the upper bound, and order transitivity.
+Unsigned strict proofs use six assumptions because the theorem uses `<` while
+the bounds still use `≤`. Signed proofs also use doubling and negation to
+express the minimum, bringing the counts to seven for `≤` and eight for `<`.
+Lean reports `propext` for all 16 upstream declarations.
+[Lean unsigned order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87-L89)
+and [Lean signed order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/SInt/Lemmas.lean#L3242-L3260).
 
 **Addition of natural numbers.** The Omega port defines zero, successor and
 addition on unbounded natural numbers. It follows Lean's induction on the
