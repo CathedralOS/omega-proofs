@@ -130,5 +130,55 @@ fn main() {
         )
         .is_ok()
     );
+    // The key reads the caller's expected type and ignores its proof slot.
+    // Here that slot belongs to the producer and lies outside the caller's arena.
+    let mut caller = TermArena::new();
+    let domain = caller.insert(Term::Two);
+    let expected = caller.insert(Term::Pi {
+        domain,
+        codomain: domain,
+    });
+    assert!(identity.arena_index() as usize >= caller.len());
+    let request = MathematicalCertificate::closed(vec![], identity, expected);
+    let key = mathematical_carrier_key(&caller, &request).unwrap();
+    let producer_type = arena.insert(Term::Pi {
+        domain: two,
+        codomain: two,
+    });
+    let identity_receipt = MathematicalCertificate::closed(vec![], identity, producer_type);
+    let actual = ProofTerm::Mathematical {
+        type_identity: "identity".into(),
+        certificate: encode_mathematical_certificate(&arena, &identity_receipt).unwrap(),
+    };
+    assert!(
+        verify_mathematical_proof_actual(
+            &actual,
+            "identity",
+            &key,
+            &BTreeSet::new(),
+            &mut Budget::default()
+        )
+        .is_ok()
+    );
+    let empty = caller.insert(Term::Empty);
+    let changed = caller.insert(Term::Pi {
+        domain,
+        codomain: empty,
+    });
+    let key = mathematical_carrier_key(
+        &caller,
+        &MathematicalCertificate::closed(vec![], identity, changed),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_mathematical_proof_actual(
+            &actual,
+            "identity",
+            &key,
+            &BTreeSet::new(),
+            &mut Budget::default()
+        ),
+        Err(Error::KernelCarrierMismatch)
+    ));
     println!("Tiny keys: all 16 wire shapes, four shared roots and receiver controls matched.");
 }

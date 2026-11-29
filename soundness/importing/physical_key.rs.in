@@ -1,0 +1,72 @@
+spec fn wire_platform()->bool {
+    &&& u32::MAX as int+2<=usize::MAX
+    &&& obeys_key_model::<H>()
+    &&& obeys_key_model::<Vec<u8>>()
+    &&& vstd::laws_eq::obeys_deep_eq::<Vec<u8>>()
+}
+
+// The caller need only supply finite terms for roots actually used in a key.
+// In particular, the chosen certificate's original proof handle is discarded.
+spec fn carrier_writable(arena:&TermArena,c:&Certificate)->bool {
+    &&& arena.terms.items.len()<=u32::MAX
+    &&& fields_in(&Certificate{term:c.expected,..*c},syntax_set(&arena.terms))
+}
+
+proof fn carrier_fields(a:&TermArena,c:&Certificate,key:&Certificate)
+    requires carrier_writable(a,c),key.term==c.expected,key.expected==c.expected,
+        key.signature@==c.signature@,key.context@==c.context@,
+    ensures fields_in(key,syntax_set(&a.terms)),
+{
+    let expected=Certificate{term:c.expected,..*c};
+    let s=syntax_set(&a.terms);
+    assert(fields_in(&expected,s));
+    assert forall|i:int| 0<=i<key.context.len() implies s.contains(#[trigger] key.context@[i]) by {
+        assert(key.context@[i]==expected.context@[i]);
+    }
+    assert forall|i:int| 0<=i<key.signature.len() implies {
+        let d=#[trigger] key.signature@[i]; s.contains(d.ty) && (d.body matches Some(b) ==> s.contains(b))
+    } by {
+        assert(key.signature@[i]==expected.signature@[i]);
+    }
+}
+
+// Recover the caller's statement from the actual key bytes for every successful
+// call. The proof bytes may use a different term table and witness.
+fn verify_physical_key(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32>,budget:&mut Budget)
+    ->(r:Result<(),MathematicalProofActualError>)
+    requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=>match (physical_statement(certificate@),physical_statement(key@)) {
+            (Some(received),Some(wanted))=>carrier(received)==wanted && requested(*actual,source@,wanted,grants@),
+            _=>false,
+        }
+    },
+{
+    verify_mathematical_proof_actual(actual,source,key,grants,budget)?;
+    proof {if let ProofTerm::Mathematical{certificate,..}=actual {
+        let j=physical_statement(certificate@).unwrap();
+        assert(physical_statement(key@)==Some(carrier(j)));
+        exact_request(*actual,source@,key@,carrier(j),grants@);
+    }}
+    Ok(())
+}
+
+// This observer runs the ordinary receiver first. Once accepted, the physical
+// key reader consumes the full caller buffer and returns the verified statement.
+fn read_verified_key(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet<u32>,budget:&mut Budget)
+    ->(r:Result<DecodedCertificate,MathematicalProofActualError>)
+    requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures r matches Ok(d) ==> {
+        &&& read_certificate_bytes(d,key@,key.len() as int)
+        &&& d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms))
+        &&& requested(*actual,source@,parsed_judgment(d),grants@)
+    },
+{
+    verify_physical_key(actual,source,key.as_slice(),grants,budget)?;
+    let ProofTerm::Mathematical{certificate,..}=actual else {unreachable!()};
+    let wanted=Ghost(physical_statement(key@).unwrap());
+    let d=parse_written_certificate(key,wanted);
+    proof {assert(carrier(physical_statement(certificate@).unwrap())==parsed_judgment(d));}
+    Ok(d)
+}
