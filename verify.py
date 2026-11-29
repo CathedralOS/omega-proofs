@@ -379,6 +379,72 @@ PORTS = (
         replay=False,
     ),
     Port(
+        "Nat.mul_zero", "NatMultiplication", "natMulZero",
+        [
+            NegativeControl("mul(a, Nat::Zero), Nat::Zero", "mul(a, Nat::Zero), a", (
+                "cannot prove ensures contract for `mul_zero`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
+        "Nat.mul_succ", "NatMultiplication", "natMulSucc",
+        [
+            NegativeControl("add(mul(a, b), a))", "add(mul(a, b), b))", (
+                "cannot prove ensures contract for `mul_succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
+        "Nat.zero_mul", "NatMultiplication", "natZeroMul",
+        [
+            NegativeControl("mul(Nat::Zero, b), Nat::Zero", "mul(Nat::Zero, b), b", (
+                "cannot prove ensures contract for `zero_mul` in the case `Nat::Succ`",
+            )),
+            NegativeControl("zero_mul(prev);", "", (
+                "cannot prove ensures contract for `zero_mul` in the case `Nat::Succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
+        "Nat.one_mul", "NatMultiplication", "natOneMul",
+        [
+            NegativeControl("mul(Nat::Succ { prev: Nat::Zero }, b), b", "mul(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero", (
+                "cannot prove ensures contract for `one_mul` in the case `Nat::Succ`",
+            )),
+            NegativeControl("one_mul(prev);", "", (
+                "cannot prove ensures contract for `one_mul` in the case `Nat::Succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
+        "Nat.mul_one", "NatMultiplication", "natMulOne",
+        [
+            NegativeControl("mul(a, Nat::Succ { prev: Nat::Zero }), a", "mul(a, Nat::Succ { prev: Nat::Zero }), Nat::Zero", (
+                "cannot prove ensures contract for `mul_one` in the case `Nat::Succ`",
+            )),
+            NegativeControl("mul_one(prev);", "", (
+                "cannot prove ensures contract for `mul_one` in the case `Nat::Succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
+        "Nat.mul_two", "NatMultiplication", "natMulTwo",
+        [
+            NegativeControl("add(a, a))", "a)", (
+                "cannot prove ensures contract for `mul_two`",
+            )),
+            NegativeControl("mul_one(a);", "", (
+                "cannot prove ensures contract for `mul_two`",
+            )),
+        ],
+        source_directory="Nat.multiplication", replay=False,
+    ),
+    Port(
         "UInt64.le_trans", "UInt64LeTrans", "uint64LeTrans",
         [
             NegativeControl("ensures x <= z", "ensures x < z", (
