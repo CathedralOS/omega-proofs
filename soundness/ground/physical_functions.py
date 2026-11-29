@@ -4,6 +4,7 @@ from pathlib import Path
 
 from soundness.ground.driver import change_in_module, function_receiver
 from soundness.importing import physical_receiver
+from soundness.iota_family_type import physical_builder
 from soundness.levels.check_rust import replace_once
 from soundness.verus_run import verify_case
 
@@ -30,12 +31,13 @@ def attach(compiler, receiver):
         )
         code = code[:start] + contract + code[end:]
     rules = (HERE / "physical_functions.rs.in").read_text(encoding="utf8")
-    return code + "\nverus! {\n" + rules + "\n}\n"
+    return physical_builder.attach(code + "\nverus! {\n" + rules + "\n}\n", compiler)
 
 
 def check(verus, compiler, out, receiver):
     code = attach(compiler, receiver)
     physical_receiver.check_projected(verus, out, code)
+    physical_builder.controls(verus,compiler,code,out/"recursor-builder")
     switched = replace_once(
         code,
         "let wanted=parsed_judgment(d);",

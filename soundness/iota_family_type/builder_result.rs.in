@@ -1,0 +1,81 @@
+pub(super) struct Block {params:Vec<Handle>,indices:Vec<Vec<Handle>>,ctors:Vec<ParsedConstructor>,base:u32,level:u32}
+impl Block {
+    pub(super) closed spec fn member(&self,m:usize)->bool {m<self.indices.len()}
+    spec fn sizes(&self)->Counts {Counts{base:self.base,level:self.level,nm:self.indices.len() as usize,np:self.params.len() as usize,nc:self.ctors.len() as usize}}
+    fn counts(&self)->(d:Counts) ensures d==self.sizes()
+    {Counts{base:self.base,level:self.level,nm:self.indices.len(),np:self.params.len(),nc:self.ctors.len()}}
+    pub(super) closed spec fn valid(&self,a:&Arena)->bool {
+        self.base as int+self.indices.len()+self.ctors.len()<=u32::MAX &&
+        represented(a,self.params@) &&
+        (forall|i:int|0<=i<self.indices.len() ==> represented(a,(#[trigger] self.indices@[i])@)) &&
+        (forall|i:int|0<=i<self.ctors.len() ==> parsed(a,&(#[trigger] self.ctors@[i]),self.sizes()))
+    }
+    spec fn motives(&self,a:&Arena)->Seq<References>{Seq::new(self.indices@.len(),|i:int|family_ref(a,self.base,i,self.indices@[i]@))}
+    spec fn minors(&self,a:&Arena)->Seq<References>{Seq::new(self.ctors@.len(),|i:int|minor_ref(a,self.sizes(),&self.ctors@[i],i))}
+    pub(super) closed spec fn references(&self,a:&Arena)->References {
+        all(sources(a,self.params@)).union(all(self.motives(a))).union(all(self.minors(a)))
+    }
+}
+spec fn listed(a:&Arena,ns:Seq<BuiltTerm>,xs:Seq<References>)->bool {
+    ns.len()<=xs.len() && forall|i:int|0<=i<ns.len() ==> backed(a,#[trigger] ns[i]) && ns[i].refs@==xs[i]
+}
+proof fn retain_list(a:&Arena,b:&Arena,ns:Seq<BuiltTerm>,xs:Seq<References>)
+    requires extends(a,b),listed(a,ns,xs)
+    ensures listed(b,ns,xs)
+{assert forall|i:int|0<=i<ns.len() implies backed(b,#[trigger] ns[i]) && ns[i].refs@==xs[i] by {assert(backed(a,ns[i]));}}
+#[verifier::loop_isolation(false)]
+fn wrap_binders(s:&mut TermArena,items:&[BuiltTerm],xs:Ghost<Seq<References>>,mut result:BuiltTerm)->(r:Result<BuiltTerm,()>)
+    requires ready(old(s)),backed(&old(s).terms,result),listed(&old(s).terms,items@,xs@),items.len()==xs@.len()
+    ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==result.refs@.union(all(xs@))
+{
+    let ghost start=s.terms;let ghost initial=result.refs@;let mut i=items.len();proof{empty(xs@,i as int);assert(initial.union(References::empty()) =~= initial);}
+    while i>0
+        invariant i<=items.len(),ready(s),extends(&start,&s.terms),listed(&s.terms,items@,xs@),backed(&s.terms,result),
+            result.refs@==initial.union(interval(xs@,i as int,items.len() as int)),
+        decreases i,
+    {
+        i-=1;let x=items[i];let ghost a=s.terms;result=insert_binary(s,x,result,true)?;
+        proof {trans(&start,&a,&s.terms);retain_list(&a,&s.terms,items@,xs@);unit(xs@,i as int);split(xs@,i as int,i+1,items.len() as int);
+            assert(result.refs@ =~= initial.union(interval(xs@,i as int,items.len() as int)));}
+    }
+    Ok(result)
+}
+#[verifier::loop_isolation(false)]
+pub(super) fn build_recursor_type(s:&mut TermArena,origin:Ghost<Arena>,b:&Block,target:usize)->(out:Result<Handle,()>)
+    requires ready(old(s)),extends(&origin@,&old(s).terms),b.valid(&origin@),b.member(target)
+    ensures out matches Ok(h) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && known(&final(s).terms,h) &&
+        names(&final(s).terms,h)==b.references(&origin@)
+{
+    let ghost start=s.terms;let d=b.counts();let ghost ms=b.motives(&origin@);let ghost cs=b.minors(&origin@);
+    let sort=leaf(s,Term::Sort(Sort::Type(Level::Parameter(d.level))))?;
+    proof {trans(&origin@,&start,&s.terms);}
+    let mut motives=Vec::with_capacity(d.nm);
+    for pos in 0..d.nm
+        invariant ready(s),extends(&start,&s.terms),extends(&origin@,&s.terms),backed(&s.terms,sort),
+            motives.len()==pos,listed(&s.terms,motives@,ms),
+    {
+        let ghost a=s.terms;let v=motive(s,origin,d,pos,&b.indices[pos],sort)?;
+        proof {trans(&start,&a,&s.terms);trans(&origin@,&a,&s.terms);retain_list(&a,&s.terms,motives@,ms);}
+        motives.push(v);
+    }
+    let mut minors=Vec::with_capacity(d.nc);
+    for pos in 0..d.nc
+        invariant ready(s),extends(&start,&s.terms),extends(&origin@,&s.terms),listed(&s.terms,motives@,ms),
+            minors.len()==pos,listed(&s.terms,minors@,cs),
+    {
+        let ghost a=s.terms;let v=minor(s,origin,d,pos,&b.ctors[pos])?;
+        proof {trans(&start,&a,&s.terms);trans(&origin@,&a,&s.terms);retain_list(&a,&s.terms,motives@,ms);retain_list(&a,&s.terms,minors@,cs);}
+        minors.push(v);
+    }
+    let ghost a=s.terms;let mut result=tail(s,origin,d,target,&b.indices[target])?;
+    proof {trans(&start,&a,&s.terms);retain_list(&a,&s.terms,motives@,ms);retain_list(&a,&s.terms,minors@,cs);}
+    let ghost a=s.terms;result=wrap_binders(s,&minors,Ghost(cs),result)?;
+    proof {trans(&start,&a,&s.terms);retain_list(&a,&s.terms,motives@,ms);}
+    let ghost a=s.terms;result=wrap_binders(s,@@MOTIVES@@,Ghost(@@MOTIVE_SETS@@),result)?;
+    proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);}
+    let ghost a=s.terms;result=telescope(s,origin,&b.params,result,Moves{first_cut:0,first_amount:0,second_cut:0,second_amount:0,relative:false},true)?;
+    proof {trans(&start,&a,&s.terms);
+        assert(ms[target as int].subset_of(all(ms))) by {assert forall|k:u32| ms[target as int].contains(k) implies all(ms).contains(k) by {assert(0<=target<ms.len());}}
+        assert(result.refs@ =~= b.references(&origin@));}
+    Ok(result.h)
+}

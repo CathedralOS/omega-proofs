@@ -1,7 +1,7 @@
 use mathematical_kernel::{
-    Budget, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena, TermHandle,
-    check_signature, declare_mutual_inductive_family, instantiate_levels,
-    judgment_assumption_closure, weak_head_normalize,
+    Budget, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+    TermHandle, check_signature, check_signature_with_attribution, declare_mutual_inductive_family,
+    instantiate_levels, judgment_assumption_closure, weak_head_normalize,
 };
 use semantic_vocabulary::ProofTerm;
 use std::collections::BTreeSet;
@@ -22,6 +22,26 @@ fn apply(arena: &mut TermArena, mut function: TermHandle, arguments: &[TermHandl
         function = arena.insert(Term::Apply { function, argument });
     }
     function
+}
+
+// These generated recursors contain only variables, sorts, constants,
+// applications and products. Inspect their immediate declaration references
+// before the signature closure follows the definition at ordinal 2.
+fn recursor_references(arena: &TermArena, root: TermHandle) -> BTreeSet<u32> {
+    let mut pending = vec![root];
+    let mut refs = BTreeSet::new();
+    while let Some(h) = pending.pop() {
+        match arena.get(h) {
+            Term::Variable(_) | Term::Sort(_) => {}
+            Term::Constant { declaration, .. } => {
+                refs.insert(declaration);
+            }
+            Term::Pi { domain, codomain } => pending.extend([domain, codomain]),
+            Term::Apply { function, argument } => pending.extend([function, argument]),
+            row => panic!("unexpected generated constructor {row:?}"),
+        }
+    }
+    refs
 }
 
 fn main() {
@@ -61,6 +81,18 @@ fn main() {
         &[(0, a), (1, from_a)],
     ));
     let signature = check_signature(&mut arena, &declarations, &mut Budget::default()).unwrap();
+    let expected_refs = BTreeSet::from([2, 3, 4, 5, 6]);
+    for rec in &declarations[7..=8] {
+        assert_eq!(recursor_references(&arena, rec.ty), expected_refs);
+    }
+    // The supplied annotation still needs the right full type, even when a
+    // sibling's type has exactly the same declaration references.
+    let mut forged = declarations.clone();
+    forged[8].ty = forged[7].ty;
+    let failure =
+        check_signature_with_attribution(&mut arena, &forged, &mut Budget::default()).unwrap_err();
+    assert_eq!(failure.declaration, 8);
+    assert!(matches!(failure.error, CoreError::InvalidRecursorType));
     let grants = BTreeSet::from([0]);
     for ordinal in [7, 8] {
         let recursor = constant(&mut arena, ordinal, vec![Level::Constant(0)]);

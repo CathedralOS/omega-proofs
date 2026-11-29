@@ -1,0 +1,68 @@
+#[derive(Clone,Copy)]
+struct Counts {base:u32,level:u32,nm:usize,np:usize,nc:usize}
+struct RecursiveFieldSpec {field_index:usize,target_inductive:usize,arg_binders:Vec<Handle>,index_args:Vec<Handle>}
+struct ParsedConstructor {target_inductive:usize,field_types:Vec<Handle>,recursive_fields:Vec<RecursiveFieldSpec>,output_indices:Vec<Handle>}
+fn levels(arity:u32)->(out:Vec<Level>)
+    ensures out@==Seq::new(arity as nat,|i:int|Level::Parameter(i as u32))
+{
+    let mut v=Vec::new();for i in 0..arity
+        invariant v.len()==i,forall|j:int|0<=j<i ==> #[trigger] v@[j]==Level::Parameter(j as u32),
+    {v.push(Level::Parameter(i));}
+    assert(v@ =~= Seq::new(arity as nat,|i:int|Level::Parameter(i as u32)));v
+}
+spec fn family_ref(a:&Arena,base:u32,m:int,hs:Seq<Handle>)->References {
+    References::empty().insert((base as int+m) as u32).union(all(sources(a,hs)))
+}
+spec fn rec_ref(a:&Arena,f:RecursiveFieldSpec)->References {
+    all(sources(a,f.index_args@)).union(all(sources(a,f.arg_binders@)))
+}
+spec fn recs(a:&Arena,c:&ParsedConstructor)->Seq<References>{c.recursive_fields@.map_values(|f:RecursiveFieldSpec|rec_ref(a,f))}
+spec fn minor_ref(a:&Arena,d:Counts,c:&ParsedConstructor,i:int)->References {
+    References::empty().insert((d.base as int+d.nm+i) as u32).union(all(sources(a,c.output_indices@))).union(all(recs(a,c))).union(all(sources(a,c.field_types@)))
+}
+spec fn parsed(a:&Arena,c:&ParsedConstructor,d:Counts)->bool {
+    c.target_inductive<d.nm && represented(a,c.field_types@) && represented(a,c.output_indices@) &&
+    forall|i:int|0<=i<c.recursive_fields.len() ==> {
+        let f=#[trigger] c.recursive_fields@[i];
+        f.target_inductive<d.nm && f.field_index<c.field_types.len() && represented(a,f.arg_binders@) && represented(a,f.index_args@)
+    }
+}
+fn constant(s:&mut TermArena,id:u32,level:u32)->(r:Result<BuiltTerm,()>)
+    requires ready(old(s))
+    ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==References::empty().insert(id)
+{leaf(s,Term::Constant{declaration:id,levels:levels(level)})}
+fn major(s:&mut TermArena,d:Counts,ordinal:u32,ni:usize,extra:usize)->(r:Result<BuiltTerm,()>)
+    requires ready(old(s))
+    ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) &&
+        v.refs@==References::empty().insert(ordinal)
+{
+    let ghost start=s.terms;let h=constant(s,ordinal,d.level)?;
+    let ghost a=s.terms;let h=apply_variables(s,h,d.np,ni.wrapping_add(extra))?;
+    proof {trans(&start,&a,&s.terms);}let ghost b=s.terms;let h=apply_variables(s,h,ni,0)?;proof {trans(&start,&b,&s.terms);} Ok(h)
+}
+fn motive(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,m:usize,hs:&[Handle],sort:BuiltTerm)->(r:Result<BuiltTerm,()>)
+    requires ready(old(s)),extends(&origin@,&old(s).terms),d.base as int+m<=u32::MAX,represented(&origin@,hs@),backed(&old(s).terms,sort),sort.refs@==References::empty()
+    ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==family_ref(&origin@,d.base,m as int,hs@)
+{
+    let ghost start=s.terms;let major=major(s,d,@@MOTIVE_ORDINAL@@,hs.len(),m)?;
+    let ghost a=s.terms;let mut ty=insert_binary(s,major,sort,true)?;
+    proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);}
+    let ghost b=s.terms;
+    ty=telescope(s,origin,hs,ty,Moves{first_cut:0,first_amount:m as u32,second_cut:0,second_amount:0,relative:true},true)?;
+    proof {trans(&start,&b,&s.terms);assert(ty.refs@ =~= family_ref(&origin@,d.base,m as int,hs@));}
+    Ok(ty)
+}
+fn tail(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,m:usize,hs:&[Handle])->(r:Result<BuiltTerm,()>)
+    requires ready(old(s)),extends(&origin@,&old(s).terms),m<d.nm,d.base as int+m<=u32::MAX,represented(&origin@,hs@)
+    ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==family_ref(&origin@,d.base,m as int,hs@)
+{
+    let ni=hs.len();let extra=d.nm.wrapping_add(d.nc) as u32;let ghost start=s.terms;
+    let mut result=leaf(s,Term::Variable(1usize.wrapping_add(ni).wrapping_add(d.nc).wrapping_add(d.nm-1-m) as u32))?;
+    let ghost a=s.terms;result=apply_variables(s,result,ni,1)?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;let v=leaf(s,Term::Variable(0))?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;result=insert_binary(s,result,v,false)?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;let major=major(s,d,@@TAIL_ORDINAL@@,ni,extra as usize)?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;result=insert_binary(s,major,result,true)?;proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);}
+    let ghost a=s.terms;result=telescope(s,origin,hs,result,Moves{first_cut:0,first_amount:extra,second_cut:0,second_amount:0,relative:true},true)?;
+    proof {trans(&start,&a,&s.terms);assert(result.refs@ =~= family_ref(&origin@,d.base,m as int,hs@));} Ok(result)
+}
