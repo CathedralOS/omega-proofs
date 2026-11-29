@@ -1,0 +1,108 @@
+pub(super) closed spec fn row_roots(arena:&TermArena,c:&Certificate,base:int,end:int)->bool {
+    forall|i:int|base<=i<end && 0<=i<c.signature.len() ==> known(&arena.terms,physical((#[trigger] c.signature@[i]).ty))
+}
+
+// A successful earlier read may be replayed at the handoff after Rust appends
+// scratch terms. For live handles, arena retention keeps the exact row and its
+// physical child handles, including handles returned by normalization.
+pub(super) proof fn retained_prefix_reads(before:&Arena,handoff:&Arena)
+    requires handoff.keeps(before)
+    ensures forall|h:Handle| #[trigger] before.live(h) ==> read(before,h)==read(handoff,h)
+{
+    assert forall|h:Handle| #[trigger] before.live(h) implies read(before,h)==read(handoff,h) by {}
+}
+
+// Follow the signature rows and data writes which construct the builder input.
+// The stored roots are those of the caller'arena actual declarations.
+#[verifier::loop_isolation(false)]
+fn parse_block<E:HeadResults>(arena:&TermArena,heads:&mut E,c:&Certificate,pos:usize,nm:u32,np:u32,nc:u32)
+    ->(r:Result<Block,()>)
+    requires all_known(&arena.terms),pos as int+2*nm+nc<=usize::MAX, pos as int+2*nm+nc<=u32::MAX as int+1,
+        row_roots(arena,c,pos as int,pos as int+2*nm+nc)
+    ensures r matches Ok(b) ==> nm>0 && b.base==pos && b.indices.len()==nm && b.params.len()==np && b.ctors.len()==nc &&
+        b.valid(&arena.terms) && position(&b,nm as int)<=c.signature.len() && b.level==c.signature@[pos as int].level_arity
+{
+    let end=pos+2*(nm as usize)+nc as usize;
+    if nm==0 || end>c.signature.len(){return Err(());}
+    let base=u32::try_from(pos).map_err(|_|())?;let level=c.signature[pos].level_arity;
+    let mut params=Vec::new();let mut indices:Vec<Vec<Handle>>=Vec::with_capacity(nm as usize);
+    for m in 0..nm as usize
+        invariant indices.len()==m,represented(&arena.terms,params@),m>0 ==> params.len()==np,
+            forall|i:int|0<=i<indices.len() ==> represented(&arena.terms,(#[trigger] indices@[i])@),
+    {
+        let row=&c.signature[pos+m];
+        if !matches!(row.kind,DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}
+                if num_mutual==nm && mutual_index==m as u32 && num_params==np && num_constructors==nc) ||
+            row.body.is_some() || row.level_arity!=level{return Err(());}
+        let (parameters,index_terms)=family_telescope(arena,heads,unpack(row.ty),np as usize)?;
+        if m==0 {params=parameters;}
+        indices.push(index_terms);
+    }
+    let mut ctors=Vec::with_capacity(nc as usize);
+    let ghost sizes=Counts{base,level,nm:nm as usize,np:np as usize,nc:nc as usize};
+    for k in 0..nc as usize
+        invariant ctors.len()==k,forall|i:int|0<=i<ctors.len() ==> parsed(&arena.terms,&(#[trigger] ctors@[i]),sizes),
+    {
+        let row=&c.signature[pos+nm as usize+k];
+        let (p,_returned)=parse_constructor(arena,heads,row,base,nm,k,level,np as usize,&indices)?;
+        assert(parsed(&arena.terms,&p,sizes));ctors.push(p);
+    }
+    Ok(Block{base,level,params,indices,ctors})
+}
+
+pub(super) closed spec fn layout(b:&Block,pos:usize,nm:u32,np:u32,nc:u32)->bool {
+    b.base==pos && b.indices.len()==nm && b.ctors.len()==nc && b.params.len()==np
+}
+
+// Phase four uses the vectors produced above, so this entry has no Block::valid premise.
+pub(super) fn check_block_recursors<E:HeadResults>(arena:&mut TermArena,heads:&mut E,c:&Certificate,pos:usize,nm:u32,np:u32,nc:u32)
+    ->(r:Result<(Block,Ghost<Seq<Handle>>),()>)
+    requires ready(old(arena)),all_known(&old(arena).terms),pos as int+2*nm+nc<=usize::MAX,pos as int+2*nm+nc<=u32::MAX as int+1,
+        fields_in(c,syntax_set(&old(arena).terms)),
+        0<=pos<c.signature.len() ==> c.signature@[pos as int].level_arity<u32::MAX
+    ensures r matches Ok((b,hs)) ==> layout(&b,pos,nm,np,nc) &&
+        admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b)
+{
+    proof {
+        assert forall|i:int|pos<=i<pos as int+2*nm+nc && 0<=i<c.signature.len() implies
+            known(&arena.terms,physical((#[trigger] c.signature@[i]).ty)) by {
+            assert(syntax_set(&arena.terms).contains(c.signature@[i].ty));}
+    }
+    let b=parse_block(arena,heads,c,pos,nm,np,nc)?;
+    proof {
+        assert forall|i:int|0<=i<b.indices.len() implies #[trigger] supplied(&arena.terms,c,&b,i) by {
+            assert(known(&arena.terms,physical(c.signature@[position(&b,i)].ty)));}
+        assert(inputs(arena,c,&b));
+    }
+    let hs=check_recursors(arena,c,&b)?;Ok((b,hs))
+}
+pub(super) closed spec fn starts_block(c:&Certificate,b:&Block,pos:usize)->bool {
+    pos<c.signature.len() && b.base==pos && match c.signature@[pos as int].kind {
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors} =>
+            mutual_index==0 && num_mutual>0 && layout(b,pos,num_mutual,num_params,num_constructors),
+        _=>false,
+    }
+}
+
+// Signature::check_from dispatches on the row at position and advances by the
+// number of entries consumed. Checked additions model its representable runs.
+pub(super) fn native_signature_step<E:HeadResults>(arena:&mut TermArena,heads:&mut E,c:&Certificate,pos:usize)
+        ->(r:Result<(usize,Block,Ghost<Seq<Handle>>),()>)
+    requires pos<c.signature.len(),c.signature.len()<=u32::MAX,ready(old(arena)),all_known(&old(arena).terms),
+        fields_in(c,syntax_set(&old(arena).terms)),c.signature@[pos as int].level_arity<u32::MAX
+    ensures r matches Ok((next,b,hs)) ==> starts_block(c,&b,pos) && next==position(&b,hs@.len() as int) &&
+        next<=c.signature.len() && admitted(final(arena),c,&b,&old(arena).terms,hs@) && sibling_steps(final(arena),c,&b)
+{
+    let (nm,np,nc)=match c.signature[pos].kind {
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}=>{
+            if num_mutual==0 || mutual_index!=0{return Err(());}
+            (num_mutual,num_params,num_constructors)
+        }
+        _=>return Err(()),
+    };
+    let families=(nm as usize).checked_mul(2).ok_or(())?;
+    let length=families.checked_add(nc as usize).ok_or(())?;
+    let next=pos.checked_add(length).ok_or(())?;
+    if next>c.signature.len(){return Err(());}
+    let (b,hs)=check_block_recursors(arena,heads,c,pos,nm,np,nc)?;Ok((next,b,hs))
+}

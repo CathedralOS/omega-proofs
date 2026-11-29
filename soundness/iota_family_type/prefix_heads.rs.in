@@ -1,0 +1,96 @@
+// Observe heads in the physical arena at the recursor handoff. The caller must
+// account for any allocation by normalization. All choices of recursive fields
+// are covered, so the positivity predicate needs no semantic assumption here.
+pub(super) trait HeadResults {
+    fn whnf(&mut self, arena:&TermArena, term:Handle)->(r:Result<Handle,()>)
+        requires known(&arena.terms,term);
+    fn identity_levels(&mut self, levels:&[Level],arity:u32)->bool;
+    fn contains_inductive(&mut self, arena:&TermArena, term:Handle, base:u32, count:u32)->bool;
+}
+
+// Each caller asks for a Pi, relevant sort, variable, or inductive-headed
+// application. The zero handle'arena Dummy cannot satisfy any of those cases;
+// a stale nonzero handle aborts Rust Arena::get before admission.
+fn observed_head<E:HeadResults>(arena:&TermArena,heads:&mut E,current:Handle)->(r:Result<Handle,()>)
+    requires all_known(&arena.terms),known(&arena.terms,current)
+    ensures r matches Ok(h) ==> known(&arena.terms,h)
+{
+    let h=heads.whnf(arena,current)?;
+    if arena.try_node(h).is_none(){return Err(());}
+    Ok(h)
+}
+
+proof fn head_children(a:&Arena,h:Handle)
+    requires known(a,h)
+    ensures forall|i:int| 0<=i<edges(&read(a,h).unwrap()).len() ==> known(a,#[trigger] edges(&read(a,h).unwrap())[i].0)
+{
+    witness_valid(a,h);let w=witness(a,h);unfold(a,h,w.0,w.1);
+    assert forall|i:int| 0<=i<edges(&read(a,h).unwrap()).len() implies known(a,#[trigger] edges(&read(a,h).unwrap())[i].0) by {
+        assert(denotes(a,edges(&read(a,h).unwrap())[i].0,w.0->Node_children[i],(w.1-1) as nat));
+    }
+}
+
+fn pi_parts(arena:&TermArena,h:Handle)->(r:Option<(Handle,Handle)>)
+    requires known(&arena.terms,h)
+    ensures r matches Some((l,r)) ==> known(&arena.terms,l) && known(&arena.terms,r)
+{
+    proof{head_children(&arena.terms,h);reveal(edges);}
+    match arena.represented_row(h) {
+        Term::Pi{domain,codomain}=>Some((*domain,*codomain)),_=>None,
+    }
+}
+
+// Return the family selected by the actual constant and its arguments after the
+// uniform parameters. Rejection-only semantic filters can only remove runs.
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+fn inductive_head<E:HeadResults>(arena:&TermArena,heads:&mut E,mut term:Handle,base:u32,nm:u32,level:u32,np:usize,depth:usize,indices:&[Vec<Handle>],
+        expected:Option<usize>)->(r:Result<(usize,Vec<Handle>),()>)
+    requires all_known(&arena.terms),known(&arena.terms,term),indices.len()==nm
+    ensures r matches Ok((m,v)) ==> m<nm && (expected.is_some() ==> expected==Some(m)) &&
+        represented(&arena.terms,v@) && v.len()==indices@[m as int].len()
+{
+    let mut args=Vec::new();
+    loop
+        invariant known(&arena.terms,term),represented(&arena.terms,args@),
+    {
+        proof{head_children(&arena.terms,term);reveal(edges);}
+        match arena.represented_row(term) {
+            Term::Apply{function,argument}=>{args.push(*argument);term=*function;}
+            _=>break,
+        }
+    }
+    args.reverse();
+    let (declaration,levels)=match arena.represented_row(term) {Term::Constant{declaration,levels}=>(*declaration,levels),_=>return Err(())};
+    if declaration<base || declaration>=base.saturating_add(nm) || !heads.identity_levels(levels,level){return Err(());}
+    let matched=(declaration-base) as usize;
+    if let Some(m)=expected {if matched!=m{return Err(());}}
+    if Some(args.len())!=np.checked_add(indices[matched].len()){return Err(());}
+    for p in 0..np {
+        let expected_var=depth.wrapping_add(np-1-p) as u32;
+        let arg=observed_head(arena,heads,args[p])?;
+        if !matches!(arena.represented_row(arg),Term::Variable(n) if *n==expected_var){return Err(());}
+    }
+    let index_terms=args.split_off(np);
+    for arg in &index_terms {if heads.contains_inductive(arena,*arg,base,nm){return Err(());}}
+    Ok((matched,index_terms))
+}
+
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+fn family_telescope<E:HeadResults>(arena:&TermArena,heads:&mut E,mut current:Handle,np:usize)->(r:Result<(Vec<Handle>,Vec<Handle>),()>)
+    requires all_known(&arena.terms),known(&arena.terms,current)
+    ensures r matches Ok((parameters,index_terms)) ==> parameters.len()==np && represented(&arena.terms,parameters@) && represented(&arena.terms,index_terms@)
+{
+    let mut binders=Vec::new();
+    loop
+        invariant represented(&arena.terms,binders@),known(&arena.terms,current),
+    {
+        let head=observed_head(arena,heads,current)?;
+        if let Some((domain,codomain))=pi_parts(arena,head){binders.push(domain);current=codomain;}
+        else {
+            if !matches!(arena.represented_row(head),Term::Sort(Sort::Type(_))) || binders.len()<np{return Err(());}
+            let indices=binders.split_off(np);return Ok((binders,indices));
+        }
+    }
+}

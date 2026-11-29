@@ -93,6 +93,17 @@ fn main() {
         check_signature_with_attribution(&mut arena, &forged, &mut Budget::default()).unwrap_err();
     assert_eq!(failure.declaration, 8);
     assert!(matches!(failure.error, CoreError::InvalidRecursorType));
+    // A constructor declared for B cannot return the sibling family A. Its
+    // type is well formed, so the refusal identifies the target check itself.
+    forged = declarations.clone();
+    forged[6].ty = a;
+    let failure =
+        check_signature_with_attribution(&mut arena, &forged, &mut Budget::default()).unwrap_err();
+    assert_eq!(failure.declaration, 6);
+    assert!(matches!(
+        failure.error,
+        CoreError::InvalidConstructorReturnType
+    ));
     let grants = BTreeSet::from([0]);
     for ordinal in [7, 8] {
         let recursor = constant(&mut arena, ordinal, vec![Level::Constant(0)]);

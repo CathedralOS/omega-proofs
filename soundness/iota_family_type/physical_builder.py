@@ -7,6 +7,7 @@ from pathlib import Path
 from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL
 from soundness.ground.product_frames import exact
+from soundness.iota_family_type import physical_prefix
 from soundness.iota_formation import sites
 from soundness.verus_run import verify_case
 
@@ -131,6 +132,7 @@ def module(compiler, mutation=None):
         ("MOTIVE_SETS", "ms" if motives == "motive_tys" else "cs"),
     ):
         code = change(code, "@@" + name + "@@", value)
+    code += "\n" + physical_prefix.project(compiler)
     return "\nmod native_builder {use super::*;verus! {\n" + code + "\n}}\n"
 
 
