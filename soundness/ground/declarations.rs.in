@@ -1,0 +1,116 @@
+spec fn atomic_row(d:DeclView)->bool {
+    d.kind is Ordinary && atom_of(d.ty).is_some() &&
+        (match d.body {None=>true,Some(tree)=>atom_of(tree).is_some()})
+}
+spec fn atomic_signature(sig:Seq<DeclView>)->bool {
+    forall|k:int| 0<=k<sig.len() ==> atomic_row(#[trigger] sig[k])
+}
+
+// Formation is stated on the independent sort and typing rules. Each body
+// checks at its declared level arity and against only the earlier rows.
+spec fn atomic_row_formed(prefix:Seq<DeclView>,d:DeclView)->bool {
+    atomic_row(d) &&
+    (exists|s:Atom| s is Universe && #[trigger] proves_atom(atom_of(d.ty).unwrap(),s)) &&
+    match d.body {
+        None=>true,
+        Some(t)=>proves_atom(atom_of(t).unwrap(),atom_of(d.ty).unwrap()) &&
+            derives(prefix,d.arity,seq![],t,d.ty)
+    }
+}
+spec fn atomic_prefix_formed(sig:Seq<DeclView>,n:int)->bool {
+    forall|k:int| 0<=k<n ==> atomic_row_formed(sig.take(k),#[trigger] sig[k])
+}
+
+fn selected(a:&TermArena,sig:&Vec<Declaration>)->(yes:bool)
+    ensures yes==atomic_signature(signatures(&a.terms,sig@))
+{
+    let ghost ds=signatures(&a.terms,sig@);
+    for i in it: 0..sig.len()
+        invariant ds==signatures(&a.terms,sig@), forall|k:int| 0<=k<it.index() ==> atomic_row(#[trigger] ds[k]),
+    {
+        let d=&sig[i];
+        assert(ds[i as int]==declaration(*d,|h:H|tree_at(&a.terms,h)));
+        if !matches!(d.kind,DeclarationKind::Ordinary) || observe(a,d.ty).is_none() {return false;}
+        if let Some(h)=d.body {if observe(a,h).is_none() {return false;}}
+    }
+    true
+}
+
+proof fn same_atomic_row(before:&Arena,after:&Arena,d:Declaration)
+    requires after.keeps(before),atomic_row(declaration(d,|h:H|tree_at(before,h)))
+    ensures declaration(d,|h:H|tree_at(before,h))==declaration(d,|h:H|tree_at(after,h))
+{
+    old_witness(before,after,physical(d.ty));
+    if let Some(h)=d.body {old_witness(before,after,physical(h));}
+}
+
+fn check_atomic_row(arena:&mut TermArena,d:&Declaration,context:&Context,budget:&mut Budget,
+        Ghost(prefix):Ghost<Seq<DeclView>>)->(result:Result<(),()>)
+    requires allocation_ready(&old(arena).terms), context.level_arity==d.level_arity,
+        context.sig@==prefix, context.bindings.len()==0,
+        atomic_row(declaration(*d,|h:H|tree_at(&old(arena).terms,h))),
+    ensures final(arena).terms.keeps(&old(arena).terms),allocation_ready(&final(arena).terms),
+        result.is_ok() ==> atomic_row_formed(prefix,declaration(*d,|h:H|tree_at(&old(arena).terms,h)))
+{
+    let ghost origin=arena.terms;
+    let declared=observe(arena,d.ty).unwrap();
+    let sort=atomic_driver::declaration_sort(arena,Ghost(origin),d.ty,declared)?;
+    assert(proves_atom(declared,sort));
+    if let Some(h)=d.body {
+        proof {same_atomic_row(&origin,&arena.terms,*d);}
+        let body=observe(arena,h).unwrap();
+        let ghost before=arena.terms;
+        let verdict=atomic_driver::certificate_check(arena,Ghost(before),h,body,d.ty,declared);
+        proof {keeps_transitive(&origin,&before,&arena.terms);}
+        verdict?;
+    }
+    Ok(())
+}
+
+#[verifier::loop_isolation(false)]
+fn check_signature(arena:&mut TermArena,sig:&Vec<Declaration>,budget:&mut Budget)->(r:Result<Signature,()>)
+    requires allocation_ready(&old(arena).terms),
+    ensures final(arena).terms.keeps(&old(arena).terms),allocation_ready(&final(arena).terms),
+        r matches Ok(s) ==> s.declarations@==signatures(&old(arena).terms,sig@) && formed_signature(s.declarations@),
+{
+    if !selected(arena,sig) {return check_other_signature(arena,sig,budget);}
+    let ghost origin=arena.terms;
+    let ghost all=signatures(&origin,sig@);
+    let mut position=0usize;
+    let mut signature=Signature{declarations:Ghost(Seq::empty())};
+    assert(all.take(0) =~= seq![]);
+    while position < sig.len()
+        invariant position<=sig.len(),all==signatures(&origin,sig@),atomic_signature(all),
+            allocation_ready(&arena.terms),arena.terms.keeps(&origin),
+            signature.declarations@==all.take(position as int),atomic_prefix_formed(all,position as int),
+        decreases sig.len()-position
+    {
+        let d=&sig[position];
+        let ghost i=position as int;
+        let ghost before=arena.terms;
+        proof {
+            assert(all[i]==declaration(*d,|h:H|tree_at(&origin,h)));
+            same_atomic_row(&origin,&before,*d);
+        }
+        let context=Context::with_level_arity(d.level_arity)
+            .with_signature(Signature{declarations:signature.declarations});
+        let verdict=check_atomic_row(arena,d,&context,budget,Ghost(all.take(i)));
+        proof {keeps_transitive(&origin,&before,&arena.terms);}
+        verdict?;
+        signature.declarations=Ghost(signature.declarations@.push(declaration(*d,|h:H|tree_at(&before,h))));
+        assert(signature.declarations@ =~= all.take(i+1));
+        position+=1;
+    }
+    assert(all.take(position as int) =~= all);
+    Ok(signature)
+}
+
+proof fn requested_atomic_formation(actual:ProofTerm,source:Seq<char>,wanted:Judgment,grants:Set<u32>)
+    requires requested(actual,source,wanted,grants),atomic_signature(wanted.signature)
+    ensures atomic_prefix_formed(wanted.signature,wanted.signature.len() as int)
+{
+    match actual {
+        ProofTerm::Mathematical{certificate,..}=>{let witness=structural_read(certificate@).unwrap();}
+        _=>{}
+    }
+}
