@@ -474,6 +474,34 @@ def padded_prefix_ports():
     ], ())
 
 
+def list_map_ports():
+    def equation(name, original, replacement, axioms=(), case=None, arguments=None):
+        refusal = f"cannot prove ensures contract for `{name}`"
+        if case:
+            refusal += f" in the case `{case}`"
+        controls = [NegativeControl(original, replacement, (refusal, "no available equality proves the stated Identity"))]
+        if arguments:
+            call = f"{name}::<{arguments}>(tail);"
+            controls.extend((
+                NegativeControl(call, "", (f"cannot prove ensures contract for `{name}` in the case `Cons`",)),
+                NegativeControl(call, call.replace("(tail)", "(xs)"), ("not a field of the dispatched case",)),
+            ))
+        return Port(f"List.{name}", "ListMap", f"ListMap.{name}", controls,
+                    source_directory="List.map", axiom_dependencies=axioms, replay=False)
+
+    yield equation(
+        "map_nil",
+        "(f: A -> B) -> |proof|::Identity::<List<B>>(\n        map::<A, B>(f, nil::<A>()),\n        nil::<B>());",
+        "(f: A -> B) -> (ys: List<B>) -> |proof|::Identity::<List<B>>(\n        map::<A, B>(f, nil::<A>()),\n        ys);",
+    )
+    yield equation("map_cons", "        cons::<B>(f(a), map::<A, B>(f, xs)));", "        map::<A, B>(f, xs));")
+    yield equation("map_append", "        append::<B>(map::<A, B>(f, xs), map::<A, B>(f, ys)));",
+                   "        map::<A, B>(f, xs));", ("propext",), case="Nil", arguments="u, v, A, B")
+    yield equation("map_id", "        xs);", "        nil::<A>());", ("propext", "Quot.sound"), case="Cons", arguments="u, A")
+    yield equation("map_map", "        map::<A, C>(compose::<A, B, C>(g, f), xs));",
+                   "        nil::<C>());", ("propext",), case="Cons", arguments="u, v, w, A, B, C")
+
+
 def list_flatten_ports():
     def law(name, wrapper, changes, axioms=("propext",)):
         controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{name}`",))
@@ -1266,6 +1294,7 @@ PORTS = (
     *padded_prefix_ports(),
     *list_slice_ports(),
     *list_flatten_ports(),
+    *list_map_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
