@@ -135,6 +135,16 @@ def check_boolean_statement(port, report, source):
     return controls
 
 
+def list_interval_port(name, wrapper, original, false_conclusion, citation):
+    diagnostic = (f"cannot prove ensures contract for `ico_{name}`", "no available equality")
+    return Port(
+        f"List.Ico.{name}", "MathlibListIntervals", wrapper,
+        [NegativeControl(original, false_conclusion, diagnostic), NegativeControl(citation, "", diagnostic)],
+        source_directory="Mathlib.List.Ico", mathlib_module="Mathlib.Data.List.Intervals",
+        axiom_dependencies=("propext",), replay=False,
+    )
+
+
 def natural_product_port(name, lean_theorem, original, false_conclusion, citation, axioms=()):
     diagnostic = (f"cannot prove ensures contract for `{name}`", "no available equality")
     return Port(
@@ -345,6 +355,14 @@ PORTS = (
         mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
         axiom_dependencies=("propext", "Classical.choice", "Quot.sound"),
     ),
+    list_interval_port("length", "intervalLength", "length(ico(n, m)), sub(m, n))",
+                       "length(ico(n, m)), m)", "    range_length(n, sub(m, n));\n"),
+    list_interval_port("self_empty", "intervalSelfEmpty", "ico(n, n), NatList::Nil)",
+                       "ico(n, n), NatList::Cons { head: n, tail: NatList::Nil })", "    sub_self(n);\n"),
+    list_interval_port("succ_singleton", "intervalSuccSingleton",
+                       "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: n,",
+                       "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: Nat::Succ { prev: n },",
+                       "    sub_succ_self(n);\n"),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
