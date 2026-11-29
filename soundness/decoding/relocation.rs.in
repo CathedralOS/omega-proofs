@@ -100,7 +100,6 @@ pub assume_specification [u32::to_le_bytes](value:u32)->(out:[u8;4])
 fn write_table_header(nodes:&Vec<u8>,arity:u32,count:u32,
     Ghost(a):Ghost<Arena>,Ghost(hs):Ghost<Seq<Handle>>,Ghost(ps):Ghost<Seq<int>>)->(b:Vec<u8>)
     requires hs.len()==count,table_bytes(&a,hs,ps,nodes@,0,nodes.len() as int),
-        nodes.len()<=usize::MAX-18,
     ensures b.len()==18+nodes.len(),b@.take(10)==seq![80u8,83,73,67,79,82,69,0,5,0],
         wire_word(b@,10)==arity,wire_word(b@,14)==count,
         table_bytes(&a,hs,ps.map_values(|i:int| i+18),b@,18,b.len() as int),
