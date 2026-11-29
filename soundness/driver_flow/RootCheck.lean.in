@@ -24,10 +24,12 @@ private theorem accepted_iff (b : Bool) : accepts b = true ↔ b = true := by ca
 inductive Call (H : Type)
   | infer (h : H)
   | compare (query : Query H)
+  | check (w goal : H)
 
 def Call.Value : Call H → Type
   | .infer _ => H
   | .compare _ => Bool
+  | .check .. => Unit
 
 inductive Script (H : Type)
   | accept
@@ -49,14 +51,21 @@ def Host.request (p : Host B C H) (ctx : List B) (h : H) : Request C H :=
 def Call.start (p : Host B C H) (ctx : List B) : Call H → Handles.Point C H
   | .infer h => .infer (p.request ctx h)
   | .compare _ => .run "Convert" .converted
+  | .check .. => .run "Check" .checked
 
 def Call.finish {C : Type} : (op : Call H) → op.Value → Handles.Point C H
   | .infer _, h => .inferred h
   | .compare _, b => .converted b
+  | .check .., _ => .checked
 
 def Call.observed (p : Host B C H) (ctx : List B) : (op : Call H) → op.Value → Prop
   | .infer _, _ => True
   | .compare query, b => p.observed ctx query b
+  | .check .., _ => True
+
+-- The operand-level Check projection retains the witness and goal. This
+-- scheduler projection follows their public Check through its returned kind.
+def publicCheck (w goal : H) : Script H := .issue (.check w goal) (fun _ => .accept)
 
 -- A script describes the outer continuation. Each tick below performs one
 -- compiled child step, at any nesting depth, with its saved frames intact.

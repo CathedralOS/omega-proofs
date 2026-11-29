@@ -1,0 +1,138 @@
+namespace Omega.Strengthening.Runtime.Example.InferenceDepthExample
+open Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck CallTrace CallNesting
+
+-- These contexts retain the raw Rust binding vectors. Each handle includes
+-- its arena slot and generation, including repeated uses of the same subject.
+private abbrev Events := List (Event Key (List Key) Key)
+private def shared : Events := @@SHARED_EVENTS@@
+private def variableLambda : Events := @@VARIABLE_EVENTS@@
+private def application : Events := @@APPLICATION_EVENTS@@
+
+private def profile (events : Events) : Option (Nat × List Nat × List Nat) := do
+  let calls ← callForest (fun _ => none) events
+  return (calls.height,calls.heights,levels 0 events)
+
+-- In each triple the first number is the maximum height, the first list
+-- gives each lookup's subtree height, and the last gives its live stack depth.
+theorem observed_profiles :
+    profile shared = some (@@SHARED_PEAK@@,@@SHARED_HEIGHTS@@,@@SHARED_LEVELS@@) ∧
+    profile variableLambda = some (@@VARIABLE_PEAK@@,@@VARIABLE_HEIGHTS@@,@@VARIABLE_LEVELS@@) ∧
+    profile application = some (@@APPLICATION_PEAK@@,@@APPLICATION_HEIGHTS@@,@@APPLICATION_LEVELS@@) := by
+  exact ⟨rfl,rfl,rfl⟩
+
+-- The original bindings produce an open lookup with scope zero. Extending
+-- them for the body creates the single edge printed by the Rust interner.
+private def variableBase : List Key := @@VARIABLE_BASE@@
+private def variableCalls : List ScopeSession.Event := @@VARIABLE_CALLS@@
+
+theorem observed_variable_scopes :
+    RecordedScopes.calls variableLambda = variableCalls ∧
+    RecordedScopes.replay variableBase [] [] (RecordedScopes.calls variableLambda) = some @@VARIABLE_EDGES@@ := by
+  exact ⟨rfl,rfl⟩
+
+-- Reusing the base's zero ID for the extended bindings loses the scope edge.
+example : RecordedScopes.replay variableBase [] []
+    (variableCalls.map fun call => {call with scope := 0}) = none := rfl
+
+#print axioms observed_variable_scopes
+#print axioms observed_profiles
+end Omega.Strengthening.Runtime.Example.InferenceDepthExample
+
+namespace Omega.Strengthening.Runtime.Example.RecursiveCacheExample
+open Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck CallTrace CallNesting
+
+open RecursiveInference.InferenceCallTree
+private abbrev ResultState := Nat × World
+private abbrev runLookup := step leafRead leafIds [] ops arenaCache (SessionInference.occurred [])
+private abbrev sharedRoot : Receipt leafIds.length Nat := ⟨[],input,(0,0,empty),output,(0,2,afterLambda)⟩
+private abbrev sharedDomain : Receipt leafIds.length Nat := ⟨[],domainQ.term,(0,0,empty),domainReturn.child,(0,1,afterDomain)⟩
+private abbrev sharedBody : Receipt leafIds.length Nat :=
+  ⟨[childSortIndex],bodyQ.term,(0,1,afterDomain),domainReturn.child,(0,1,afterDomain)⟩
+private def sharedLookupTree : RecursiveInference.InferenceCallTree.Tree leafIds.length Nat :=
+  .node sharedRoot 2 (fun i => .node (if i.val = 0 then sharedDomain else sharedBody) 0 Fin.elim0)
+
+private abbrev binderOps (child : RecursiveInference.Child leafIds.length World) :=
+  RecursiveBinder.operations leafIds leafRead [] ops.heads (RecursiveInference.allocate ops) child
+
+private def childResult (f : S → Option (A × S)) : EStateM Unit (Option S) A
+  | none => .error () none
+  | some s => match f s with
+    | some (x,t) => .ok x (some t)
+    | none => .error () none
+
+private theorem child_run {child : RecursiveInference.Child leafIds.length World} {s t : ResultState}
+    (called : child hs h s = some (k,t)) :
+    BinderProgram.child (binderOps child) h ⟨hs,some s⟩ = .ok k ⟨hs,some t⟩ := by
+  change BinderProgram.liftWorld (fun xs => childResult (child xs h)) ⟨hs,some s⟩ = _
+  simp [BinderProgram.liftWorld,childResult,called]
+
+private theorem bind_run {first : EStateM ε σ α} {next : α → EStateM ε σ β}
+    (one : first s = .ok x t) (two : next x t = .ok out finish) :
+    (first >>= next) s = .ok out finish := by
+  change (match first s with | .ok value st => next value st | .error e st => .error e st) = _
+  rw [one]
+  exact two
+
+-- Each callback can have arbitrary behavior elsewhere. The lambda's compiled
+-- command needs only its first domain return and its later hit under the binder.
+private theorem root_run (child : RecursiveInference.Child leafIds.length World)
+    (domain : sharedDomain.Runs child) (body : sharedBody.Runs child) : sharedRoot.Runs (runLookup child) := by
+  have d := child_run domain
+  have b := child_run body
+  have terms : BinderProgram.lambda leafIds (binderOps child) childSortIndex bodyQ.term ⟨[],some (0,0,empty)⟩ =
+      .ok output ⟨[],some (0,2,afterDomain)⟩ := by
+    unfold BinderProgram.lambda
+    apply bind_run d
+    apply bind_run (first:=BinderProgram.sort (binderOps child) domainQ.term sharedDomain.returned) (x:=1) (t:=⟨[],some (0,1,afterDomain)⟩) rfl
+    apply bind_run (first:=BinderProgram.depth) (x:=0) (t:=⟨[],some (0,1,afterDomain)⟩) rfl
+    apply bind_run (first:=BinderProgram.push childSortIndex) (x:=()) (t:=⟨[childSortIndex],some (0,1,afterDomain)⟩) rfl
+    apply bind_run b
+    apply bind_run (first:=BinderProgram.restore 0) (x:=()) (t:=⟨[],some (0,1,afterDomain)⟩) rfl
+    rfl
+  have ran : RecursiveBinder.runAt leafIds leafRead [] ops.heads (RecursiveInference.allocate ops)
+        child [] input (0,0,empty) = some (output,0,2,afterDomain) := by
+    have selected : BinderProgram.run leafIds leafRead (binderOps child) input ⟨[],some (0,0,empty)⟩ =
+        some (.ok output ⟨[],some (0,2,afterDomain)⟩) := congrArg some terms
+    unfold RecursiveBinder.runAt
+    rw [selected]
+    rfl
+  have calculated : RecursiveInference.freshBody leafRead leafIds [] ops child [] [] input
+      (.lambda domainQ.term bodyQ.term) empty (0,0) = some (.ok output,afterDomain,(0,2)) := by
+    change (do let (k,budget,heap,tbl) ← RecursiveBinder.runAt leafIds leafRead [] ops.heads
+                 (RecursiveInference.allocate ops) child [] input (0,0,empty)
+               return ((Except.ok k : Except Unit Key),tbl,(budget,heap))) = _
+    rw [ran]
+    rfl
+  have cached : RecursiveInference.cachedStep leafRead leafIds [] ops arenaCache child [] input (0,0,empty) =
+      some ⟨0,(0,2),afterLambda,.stored output⟩ := by
+    apply (SharedCache.execution (scope:=0) (start:=(0,0)) rfl).mpr
+    exact .stored rfl rfl calculated
+  change step leafRead leafIds [] ops arenaCache _ child [] input (0,0,empty) = _
+  unfold step
+  rw [cached]
+  rfl
+
+theorem shared_lookup_valid : Valid leafRead leafIds [] ops arenaCache (SessionInference.occurred []) sharedLookupTree := by
+  apply Valid.node
+  · intro i
+    by_cases zero : i.val = 0
+    · simp only [zero,↓reduceIte]
+      exact .node (fun j => j.elim0) (fun _ _ => rfl)
+    · simp only [zero,↓reduceIte]
+      exact .node (fun j => j.elim0) (fun _ _ => rfl)
+  · intro child agreed
+    exact root_run child (agreed 0) (agreed 1)
+
+-- The semantic scheduler trace uses the same events with their decoded local
+-- contexts. The recorded shared lambda has two sibling lookups and height two.
+theorem shared_measured_depth :
+    (callForest empty measured).map Forest.height = some sharedLookupTree.height ∧ sharedLookupTree.height = @@SHARED_PEAK@@ ∧
+    RecursiveInference.scopeReplay leafRead leafIds [] ops arenaCache
+      (SessionInference.occurred []) @@SHARED_PEAK@@ [] input (0,0,empty) = some (output,0,2,afterLambda) ∧
+    RecursiveInference.scopeReplay leafRead leafIds [] ops arenaCache
+      (SessionInference.occurred []) (@@SHARED_PEAK@@-1) [] input (0,0,empty) = none := by
+  exact ⟨rfl,rfl,shared_lookup_valid.replays,rfl⟩
+
+#print axioms shared_lookup_valid
+#print axioms shared_measured_depth
+end Omega.Strengthening.Runtime.Example.RecursiveCacheExample

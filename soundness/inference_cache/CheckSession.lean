@@ -24,16 +24,16 @@ def operations (read : Reader) (pre : List DeclarationEntry) (v : View ids)
 structure Evidence (read : Reader) (v : View ids) (pre : List DeclarationEntry)
     (ds : List (DeclRow (Fin ids.length))) (s : Session σ) where
   limit : Nat
-  finalScope : ScopeSession.State
-  trace : ScopeSession.Run [] finalScope s.events
+  edges : ScopeHistory.Edges
+  scopeIDs : RecordedScopes.replay [] [] [] s.events = some edges
   primitives : Effects read v pre ds s.core
-  changes : CacheChanges read v ds limit (ScopeHistory.registry v ds [] finalScope.edges) s.core s.cache
+  changes : CacheChanges read v ds limit (ScopeHistory.registry v ds [] edges) s.core s.cache
 
 variable {read : Reader} {ids : List Key} {v : View ids} {pre : List DeclarationEntry}
   {ds : List (DeclRow (Fin ids.length))} {s : Session σ}
 
 abbrev History (e : Evidence read v pre ds s) (st : Nat × σ × Table Key) :=
-  PhysicalHistory v ds (signature (v.graph ds)) e.limit (ScopeHistory.registry v ds [] e.finalScope.edges) read st.2.2
+  PhysicalHistory v ds (signature (v.graph ds)) e.limit (ScopeHistory.registry v ds [] e.edges) read st.2.2
 
 theorem head_preserves (ev : Evidence read v pre ds s) (past : History ev st)
     (done : CheckFormedEffects.head ids read pre s.core.heads st h = some (k,last)) :
@@ -55,7 +55,7 @@ theorem preserved (live : reindex read ids = some v) (packed : projectDeclaratio
     (ev : Evidence read v pre ds s) :
     CheckFormedReachable.Effects read (signature (v.graph ds)) (operations read pre v ds s) (History ev) where
   ordinary := CheckFormedEffects.ordinary live packed ev.primitives
-  inferred := fun ctx past done => CheckSessionInference.inferred live packed ev.trace ev.primitives ev.changes ctx past done
+  inferred := fun ctx past done => CheckSessionInference.inferred_recorded live packed ev.scopeIDs ev.primitives ev.changes ctx past done
   sorted := fun _ past done => sort_preserves ev past done
   head := fun _ past done => head_preserves ev past done
   inserted := by
@@ -126,6 +126,28 @@ def signatureOperations (read : Reader) (v : View ids) (heads : HeadMachine.Oper
 
 -- Signature checking threads its returned budget and arena straight into the
 -- witness check. Grant discovery begins at the two original input handles.
+theorem authorized_calls (live : reindex read ids = some v) (decls : projectDeclarations v actual = some ds)
+    (heads : HeadMachine.Operations σ) (calls : SignatureInvocations.Calls σ)
+    (prim : HeadMachine.PrimitiveReads read heads) (entries : SignatureInvocations.InferenceEvidence read v calls)
+    (checkBody : List DeclarationEntry → Nat → Key → Key → Root.ComparisonState σ → Bool × Root.ComparisonState σ)
+    (bodies : ∀ {pre ds w goal start finish}, projectDeclarations v pre = some ds →
+      checkBody pre 0 w goal start = (true,finish) → CheckedHandles read (signature (v.graph ds)) w goal)
+    (signatureRun : SignatureLoop.checkSignature (SortCallback.operations read (Root.sortPhases ids read heads (SignatureInvocations.infer read heads calls)) checkBody) actual start =
+      some (.accepted actual middle))
+    (h e : Fin ids.length) (T : Tm 0) (requested : Reads read ids[e.val] (erase T))
+    (root : checkBody actual 0 ids[h.val] ids[e.val] middle = (true,finish))
+    (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
+    (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
+    ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
+      ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  have sorts := Root.signature_sorts (v:=v) prim
+    (fun packed ok => SignatureInvocations.public_inference live packed prim entries ok)
+  have sound := SortCallback.semantic_calls (checkBody:=checkBody) live sorts (@bodies)
+  have formed := (SignatureLoop.check_signature_formed live sound signatureRun decls).2
+  have result := bodies decls root
+  exact authorized_checked_handles live actual decls formed h e T requested result
+    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
+
 theorem authorized (live : reindex read ids = some v) (decls : projectDeclarations v actual = some ds)
     (heads : HeadMachine.Operations σ) (calls : SignatureInvocations.Calls σ)
     (prim : HeadMachine.PrimitiveReads read heads) (entries : SignatureInvocations.InferenceEvidence read v calls)
@@ -137,15 +159,9 @@ theorem authorized (live : reindex read ids = some v) (decls : projectDeclaratio
     (walk : Omega.Closure.Run (physicalNext read actual) [] (heapRoots [] ids[h.val] ids[e.val]) out)
     (grants : List Nat) (policy : (out.filterMap (onlyOpaque (physicalRows actual))).all (fun i => grants.contains i) = true) :
     ∃ t : Tm 0, Reads read ids[h.val] (erase t) ∧ ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
-      ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
-  have sorts := Root.signature_sorts (v:=v) prim
-    (fun packed ok => SignatureInvocations.public_inference live packed prim entries ok)
-  have sound := SortCallback.semantic_calls (checkBody:=body read v choose) live sorts
-    (fun packed ok => body_checked live packed observed ok)
-  have formed := (SignatureLoop.check_signature_formed live sound signatureRun decls).2
-  have result := body_checked live decls observed root
-  exact authorized_checked_handles live actual decls formed h e T requested result
-    ((key_report_iff live decls (heapRoots [] h e)).mp (completed_physical_report walk)) grants policy
+      ∀ i d, allowed i = some d → d.body = none → i ∈ grants :=
+  authorized_calls live decls heads calls prim entries (body read v choose)
+    (fun packed done => body_checked live packed observed done) signatureRun h e T requested root walk grants policy
 
 #print axioms body_checked
 #print axioms authorized

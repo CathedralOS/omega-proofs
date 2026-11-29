@@ -8,20 +8,26 @@ abbrev ScopePairs := List (List Key × Nat)
 def acceptsScopes (seen : ScopeLookup) (pairs : ScopePairs) : Prop :=
   ∀ p ∈ pairs, seen p.1 p.2 = true
 
--- A finite list sufficient for the result, using only observations accepted
--- by the original oracle. Child calls may consume different heaps and budgets.
-private def Support (base : ScopeLookup) (P : ScopeLookup → Prop) : Prop :=
-  ∃ pairs, acceptsScopes base pairs ∧ ∀ seen, acceptsScopes seen pairs → P seen
+-- A successful scheduler step reads finitely many answers from its child
+-- callback. Scope replay records stack/ID pairs; inference call trees record
+-- the entire child input and return, including both cache tables.
+namespace FiniteCallSupport
 
-private theorem unconditional {P : ScopeLookup → Prop} (p : ∀ seen, P seen) : Support base P :=
-  ⟨[],by simp [acceptsScopes],fun seen _ => p seen⟩
+def Support (accept : Query → Item → Prop) (base : Query) (P : Query → Prop) : Prop :=
+  ∃ observations : List Item, (∀ item ∈ observations, accept base item) ∧
+    ∀ candidate, (∀ item ∈ observations, accept candidate item) → P candidate
 
-private theorem transform (h : Support base P) (f : ∀ seen, P seen → Q seen) : Support base Q := by
+variable {accept : Query → Item → Prop} {base : Query}
+
+theorem unconditional {P : Query → Prop} (p : ∀ seen, P seen) : Support accept base P :=
+  ⟨[],by simp,fun seen _ => p seen⟩
+
+private theorem transform (h : Support accept base P) (f : ∀ seen, P seen → Q seen) : Support accept base Q := by
   obtain ⟨pairs,old,all⟩ := h
   exact ⟨pairs,old,fun seen seenAll => f seen (all seen seenAll)⟩
 
-private theorem combine (h : Support base P) (k : Support base Q)
-    (f : ∀ seen, P seen → Q seen → R seen) : Support base R := by
+theorem combine (h : Support accept base P) (k : Support accept base Q)
+    (f : ∀ seen, P seen → Q seen → R seen) : Support accept base R := by
   obtain ⟨xs,hx,px⟩ := h
   obtain ⟨ys,hy,py⟩ := k
   refine ⟨xs++ys,?_,?_⟩
@@ -31,20 +37,20 @@ private theorem combine (h : Support base P) (k : Support base Q)
     exact f seen (px seen fun p mem => ok p (List.mem_append_left _ mem))
       (py seen fun p mem => ok p (List.mem_append_right _ mem))
 
-private def AtChild {n σ} (base : ScopeLookup) (old : Child n σ) (newChild : ScopeLookup → Child n σ) :=
+def AtChild {n σ} (accept : Query → Item → Prop) (base : Query) (old : Child n σ) (newChild : Query → Child n σ) :=
   ∀ {hs h st k next}, old hs h st = some (k,next) →
-    Support base (fun seen => newChild seen hs h st = some (k,next))
+    Support accept base (fun seen => newChild seen hs h st = some (k,next))
 
-private def AtFrame (base : ScopeLookup) (p : EStateM E S A) (q : ScopeLookup → EStateM E S A) : Prop :=
-  ∀ {st a last}, p st = .ok a last → Support base (fun seen => q seen st = .ok a last)
+private def AtFrame (accept : Query → Item → Prop) (base : Query) (p : EStateM E S A) (q : Query → EStateM E S A) : Prop :=
+  ∀ {st a last}, p st = .ok a last → Support accept base (fun seen => q seen st = .ok a last)
 
-private theorem fixed_frame (p : EStateM E S A) : AtFrame base p (fun _ => p) :=
+private theorem fixed_frame (p : EStateM E S A) : AtFrame accept base p (fun _ => p) :=
   fun ok => unconditional (fun _ => ok)
 
-private theorem bind_frame {p : EStateM E S A} {q : ScopeLookup → EStateM E S A}
-    {f : A → EStateM E S B} {g : ScopeLookup → A → EStateM E S B}
-    (first : AtFrame base p q) (thenDo : ∀ a, AtFrame base (f a) (fun seen => g seen a)) :
-    AtFrame base (p >>= f) (fun seen => q seen >>= g seen) := by
+private theorem bind_frame {p : EStateM E S A} {q : Query → EStateM E S A}
+    {f : A → EStateM E S B} {g : Query → A → EStateM E S B}
+    (first : AtFrame accept base p q) (thenDo : ∀ a, AtFrame accept base (f a) (fun seen => g seen a)) :
+    AtFrame accept base (p >>= f) (fun seen => q seen >>= g seen) := by
   intro st b last ok
   cases ran : p st with
   | error => simp [bind,EStateM.bind,ran] at ok
@@ -53,7 +59,7 @@ private theorem bind_frame {p : EStateM E S A} {q : ScopeLookup → EStateM E S 
     exact combine (first ran) (thenDo a after) fun seen r t => by simpa [bind,EStateM.bind,r] using t
 
 variable {read : Reader} {ids : List Key} {pre : List DeclarationEntry} {ops : Operations σ}
-  {old : Child ids.length σ} {newChild : ScopeLookup → Child ids.length σ}
+  {old : Child ids.length σ} {newChild : Query → Child ids.length σ}
 
 -- This form of the private binder callback is definitionally equal to the
 -- adapter used by the compiled binder programs.
@@ -63,10 +69,10 @@ private def callback (f : S → Option (A × S)) : EStateM Unit (Option S) A
     | some (k,next) => .ok k (some next)
     | none => .error () none
 
-private theorem child_frame (children : AtChild base old newChild) (t : Key) :
-    AtFrame base (BinderProgram.child (RecursiveBinder.operations ids read pre ops.heads (allocate ops) old) t)
+private theorem child_frame (children : AtChild accept base old newChild) (t : Key) :
+    AtFrame accept base (BinderProgram.child (RecursiveBinder.operations ids read pre ops.heads (allocate ops) old) t)
       (fun seen => BinderProgram.child (RecursiveBinder.operations ids read pre ops.heads (allocate ops) (newChild seen)) t) := by
-  change AtFrame base (BinderProgram.liftWorld (fun xs => callback (old xs t)))
+  change AtFrame accept base (BinderProgram.liftWorld (fun xs => callback (old xs t)))
     (fun seen => BinderProgram.liftWorld (fun xs => callback (newChild seen xs t)))
   intro frame k next ok
   rcases frame with ⟨xs,_ | s⟩
@@ -78,18 +84,18 @@ private theorem child_frame (children : AtChild base old newChild) (t : Key) :
       simp [BinderProgram.liftWorld,callback,ran] at ok
       exact transform (children ran) fun seen again => by simpa [BinderProgram.liftWorld,callback,again] using ok
 
-private theorem binder_support (children : AtChild base old newChild)
+private theorem binder_support (children : AtChild accept base old newChild)
     (done : RecursiveBinder.runAt ids read pre ops.heads (allocate ops) old hs h st = some (k,last)) :
-    Support base (fun seen => RecursiveBinder.runAt ids read pre ops.heads (allocate ops) (newChild seen) hs h st =
+    Support accept base (fun seen => RecursiveBinder.runAt ids read pre ops.heads (allocate ops) (newChild seen) hs h st =
       some (k,last)) := by
   let small := RecursiveBinder.operations ids read pre ops.heads (allocate ops) old
   let big seen := RecursiveBinder.operations ids read pre ops.heads (allocate ops) (newChild seen)
   have pi (a : Fin ids.length) (b : Key) :
-      AtFrame base (BinderProgram.pi ids small a b) (fun seen => BinderProgram.pi ids (big seen) a b) := by
+      AtFrame accept base (BinderProgram.pi ids small a b) (fun seen => BinderProgram.pi ids (big seen) a b) := by
     unfold BinderProgram.pi
     repeat' first | exact fixed_frame _ | exact child_frame children _ | apply bind_frame | intro
   have lam (a : Fin ids.length) (b : Key) :
-      AtFrame base (BinderProgram.lambda ids small a b) (fun seen => BinderProgram.lambda ids (big seen) a b) := by
+      AtFrame accept base (BinderProgram.lambda ids small a b) (fun seen => BinderProgram.lambda ids (big seen) a b) := by
     unfold BinderProgram.lambda
     repeat' first | exact fixed_frame _ | exact child_frame children _ | apply bind_frame | intro
   obtain ⟨result,selected,finish⟩ := Option.bind_eq_some_iff.mp done
@@ -108,9 +114,9 @@ private theorem binder_support (children : AtChild base old newChild)
       refine Option.bind_eq_some_iff.mpr ⟨_,rr,?_⟩
       exact Option.bind_eq_some_iff.mpr ⟨a,ranked,congrArg some again⟩
 
-private theorem app_support (children : AtChild base old newChild)
+private theorem app_support (children : AtChild accept base old newChild)
     (done : applied read ids pre ops old hs h st = some (k,last)) :
-    Support base (fun seen => applied read ids pre ops (newChild seen) hs h st = some (k,last)) := by
+    Support accept base (fun seen => applied read ids pre ops (newChild seen) hs h st = some (k,last)) := by
   obtain ⟨⟨result,after⟩,selected,finish⟩ := Option.bind_eq_some_iff.mp done
   cases result <;> try contradiction
   case returned value =>
@@ -138,27 +144,27 @@ private theorem app_support (children : AtChild base old newChild)
       change (big seen).replace _ _ _ = _ at sub
       simp [ApplicationMiss.run,fn',whnf,pi,pair,arg',dom',sort,ins,cmp,sub]
 
-private theorem dispatch_support (children : AtChild base old newChild)
+private theorem dispatch_support (children : AtChild accept base old newChild)
     (done : dispatch read ids pre ops old hs h row st = some (k,last)) :
-    Support base (fun seen => dispatch read ids pre ops (newChild seen) hs h row st = some (k,last)) := by
+    Support accept base (fun seen => dispatch read ids pre ops (newChild seen) hs h row st = some (k,last)) := by
   obtain ⟨i,ranked,ok⟩ := Option.bind_eq_some_iff.mp done
   apply transform _ (fun seen ran => Option.bind_eq_some_iff.mpr ⟨i,ranked,ran⟩)
   cases row <;> first | exact unconditional (fun _ => ok) | exact binder_support children ok | exact app_support children ok
 
 variable {mops : Operations (σ × Table Key)} {cache : LeafCache.Primitives (Nat × σ)}
-  {source : Child ids.length (σ × Table Key)} {candidate : ScopeLookup → Child ids.length (σ × Table Key)}
+  {source : Child ids.length (σ × Table Key)} {candidate : Query → Child ids.length (σ × Table Key)}
 
-private theorem fresh_support (children : AtChild base source candidate)
+private theorem fresh_support (children : AtChild accept base source candidate)
     (done : freshBody read ids pre mops source hs keys h row table st = some result) :
-    Support base (fun seen => freshBody read ids pre mops (candidate seen) hs keys h row table st = some result) := by
+    Support accept base (fun seen => freshBody read ids pre mops (candidate seen) hs keys h row table st = some result) := by
   obtain ⟨u,ok,tail⟩ := Option.bind_eq_some_iff.mp done
   obtain ⟨⟨k,next⟩,ran,finish⟩ := Option.bind_eq_some_iff.mp tail
   exact transform (dispatch_support children ran) fun _ again => Option.bind_eq_some_iff.mpr
     ⟨u,ok,Option.bind_eq_some_iff.mpr ⟨(k,next),again,finish⟩⟩
 
-private theorem cached_support (children : AtChild base source candidate)
+theorem cached_support (children : AtChild accept base source candidate)
     (ran : cachedStep read ids pre mops cache source hs h st = some result) :
-    Support base (fun seen => cachedStep read ids pre mops cache (candidate seen) hs h st = some result) := by
+    Support accept base (fun seen => cachedStep read ids pre mops cache (candidate seen) hs h st = some result) := by
   cases sel : LeafCache.selectedScope cache (hs.map (fun i => ids[i.val])) h (st.1,st.2.1) with
   | mk scope start =>
     cases (SharedCache.execution sel).mp ran with
@@ -167,6 +173,11 @@ private theorem cached_support (children : AtChild base source candidate)
         (SharedCache.execution sel).mpr (.stored miss row again)
     | refused miss row body => exact transform (fresh_support children body) fun _ again =>
         (SharedCache.execution sel).mpr (.refused miss row again)
+
+end FiniteCallSupport
+
+variable {read : Reader} {ids : List Key} {pre : List DeclarationEntry}
+  {mops : Operations (σ × Table Key)} {cache : LeafCache.Primitives (Nat × σ)}
 
 -- Every accepted open request contributes its actual binding sequence and
 -- the scope returned by its own cache call. A closed request contributes none.
@@ -186,15 +197,18 @@ theorem scoped_finite (depth : Nat) {hs h st k last}
       · exact ok
       change (guard ((closed || base keys r.scope) = true) : Option Unit) = some u at guarded
       simp [guard,ok] at guarded
-    have gate : Support base (fun seen => (closed || seen keys r.scope) = true) := by
+    let accepts := fun (seen : ScopeLookup) (p : List Key × Nat) => seen p.1 p.2 = true
+    have gate : FiniteCallSupport.Support accepts base (fun seen => (closed || seen keys r.scope) = true) := by
       cases flag : closed with
-      | true => exact unconditional (by simp)
+      | true => exact FiniteCallSupport.unconditional (by simp)
       | false =>
         have accept : base keys r.scope = true := by simpa [flag] using pass
         refine ⟨[(keys,r.scope)],?_,?_⟩
         · intro p mem; obtain rfl := List.mem_singleton.mp mem; exact accept
         · intro seen admits; simpa [flag] using admits (keys,r.scope) (by simp)
-    apply combine (cached_support (candidate:=fun seen => scopeReplay read ids pre mops cache seen n) (@ih) ran) gate
+    have calls : FiniteCallSupport.AtChild accepts base (scopeReplay read ids pre mops cache base n)
+        (fun seen => scopeReplay read ids pre mops cache seen n) := @ih
+    apply FiniteCallSupport.combine (FiniteCallSupport.cached_support calls ran) gate
     intro seen replay pass'
     refine Option.bind_eq_some_iff.mpr ⟨r,replay,Option.bind_eq_some_iff.mpr ⟨u,?_,ret⟩⟩
     change (guard ((closed || seen keys r.scope) = true) : Option Unit) = some u

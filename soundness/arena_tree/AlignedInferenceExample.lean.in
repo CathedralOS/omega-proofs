@@ -1,0 +1,104 @@
+namespace Omega.Strengthening.Runtime.Example.RecursiveCacheExample
+open Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck CallTrace CallNesting
+open RecursiveInference.InferenceCallTree CallAlignment
+
+private abbrev bodyOpening : Opening Key CacheScope.Session.Locals Key :=
+  ⟨[bodyQ.term],bodyQ,afterDomain⟩
+private abbrev bodyCalls : Calls := .hit bodyOpening domainReturn.child .nil
+private abbrev childCalls : Calls := .miss domainReturn .nil bodyCalls
+private abbrev rootCalls : Calls := .miss parentReturn childCalls .nil
+
+-- The two children return the same physical handle. The miss enters with an
+-- empty table; the subsequent lookup under the binder sees the completed write.
+private theorem sameDomain : SameCall leafView [] arenaCache sharedDomain domainReturn.toOpening
+    domainReturn.child (put domainReturn.beforeStore domainReturn.request.key domainReturn.child) :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+private theorem sameBody : SameCall leafView [] arenaCache sharedBody bodyOpening domainReturn.child afterDomain :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+private theorem rootAligned : Aligned leafView [] arenaCache sharedLookupTree rootCalls := by
+  apply Aligned.miss (positions:=fun i => i.val) (whereFound:=fun i => if i.val = 0 then childCalls else bodyCalls)
+  · exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  · exact fun _ _ lt => lt
+  · intro i
+    by_cases zero : i.val = 0
+    · have eq : i = 0 := Fin.ext zero
+      cases eq
+      exact .first
+    · have eq : i = 1 := Fin.ext (by change i.val = 1; omega)
+      cases eq
+      exact .afterMiss .first
+  · intro i
+    by_cases zero : i.val = 0
+    · simp only [zero,↓reduceIte]
+      exact .miss sameDomain Fin.elim0 (fun j => j.elim0) Fin.elim0 (fun j => j.elim0) (fun j => j.elim0)
+    · simp only [zero,↓reduceIte]
+      exact .hit sameBody
+
+theorem shared_alignment :
+    callForest empty measured = some rootCalls ∧
+    Aligned leafView [] arenaCache sharedLookupTree rootCalls ∧
+    sharedLookupTree.root.Runs (RecursiveInference.scopeReplay leafRead leafIds [] ops arenaCache
+      (SessionInference.occurred []) rootCalls.height) ∧ rootCalls.height = 2 :=
+  ⟨rfl,rootAligned,shared_lookup_valid.replaysAt rootAligned.height,rfl⟩
+
+private theorem direct_positions (located : At index current childCalls)
+    (aligned : Aligned leafView [] arenaCache t current) :
+    (index = 0 ∧ current = childCalls) ∨ (index = 1 ∧ current = bodyCalls) := by
+  cases located with
+  | first => exact .inl ⟨rfl,rfl⟩
+  | afterMiss atTail =>
+    cases atTail with
+    | first => exact .inr ⟨rfl,rfl⟩
+    | afterHit atEnd => cases atEnd; cases aligned
+
+private theorem ordered_positions {pos : Fin 2 → Nat} {atChild : Fin 2 → Calls}
+    {trees : Fin 2 → RecursiveInference.InferenceCallTree.Tree leafIds.length Nat}
+    (ordered : ∀ i j : Fin 2, i.val < j.val → pos i < pos j)
+    (location : ∀ i, At (pos i) (atChild i) childCalls)
+    (aligned : ∀ i, Aligned leafView [] arenaCache (trees i) (atChild i)) :
+    atChild 0 = childCalls ∧ atChild 1 = bodyCalls := by
+  have inc := ordered 0 1 (by decide)
+  rcases direct_positions (location 0) (aligned 0) with ⟨p₀,a⟩ | ⟨p₀,a⟩ <;>
+    rcases direct_positions (location 1) (aligned 1) with ⟨p₁,b⟩ | ⟨p₁,b⟩ <;>
+      first | exact ⟨a,b⟩ | omega
+
+-- Reversing these children preserves term handles, returned handles, arity
+-- and height. The reversed tree puts the binder-scoped hit at the first miss.
+private def swappedCalls : RecursiveInference.InferenceCallTree.Tree leafIds.length Nat :=
+  .node sharedRoot 2 (fun i => .node (if i.val = 0 then sharedBody else sharedDomain) 0 Fin.elim0)
+
+theorem swapped_siblings_refused : ¬ Aligned leafView [] arenaCache swappedCalls rootCalls := by
+  intro swapped
+  cases swapped with
+  | miss _ pos ordered atChild location fit =>
+    have first := (ordered_positions ordered location fit).1
+    have misplaced := fit 0
+    rw [first] at misplaced
+    cases misplaced with
+    | miss same _ _ _ _ _ => cases same.bindings
+
+-- Keep the body in its original position, with identical bindings, result
+-- and final table. Only its incoming table loses the preceding domain write.
+private def emptyBody : Receipt leafIds.length Nat := {sharedBody with initial := (0,1,empty)}
+private def changedInitial : RecursiveInference.InferenceCallTree.Tree leafIds.length Nat :=
+  .node sharedRoot 2 (fun i => .node (if i.val = 0 then sharedDomain else emptyBody) 0 Fin.elim0)
+
+theorem changed_input_refused : ¬ Aligned leafView [] arenaCache changedInitial rootCalls := by
+  intro altered
+  cases altered with
+  | miss _ pos ordered atChild location fit =>
+    have second := (ordered_positions ordered location fit).2
+    have wrong := fit 1
+    rw [second] at wrong
+    cases wrong with
+    | hit same =>
+      have occupied := congrFun same.initial (0,domainQ.term)
+      change none = some domainReturn.child at occupied
+      cases occupied
+
+#print axioms changed_input_refused
+#print axioms shared_alignment
+#print axioms swapped_siblings_refused
+end Omega.Strengthening.Runtime.Example.RecursiveCacheExample

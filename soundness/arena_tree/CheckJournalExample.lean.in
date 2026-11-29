@@ -1,0 +1,80 @@
+namespace Omega.Strengthening.Runtime.Example.CheckJournal
+open ArenaGrants StoredGraph Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck CallTrace CallNesting
+
+private abbrev empty : Table Key := fun _ => none
+private structure Callback where
+  bindings : List Key
+  request : Nat × Key
+  returned : Key
+  incoming : Table Key
+  outgoing : Table Key
+
+-- The Rust hook records the complete map on entry and return. A miss
+-- returns after its children and its own insertion; a hit preserves the map.
+private def callbacks : Forest Key (List Key) Key → List Callback
+  | .nil => []
+  | .hit o k rest => ⟨o.bindings,o.request.key,k,o.initial,o.initial⟩ :: callbacks rest
+  | .miss r _ rest => ⟨r.bindings,r.request.key,r.child,r.initial,
+      put r.beforeStore r.request.key r.child⟩ :: callbacks rest
+
+private abbrev Events := List (Event Key (List Key) Key)
+private def accepted : Events := @@LAMBDA_EVENTS@@
+private def rejected : Events := @@WRONG_EVENTS@@
+private def acceptedRoots : List Callback := @@LAMBDA_ROOTS@@
+private def rejectedRoots : List Callback := @@WRONG_ROOTS@@
+
+-- Both public checks start with an empty memo table. Equality here is
+-- equality of the complete incoming and outgoing table functions.
+theorem checked_callbacks :
+    (callForest empty accepted).map callbacks = some acceptedRoots ∧
+    (callForest empty rejected).map callbacks = some rejectedRoots := ⟨rfl,rfl⟩
+
+private inductive Role where
+  | expected | annotation | actual | carrier
+  deriving DecidableEq
+
+-- The observer reads the pending Rust continuation immediately before each
+-- lookup. Join its term to the replayed root before assigning a role.
+private def attach : List (Role × Key) → List Callback → Option (List (Role × Callback))
+  | [], [] => some []
+  | (role,h)::sites, c::rest => do
+    guard (c.request.2 = h)
+    return (role,c) :: (← attach sites rest)
+  | _, _ => none
+
+private def labeled (events : Events) (sites : List (Role × Key)) := do
+  let f ← callForest empty events
+  attach sites (callbacks f)
+
+private def positive := labeled accepted @@LAMBDA_SITES@@
+private def negative := labeled rejected @@WRONG_SITES@@
+
+private def positions (xs : List (Role × Callback)) : List Nat × List Nat :=
+  let numbered := xs.zipIdx
+  ((numbered.filterMap fun ((r,_),i) => if r = .carrier then none else some i),
+   (numbered.filterMap fun ((r,_),i) => if r = .carrier then some i else none))
+
+private def directAt (xs : Option (List (Role × Callback))) (indices : List Nat) : Option (List Callback) := do
+  let roots ← xs
+  guard (indices.Pairwise (· < ·))
+  indices.mapM fun i => do
+    let (role,c) ← roots[i]?
+    guard (role ≠ .carrier)
+    return c
+
+-- The accepted lambda has two private carrier calls, one for each comparison.
+-- The rejected witness reaches its comparison immediately after its actual type.
+theorem ordered_positions :
+    positive.map positions = some ([0,1,3,4],[2,5]) ∧
+    negative.map positions = some ([0,1],[2]) := ⟨rfl,rfl⟩
+
+theorem direct_callbacks :
+    directAt positive [0,1,3,4] = some [acceptedRoots[0],acceptedRoots[1],acceptedRoots[3],acceptedRoots[4]] ∧
+    directAt negative [0,1] = some [rejectedRoots[0],rejectedRoots[1]] ∧
+    directAt positive [0,2,3,4] = none ∧ directAt negative [0,2] = none ∧
+    directAt positive [1,0,3,4] = none := ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+#print axioms checked_callbacks
+#print axioms ordered_positions
+#print axioms direct_callbacks
+end Omega.Strengthening.Runtime.Example.CheckJournal
