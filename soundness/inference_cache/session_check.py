@@ -74,6 +74,20 @@ def check_session_cache(lean, out, module_dirs):
         ),
         Path(__file__).resolve().parent,
     )
+    binders = check_module(
+        run,
+        "BinderWrites",
+        dict.fromkeys(
+            (namespace + name for name in ("binder_writer", "inferred_from_binder_writes")),
+            ("propext", "Classical.choice", "Quot.sound"),
+        ),
+        Path(__file__).resolve().parent,
+    )
+    reject_in_theorem(
+        run, binders, "UseBodyAsItsType",
+        ".pi result (read_exact.mp da) (read_exact.mp dy)",
+        ".pi result (read_exact.mp da) (read_exact.mp db)", "binder_writer",
+    )
     reject_in_theorem(
         run,
         bindings,
