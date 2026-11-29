@@ -1,0 +1,96 @@
+verus! {
+#[derive(Copy,Clone)] enum Error { StepCeiling, Other(u32) }
+struct Budget {remaining_steps:u32}
+impl Budget {
+    fn consume(&mut self)->(r:Result<(),Error>)
+        ensures old(self).remaining_steps==0 ==> r==Err::<(),Error>(Error::StepCeiling) && final(self).remaining_steps==0,
+            old(self).remaining_steps>0 ==> r==Ok::<(),Error>(()) && final(self).remaining_steps as int+1==old(self).remaining_steps,
+    { @@CONSUME@@ }
+}
+struct Call {index:u32,levels:Seq<Level>,family:u32,prefix:Option<H>,args:Seq<H>,constructor:usize,fields:Seq<H>}
+struct Seen {major:Option<H>,call:Option<Call>}
+struct End { result:Result<Option<H>,Error>,frames:Seq<Frame>,budget:u32,seen:Seen }
+spec fn send(index:u32,ls:Seq<Level>,rec:&Rec,p:Option<H>,args:Seq<H>,k:usize,fields:Seq<H>)->Call {
+    Call{index,levels:ls,family:rec.inductive,prefix:p,args,constructor:k,fields}
+}
+spec fn complete(c:&Call,rec:&Rec)->bool {
+    c.levels.len()==rec.inductive_level_arity as int+1 && c.args.len()==rec.needed() && c.family==rec.inductive &&
+        c.constructor<rec.num_minors && c.constructor<rec.rules
+}
+spec fn registered(s:&Signature,rec:&Rec)->bool {
+    forall|k:u32| s.ctors@.contains_key(k) && (#[trigger] s.ctors@[k]).inductive==rec.inductive ==>
+        s.ctors@[k].constructor_index<rec.num_minors && s.ctors@[k].constructor_index<rec.rules
+}
+proof fn rule_exists(s:&Signature,rec:&Rec,h:H,k:usize,fields:Seq<H>)
+    requires registered(s,rec),matched(s,rec,h)==Some((k,fields)),
+    ensures k<rec.num_minors,k<rec.rules,
+{let head=spine(h).0;assert(form(head) is Constant);}
+
+uninterp spec fn normalize(s:&Signature,major:H,retained:u64,budget:u32)->(Result<H,Error>,u32);
+uninterp spec fn reduction(rec:&Rec,call:Call)->Result<H,Error>;
+#[verifier::external_body]
+fn weak_head_normalize_retaining(_arena:&Arena,signature:&Signature,major:H,budget:&mut Budget,retained:u64)->(r:Result<H,Error>)
+    ensures (r,final(budget).remaining_steps)==normalize(signature,major,retained,old(budget).remaining_steps),
+{unimplemented!()}
+#[verifier::external_body]
+fn reduce_recursor(_arena:&Arena,index:u32,levels:&[Level],rec:&Rec,p:Option<H>,args:&[H],k:usize,fields:&[H],
+    trace:&mut Ghost<Seen>)->(r:Result<H,Error>)
+    requires complete(&send(index,levels@,rec,p,args@,k,fields@),rec),
+    ensures r==reduction(rec,send(index,levels@,rec,p,args@,k,fields@)),
+        final(trace)@==(Seen{major:old(trace)@.major,call:Some(send(index,levels@,rec,p,args@,k,fields@))}),
+{unimplemented!()}
+spec fn expected(s:&Signature,fs:Seq<Frame>,base:H,index:u32,ls:Seq<Level>,rec:&Rec,policy:u64,b:u32)->End {
+    let n=rec.needed();
+    let quiet=End{result:Ok(None),frames:fs,budget:b,seen:Seen{major:None,call:None}};
+    if ls.len()!=rec.inductive_level_arity as int+1 || !valid_frames(fs,n) {quiet} else {
+        let args=inputs(fs,n);
+        let major=args.last();
+        let (norm,after)=normalize(s,major,policy,b);
+        let pending=End{budget:after,seen:Seen{major:Some(major),call:None},..quiet};
+        match norm {
+            Err(e)=>End{result:Err(e),..pending},
+            Ok(whnf)=>match matched(s,rec,whnf) {
+                None=>pending,
+                Some((k,kids))=>if after==0 {End{result:Err(Error::StepCeiling),..pending}} else {
+                    let call=send(index,ls,rec,pref(base,fs,rec.prefix()),args,k,kids);
+                    End{result:match reduction(rec,call) {Ok(h)=>Ok(Some(h)),Err(e)=>Err(e)},
+                        frames:fs.take(fs.len()-n),budget:(after-1) as u32,seen:Seen{major:Some(major),call:Some(call)}}
+                }
+            }
+        }
+    }
+}
+#[verifier::rlimit(25)]
+fn dispatch(arena:&Arena,signature:&Signature,current:H,index:u32,levels:&[Level],recursor:&Rec,frames:&mut Vec<Frame>,
+    budget:&mut Budget,retained:u64,trace:&mut Ghost<Seen>)->(r:Result<Option<H>,Error>)
+    requires ranked(),signature.fits(),recursor.fits(),registered(signature,recursor),
+        (form(current) is Constant),form(current)->Constant_declaration==index,(form(current)->Constant_levels)@==levels@,
+    ensures (End{result:r,frames:final(frames)@,budget:final(budget).remaining_steps,seen:final(trace)@})==
+        expected(signature,old(frames)@,current,index,levels@,recursor,retained,old(budget).remaining_steps),
+        final(trace)@.call matches Some(c) ==> complete(&c,recursor) && (c.prefix matches Some(p) ==>
+            app_chain(current,c.args.take(recursor.prefix()),p)),
+{
+    proof {*trace=Ghost(Seen{major:None,call:None});}
+    let ghost fs=frames@;
+    let needed=recursor.total_args();
+    if @@DEPTH@@ && @@LEVELS@@ && valid(arena,frames,needed) {
+        let Term::Apply{argument:major,..}=arena.get(@@MAJOR@@) else {unreachable!()};
+        assert(major==inputs(fs,needed as int).last());
+        proof {*trace=Ghost(Seen{major:Some(major),call:None});}
+        let major_whnf=@@NORMALIZE@@?;
+        if let Some((ctor_index,ctor_fields))=@@MATCH_CTOR@@ {
+            budget.consume()?;
+            let prefix_len=@@PREFIX_LEN@@;
+            let rec_prefix=prefix(arena,current,frames,prefix_len);
+            let rec_args=pop_args(arena,frames,needed);
+            proof {
+                rule_exists(signature,recursor,major_whnf,ctor_index,ctor_fields@);
+                assert(rec_args@.take(recursor.prefix()) =~= inputs(fs,prefix_len as int));
+            }
+            let next=@@REDUCE@@?;
+            return Ok(Some(next));
+        }
+    }
+    Ok(None)
+}
+}

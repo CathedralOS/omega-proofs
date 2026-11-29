@@ -1,0 +1,164 @@
+use vstd::prelude::*;
+
+verus! {
+type H = u64;
+// Each universe argument is carried unchanged by this part of the reducer.
+// Its representation and its value may differ; no comparison or hash is used.
+struct Level { syntax: Ghost<int> }
+struct Field { field_index:usize, target_inductive:usize, arg_binders:Vec<H>, index_args:Vec<H> }
+struct Rule { recursive_fields:Vec<Field> }
+struct Info { inductive:u32, block_base:u32, num_params:usize, num_mutual:usize,
+    num_minors:usize, num_indices:usize, inductive_level_arity:u32, rules:Vec<Rule> }
+
+uninterp spec fn value(h:H)->int;
+uninterp spec fn app(f:int,x:int)->int;
+uninterp spec fn constant(id:int,levels:Seq<Level>)->int;
+uninterp spec fn hypothesis(prefix:int,field:int,params_and_prior_fields:Seq<int>,
+                           domains:Seq<int>,indices:Seq<int>,family_levels:Seq<Level>)->int;
+spec fn values(xs:Seq<H>)->Seq<int> {xs.map_values(|h:H|value(h))}
+spec fn apply_values(f:int,xs:Seq<int>)->int decreases xs.len() {
+    if xs.len()==0 {f} else {app(apply_values(f,xs.drop_last()),xs.last())}
+}
+spec fn prefix_len(r:&Info)->int {r.num_params as int+r.num_mutual+r.num_minors}
+spec fn target_prefix(r:&Info,args:Seq<H>,levels:Seq<Level>,target:int)->int {
+    apply_values(constant(r.block_base as int+r.num_mutual+r.num_minors+target,levels),
+                 values(args.take(prefix_len(r))))
+}
+spec fn one_ih(r:&Info,args:Seq<H>,levels:Seq<Level>,fields:Seq<H>,f:Field)->int {
+    hypothesis(target_prefix(r,args,levels,f.target_inductive as int),value(fields[f.field_index as int]),
+      values(args.take(r.num_params as int) + fields.take(f.field_index as int)),
+      values(f.arg_binders@),values(f.index_args@),levels.take(r.inductive_level_arity as int))
+}
+spec fn result_after(r:&Info,args:Seq<H>,levels:Seq<Level>,fields:Seq<H>,ctor:int,k:int)->int {
+    let minor=value(args[r.num_params as int+r.num_mutual+ctor]);
+    let ihs=r.rules@[ctor].recursive_fields@.take(k).map_values(|f:Field|one_ih(r,args,levels,fields,f));
+    apply_values(apply_values(minor,values(fields)),ihs)
+}
+spec fn layout(r:&Info,args:Seq<H>,levels:Seq<Level>)->bool {
+    &&& r.num_mutual>0
+    &&& r.block_base<=r.inductive<r.block_base as int+r.num_mutual
+    &&& r.block_base as int+2*(r.num_mutual as int)+r.num_minors <= u32::MAX as int+1
+    &&& r.num_mutual as int+r.num_minors+r.num_mutual<=usize::MAX
+    &&& args.len()==prefix_len(r)+r.num_indices+1
+    &&& levels.len()==r.inductive_level_arity as int+1
+    &&& r.rules.len()==r.num_minors
+}
+spec fn cache_ok(cache:Seq<Option<H>>,r:&Info,args:Seq<H>,ls:Seq<Level>)->bool {
+    cache.len()==r.num_mutual && forall|i:int| 0<=i<cache.len() ==>
+       match #[trigger] cache[i] {Some(h)=>value(h)==target_prefix(r,args,ls,i),None=>true}
+}
+#[verifier::external_body]
+fn make_global(id:u32,levels:&[Level])->(h:H) ensures value(h)==constant(id as int,levels@)
+{unimplemented!()}
+#[verifier::external_body]
+fn apply(f:H,x:H)->(h:H) ensures value(h)==app(value(f),value(x))
+{unimplemented!()}
+// The separate per-field proof computes this term. It may fail on a level substitution.
+#[verifier::external_body]
+fn make_ih(prefix:H,field:H,prior:&[H],f:&Field,levels:&[Level])->(out:Result<H,()>)
+    ensures out matches Ok(h) ==> value(h)==hypothesis(value(prefix),value(field),values(prior@),
+         values(f.arg_binders@),values(f.index_args@),levels@)
+{unimplemented!()}
+
+fn apply_slice(mut result:H,items:&[H])->(h:H)
+    ensures value(h)==apply_values(value(result),values(items@))
+{
+    let ghost base=value(result);
+    let mut i=0;
+    while i<items.len()
+      invariant i<=items.len(),value(result)==apply_values(base,values(items@.take(i as int)))
+      decreases items.len()-i
+    {
+        proof {
+            let xs=values(items@.take(i as int+1));
+            assert(xs.drop_last() =~= values(items@.take(i as int)));
+            assert(xs.last()==value(items@[i as int]));
+        }
+        result=apply(@@FOLD@@);
+        i+=1;
+    }
+    assert(items@.take(i as int) =~= items@);
+    result
+}
+
+fn prefix_for(r:&Info,args:&[H],levels:&[Level],target:usize,cache:&mut Vec<Option<H>>)->(h:H)
+    requires layout(r,args@,levels@),target<r.num_mutual,cache_ok(old(cache)@,r,args@,levels@),
+    ensures value(h)==target_prefix(r,args@,levels@,target as int),cache_ok(final(cache)@,r,args@,levels@),
+{
+    let nm=r.num_mutual;
+    let nc=r.num_minors;
+    let _count=args.len();
+    let prefix_len=r.num_params+nm+nc;
+    match cache[@@READ_TARGET@@] {
+        Some(prefix)=>prefix,
+        None=>{
+            let id=@@TARGET_DECL@@;
+            let head=make_global(id,levels);
+            let args_prefix=&args[..@@ARG_END@@];
+            let prefix=apply_slice(head,args_prefix);
+            assert(args_prefix@ =~= args@.take(prefix_len as int));
+            cache.set(@@WRITE_TARGET@@,Some(prefix));
+            prefix
+        }
+    }
+}
+
+fn reduce(r:&Info,rec_args:&[H],rec_levels:&[Level],rec_prefix:Option<H>,
+          ctor_index:usize,ctor_fields:&[H])->(out:Result<H,()>)
+    requires layout(r,rec_args@,rec_levels@),ctor_index<r.num_minors,
+      rec_prefix matches Some(h) ==> value(h)==target_prefix(r,rec_args@,rec_levels@,r.inductive as int-r.block_base),
+      forall|k:int| 0<=k<r.rules@[ctor_index as int].recursive_fields.len() ==> {
+          let f=#[trigger] r.rules@[ctor_index as int].recursive_fields@[k];
+          f.field_index<ctor_fields.len() && f.target_inductive<r.num_mutual &&
+              r.num_params as int+f.field_index<=usize::MAX
+      },
+    ensures out matches Ok(h) ==> value(h)==result_after(r,rec_args@,rec_levels@,ctor_fields@,ctor_index as int,
+        r.rules@[ctor_index as int].recursive_fields.len() as int)
+{
+    let np=r.num_params;
+    let nm=r.num_mutual;
+    let nc=r.num_minors;
+    let _count=rec_args.len();
+    let prefix_len=np+nm+nc;
+    let params=&rec_args[..@@PARAM_END@@];
+    let minors=&rec_args[@@MINOR_START@@..prefix_len];
+    let family_levels=&rec_levels[..@@LEVEL_END@@];
+    let rule=&r.rules[@@RULE_INDEX@@];
+    let minor=minors[@@MINOR_INDEX@@];
+    let mut result=apply_slice(minor,ctor_fields);
+    let mut cache:Vec<Option<H>>=vec![None;nm];
+    cache.set(@@SEED@@,rec_prefix);
+    assert(cache_ok(cache@,r,rec_args@,rec_levels@));
+    let mut k=0;
+    while k<rule.recursive_fields.len()
+      invariant k<=rule.recursive_fields.len(),cache_ok(cache@,r,rec_args@,rec_levels@),
+        value(result)==result_after(r,rec_args@,rec_levels@,ctor_fields@,ctor_index as int,k as int),
+        layout(r,rec_args@,rec_levels@),np==r.num_params,rule==&r.rules@[ctor_index as int],ctor_index<r.num_minors,
+        params@==rec_args@.take(r.num_params as int),family_levels@==rec_levels@.take(r.inductive_level_arity as int),
+        forall|i:int| 0<=i<rule.recursive_fields.len() ==> {let f=#[trigger] rule.recursive_fields@[i];
+          f.field_index<ctor_fields.len() && f.target_inductive<r.num_mutual && r.num_params as int+f.field_index<=usize::MAX},
+      decreases rule.recursive_fields.len()-k
+    {
+        let rec_field=&rule.recursive_fields[k];
+        let j=rec_field.field_index;
+        let field_val=ctor_fields[@@FIELD@@];
+        let target=rec_field.target_inductive;
+        let prefix=prefix_for(r,rec_args,rec_levels,target,&mut cache);
+        assert(r.num_params as int+rule.recursive_fields@[k as int].field_index<=usize::MAX);
+        let mut subst_args=Vec::<H>::with_capacity(np+j);
+        subst_args.extend_from_slice(params);
+        subst_args.extend_from_slice(&ctor_fields[..@@PRIOR_END@@]);
+        assert(subst_args@ =~= rec_args@.take(r.num_params as int)+ctor_fields@.take(j as int));
+        let ih=make_ih(prefix,field_val,&subst_args,rec_field,family_levels)?;
+        proof {
+            let fs=rule.recursive_fields@;
+            let next=fs.take(k as int+1).map_values(|f:Field|one_ih(r,rec_args@,rec_levels@,ctor_fields@,f));
+            assert(next.drop_last() =~= fs.take(k as int).map_values(|f:Field|one_ih(r,rec_args@,rec_levels@,ctor_fields@,f)));
+            assert(next.last()==value(ih));
+        }
+        result=apply(@@APPEND_IH@@);
+        k+=1;
+    }
+    Ok(result)
+}
+}

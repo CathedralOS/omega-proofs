@@ -1,0 +1,205 @@
+import Eliminator
+import Hypothesis
+
+namespace Omega.Iota.Assembly
+open IotaHypothesis
+
+structure Record (T : Type) where
+  family : Nat
+  field : Field T
+
+structure Layout where
+  base : Nat
+  params : Nat
+  «mutual» : Nat
+  minors : Nat
+  levelArity : Nat
+
+-- The cache theorem licenses replacing a cached prefix by this expression.
+def prefixTerm (o : Ops T U) (global : Nat → List U → T) (l : Layout) (args : List T)
+    (us : List U) (target : Nat) : T :=
+  (args.take (l.params+l.mutual+l.minors)).foldl o.app (global (@@TARGET@@) us)
+
+def child (o : Ops T U) (global : Nat → List U → T) (l : Layout) (args fields : List T)
+    (us : List U) (rec : Record T) : Option T :=
+  if h : rec.field.position < fields.length then
+    (run o (prefixTerm o global l args us rec.family) (args.take l.params) fields us l.levelArity rec.field h).toOption
+  else none
+
+-- As in the Rust reduction loop, each successful hypothesis is applied
+-- immediately to the current result. Earlier applications retain their order.
+def perform (o : Ops T U) (make : Record T → Option T) (records : List (Record T)) (term : T) :=
+  records.foldlM (fun result rec => do
+    let ih ← make rec
+    return @@APPEND@@) term
+
+def reduce (o : Ops T U) (global : Nat → List U → T) (l : Layout) (args fields : List T)
+    (us : List U) (rules : List (List (Record T))) (ctor : Nat) : Option T := do
+  let records ← rules[@@RULE@@]?
+  let minor ← (args.drop (@@START@@) |>.take l.minors)[@@MINOR@@]?
+  perform o (child o global l args fields us) records (@@FIELDS@@)
+
+theorem ordered (o : Ops T U) (make : Record T → Option T)
+    (records : List (Record T)) (term : T) :
+    perform o make records term =
+      (records.mapM make).map (fun hs => hs.foldl o.app term) := by
+  induction records generalizing term with
+  | nil => rfl
+  | cons rec tail ih =>
+    simp only [perform,List.foldlM_cons,List.mapM_cons]
+    cases h : make rec with
+    | none => rfl
+    | some v =>
+      change perform o make tail (o.app term v) = _
+      rw [ih]
+      cases rest : tail.mapM make <;> rfl
+
+theorem result_exact (o : Ops T U) (global : Nat → List U → T) (l : Layout)
+    (args fields : List T) (us : List U) (rules : List (List (Record T))) (ctor : Nat)
+    (valid : ctor < l.minors) :
+    reduce o global l args fields us rules ctor = do
+      let recs ← rules[ctor]?
+      let minor ← args[l.params+l.mutual+ctor]?
+      let ihs ← recs.mapM (child o global l args fields us)
+      return (fields ++ ihs).foldl o.app minor := by
+  simp only [reduce,List.getElem?_take,List.getElem?_drop,valid,ite_true]
+  cases hr : rules[ctor]? with
+  | none => rfl
+  | some rs =>
+    change (do let minor ← args[l.params+l.mutual+ctor]?; perform o _ rs _) = _
+    cases hm : args[l.params+l.mutual+ctor]? with
+    | none => rfl
+    | some m =>
+      change perform o _ rs _ = (do let ihs ← rs.mapM (child o global l args fields us); some ((fields ++ ihs).foldl o.app m))
+      simp only [ordered,List.foldl_append]
+      cases hh : rs.mapM (child o global l args fields us) <;> rfl
+
+-- A branch after its ordinary fields have been supplied has an iterated
+-- function type. To represent it, applying it to a represented next argument
+-- must represent the remaining function. The base case is the motive itself.
+universe u v w
+def Represents (apply : T → T → T) (R : Type v) (result : T → R → Prop) :
+    (n : Nat) → (A : Fin n → Type w) → ((j : Fin n) → T → A j → Prop) →
+      T → Curried n A R → Prop
+  | 0, _, _, term, f => result term f.down
+  | n+1, A, valid, term, f => ∀ raw a, valid 0 raw a →
+      Represents apply R result n (fun j => A j.succ) (fun j => valid j.succ) (apply term raw) (f a)
+
+theorem apply_ordered {T : Type} (apply : T → T → T) (R : Type v) (result : T → R → Prop)
+    (n : Nat) (A : Fin n → Type w) (inhabits : (j : Fin n) → T → A j → Prop)
+    (term : T) (f : Curried n A R) (branch : Represents apply R result n A inhabits term f)
+    (raw : Fin n → T) (args : (j : Fin n) → A j) (checked : ∀ j, inhabits j (raw j) (args j)) :
+    result ((List.ofFn raw).foldl apply term) (supply n A R f args) := by
+  induction n generalizing term with
+  | zero => exact branch
+  | succ n ih =>
+    rw [List.ofFn_succ]
+    exact ih _ _ _ _ (branch _ _ (checked 0)) _ _ (fun j => checked j.succ)
+
+-- This composes branch selection with dependent elimination at the exact
+-- constructed tree. Child correctness is required at each child's own index.
+def CanonicalChild (o : Ops T U) (global : Nat → List U → T) (l : Layout)
+    (args fields : List T) (us : List U) (rec : Record T) (t : T) : Prop :=
+  ∃ (inBounds : rec.field.position < fields.length) (leveled : T → T),
+    (∀ x ∈ rec.field.indices ++ rec.field.binders,
+      o.levels x (us.take l.levelArity) = .ok (leveled x)) ∧
+    t = canonical o (prefixTerm o global l args us rec.family) fields[rec.field.position]
+      rec.field.binders.length
+      (rec.field.indices.map (fun x => o.under (leveled x) rec.field.binders.length
+        (args.take l.params ++ fields.take rec.field.position)))
+      (rec.field.binders.zipIdx.map (fun (x,i) => o.under (leveled x) i
+        (args.take l.params ++ fields.take rec.field.position)))
+
+theorem child_exact (o : Ops T U) (global : Nat → List U → T) (l : Layout) (args fields : List T)
+    (us : List U) (rec : Record T) (fits : rec.field.binders.length < 2^32) {t : T}
+    (accepted : child o global l args fields us rec = some t) :
+    CanonicalChild o global l args fields us rec t := by
+  unfold child at accepted
+  split at accepted
+  next h =>
+    cases eq : run o (prefixTerm o global l args us rec.family) (args.take l.params)
+        fields us l.levelArity rec.field h with
+    | error e => simp [eq, Except.toOption] at accepted
+    | ok v =>
+      simp [eq, Except.toOption] at accepted
+      subst t
+      exact ⟨h, success_exact _ _ _ _ _ _ _ h fits eq⟩
+  next => contradiction
+
+theorem map_inputs {X T : Type} (make : X → Option T) (n : Nat) (entries : Fin n → X)
+    (hs : List T) (good : (List.ofFn entries).mapM make = some hs) :
+    ∃ raw : Fin n → T, hs = List.ofFn raw ∧ ∀ j, make (entries j) = some (raw j) := by
+  induction n generalizing hs with
+  | zero =>
+    have h : [] = hs := Option.some.inj good
+    exact ⟨Fin.elim0,h.symm,fun j => Fin.elim0 j⟩
+  | succ n ih =>
+    rw [List.ofFn_succ,List.mapM_cons] at good
+    cases h0 : make (entries 0) with
+    | none => simp [h0] at good
+    | some v =>
+      cases ht : (List.ofFn fun i : Fin n => entries i.succ).mapM make with
+      | none => simp [h0,ht] at good
+      | some ts =>
+        simp [h0,ht] at good
+        obtain ⟨raw,tail,checked⟩ := ih (fun i => entries i.succ) ts ht
+        refine ⟨Fin.cases v raw, ?_, ?_⟩
+        · rw [← good, tail, List.ofFn_succ]; rfl
+        · intro j
+          exact Fin.cases h0 checked j
+
+theorem typed_reduction {I : Type u} {d : Description I} (P : Motive d) (branches : Minors P)
+    (k : Fin d.constructors) (s : d.Shape k) (c : Children d k s)
+    (o : Ops T U) (global : Nat → List U → T) (l : Layout) (args fields : List T) (us : List U)
+    (rules : List (List (Record T))) (valid : k.val < l.minors)
+    (metadata : Fin (d.recCount k s) → Record T) (atRule : rules[k.val]? = some (List.ofFn metadata))
+    (fits : ∀ j, (metadata j).field.binders.length < 2^32)
+    (method : T) (atMinor : args[l.params+l.mutual+k.val]? = some method)
+    (result : T → P (d.output k s) (.node k s c) → Prop)
+    (arg : (j : Fin (d.recCount k s)) → T → IH P k s c j → Prop)
+    (minorOK : Represents o.app _ result _ _ arg (fields.foldl o.app method) (branches k s c))
+    (childrenOK : ∀ j t, CanonicalChild o global l args fields us (metadata j) t →
+      arg j t (fun x => eliminate P branches (c j x)))
+    (out : T) (ok : reduce o global l args fields us rules k.val = some out) :
+    result out (eliminate P branches (.node k s c)) := by
+  rw [result_exact _ _ _ _ _ _ _ _ valid,atRule,atMinor] at ok
+  change (do let hs ← (List.ofFn metadata).mapM (child o global l args fields us)
+             some ((fields ++ hs).foldl o.app method)) = some out at ok
+  cases computed : (List.ofFn metadata).mapM (child o global l args fields us) with
+  | none => simp [computed] at ok
+  | some hs =>
+    simp [computed,List.foldl_append] at ok
+    obtain ⟨raw,hsEq,accepted⟩ := map_inputs _ _ metadata hs computed
+    rw [← ok,hsEq,iota]
+    apply apply_ordered _ _ _ _ _ _ _ _ minorOK
+    exact fun j => childrenOK j _ (child_exact _ _ _ _ _ _ _ (fits j) (accepted j))
+
+-- One family, two constructors, zero parameters and no universe variables.
+-- Its recursor lives at 10 + 1 + 2. The two recursive fields are distinct
+-- inputs even when their term values happen to coincide.
+theorem nullary_binary (o : Ops T U) (global : Nat → List U → T)
+    (motive zeroBranch forkBranch zeroMajor forkMajor left right : T) (level : U)
+    (shiftZero : ∀ t, o.shift t 0 0 = t) :
+    let layout : Layout := ⟨10,0,1,2,0⟩
+    let args := fun major => [motive,zeroBranch,forkBranch,major]
+    let rules : List (List (Record T)) := [[], [⟨0,⟨0,[],[]⟩⟩,⟨0,⟨1,[],[]⟩⟩]]
+    let recFn := o.app (o.app (o.app (global 13 [level]) motive) zeroBranch) forkBranch
+    reduce o global layout (args zeroMajor) [] [level] rules 0 = some zeroBranch ∧
+    reduce o global layout (args forkMajor) [left,right] [level] rules 1 =
+      some (o.app (o.app (o.app (o.app forkBranch left) right) (o.app recFn left)) (o.app recFn right)) := by
+  dsimp only
+  constructor
+  · rfl
+  · change some (o.app (o.app (o.app (o.app forkBranch left) right)
+        (o.app (o.shift _ 0 0) (o.shift left 0 0))) (o.app (o.shift _ 0 0) (o.shift right 0 0))) = _
+    simp only [shiftZero]
+    rfl
+
+#print axioms nullary_binary
+#print axioms ordered
+#print axioms result_exact
+#print axioms apply_ordered
+#print axioms child_exact
+#print axioms map_inputs
+#print axioms typed_reduction
+end Omega.Iota.Assembly

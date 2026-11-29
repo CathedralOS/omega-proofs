@@ -1,0 +1,211 @@
+import Init
+
+namespace Omega.Iota.Binders
+
+inductive Slot where
+  | param | motive | minor | field | ih | localArg | index | major
+  deriving DecidableEq
+
+open Slot
+abbrev Telescope := List (Slot × Nat)
+
+-- Groups are listed nearest first. Their own ordinals count from first declaration.
+def lookup : Telescope → Nat → Option (Slot × Nat)
+  | [], _ => none
+  | (group, width) :: outer, i =>
+    if i < width then some (group, width - 1 - i) else lookup outer (i - width)
+
+def count : Telescope → Nat
+  | [] => 0
+  | (_, width) :: rest => width + count rest
+
+def wire (n : Nat) := n % 4294967296
+
+theorem lookup_named {group : Slot} {width ordinal : Nat}
+    (inner outer : Telescope) (bound : ordinal < width) (actual : Nat)
+    (position : actual = count inner + (width - 1 - ordinal)) :
+    lookup (inner ++ (group,width)::outer) actual = some (group,ordinal) := by
+  subst actual
+  induction inner with
+  | nil =>
+    simp only [List.nil_append, count, Nat.zero_add, lookup]
+    rw [ite_eq_left (by omega)]
+    have eq : width - 1 - (width - 1 - ordinal) = ordinal := by omega
+    rw [eq]
+  | cons item rest ih =>
+    obtain ⟨kind,n⟩ := item
+    simp only [List.cons_append, count, lookup]
+    rw [ite_eq_right (by omega)]
+    have eq : n + count rest + (width - 1 - ordinal) - n =
+        count rest + (width - 1 - ordinal) := by omega
+    rw [eq]
+    exact ih
+
+-- Each occurrence has its own ordinal premise. Unrelated groups may be empty.
+
+theorem motive_param (outer : Telescope) (np m ni a : Nat)
+    (bound : a < np) (fits : ni+m+np ≤ 4294967296) :
+    (@@SAFE_MOTIVE_PARAM@@) ∧
+    lookup ([(index,ni), (motive,m)] ++ (param,np)::outer) (@@MOTIVE_PARAM@@) = some (param,a) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(index,ni), (motive,m)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem motive_index (outer : Telescope) (ni b : Nat)
+    (bound : b < ni) (fits : ni ≤ 4294967296) :
+    (@@SAFE_MOTIVE_INDEX@@) ∧
+    lookup ([] ++ (index,ni)::outer) (@@MOTIVE_INDEX@@) = some (index,b) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem minor_motive (outer : Telescope) (nm c nf nr target : Nat)
+    (bound : target < nm) (fits : nr+nf+c+nm ≤ 4294967296) :
+    (@@SAFE_MINOR_MOTIVE@@) ∧
+    lookup ([(ih,nr), (field,nf), (minor,c)] ++ (motive,nm)::outer) (@@MINOR_MOTIVE@@) = some (motive,target) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(ih,nr), (field,nf), (minor,c)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem minor_param (outer : Telescope) (np nm c nf nr a : Nat)
+    (bound : a < np) (fits : nr+nf+c+nm+np ≤ 4294967296) :
+    (@@SAFE_MINOR_PARAM@@) ∧
+    lookup ([(ih,nr), (field,nf), (minor,c), (motive,nm)] ++ (param,np)::outer) (@@MINOR_PARAM@@) = some (param,a) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(ih,nr), (field,nf), (minor,c), (motive,nm)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem minor_field (outer : Telescope) (nf nr j : Nat)
+    (bound : j < nf) (fits : nr+nf ≤ 4294967296) :
+    (@@SAFE_MINOR_FIELD@@) ∧
+    lookup ([(ih,nr)] ++ (field,nf)::outer) (@@MINOR_FIELD@@) = some (field,j) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(ih,nr)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem ih_motive (outer : Telescope) (nm c nf q r target : Nat)
+    (bound : target < nm) (fits : r+q+nf+c+nm ≤ 4294967296) :
+    (@@SAFE_IH_MOTIVE@@) ∧
+    lookup ([(localArg,r), (ih,q), (field,nf), (minor,c)] ++ (motive,nm)::outer) (@@IH_MOTIVE@@) = some (motive,target) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(localArg,r), (ih,q), (field,nf), (minor,c)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem ih_field (outer : Telescope) (nf q r j : Nat)
+    (bound : j < nf) (fits : r+q+nf ≤ 4294967296) :
+    (@@SAFE_IH_FIELD@@) ∧
+    lookup ([(localArg,r), (ih,q)] ++ (field,nf)::outer) (@@IH_FIELD@@) = some (field,j) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(localArg,r), (ih,q)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem ih_local (outer : Telescope) (r m : Nat)
+    (bound : m < r) (fits : r ≤ 4294967296) :
+    (@@SAFE_IH_LOCAL@@) ∧
+    lookup ([] ++ (localArg,r)::outer) (@@IH_LOCAL@@) = some (localArg,m) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem tail_motive (outer : Telescope) (nm nc ni target : Nat)
+    (bound : target < nm) (fits : 1+ni+nc+nm ≤ 4294967296) :
+    (@@SAFE_TAIL_MOTIVE@@) ∧
+    lookup ([(major,1), (index,ni), (minor,nc)] ++ (motive,nm)::outer) (@@TAIL_MOTIVE@@) = some (motive,target) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(major,1), (index,ni), (minor,nc)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem tail_index (outer : Telescope) (ni b : Nat)
+    (bound : b < ni) (fits : 1+ni ≤ 4294967296) :
+    (@@SAFE_TAIL_INDEX@@) ∧
+    lookup ([(major,1)] ++ (index,ni)::outer) (@@TAIL_INDEX@@) = some (index,b) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(major,1)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem tail_major (outer : Telescope) :
+    (@@SAFE_TAIL_MAJOR@@) ∧
+    lookup ([] ++ (major,1)::outer) (@@TAIL_MAJOR@@) = some (major,0) := by
+  constructor
+  · trivial
+  · rfl
+
+
+theorem domain_param (outer : Telescope) (np nm nc ni a : Nat)
+    (bound : a < np) (fits : ni+nc+nm+np ≤ 4294967296) :
+    (@@SAFE_DOMAIN_PARAM@@) ∧
+    lookup ([(index,ni), (minor,nc), (motive,nm)] ++ (param,np)::outer) (@@DOMAIN_PARAM@@) = some (param,a) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [(index,ni), (minor,nc), (motive,nm)] outer bound
+    simp only [count, wire]
+    omega
+
+
+theorem domain_index (outer : Telescope) (ni b : Nat)
+    (bound : b < ni) (fits : ni ≤ 4294967296) :
+    (@@SAFE_DOMAIN_INDEX@@) ∧
+    lookup ([] ++ (index,ni)::outer) (@@DOMAIN_INDEX@@) = some (index,b) := by
+  constructor
+  · repeat' apply And.intro
+    all_goals first | omega | (simp only [wire] <;> omega)
+  · apply lookup_named [] outer bound
+    simp only [count, wire]
+    omega
+
+
+#print axioms motive_param
+#print axioms motive_index
+#print axioms minor_motive
+#print axioms minor_param
+#print axioms minor_field
+#print axioms ih_motive
+#print axioms ih_field
+#print axioms ih_local
+#print axioms tail_motive
+#print axioms tail_index
+#print axioms tail_major
+#print axioms domain_param
+#print axioms domain_index
+end Omega.Iota.Binders

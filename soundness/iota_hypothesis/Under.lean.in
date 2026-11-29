@@ -1,0 +1,82 @@
+import TelescopeCore
+
+namespace Omega.IotaUnder
+open Omega.Dependent
+open Omega.Telescope (Args simultaneous instantiate instantiate_eq_simultaneous)
+
+def liftSub (s : Sub a b) : (r : Nat) → Sub (a+r) (b+r)
+  | 0 => s
+  | r+1 => upS (liftSub s r)
+
+def wrap (dummy : ∀ {n}, Tm n) : (r : Nat) → Tm (n+r) → Tm n
+  | 0, t => t
+  | r+1, t => wrap dummy r (.lam dummy @@WRAP_BODY@@)
+
+def peel : (r : Nat) → Tm n → Option (Tm (n+r))
+  | 0, t => some t
+  | r+1, t => do
+    match ← peel r t with
+    | .lam _ body => pure body
+    | _ => none
+
+theorem peel_sub_wrap (dummy : ∀ {n}, Tm n) (s : Sub a b) (r) (t : Tm (a+r)) :
+    peel r (sub s (wrap dummy r t)) = some (sub (liftSub s r) t) := by
+  induction r with
+  | zero => rfl
+  | succ r ih => simp only [wrap, peel, ih, sub, liftSub]; rfl
+
+private theorem lift_vars (r) : liftSub (@Tm.var n) r = @Tm.var (n+r) := by
+  induction r with
+  | zero => rfl
+  | succ r ih =>
+    simp only [liftSub, ih]
+    funext i
+    exact Fin.cases rfl (fun _ => rfl) i
+
+-- The dummy domain drops out for any syntax of the appropriate scope.
+def runUnder (dummy : ∀ {n}, Tm n) : {k : Nat} → (xs : Args n k) →
+    (r : Nat) → Tm ((n+k)+r) → Option (Tm (n+r))
+  | _, .empty, _, t => @@EMPTY@@
+  | _, xs@(.snoc ..), 0, t => some (instantiate xs t)
+  | _, xs@(.snoc ..), r+1, t => peel (r+1) (instantiate xs (wrap dummy (r+1) t))
+
+theorem under_exact (dummy : ∀ {n}, Tm n) (xs : Args n k) (r) (t : Tm ((n+k)+r)) :
+    runUnder dummy xs r t = some (sub (liftSub (simultaneous xs) r) t) := by
+  cases xs with
+  | empty => simp only [runUnder, simultaneous, lift_vars, sub_vars]
+  | snoc xs a =>
+    cases r with
+    | zero => simp only [runUnder, liftSub, instantiate_eq_simultaneous]
+    | succ r => rw [runUnder, instantiate_eq_simultaneous, peel_sub_wrap]
+
+-- Track the original and instantiated domains of a dependent telescope.
+inductive UnderContexts (Γ : Ctx a) (Δ : Ctx b) (s : Sub a b) :
+    (r : Nat) → Ctx (a+r) → Ctx (b+r) → Prop where
+  | nil : UnderContexts Γ Δ s 0 Γ Δ
+  | snoc {r} {G D} (tail : UnderContexts Γ Δ s r G D) (A : Tm (a+r)) :
+      UnderContexts Γ Δ s (r+1) (.ext G A) (.ext D (sub (liftSub s r) A))
+
+theorem under_typed (dummy : ∀ {n}, Tm n) (xs : Args n k)
+    (argsOk : TypedSub u Γ Δ (simultaneous xs))
+    (telescope : UnderContexts Γ Δ (simultaneous xs) r G D)
+    (typed : HasType u G t A) :
+    ∃ result family, runUnder dummy xs r t = some result ∧
+      runUnder dummy xs r A = some family ∧ HasType u D result family := by
+  have lifted : TypedSub u G D (liftSub (simultaneous xs) r) := by
+    clear typed t A
+    induction telescope with
+    | nil => exact argsOk
+    | snoc _ A ih => exact ih.under A
+  exact ⟨_, _, under_exact .., under_exact .., substitution typed _ _ lifted⟩
+
+#print axioms under_exact
+#print axioms under_typed
+theorem protects_two_binders (dummy : ∀ {n}, Tm n) :
+    runUnder dummy (.snoc (.empty : Args 1 0) (.app (.var 0) (.var 0))) 2
+      (.app (.var 2) (.app (.var 1) (.var 0))) =
+      some (.app (.app (.var 2) (.var 2)) (.app (.var 1) (.var 0))) := by
+  rw [under_exact]
+  rfl
+
+#print axioms protects_two_binders
+end Omega.IotaUnder

@@ -45,6 +45,11 @@ from soundness.key_table.check import check as check_key_table
 from soundness.key_framing.check import check as check_key_framing
 from soundness.strengthening.check import check as check_strengthening
 from soundness.inductive.check import check as check_inductive
+from soundness.iota.check import check as check_iota
+from soundness.iota_cases.check import check as check_iota_cases
+from soundness.iota_dispatch.check import check as check_iota_dispatch
+from soundness.iota_hypothesis.check import check as check_iota_hypothesis
+from soundness.iota_registration.check import check as check_iota_registration
 from soundness.closure.check import checked_closure
 from soundness.levels.check_rust import check as check_universe_rust
 from soundness.levels.check_loop import check as check_universe_loop
@@ -175,6 +180,11 @@ def checks():
     check_key_binding(lean, verus, verify.COMPILER, out / "carrier-key-binding", out / "carrier-key-table")
     check_strengthening(lean, out / "strengthening")
     check_inductive(verus, verify.COMPILER, out / "inductive")
+    check_iota_registration(verus, verify.COMPILER, out / "iota-registration")
+    check_iota_dispatch(verus, verify.COMPILER, out / "iota-dispatch")
+    check_iota_hypothesis(lean, verify.COMPILER, out / "iota-hypothesis")
+    check_iota(lean, verus, verify.COMPILER, out / "iota", out / "iota-hypothesis")
+    check_iota_cases(verify.COMPILER, out / "iota-cases")
     check_level_bounds(verus, verify.COMPILER, out / "universe-bounds")
     check_compiler_source(verify.COMPILER, out / "compiler-source")
     check_import(verus, verify.COMPILER, out / "certificate-import")

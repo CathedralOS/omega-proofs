@@ -1,0 +1,235 @@
+use vstd::prelude::*;
+verus! {
+type H=u64;
+type Frame=(H,usize);
+@@LEVEL_ENUM@@
+enum Term {Apply{function:H,argument:H},Constant{declaration:u32,levels:Vec<Level>},Other}
+struct Arena {}
+uninterp spec fn form(h:H)->Term;
+uninterp spec fn height(h:H)->nat;
+spec fn ranked()->bool {forall|h:H| #[trigger] height(h)>0 && match form(h) {Term::Apply{function,..}=>height(function)<height(h),_=>true}}
+impl Arena {
+    #[verifier::external_body] fn get(&self,h:H)->(v:Term) ensures v==form(h) {unimplemented!()}
+}
+spec fn peel(h:H,n:nat)->(H,Seq<H>) decreases n {
+    if n==0 {(h,seq![])} else {match form(h) {
+        Term::Apply{function,argument}=>{let (head,args)=peel(function,(n-1) as nat);(head,args.push(argument))},
+        _=>(h,seq![]),
+    }}
+}
+spec fn spine(h:H)->(H,Seq<H>) {peel(h,height(h))}
+proof fn enough(h:H,n:nat,m:nat)
+    requires ranked(),n>=height(h),m>=height(h),
+    ensures peel(h,n)==peel(h,m),
+    decreases n,
+{
+    if let Term::Apply{function,..}=form(h) {enough(function,(n-1) as nat,(m-1) as nat);}
+}
+proof fn step(h:H)
+    requires ranked(),
+    ensures match form(h) {
+        Term::Apply{function,argument}=>spine(h)==(spine(function).0,spine(function).1.push(argument)),
+        _=>spine(h)==(h,Seq::<H>::empty()),
+    },
+{
+    if let Term::Apply{function,..}=form(h) {enough(function,(height(h)-1) as nat,height(function));}
+}
+// Iterator adapters implement the standard reverse and contiguous slice-copy contracts.
+fn reverse(v:&mut Vec<H>) ensures final(v)@==old(v)@.reverse() {
+    let mut out=Vec::new();
+    for i in 0..v.len()
+        invariant out@==v@.reverse().take(i as int),
+    {
+        out.push(v[v.len()-i-1]);
+        assert(out@ =~= v@.reverse().take(i as int+1));
+    }
+    *v=out;
+}
+fn copy_tail(v:&[H],i:usize)->(out:Vec<H>)
+    requires i<=v.len(),
+    ensures out@==v@.skip(i as int),
+{
+    let mut out=Vec::new();
+    for j in i..v.len()
+        invariant out@==v@.subrange(i as int,j as int),
+    {
+        out.push(v[j]);
+        assert(out@ =~= v@.subrange(i as int,j as int+1));
+    }
+    out
+}
+fn unwind_app(arena:&Arena,mut term:H)->(r:(H,Vec<H>))
+    requires ranked(),
+    ensures r.0==spine(term).0,r.1@==spine(term).1,!(form(r.0) is Apply),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost orig=term;
+    let mut args=Vec::new();
+    loop
+        invariant ranked(),spine(orig).0==spine(term).0,spine(orig).1==spine(term).1+args@.reverse(),
+        ensures term==spine(orig).0,args@.reverse()==spine(orig).1,!(form(term) is Apply),
+        decreases height(term),
+    {
+        proof {step(term);}
+        let Term::Apply{function,argument}=arena.get(term) else {break;};
+        let ghost prior=args@;
+        @@PUSH@@
+        @@NEXT@@
+        assert(args@.reverse() =~= seq![argument]+prior.reverse());
+        assert(spine(orig).1 =~= spine(term).1+args@.reverse());
+    }
+    reverse(&mut args);
+    (term,args)
+}
+struct Ctor {inductive:u32,constructor_index:usize,num_params:usize,num_fields:usize}
+struct Rec {inductive:u32,inductive_level_arity:u32,num_params:usize,num_mutual:usize,num_minors:usize,num_indices:usize,rules:usize}
+impl Rec {
+    spec fn prefix(&self)->int {self.num_params as int+self.num_mutual as int+self.num_minors as int}
+    spec fn needed(&self)->int {self.prefix()+self.num_indices as int+1}
+    spec fn fits(&self)->bool {self.needed()<=usize::MAX && self.inductive_level_arity as int+1<=usize::MAX}
+    fn total_args(&self)->(n:usize) requires self.fits(),ensures n==self.needed() { @@TOTAL@@ }
+}
+struct Signature {ctors:Ghost<Map<u32,Ctor>>,declarations:Ghost<Map<u32,Decl>>,recursors:Ghost<Map<u32,Rec>>}
+impl Signature {
+    #[verifier::external_body]
+    fn get_constructor(&self,k:u32)->(v:Option<&Ctor>)
+        ensures v matches Some(c) ==> self.ctors@.contains_key(k) && *c==self.ctors@[k],
+            v.is_some()==self.ctors@.contains_key(k), {unimplemented!()}
+    spec fn fits(&self)->bool {forall|k:u32| self.ctors@.contains_key(k) ==> {
+        let c=#[trigger] self.ctors@[k];c.num_params as int+c.num_fields as int<=usize::MAX
+    }}
+}
+spec fn matched(s:&Signature,r:&Rec,h:H)->Option<(usize,Seq<H>)> {
+    let (head,args)=spine(h);
+    match form(head) {
+        Term::Constant{declaration,..} if s.ctors@.contains_key(declaration)=>{
+            let c=s.ctors@[declaration];
+            if c.inductive==r.inductive && args.len()==c.num_params as int+c.num_fields as int {
+                Some((c.constructor_index,args.skip(c.num_params as int)))
+            } else {None}
+        },_=>None,
+    }
+}
+fn match_constructor(arena:&Arena,signature:&Signature,recursor:&Rec,major_whnf:H)->(r:Option<(usize,Vec<H>)>)
+    requires ranked(),signature.fits(),
+    ensures r.is_some()==matched(signature,recursor,major_whnf).is_some(),
+        r matches Some((k,fields)) ==> matched(signature,recursor,major_whnf)==Some((k,fields@)),
+{
+    @@MATCH@@
+}
+
+spec fn operand(h:H)->H {form(h)->Apply_argument}
+spec fn at(fs:Seq<Frame>,i:int)->Frame {fs[fs.len()-1-i]}
+spec fn inputs(fs:Seq<Frame>,n:int)->Seq<H> {Seq::new(n as nat,|i:int|operand(at(fs,i).0))}
+spec fn valid_frames(fs:Seq<Frame>,n:int)->bool {
+    0<=n<=fs.len() && forall|i:int| fs.len()-n<=i<fs.len() ==> fs[i].1==0 && (form(#[trigger] fs[i].0) is Apply)
+}
+#[verifier::opaque]
+spec fn contiguous(base:H,fs:Seq<Frame>,n:int)->bool {
+    forall|i:int| 0<=i<n ==> (form(#[trigger] at(fs,i).0) is Apply) &&
+        (form(at(fs,i).0)->Apply_function)==(if i==0 {base} else {at(fs,i-1).0})
+}
+proof fn link(base:H,fs:Seq<Frame>,n:int)
+    requires 0<=n<fs.len(),
+    ensures contiguous(base,fs,n+1)==(contiguous(base,fs,n) && (form(at(fs,n).0) is Apply) &&
+        (form(at(fs,n).0)->Apply_function)==(if n==0 {base} else {at(fs,n-1).0})),
+{
+    reveal(contiguous);
+    if contiguous(base,fs,n) && (form(at(fs,n).0) is Apply) &&
+        (form(at(fs,n).0)->Apply_function)==(if n==0 {base} else {at(fs,n-1).0}) {
+        assert forall|i:int| 0<=i<n+1 implies (form(#[trigger] at(fs,i).0) is Apply) &&
+            (form(at(fs,i).0)->Apply_function)==(if i==0 {base} else {at(fs,i-1).0}) by {
+            if i<n {assert(form(at(fs,i).0) is Apply);}
+        }
+    }
+}
+proof fn shorter(base:H,fs:Seq<Frame>,i:int,n:int)
+    requires 0<=i<=n<=fs.len(), contiguous(base,fs,n),
+    ensures contiguous(base,fs,i),
+{reveal(contiguous);}
+spec fn pref(base:H,fs:Seq<Frame>,n:int)->Option<H>{
+    if n==0 {Some(base)} else if contiguous(base,fs,n) {Some(at(fs,n-1).0)} else {None}
+}
+#[verifier::opaque]
+spec fn app_chain(base:H,args:Seq<H>,root:H)->bool decreases args.len() {
+    if args.len()==0 {root==base} else {match form(root) {
+        Term::Apply{function,argument}=>argument==args.last() && app_chain(base,args.drop_last(),function), _=>false,
+    }}
+}
+proof fn meaningful_prefix(base:H,fs:Seq<Frame>,n:nat)
+    requires n<=fs.len(),contiguous(base,fs,n as int),
+    ensures app_chain(base,inputs(fs,n as int),if n==0 {base} else {at(fs,n-1).0}),
+    decreases n,
+{
+    reveal(app_chain);
+    if n>0 {
+        link(base,fs,n-1);
+        meaningful_prefix(base,fs,(n-1) as nat);
+        let h=at(fs,n-1).0;
+        assert(inputs(fs,n as int).drop_last() =~= inputs(fs,n-1));
+        assert(inputs(fs,n as int).last()==operand(h));
+    }
+}
+fn valid(arena:&Arena,frames:&Vec<Frame>,needed:usize)->(r:bool)
+    requires needed<=frames.len(),
+    ensures r==valid_frames(frames@,needed as int),
+{
+    for i in frames.len()-needed..frames.len()
+        invariant forall|k:int| frames.len()-needed<=k<i ==> frames@[k].1==0 && (form(#[trigger] frames@[k].0) is Apply),
+    {
+        let (parent,slot)=frames[i];
+        if !(@@IS_APP@@) {return false;}
+    }
+    true
+}
+#[verifier::rlimit(40)]
+#[verifier::loop_isolation(false)]
+fn prefix(arena:&Arena,current:H,frames:&Vec<Frame>,prefix_len:usize)->(r:Option<H>)
+    requires prefix_len<=frames.len(),
+    ensures r==pref(current,frames@,prefix_len as int),
+        r matches Some(h) ==> app_chain(current,inputs(frames@,prefix_len as int),h),
+{
+    proof {reveal(contiguous);assert(contiguous(current,frames@,0));}
+    if prefix_len==0 {proof {meaningful_prefix(current,frames@,0);}return Some(current);}
+    let start=frames.len()-prefix_len;
+    let mut expected_fn=current;
+    let mut i=frames.len();
+    while i>start
+        invariant start<=i<=frames.len(),contiguous(current,frames@,frames.len()-i),
+            expected_fn==(if i==frames.len() {current} else {frames@[i as int].0}),
+        decreases i-start,
+    {
+        i-=1;
+        let ghost n=frames.len()-i-1;
+        proof {link(current,frames@,n);}
+        match arena.get(frames[i].0) {
+            Term::Apply{function,..} if @@EXPECTED@@ => { @@ADVANCE@@ },
+            _=>{assert(!contiguous(current,frames@,prefix_len as int)) by {
+                if contiguous(current,frames@,prefix_len as int) {shorter(current,frames@,n+1,prefix_len as int);}
+            } return None;}
+        }
+    }
+    proof {meaningful_prefix(current,frames@,prefix_len as nat);}
+    Some(frames[start].0)
+}
+#[verifier::loop_isolation(false)]
+fn pop_args(arena:&Arena,frames:&mut Vec<Frame>,needed:usize)->(args:Vec<H>)
+    requires valid_frames(old(frames)@,needed as int),
+    ensures args@==inputs(old(frames)@,needed as int),final(frames)@==old(frames)@.take(old(frames).len()-needed),
+{
+    let ghost before=frames@;
+    let mut rec_args=Vec::with_capacity(needed);
+    for i in 0..needed
+        invariant frames@==before.take(before.len()-i),rec_args@==inputs(before,i as int),
+    {
+        let ghost prev=frames@;
+        let (parent,_) = frames.pop().unwrap();
+        assert(parent==at(before,i as int).0);
+        let Term::Apply {argument,..}=arena.get(parent) else {unreachable!()};
+        @@ARG_PUSH@@
+        assert(rec_args@ =~= inputs(before,i as int+1));
+        assert(frames@ =~= before.take(before.len()-i-1));
+    }
+    rec_args
+}
+}

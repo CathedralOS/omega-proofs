@@ -1,0 +1,183 @@
+import Init
+
+namespace Omega.IotaHypothesis
+
+structure Ops (T U : Type) where
+  app : T → T → T
+  lam : T → T → T
+  var : Nat → T
+  shift : T → Nat → Nat → T
+  levels : T → List U → Except Nat T
+  under : T → Nat → List T → T
+
+structure Field (T : Type) where
+  position : Nat
+  binders : List T
+  indices : List T
+
+structure Failure where
+  index : Nat
+  arity : Nat
+  deriving DecidableEq, Repr
+
+def resolve (o : Ops T U) (us : List U) (arity : Nat) (x : T) : Except Failure T :=
+  match o.levels x us with
+  | .ok t => .ok t
+  | .error i => .error ⟨i, arity⟩
+
+def asU32 (n : Nat) := n % 2^32
+
+def run (o : Ops T U) (recHead : T) (params fields : List T) (recLevels : List U) (arity : Nat)
+    (f : Field T) (valid : f.position < fields.length) : Except Failure T := do
+  let j := f.position
+  let r := f.binders.length
+  let field := fields[j]
+  let us := @@LEVELS@@
+  let args := @@ARGS@@
+  let start := o.shift @@PREFIX_SHIFT@@
+  let indexed ← @@INDEX_LIST@@.foldlM (fun ih idx => do
+    let leveled ← resolve o us arity @@INDEX_TEMPLATE@@
+    let inst := o.under leveled @@INDEX_DEPTH@@ args
+    pure (@@INDEX_APP@@)) start
+  let child := (List.range r).foldl (fun child m =>
+    let v := o.var (asU32 (@@VARIABLE@@))
+    @@CHILD_APP@@) (o.shift @@FIELD_SHIFT@@)
+  let body := @@FINAL_APP@@
+  @@DOMAIN_LIST@@.foldlM (fun ih ((dom, m) : T × Nat) => do
+    let leveled ← resolve o us arity dom
+    let inst := o.under leveled @@DOMAIN_DEPTH@@ args
+    pure (@@LAMBDA@@)) body
+
+-- The displayed form lists domain templates outermost first and variables
+-- by de Bruijn index descending. No recursive builder appears on this side.
+def canonical (o : Ops T U) (recHead field : T) (r : Nat)
+    (indices domains : List T) : T :=
+  domains.foldr o.lam
+    (o.app (indices.foldl o.app (o.shift recHead 0 r))
+      (((List.range r).reverse.map o.var).foldl o.app (o.shift field 0 r)))
+
+private theorem fold_ok {E X Y : Type} (xs : List X) (step : Y → X → Except E Y)
+    (f : Y → X → Y) (ok : ∀ x ∈ xs, ∀ y, step y x = .ok (f y x)) (z : Y) :
+    xs.foldlM step z = .ok (xs.foldl f z) := by
+  induction xs generalizing z with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.foldlM_cons, ok x (by simp) z]
+    exact ih (fun i hi => ok i (by simp [hi])) _
+
+private theorem vars (r : Nat) : (List.range r).map (r - 1 - ·) = (List.range r).reverse := by
+  simpa [List.range_eq_range'] using (@List.reverse_range' 0 r).symm
+
+theorem individual_exact (o : Ops T U) (recHead : T) (params fields : List T)
+    (recLevels : List U) (arity : Nat) (f : Field T) (h : f.position < fields.length)
+    (fits : f.binders.length < 2^32) (leveled : T → T)
+    (levelsOk : ∀ x ∈ f.indices ++ f.binders,
+      o.levels x (recLevels.take arity) = .ok (leveled x)) :
+    run o recHead params fields recLevels arity f h =
+      .ok (canonical o recHead fields[f.position] f.binders.length
+        (f.indices.map (fun x => o.under (leveled x) f.binders.length (params ++ fields.take f.position)))
+        (f.binders.zipIdx.map (fun (x,k) => o.under (leveled x) k (params ++ fields.take f.position)))) := by
+  let args := params ++ fields.take f.position
+  let r := f.binders.length
+  have hi (x) (hx : x ∈ f.indices) :
+      resolve o (recLevels.take arity) arity x = .ok (leveled x) := by
+    simp [resolve, levelsOk x (by simp [hx])]
+  have hd (p : T × Nat) (hp : p ∈ f.binders.zipIdx.reverse) :
+      resolve o (recLevels.take arity) arity p.1 = .ok (leveled p.1) := by
+    have hm : p.1 ∈ f.binders := by
+      have h' : p ∈ f.binders.zipIdx := by simpa using hp
+      exact List.fst_mem_of_mem_zipIdx h'
+    simp [resolve, levelsOk p.1 (by simp [hm])]
+  have castR : asU32 f.binders.length = f.binders.length := Nat.mod_eq_of_lt fits
+  have castVar (m) : asU32 (f.binders.length - 1 - m) = f.binders.length - 1 - m :=
+    Nat.mod_eq_of_lt (by omega)
+  simp only [run, castR, castVar]
+  rw [fold_ok (xs := f.indices) (f := fun ih x => o.app ih (o.under (leveled x) r args))
+        (ok := fun x hx ih => by simp [hi x hx, r, args] <;> rfl)]
+  simp only [Bind.bind, Except.bind]
+  rw [fold_ok (xs := f.binders.zipIdx.reverse)
+        (f := fun ih p => o.lam (o.under (leveled p.1) p.2 args) ih)
+        (ok := fun p hp ih => by simp [hd p hp, args] <;> rfl)]
+  congr 1
+  unfold canonical
+  rw [← vars f.binders.length]
+  simp only [List.foldl_reverse, List.foldr_map, List.foldl_map]
+  rfl
+
+theorem first_bad_index (o : Ops T U) (recHead : T) (params fields : List T) (recLevels : List U)
+    (arity j : Nat) (domains : List T) (idx : T) (rest : List T) (h : j < fields.length)
+    (err : o.levels idx (recLevels.take arity) = .error k) :
+    run o recHead params fields recLevels arity ⟨j,domains,idx::rest⟩ h = .error ⟨k,arity⟩ := by
+  simp [run, List.foldlM_cons, resolve, err, Bind.bind, Except.bind]
+
+#print axioms individual_exact
+#print axioms first_bad_index
+theorem inner_domain_error_first (o : Ops T U) (recHead a b : T) (params fields : List T)
+    (us : List U) (arity j : Nat) (h : j < fields.length)
+    (bad : o.levels b (us.take arity) = .error k) :
+    run o recHead params fields us arity ⟨j,[a,b],[]⟩ h = .error ⟨k,arity⟩ := by
+  simp [run, List.foldlM_cons, List.zipIdx, resolve, bad, Bind.bind, Except.bind]
+  rfl
+
+#print axioms inner_domain_error_first
+
+private theorem bind_succeeded {E X Y : Type} {p : Except E X} {g : X → Except E Y} {z : Y}
+    (ok : (p >>= g) = .ok z) : ∃ t, p = .ok t ∧ g t = .ok z := by
+  cases p with
+  | error e => cases ok
+  | ok t => exact ⟨_,rfl,ok⟩
+
+private theorem fold_succeeded {E X Y : Type} {f : Y → X → Except E Y}
+    {xs : List X} {a b : Y} (ok : xs.foldlM f a = .ok b) :
+    ∀ x ∈ xs, ∃ y z, f y x = .ok z := by
+  induction xs generalizing a with
+  | nil => simp
+  | cons h xs ih =>
+    rw [List.foldlM_cons] at ok
+    obtain ⟨c, hc, rest⟩ := bind_succeeded ok
+    intro x hx
+    rcases List.mem_cons.mp hx with eq | tail
+    · subst x; exact ⟨_,_,hc⟩
+    · exact ih rest x tail
+
+private theorem resolve_succeeded {o : Ops T U} {us : List U} {arity} {x t : T}
+    (h : resolve o us arity x = .ok t) : o.levels x us = .ok t := by
+  cases hx : o.levels x us <;> simp_all [resolve]
+
+theorem success_levels (o : Ops T U) (recHead : T) (params fields : List T)
+    (us : List U) (arity : Nat) (f : Field T) (h : f.position < fields.length)
+    {result : T} (success : run o recHead params fields us arity f h = .ok result) :
+    ∀ x ∈ f.indices ++ f.binders, ∃ t, o.levels x (us.take arity) = .ok t := by
+  unfold run at success
+  obtain ⟨_, indexOK, domOK⟩ := bind_succeeded success
+  intro x hx
+  rcases List.mem_append.mp hx with hi | hd
+  · obtain ⟨_,_,step⟩ := fold_succeeded indexOK x hi
+    obtain ⟨t,ht,_⟩ := bind_succeeded step
+    exact ⟨_,resolve_succeeded ht⟩
+  · have hx : x ∈ f.binders.zipIdx.map Prod.fst := by simpa using hd
+    obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hx
+    obtain ⟨_,_,step⟩ := fold_succeeded domOK p (by simpa using hp)
+    obtain ⟨t,ht,_⟩ := bind_succeeded step
+    exact ⟨_,resolve_succeeded ht⟩
+
+theorem success_exact (o : Ops T U) (recHead : T) (params fields : List T)
+    (us : List U) (arity : Nat) (f : Field T) (h : f.position < fields.length)
+    (fits : f.binders.length < 2^32) {result : T}
+    (success : run o recHead params fields us arity f h = .ok result) :
+    ∃ leveled : T → T,
+      (∀ x ∈ f.indices ++ f.binders, o.levels x (us.take arity) = .ok (leveled x)) ∧
+      result = canonical o recHead fields[f.position] f.binders.length
+        (f.indices.map (fun x => o.under (leveled x) f.binders.length (params ++ fields.take f.position)))
+        (f.binders.zipIdx.map (fun (x,k) => o.under (leveled x) k (params ++ fields.take f.position))) := by
+  let leveled (x : T) := match o.levels x (us.take arity) with | .ok t => t | .error _ => x
+  have allOk (x) (hx : x ∈ f.indices ++ f.binders) :
+      o.levels x (us.take arity) = .ok (leveled x) := by
+    obtain ⟨t,ht⟩ := success_levels o recHead params fields us arity f h success x hx
+    simp [leveled, ht]
+  exact ⟨leveled, allOk, Except.ok.inj (success.symm.trans
+    (individual_exact o recHead params fields us arity f h fits leveled allOk))⟩
+
+#print axioms success_levels
+#print axioms success_exact
+end Omega.IotaHypothesis

@@ -1,0 +1,218 @@
+use vstd::prelude::*;
+use vstd::std_specs::hash::{hash_map_inv,group_hash_axioms};
+use std::collections::HashMap;
+use std::rc::Rc;
+verus! {
+type H=u64;
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Kind {Inductive,Ordinary,Constructor{inductive:u32,constructor_index:u32},Recursor{inductive:u32}}
+#[derive(Copy,Clone)]
+struct Declaration {kind:Kind,body:Option<H>,level_arity:u32,ty:H}
+struct Field {field_index:usize,target_inductive:usize,arg_binders:Vec<H>,index_args:Vec<H>}
+struct Parsed {target_inductive:usize,field_types:Vec<H>,recursive_fields:Rc<Vec<Field>>,output_indices:Vec<H>}
+struct Rule {recursive_fields:Rc<Vec<Field>>}
+#[derive(Copy,Clone)]
+struct Ctor {inductive:u32,constructor_index:usize,num_params:usize,num_fields:usize}
+impl DeepView for Ctor {type V=Ctor;open spec fn deep_view(&self)->Ctor{*self}}
+struct Rec {inductive:u32,block_base:u32,num_mutual:usize,inductive_level_arity:u32,
+    num_params:usize,num_indices:usize,num_minors:usize,rules:Rc<Vec<Rule>>}
+struct Metadata {inductive:u32,block_base:u32,num_mutual:usize,inductive_level_arity:u32,
+    num_params:usize,num_indices:usize,num_minors:usize,rules:Seq<Seq<Field>>}
+impl DeepView for Rec {type V=Metadata;closed spec fn deep_view(&self)->Metadata {
+    Metadata{inductive:self.inductive,block_base:self.block_base,num_mutual:self.num_mutual,
+        inductive_level_arity:self.inductive_level_arity,num_params:self.num_params,num_indices:self.num_indices,
+        num_minors:self.num_minors,rules:(*self.rules)@.map_values(|r:Rule|(*r.recursive_fields)@)}
+}}
+struct Signature {declarations:Vec<Declaration>,constructors:HashMap<u32,Ctor>,recursors:HashMap<u32,Rec>}
+uninterp spec fn syntax(h:H)->int;
+uninterp spec fn generated(base:u32,m:usize,level:u32,params:Seq<H>,indices:Seq<Vec<H>>,ctors:Seq<Parsed>)->int;
+#[verifier::external_body]
+fn build_recursor_type(base:u32,m:usize,level:u32,params:&Vec<H>,indices:&Vec<Vec<H>>,ctors:&Vec<Parsed>)->(h:H)
+    ensures syntax(h)==generated(base,m,level,params@,indices@,ctors@){unimplemented!()}
+#[verifier::external_body]
+fn structurally_equal(a:H,b:H)->(r:bool) ensures r==(syntax(a)==syntax(b)){unimplemented!()}
+enum Reason {InvalidInductiveDeclaration,InvalidRecursorType}
+struct Error {declaration:usize,error:Reason}
+
+// Last write in the contiguous block; lookups anywhere else retain their old value.
+spec fn installed<V>(prev:Map<u32,V>,start:int,rows:Seq<V>)->Map<u32,V> decreases rows.len() {
+    if rows.len()==0 {prev} else {installed(prev,start,rows.drop_last()).insert((start+rows.len()-1) as u32,rows.last())}
+}
+proof fn empty_install<V>(prev:Map<u32,V>,start:int) ensures installed(prev,start,Seq::empty())==prev
+{assert(installed(prev,start,Seq::empty()) =~= prev);}
+proof fn next_install<V>(prev:Map<u32,V>,start:int,rows:Seq<V>,item:V,key:u32)
+    requires key==start+rows.len()
+    ensures installed(prev,start,rows).insert(key,item)==installed(prev,start,rows.push(item))
+{assert(rows.push(item).drop_last() =~= rows);}
+proof fn registered_lookup<V>(prev:Map<u32,V>,start:int,rows:Seq<V>,k:u32)
+    requires 0<=start,start+rows.len()<=u32::MAX
+    ensures {let after=installed(prev,start,rows);
+        if start<=k<start+rows.len() {after.contains_key(k) && after[k]==rows[k-start]}
+        else {after.contains_key(k)==prev.contains_key(k) && (prev.contains_key(k) ==> after[k]==prev[k])}},
+    decreases rows.len()
+{if rows.len()>0 {registered_lookup(prev,start,rows.drop_last(),k);}}
+spec fn ctor_rows(base:u32,np:usize,ps:Seq<Parsed>)->Seq<Ctor> {
+    Seq::new(ps.len(),|i:int| Ctor{inductive:(base+ps[i].target_inductive) as u32, constructor_index:i as usize,
+        num_params:np,num_fields:ps[i].field_types.len() as usize})
+}
+spec fn rule_rows(ps:Seq<Parsed>)->Seq<Seq<Field>> {ps.map_values(|p:Parsed|(*p.recursive_fields)@)}
+spec fn rec_rows(base:u32,nm:usize,nc:usize,np:usize,level:u32,idx:Seq<Vec<H>>,ps:Seq<Parsed>)->Seq<Metadata> {
+    Seq::new(idx.len(),|m:int| Metadata{inductive:(base+m) as u32,block_base:base,num_mutual:nm,
+        inductive_level_arity:level,num_params:np,num_indices:idx[m].len() as usize,num_minors:nc,
+        rules:rule_rows(ps)})
+}
+spec fn checked_rec(r:Declaration,base:u32,m:usize,level:u32,params:Seq<H>,idx:Seq<Vec<H>>,ps:Seq<Parsed>)->bool {
+    r.kind==Kind::Recursor{inductive:(base+m) as u32} && r.body.is_none() && r.level_arity==level+1 &&
+       syntax(r.ty)==generated(base,m,level,params,idx,ps)
+}
+spec fn checked_at(b:&Block,m:int)->bool {
+    checked_rec(b.declarations@[b.position+b.num_mutual+b.num_constructors+m],b.position as u32,m as usize,b.level_arity,
+        b.param_types@,b.all_index_types@,b.parsed_ctors@)
+}
+spec fn refused(b:&Block,e:Error)->bool {
+    let start=b.position+b.num_mutual+b.num_constructors;
+    let m=e.declaration-start;
+    let decl=b.declarations@[e.declaration as int];
+    let valid_header=decl.kind==Kind::Recursor{inductive:(b.position+m) as u32} &&
+                     decl.body.is_none() && decl.level_arity==b.level_arity+1;
+    &&& 0<=m<b.num_mutual
+    &&& forall|i:int| 0<=i<m ==> #[trigger] checked_at(b,i)
+    &&& match e.error {Reason::InvalidInductiveDeclaration=>!valid_header,Reason::InvalidRecursorType=>
+        valid_header && syntax(decl.ty)!=generated(b.position as u32,m as usize,b.level_arity,b.param_types@,b.all_index_types@,b.parsed_ctors@)}
+}
+spec fn unchanged(a:&Signature,b:&Signature)->bool {a.declarations@==b.declarations@ &&
+    a.constructors.deep_view()==b.constructors.deep_view() && a.recursors.deep_view()==b.recursors.deep_view()}
+spec fn raw_header(base:u32,nm:usize,c:usize,level:u32,ctor:Declaration,owner:usize)->bool {
+    owner<nm && ctor.kind==Kind::Constructor{inductive:(base+owner) as u32,constructor_index:c as u32}
+    && ctor.body.is_none() && ctor.level_arity==level
+}
+spec fn header(base:u32,nm:usize,c:usize,level:u32,ctor:Declaration,p:Parsed)->bool {
+    raw_header(base,nm,c,level,ctor,p.target_inductive)
+}
+fn constructor_owner(declarations:&Vec<Declaration>,position:usize,num_mutual:u32,c:usize,level_arity:u32)->(r:Result<usize,Error>)
+    requires position+num_mutual+c<declarations.len(),position+num_mutual+c<=u32::MAX
+    ensures r is Ok ==> raw_header(position as u32,num_mutual as usize,c,level_arity,declarations@[position+num_mutual+c],r->Ok_0)
+{
+    let nm=num_mutual as usize;let base=position as u32;
+    @@HEADER@@
+    Ok(target_m)
+}
+struct Block {position:usize,num_mutual:u32,num_constructors:u32,num_params:u32,level_arity:u32,
+    declarations:Vec<Declaration>,param_types:Vec<H>,all_index_types:Vec<Vec<H>>,parsed_ctors:Vec<Parsed>}
+spec fn inputs(b:&Block,s:&Signature)->bool {
+    let p=b.position as int;let nm=b.num_mutual as int;let nc=b.num_constructors as int;
+    &&& nm>0 && p+2*nm+nc<=u32::MAX && p+2*nm+nc<=usize::MAX && b.level_arity<u32::MAX
+    &&& p+2*nm+nc<=b.declarations.len() && s.declarations@==b.declarations@.take(p+nm)
+    &&& b.all_index_types.len()==nm && b.parsed_ctors.len()==nc && b.param_types.len()==b.num_params
+    &&& forall|c:int| 0<=c<nc ==> header(p as u32,nm as usize,c as usize,b.level_arity,b.declarations@[p+nm+c],#[trigger] b.parsed_ctors@[c])
+    &&& hash_map_inv(&s.constructors) && hash_map_inv(&s.recursors)
+}
+spec fn complete(b:&Block,old:&Signature,s:&Signature,n:usize)->bool {
+    let p=b.position as int;let nm=b.num_mutual as int;let nc=b.num_constructors as int;
+    let ps=b.parsed_ctors@;let idx=b.all_index_types@;let base=p as u32;let np=b.num_params as usize;
+    &&& n==2*nm+nc && s.declarations@==b.declarations@.take(p+n)
+    &&& s.constructors.deep_view()==installed(old.constructors.deep_view(),p+nm,ctor_rows(base,np,ps))
+    &&& s.recursors.deep_view()==installed(old.recursors.deep_view(),p+nm+nc,rec_rows(base,nm as usize,nc as usize,np,b.level_arity,idx,ps))
+    &&& forall|m:int| 0<=m<nm ==> #[trigger] checked_at(b,m)
+    &&& hash_map_inv(&s.constructors) && hash_map_inv(&s.recursors)
+}
+#[verifier::loop_isolation(false)]
+fn register(b:&Block,signature:&mut Signature)->(r:Result<usize,Error>)
+    requires inputs(b,old(signature))
+    ensures match r { Ok(n)=>complete(b,old(signature),final(signature),n), Err(e)=>unchanged(old(signature),final(signature)) && refused(b,e) }
+{
+    broadcast use group_hash_axioms;
+    let position=b.position;let base=position as u32;let nm=b.num_mutual as usize;let nc=b.num_constructors as usize;
+    let np=b.num_params as usize;let num_mutual=b.num_mutual;let num_constructors=b.num_constructors;let level_arity=b.level_arity;
+    let declarations=&b.declarations;let parsed_ctors=&b.parsed_ctors;let all_index_types=&b.all_index_types;let param_types=&b.param_types;
+    let block_len=2*nm+nc;
+    let mut m=0;
+    while m<nm
+        invariant m<=nm, forall|t:int| 0<=t<m ==> #[trigger] checked_at(b,t),
+            forall|t:int| 0<=t<m ==> #[trigger] checked_rec(declarations@[position+nm+nc+t],base,t as usize,level_arity,param_types@,all_index_types@,parsed_ctors@)
+        decreases nm-m
+    {
+        @@VALIDATE@@
+        m+=1;
+    }
+    let ghost ctors=ctor_rows(base,np,parsed_ctors@);
+    let ghost recs=rec_rows(base,nm,nc,np,level_arity,all_index_types@,parsed_ctors@);
+    let ghost start_c=position as int+nm;
+    let ghost start_m=start_c+nc;
+    let mut rules=Vec::<Rule>::new();
+    let mut c=0;
+    proof {empty_install(old(signature).constructors.deep_view(),start_c);}
+    while c<parsed_ctors.len()
+        invariant c<=nc,rules.len()==c,
+            rules@.map_values(|r:Rule|(*r.recursive_fields)@)==rule_rows(parsed_ctors@).take(c as int),
+            hash_map_inv(&signature.constructors),
+            signature.constructors.deep_view()==installed(old(signature).constructors.deep_view(),start_c,ctors.take(c as int)),
+            signature.declarations@==declarations@.take(start_c+c)
+        decreases nc-c
+    {
+        let parsed=&parsed_ctors[c];
+        assert(header(base,nm,c,level_arity,declarations@[start_c+c],*parsed));
+        @@CTOR@@
+        assert(info==ctors[c as int]);
+        signature.constructors.insert(ctor_idx,info);
+        @@RULE@@
+        proof {next_install(old(signature).constructors.deep_view(),start_c,ctors.take(c as int),info,ctor_idx);
+            assert(ctors.take(c+1) =~= ctors.take(c as int).push(info));
+            assert(signature.declarations@ =~= declarations@.take(start_c+c+1));
+            assert(rules@.map_values(|r:Rule|(*r.recursive_fields)@) =~= rule_rows(parsed_ctors@).take(c+1));}
+        c+=1;
+    }
+    assert(ctors.take(c as int) =~= ctors);
+    assert(rule_rows(parsed_ctors@).take(c as int) =~= rule_rows(parsed_ctors@));
+    let shared_rules=Rc::new(rules);
+    assert((*shared_rules)@.map_values(|r:Rule|(*r.recursive_fields)@)==rule_rows(parsed_ctors@));
+    let mut m=0;
+    proof {empty_install(old(signature).recursors.deep_view(),start_m);}
+    while m<all_index_types.len()
+        invariant m<=nm,hash_map_inv(&signature.recursors),
+            signature.recursors.deep_view()==installed(old(signature).recursors.deep_view(),start_m,recs.take(m as int)),
+            signature.declarations@==declarations@.take(start_m+m)
+        decreases nm-m
+    {
+        let ni=all_index_types[m].len();
+        @@REC@@
+        assert(info.deep_view()==recs[m as int]) by {reveal(<Rec as DeepView>::deep_view);}
+        let ghost data=info.deep_view();
+        signature.recursors.insert(rec_idx,info);
+        proof {next_install(old(signature).recursors.deep_view(),start_m,recs.take(m as int),data,rec_idx);
+            assert(recs.take(m+1) =~= recs.take(m as int).push(data));
+            assert(signature.declarations@ =~= declarations@.take(start_m+m+1));}
+        m+=1;
+    }
+    assert(recs.take(m as int) =~= recs);
+    Ok(block_len)
+}
+proof fn constructor_entry(b:&Block,prior:&Signature,s:&Signature,n:usize,c:usize)
+    requires inputs(b,prior),complete(b,prior,s,n),c<b.num_constructors
+    ensures {let p=b.position+b.num_mutual+c;let k=p as u32;let info=s.constructors.deep_view()[k];
+        &&& s.constructors.deep_view().contains_key(k)
+        &&& s.declarations@[p].kind==Kind::Constructor{inductive:info.inductive,constructor_index:c as u32}
+        &&& info.inductive==b.position+b.parsed_ctors@[c as int].target_inductive
+        &&& info.constructor_index==c && info.num_params==b.num_params && info.num_fields==b.parsed_ctors@[c as int].field_types.len()
+    },
+{
+    let p=b.position+b.num_mutual;let k=(p+c) as u32;
+    registered_lookup(prior.constructors.deep_view(),p,ctor_rows(b.position as u32,b.num_params as usize,b.parsed_ctors@),k);
+    assert(header(b.position as u32,b.num_mutual as usize,c,b.level_arity,b.declarations@[p+c],b.parsed_ctors@[c as int]));
+}
+proof fn recursor_entry(b:&Block,prior:&Signature,s:&Signature,n:usize,m:usize,c:usize)
+    requires inputs(b,prior),complete(b,prior,s,n),m<b.num_mutual,c<b.num_constructors
+    ensures {let p=b.position+b.num_mutual+b.num_constructors+m;let k=p as u32;let info=s.recursors.deep_view()[k];
+        &&& s.recursors.deep_view().contains_key(k) && s.declarations@[p].kind==Kind::Recursor{inductive:info.inductive}
+        &&& info.inductive==b.position+m && info.block_base==b.position && info.inductive_level_arity==b.level_arity
+        &&& info.num_mutual==b.num_mutual && info.num_minors==b.num_constructors && info.num_params==b.num_params
+        &&& info.num_indices==b.all_index_types@[m as int].len()
+        &&& info.rules.len()==b.num_constructors && info.rules[c as int]==(*b.parsed_ctors@[c as int].recursive_fields)@
+    },
+{
+    let p=b.position+b.num_mutual+b.num_constructors;let base=b.position as u32;
+    registered_lookup(prior.recursors.deep_view(),p,rec_rows(base,b.num_mutual as usize,b.num_constructors as usize,b.num_params as usize,
+        b.level_arity,b.all_index_types@,b.parsed_ctors@),(p+m) as u32);
+    assert(checked_at(b,m as int));
+}
+}

@@ -1,0 +1,49 @@
+verus! {
+enum HeadAction<'a> { Unknown, Retained, Delta(H), Stuck, Recursor(&'a Rec) }
+struct Decl {body:Option<H>}
+impl Signature {
+    #[verifier::external_body]
+    fn get(&self,i:u32)->(r:Option<&Decl>)
+        ensures r.is_some()==self.declarations@.contains_key(i),
+            r matches Some(v) ==> *v==self.declarations@[i],
+    {unimplemented!()}
+    #[verifier::external_body]
+    fn get_recursor(&self,i:u32)->(r:Option<&Rec>)
+        ensures r.is_some()==self.recursors@.contains_key(i),r matches Some(v) ==> *v==self.recursors@[i],
+    {unimplemented!()}
+}
+uninterp spec fn retained_by(policy:u64,i:u32)->bool;
+#[verifier::external_body]
+fn retained(policy:u64,i:u32)->(r:bool) ensures r==retained_by(policy,i) {unimplemented!()}
+fn select_head<'a>(signature:&'a Signature,policy:u64,index:u32)->(a:HeadAction<'a>)
+    ensures a==if !signature.declarations@.contains_key(index) {HeadAction::Unknown}
+        else if retained_by(policy,index) {HeadAction::Retained}
+        else if signature.declarations@[index].body.is_some() {HeadAction::Delta(signature.declarations@[index].body.unwrap())}
+        else if signature.recursors@.contains_key(index) {HeadAction::Recursor(&signature.recursors@[index])} else {HeadAction::Stuck},
+{
+    let Some(declaration)=signature.get(index) else {return HeadAction::Unknown;};
+    if retained(policy,index) {return HeadAction::Retained;}
+    if let Some(body)=declaration.body {HeadAction::Delta(body)}
+    else if let Some(recursor)=signature.get_recursor(index) {HeadAction::Recursor(recursor)}
+    else {HeadAction::Stuck}
+}
+spec fn selected(s:&Signature,i:u32,p:u64)->bool {
+    s.declarations@.contains_key(i) && !retained_by(p,i) && s.declarations@[i].body.is_none() && s.recursors@.contains_key(i)
+}
+// Non-recursor actions return to their owning branch. A selected recursor receives its own metadata.
+fn on_constant(arena:&Arena,signature:&Signature,current:H,index:u32,levels:&[Level],frames:&mut Vec<Frame>,budget:&mut Budget,policy:u64,trace:&mut Ghost<Seen>)->(r:Option<Result<Option<H>,Error>>)
+    requires ranked(),signature.fits(),(form(current) is Constant),form(current)->Constant_declaration==index,
+        (form(current)->Constant_levels)@==levels@,
+        selected(signature,index,policy) ==> signature.recursors@[index].fits() && registered(signature,&signature.recursors@[index]),
+    ensures r.is_some()==selected(signature,index,policy),
+        r matches Some(out) ==> (End{result:out,frames:final(frames)@,budget:final(budget).remaining_steps,seen:final(trace)@})==
+            expected(signature,old(frames)@,current,index,levels@,&signature.recursors@[index],policy,old(budget).remaining_steps),
+        r.is_none() ==> final(frames)@==old(frames)@ && final(budget).remaining_steps==old(budget).remaining_steps && final(trace)@==old(trace)@,
+{
+    match select_head(signature,policy,index) {
+        HeadAction::Recursor(rec)=>Some(dispatch(arena,signature,current,index,levels,rec,frames,budget,policy,trace)),
+        _=>None,
+    }
+}
+
+}
