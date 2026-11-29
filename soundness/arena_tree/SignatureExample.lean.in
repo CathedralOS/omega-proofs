@@ -1,0 +1,43 @@
+private abbrev sigRead : Reader := fun k => names.lookup k
+private abbrev sigPrefix : List DeclarationEntry := (@@DECLS@@ : List DeclarationEntry).take 2
+private def sigOps : HeadMachine.Operations Unit :=
+  ⟨fun h s => (some h,s),fun _ _ _ => none,fun _ _ _ => none⟩
+private def sigCalls : SignatureInvocations.Calls Unit :=
+  ⟨fun l s => if l = 1 then some (@@SUCCESSOR@@,s) else none,
+   fun _ _ _ => (none,none),fun _ _ _ _ _ => (false,none)⟩
+
+example : SignatureInvocations.infer sigRead sigOps sigCalls [] 0 @@FREE@@ (some (0,())) = (none,none) := by decide
+example : SignatureInvocations.infer sigRead sigOps sigCalls [] 0 @@MAX_SORT@@ (some (0,())) = (none,none) := by decide
+example : SignatureInvocations.infer sigRead sigOps sigCalls [] 0 @@PREFIX_TYPE@@ (some (0,())) = (none,none) := by decide
+example : SignatureInvocations.infer sigRead sigOps sigCalls sigPrefix 0 @@PREFIX_BODY@@ (some (0,())) =
+    (some @@PREFIX_BODY_RESULT@@,some (0,())) := by decide
+
+-- Replay the two accepted assumptions. Rust inferred the successor universe
+-- in an empty context and returned the first declaration's type in its prefix.
+example : ∃ v ds, reindex sigRead (names.map Prod.fst) = some v ∧
+    projectDeclarations v sigPrefix = some ds ∧ GoodSig (signature (v.graph ds)) := by
+  obtain ⟨v,live⟩ := Option.isSome_iff_exists.mp
+    (by decide : (reindex sigRead (names.map Prod.fst)).isSome = true)
+  have valid : ((reindex sigRead (names.map Prod.fst)).bind
+      (fun w => projectDeclarations w sigPrefix)).isSome = true := by decide
+  rw [live] at valid
+  obtain ⟨ds,packed⟩ := Option.isSome_iff_exists.mp valid
+  change projectDeclarations v sigPrefix = some ds at packed
+  have prim : HeadMachine.PrimitiveReads sigRead sigOps := by
+    constructor
+    · intro _ _ _ _ h; cases h; rfl
+    · intro _ _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
+  have ev : SignatureInvocations.Evidence sigRead v sigOps sigCalls Unit := by
+    constructor
+    · intro l s h last hit
+      by_cases one : l = 1
+      · subst l
+        cases hit
+        rfl
+      · simp [sigCalls,one] at hit
+    · intro _ _ _ _ _ _ _ hit; cases hit
+    · intro _ _ _ _ _ _ _ hit; cases hit
+  refine ⟨v,ds,live,packed,SignatureInvocations.signature_formed live packed prim ev .empty
+    (added:=sigPrefix) (state:=some (0,())) (last:=some (0,())) ?_⟩
+  rfl

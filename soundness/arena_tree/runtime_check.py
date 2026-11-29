@@ -8,6 +8,7 @@ from soundness.driver_flow import (
     application_map,
     beta_readback,
     variable_write,
+    public_entries,
     signature_check,
     sort_calls,
 )
@@ -45,6 +46,7 @@ def fixture(output):
     level = None
     budgets = None
     grants = None
+    leaves = None
     prefix = None
     rows = {}
     roots = {}
@@ -74,6 +76,8 @@ def fixture(output):
 
         if tag == "roots" and len(args) == 2 * len(CASES[current]):
             roots[current] = [key(args[i : i + 2]) for i in range(0, len(args), 2)]
+        elif tag == "leaves" and current == "names" and leaves is None and len(args) == 6:
+            leaves = [key(args[i : i + 2]) for i in range(0, 6, 2)]
         elif tag == "prefix" and current == "names" and prefix is None and len(args) == 8:
             prefix = [key(args[i : i + 2]) for i in range(0, 8, 2)]
         elif tag == "grants" and current == "names" and grants is None:
@@ -107,7 +111,7 @@ def fixture(output):
         raise ValueError("Missing physical arena case or root")
     if grants is None:
         raise ValueError("Missing compiled assumption report")
-    if prefix is None:
+    if prefix is None or leaves is None:
         raise ValueError("Missing declaration type and body inference results")
     if level is None or budgets is None or not all(physical_decls.values()):
         raise ValueError("Missing sort result or declaration rows")
@@ -120,9 +124,12 @@ def fixture(output):
         .read_text(encoding="utf8")
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@SIGNATURE_PROOF@@", (HERE / "SignatureExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
         .replace("@@GRANTS@@", str(grants))
     )
+    for label, value in zip(("SUCCESSOR", "FREE", "MAX_SORT"), leaves, strict=True):
+        src = src.replace("@@" + label + "@@", value)
     for label, value in zip(("PAIR_BUDGET", "LEFT_REMAIN", "RIGHT_REMAIN"), budgets, strict=True):
         src = src.replace("@@" + label + "@@", str(value))
     for name, labels in CASES.items():
@@ -394,6 +401,7 @@ def check(lean, compiler, out, modules):
     check_module(run, "RuntimePiComparison", {ns + "Root." + name: usual for name in (
         "pi_receipt_converts", "checked_pi_receipt", "authorized_pi_receipt",
     )}, CACHE)
+    public_entries.check(run, compiler, CACHE, mir)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)

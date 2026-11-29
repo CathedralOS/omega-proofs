@@ -4,7 +4,7 @@ import BetaReadback
 import VariableWrites
 import RuntimePrefix
 import RuntimeCheck
-import RuntimePiComparison
+import SignatureInvocations
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -49,6 +49,7 @@ example : PhysicalTyping localRead (signature (localView.graph [])) localCtx @@V
 example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR_STORED@@ @@VAR_STORED@@
     (.pi (.var 0) (.var 1)) = false := by decide
 
+@@SIGNATURE_PROOF@@
 
 -- The same open argument occurs at two binder depths. The result comes from
 -- the compiled normalizer; every older row is read again after it returns.
