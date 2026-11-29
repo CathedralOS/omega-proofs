@@ -2445,6 +2445,24 @@ def fixed_width_order_equivalences():
                            replay=False)
 
 
+def fixed_width_min_max_ports():
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar in ((f"Int{width}", f"i{width}"), (f"UInt{width}", f"u{width}")):
+            for operation, left, right in (("min", "a", "b"), ("max", "b", "a")):
+                name = f"{operation}_def"
+                header = f"public machine {name}(a: {scalar}, b: {scalar}) -> {scalar}\n"
+                def contract(on_le, otherwise):
+                    return header + f"ensures (!(a <= b) || result == {on_le}), ((a <= b) || result == {otherwise})"
+                refusal = (f"cannot prove ensures contract for exit from {name}",)
+                controls = [NegativeControl(contract(left, right), wrong, refusal)
+                            for wrong in (contract(right, right), contract(left, left))]
+                declaration = f"{carrier}.{name}"
+                yield Port(declaration, "FixedWidthMinMax", declaration, controls,
+                           source_directory="FixedWidth.min_max", source_name=f"{scalar}.omg",
+                           lean_type=f"∀ {{a b : {carrier}}}, {operation} a b = if a ≤ b then {left} else {right}",
+                           replay=False, run_source=operation == "min" and scalar in ("i8", "u64"))
+
+
 def fixed_width_mask_order_ports():
     for width in INTEGER_WIDTHS:
         carrier, scalar = f"UInt{width}", f"u{width}"
@@ -3371,6 +3389,7 @@ PORTS = (
     *fixed_width_comparison_ports(),
     *fixed_width_order_equivalences(),
     *fixed_width_mask_order_ports(),
+    *fixed_width_min_max_ports(),
     *fixed_width_bound_ports(),
     *fixed_width_ring_ports(),
     *fixed_width_bitwise_ports(),

@@ -1,0 +1,11 @@
+public machine min_def(a: u32, b: u32) -> u32
+ensures (!(a <= b) || result == a), ((a <= b) || result == b)
+{
+    transition { a <= b -> { a }, _ -> { b } }
+}
+
+public machine max_def(a: u32, b: u32) -> u32
+ensures (!(a <= b) || result == b), ((a <= b) || result == a)
+{
+    transition { a <= b -> { b }, _ -> { a } }
+}
