@@ -113,23 +113,51 @@ private def applyRaw (p : Snapshot) (record : Insertion × Option Nat) : Snapsho
 
 private def rawHeap (n : Position) : Snapshot := (rawWrites.take n.val).foldl applyRaw emptyHeap
 
-private theorem sameHeap : ∀ n : Position, rawHeap n = log.atHeap limit n.val := by
-  intro n
-  have checked : (List.finRange (log.writes.length+1)).map rawHeap =
-      (List.finRange (log.writes.length+1)).map (fun i => log.atHeap limit i.val) := rfl
-  exact List.map_inj_left.mp checked n (List.mem_finRange n)
--- Only the two read callbacks are used by this receipt. The driver performing
--- the original allocations ran in Rust and supplied rawWrites.
+private abbrev Index := Fin log.writes.length
+private def entry (i : Index) := rawWrites[i.val]'(by exact i.isLt)
+
+private theorem rawNext (i : Index) :
+    rawHeap i.succ = applyRaw (rawHeap i.castSucc) (entry i) := by
+  have bound : i.val < rawWrites.length := i.isLt
+  change (rawWrites.take (i.val+1)).foldl applyRaw emptyHeap = _
+  rw [List.take_succ_eq_append_getElem bound,List.foldl_append]
+  rfl
+
+private theorem vacantFold (records : List (Insertion × Option Nat)) {p : Snapshot}
+    (old : Vacant p slot) (free : slot ∉ records.map (fun x => x.1.key.slot)) :
+    Vacant (records.foldl applyRaw p) slot := by
+  induction records generalizing p with
+  | nil => exact old
+  | cons record rest ih =>
+    simp only [List.map_cons,List.mem_cons,not_or] at free
+    obtain ⟨diff,tail⟩ := free
+    apply ih (p:=applyRaw p record) _ tail
+    intro h atSlot
+    have ne : h.slot ≠ record.1.key.slot := atSlot ▸ diff
+    simpa only [applyRaw,ne,↓reduceIte] using old h atSlot
+
+private theorem priorVacant (i : Index) : Vacant (rawHeap i.castSucc) (entry i).1.key.slot := by
+  have checked : ∀ j : Index, (entry j).1.key.slot ∉
+      (rawWrites.take j.val).map (fun x => x.1.key.slot) := by decide
+  exact vacantFold _ (p:=emptyHeap) (fun _ _ => rfl) (checked i)
+
+private theorem retainedOther {p : Snapshot} {record : Insertion × Option Nat}
+    (free : Vacant p record.1.key.slot) (ne : h ≠ record.1.key) :
+    (applyRaw p record).read h = p.read h ∧ (applyRaw p record).required h = p.required h := by
+  by_cases slot : h.slot = record.1.key.slot
+  · have prior := free h slot
+    simp [applyRaw,slot,ne,Snapshot.required,ScopeHistory.required,prior]
+  · simp [applyRaw,slot,Snapshot.required,ScopeHistory.required]
+
+-- At each position Rust supplies the row requested, the returned handle and
+-- the two heap observations. A different constructor cannot advance this replay.
 private def rawOps : ArenaOperations Position where
-  leaves := {
-    required := fun h n => (rawHeap n).required h
-    read := fun h n => (rawHeap n).read h
-    scope := fun _ s => (0,s)
-    shift := fun _ _ _ => none
-    insertSort := fun _ _ => none
-    instantiate := fun _ s => (.error 0,s) }
-  insertApply _ _ _ := none
-  insertPi _ _ _ := none
+  required h n := (rawHeap n).required h
+  read h n := (rawHeap n).read h
+  scope _ s := (0,s)
+  shift _ _ _ := none
+  instantiate _ s := (.error 0,s)
+  insert := RecordedInsert.insert log.writes
   replace _ _ _ := none
   compare _ _ _ _ _ := none
 
@@ -144,14 +172,87 @@ theorem allocation_roster :
     log.atHeap limit domainPosition.val = heap earlier ∧ rawHeap domainPosition = heap earlier := by
   repeat' constructor
 
-private def actual : ArenaAllocationLog.Receipt rawOps limit finalRead ids where
-  log := log
-  valid := allocation_roster.1
-  listed := allocation_roster.2.1
-  position s := s
-  finalRead := congrArg Snapshot.read (sameHeap finalPosition).symm
-  rawRead h s := congrArg (fun p : Snapshot => p.read h) (sameHeap s)
-  rawRequired h s := congrArg (fun p : Snapshot => p.required h) (sameHeap s)
+private theorem localStep (i : Index) :
+    AllocationExecution.Step rawOps limit i.castSucc i.succ log.writes[i] := by
+  have same : (entry i).1 = log.writes[i] := by
+    have all : (List.finRange log.writes.length).map (fun j => (entry j).1) =
+        (List.finRange log.writes.length).map (fun j => log.writes[j]) := rfl
+    exact List.map_inj_left.mp all i (List.mem_finRange i)
+  rw [← same]
+  have cell := priorVacant i
+  constructor
+  · exact cell
+  · change (rawHeap i.succ).read _ = _
+    rw [rawNext]
+    simp [applyRaw]
+  · have counts : ∀ j : Index, (rawHeap j.succ).required (entry j).1.key =
+        AllocationExecution.gated (rawHeap j.castSucc).required limit (entry j).1 := by decide
+    exact counts i
+  · intro h other
+    change (rawHeap i.succ).read h = _
+    rw [rawNext]
+    exact (retainedOther cell other).1
+  · intro h other
+    change (rawHeap i.succ).required h = _
+    rw [rawNext]
+    exact (retainedOther cell other).2
+
+private def flags (s : Position) (_ : TermRow Key) :=
+  (log.writes[s.val]?).bind Insertion.hasLevelParams
+
+private theorem physical {s t : Position} {r : TermRow Key} {k : Key}
+    (ok : rawOps.insert r s = some (k,t)) : AllocationExecution.Step rawOps limit s t ⟨k,r,flags s r⟩ := by
+  obtain ⟨i,rfl,rfl,rfl,rfl⟩ := RecordedInsert.exact_call.mp ok
+  have flag : flags i.castSucc log.writes[i].row = log.writes[i].hasLevelParams := by
+    simp [flags,i.isLt]
+  rw [flag]
+  exact localStep i
+
+-- Rust emitted this list on entry to insert, before choosing each handle.
+private def requests : List (TermRow Key) := [@@REQUESTS@@]
+
+private def batch : AllocatorRun.Inputs rawOps where
+  initial := 0
+  requests := requests
+  levelParams := flags
+  completed := rfl
+
+private theorem positions (pos : Position) : batch.state pos = pos := by
+  have equal : (List.finRange (log.writes.length+1)).map batch.state =
+      (List.finRange (log.writes.length+1)).map id := rfl
+  exact List.map_inj_left.mp equal pos (List.mem_finRange pos)
+
+private def history : AllocatorRun.History rawOps limit finalRead ids where
+  inputs := batch
+  imported := []
+  physical := fun hit => AllocationContract.returned_iff.mpr (physical hit)
+  importedDistinct := .nil
+  listed := rfl
+  position := id
+  stateRead h s := by change rawOps.read h s = rawOps.read h (batch.state s); rw [positions]
+  stateRequired h s := by change rawOps.required h s = rawOps.required h (batch.state s); rw [positions]
+  initialRead _ := rfl
+  initialRequired _ := rfl
+  finalRead _ := rfl
+
+private def actual := history.receipt
+
+-- The independent request stream produces the twelve observed write records
+-- and returns the exact final cursor when its flags and handles are discarded.
+theorem measured_request_run :
+    batch.writes = log.writes ∧
+    AllocatorRun.finish rawOps 0 requests = some finalPosition ∧
+    Nonempty (AllocatorRun.History rawOps limit finalRead ids) :=
+  ⟨rfl,batch.finished,⟨history⟩⟩
+
+theorem request_dispatch_refused :
+    rawOps.insert (.pi domain body) previous = some (parent,finalPosition) ∧
+    rawOps.insert (.pi body domain) previous = none ∧ rawOps.insert (.pi domain stale) previous = none ∧
+    rawOps.insert (.pi domain body) previous ≠ some (stale,finalPosition) ∧
+    rawOps.insert (.pi domain body) finalPosition = none := by decide
+
+theorem measured_local_execution : Nonempty (AllocationExecution.Execution rawOps limit finalRead ids) :=
+  ⟨history.execution⟩
 
 theorem allocation_receipt : Nonempty (ArenaAllocationLog.Receipt rawOps limit finalRead ids) := ⟨actual⟩
 
@@ -163,6 +264,42 @@ theorem returned_pi_allocated :
     ⟨rfl,⟨_,rfl,rfl,rfl⟩⟩
   exact ⟨allocatedPi,actual.allocated_read allocatedPi⟩
 
+-- The same local execution distinguishes the original returned handle and
+-- ordered Pi children from a stale handle or exchanged domain and codomain.
+theorem wrong_parent_allocation_refused :
+    ¬ actual.Allocated previous finalPosition stale (.pi domain body) ∧
+    ¬ actual.Allocated previous finalPosition parent (.pi body domain) := by
+  constructor
+  · intro forged
+    have row := actual.allocated_read forged
+    rw [show finalRead stale = none by rfl] at row
+    contradiction
+  · intro forged
+    have row := actual.allocated_read forged
+    rw [returned_pi_allocated.2] at row
+    cases row
+
+#print axioms wrong_parent_allocation_refused
+-- The variable in the nested Rust call requires two bindings before the
+-- substitution allocates anything. Its inferred Pi later contains the two
+-- shifted variables, with different indices and binding requirements.
+theorem shifted_rows_observed :
+    let varStage : Position := ⟨@@VAR_CUT@@,by decide⟩
+    let x : Key := @@INPUT_VAR@@
+    let d : Key := @@SHIFTED_DOMAIN@@
+    let b : Key := @@SHIFTED_BODY@@
+    rawOps.leaves.read x varStage = some (.variable 1) ∧
+    rawOps.leaves.required x varStage = some 2 ∧ rawOps.leaves.read d varStage = none ∧
+    finalRead body = some (.pi d b) ∧ finalRead d = some (.variable 2) ∧
+    finalRead b = some (.variable 3) ∧ rawOps.leaves.required d finalPosition = some 3 ∧
+    rawOps.leaves.required b finalPosition = some 4 ∧ finalRead stale = none ∧
+    rawOps.leaves.required stale finalPosition = none := by
+  repeat' constructor
+
+#print axioms measured_request_run
+#print axioms request_dispatch_refused
+#print axioms measured_local_execution
+#print axioms shifted_rows_observed
 #print axioms allocation_roster
 #print axioms allocation_receipt
 #print axioms returned_pi_allocated

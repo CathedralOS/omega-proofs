@@ -1,0 +1,14 @@
+fn observe_check_heap(
+    arena: &TermArena, phase: &str, witness: TermHandle, goal: TermHandle, budget: &Budget,
+) {
+    println!("named-heap {phase} {} {} {} {}", arena.len(), budget.remaining(), key(witness), key(goal));
+    for slot in 1..=arena.len() {
+        let h = TermHandle::from_arena_index(slot.try_into().unwrap());
+        let count = arena.observe_summary_query(h);
+        let flag = arena.observe_named_level_flag(h);
+        println!("named-heap cell {} {} {}", key(h),
+            count.map_or_else(|| "-".into(), |d| d.to_string()),
+            flag.map_or_else(|| "-".into(), |p| u32::from(p).to_string()));
+        row(h, &arena.get(h));
+    }
+}

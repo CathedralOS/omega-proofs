@@ -1,0 +1,74 @@
+verus! {
+impl TermArena {
+    spec fn bound_at(&self,h:Handle)->Option<u32> {
+        match self.entry(h) {Some(s)=>Some(s.1),None=>None}
+    }
+    spec fn flag_at(&self,h:Handle)->Option<bool> {
+        match self.entry(h) {Some(s)=>Some(s.2),None=>None}
+    }
+    spec fn fold_bounds(&self,children:Seq<Edge>,i:int,acc:u32)->Option<u32>
+        decreases children.len()-i,
+    {
+        if i<0 || i>=children.len() {Some(acc)} else {
+            let (h,binders)=children[i];
+            match self.bound_at(h) {
+                None=>None,
+                Some(d)=>{
+                    let outside=if d>=binders {(d-binders) as u32} else {0u32};
+                    self.fold_bounds(children,i+1,if outside>acc {outside} else {acc})
+                }
+            }
+        }
+    }
+    spec fn insert_bound(&self,row:&Term)->Option<u32> {
+        match row {
+            Term::Variable(i)=>if *i==u32::MAX {None} else {Some((*i+1) as u32)},
+            _=>self.fold_bounds(edges(row),0,0),
+        }
+    }
+    spec fn fold_flags(&self,children:Seq<Edge>,i:int,has:bool)->Option<bool>
+        decreases children.len()-i,
+    {
+        if has || i<0 || i>=children.len() {Some(has)} else {
+            match self.flag_at(children[i].0) {
+                Some(flag)=>self.fold_flags(children,i+1,flag),
+                None=>None,
+            }
+        }
+    }
+    spec fn insert_flag(&self,row:&Term)->Option<bool> {
+        match row {
+            Term::Sort(Sort::Type(l)) | Term::Sort(Sort::Strict(l))=>Some(!scoped(l,0)),
+            Term::Constant{levels,..}=>Some(exists|i:int| 0<=i<levels.len() && !#[trigger] scoped(&levels@[i],0)),
+            _=>self.fold_flags(edges(row),0,false),
+        }
+    }
+    spec fn stored_summary(&self,r:&Term,h:Handle)->Option<Summary> {
+        match (self.insert_bound(r),self.insert_flag(r)) {
+            (Some(d),Some(f))=>Some((h.generation,d,f)), _=>None
+        }
+    }
+    // Compute both summaries against the incoming arena. Storage publishes
+    // the new row even when one of those computations cannot supply metadata.
+    fn insert_row(&mut self,term:Term)->(h:Handle)
+        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
+            old(self).terms.items.len()+2<=usize::MAX,
+            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
+            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+        ensures final(self).terms.valid_metadata(),
+            forall|q:Handle| q.arena_index==h.arena_index ==> !#[trigger] old(self).terms.live(q),
+            forall|q:Handle| #[trigger] read(&final(self).terms,q)==
+                if q==h {Some(term)} else {read(&old(self).terms,q)},
+            forall|q:Handle| #[trigger] final(self).entry(q)==
+                if q==h {old(self).stored_summary(&term,h)} else {old(self).entry(q)},
+            forall|q:Handle| #[trigger] final(self).bound_at(q)==
+                if q==h {match old(self).stored_summary(&term,h) {Some(s)=>Some(s.1),_=>None}}
+                else {old(self).bound_at(q)},
+            forall|q:Handle| #[trigger] final(self).flag_at(q)==
+                if q==h {match old(self).stored_summary(&term,h) {Some(s)=>Some(s.2),_=>None}}
+                else {old(self).flag_at(q)},
+    {
+        @@INSERT_CALLS@@
+    }
+}
+}

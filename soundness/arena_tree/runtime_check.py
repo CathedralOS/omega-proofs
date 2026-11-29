@@ -546,7 +546,7 @@ def check(lean, compiler, out, modules):
         ("head_preserves", "sort_preserves", "preserved", "checked", "body_checked", "authorized")}, CACHE)
     reject_in_theorem(run, checked, "AuthorizeIgnoringCallerGoal",
         "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
-    transcript_check.check(run)
+    transcript_check.check(run, compiler, out)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
@@ -569,11 +569,18 @@ def check(lean, compiler, out, modules):
         "RecursiveCacheExample.swapped_siblings_refused": usual,
         "RecursiveCacheExample.changed_input_refused": usual,
         "InferenceTree.ArenaCache.carrier_scheduled": ("propext",),
+        "NamedCheckHeap.captured_heaps": usual,
+        **{"NamedCheckHeap." + name: () for name in ("same_callbacks", "all_cache_steps", "public_return", "wrong_carrier_heap_refused")},
         "SummaryTrace.physical_summary_trace": usual,
         "SummaryTrace.incorrect_summary_refused": (),
         "SummaryTrace.altered_insertion_refused": (),
         "SummaryTrace.measured_domain_closed": usual,
         "SummaryTrace.allocation_roster": usual,
+        "SummaryTrace.measured_local_execution": usual,
+        "SummaryTrace.measured_request_run": usual,
+        "SummaryTrace.request_dispatch_refused": exact,
+        "SummaryTrace.shifted_rows_observed": usual,
+        "SummaryTrace.wrong_parent_allocation_refused": usual,
         "SummaryTrace.allocation_receipt": usual,
         "SummaryTrace.returned_pi_allocated": usual,
         "CheckJournal.checked_callbacks": ("propext",),

@@ -1,3 +1,4 @@
+import AllocatorRun
 import ArenaOperations
 import ComparisonHistory
 import CheckFormedEffects
@@ -90,35 +91,36 @@ variable {read : Reader} {ids : List Key} {v : View ids} {pre : List Declaration
 structure Evidence (read : Reader) (v : View ids) (pre : List DeclarationEntry)
     (ds : List (DeclRow (Fin ids.length))) (a : ArenaOperations σ)
     (infer : CheckFormedEffects.Infer (Heap σ)) (limit : Nat) (events : List ScopeSession.Event) where
-  allocations : ArenaAllocationLog.Receipt a limit read ids
-  sortRow : ∀ {l s k t}, a.leaves.insertSort l s = some (k,t) → allocations.Allocated s t k (.sort l)
-  piRow : ∀ {d b s k t}, a.insertPi d b s = some (k,t) → allocations.Allocated s t k (.pi d b)
-  applyRow : ∀ {f x s k t}, a.insertApply f x s = some (k,t) → allocations.Allocated s t k (.apply f x)
+  history : AllocatorRun.History a limit read ids
   lifted : ∀ {b i s k t}, a.leaves.shift b (i+1) s = some (k,t) → ∃ raw,
-    VariableWrites.checked (allocations.log.atHeap limit (allocations.position s).val).read
-      (allocations.log.atHeap limit (allocations.position t).val).read i b k raw = true
+    VariableWrites.checked (fun h => a.read h s) (fun h => a.read h t) i b k raw = true
   replaced : ∀ {b x s k t}, a.replace b x s = some (k,t) → ∃ body arg,
-    BetaReadback.checked (allocations.log.atHeap limit (allocations.position s).val).read
-      (allocations.log.atHeap limit (allocations.position t).val).read b x k body arg = true
+    BetaReadback.checked (fun h => a.read h s) (fun h => a.read h t) b x k body arg = true
   emptyLevels : ∀ {b s k t}, a.leaves.instantiate b s = (.ok k,t) → b = k
   compared : ∀ {xs st l r c last}, a.compare xs st l r c = some (true,last) →
     ∃ depth, Root.PiReceipt read pre v ds a.core.heads (shared ids read pre a)
       (calls read v pre ds a infer events) depth (some st) xs l r c true (some last)
 
+abbrev Evidence.allocations (e : Evidence read v pre ds a infer limit events) := e.history.receipt
+
+private theorem raw_reader (e : Evidence read v pre ds a infer limit events) (s : σ) :
+    (fun h => a.read h s) = (e.allocations.log.atHeap limit (e.allocations.position s).val).read :=
+  funext fun h => e.allocations.rawRead h s
+
 def Evidence.effects (e : Evidence read v pre ds a infer limit events) : Effects read v pre ds a.core where
   leaves := a.leaf_reads {
     row := e.allocations.row
     inserted := fun h =>
-      let row := e.allocations.allocated_read (e.sortRow h)
+      let row := e.allocations.row (e.history.inserted h)
       ⟨e.allocations.covered row,row⟩
-    shifted := fun h => ArenaTransforms.lift_from_log e.allocations (e.lifted h)
+    shifted := fun h => ArenaTransforms.lift_from_log e.allocations (by simpa only [raw_reader e] using e.lifted h)
     emptyLevels := e.emptyLevels }
   heads := a.head_reads {
     emptyLevels := fun h => (e.emptyLevels (a.empty_result h)).symm
-    substitute := fun h => (ArenaTransforms.replace_from_log e.allocations (e.replaced h)).2
-    insert := fun h => e.allocations.allocated_read (e.applyRow h) }
-  inserted := fun h => e.allocations.allocated_read (e.piRow (a.insertPi_call h))
-  substituted := fun h => (ArenaTransforms.replace_from_log e.allocations (e.replaced (a.replace_call h))).1
+    substitute := fun h => (ArenaTransforms.replace_from_log e.allocations (by simpa only [raw_reader e] using e.replaced h)).2
+    insert := fun h => e.allocations.row (e.history.inserted h) }
+  inserted := fun h => e.allocations.row (e.history.inserted (a.insertPi_call h))
+  substituted := fun h => (ArenaTransforms.replace_from_log e.allocations (by simpa only [raw_reader e] using e.replaced (a.replace_call h))).1
   Levels := Nat
   sortCall := shared ids read pre a
   compared := calls read v pre ds a infer events

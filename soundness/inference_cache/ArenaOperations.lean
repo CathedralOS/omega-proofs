@@ -6,13 +6,28 @@ open ArenaGrants Omega.DriverFlow.Handles
 -- Comparison can recursively request inference. The other operations borrow
 -- the arena, so their signatures omit the inference table.
 structure ArenaOperations (σ : Type) where
-  leaves : LeafCache.Primitives σ
-  insertApply : Key → Key → σ → Option (Key × σ)
-  insertPi : Key → Key → σ → Option (Key × σ)
+  required : Key → σ → Option Nat
+  scope : List Key → σ → Nat × σ
+  read : Key → σ → Option (TermRow Key)
+  shift : Key → Nat → σ → Option (Key × σ)
+  instantiate : Key → σ → Except Nat Key × σ
+  insert : TermRow Key → σ → Option (Key × σ)
   replace : Key → Key → σ → Option (Key × σ)
   compare : List Key → (Nat × σ × Table Key) → Key → Key → Key → Option (Bool × (Nat × σ × Table Key))
 
 namespace ArenaOperations
+
+-- Rust passes the constructed row to TermArena::insert at all three sites.
+def leaves (a : ArenaOperations σ) : LeafCache.Primitives σ where
+  required := a.required
+  scope := a.scope
+  read := a.read
+  shift := a.shift
+  instantiate := a.instantiate
+  insertSort l := a.insert (.sort l)
+
+abbrev insertPi (a : ArenaOperations σ) (d b : Key) := a.insert (.pi d b)
+abbrev insertApply (a : ArenaOperations σ) (f x : Key) := a.insert (.apply f x)
 
 -- Head reduction and application inference invoke the same substitution
 -- routine. Unfolding a monomorphic name uses the same empty level arguments

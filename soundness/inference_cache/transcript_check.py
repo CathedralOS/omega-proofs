@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from soundness.arena_tree.check import child_layout
+from soundness.levels.check_rust import SOURCE
 from soundness.strengthening.grant_consistency_check import check_module, reject_in_theorem
 
 HERE = Path(__file__).resolve().parent
@@ -11,7 +13,16 @@ EXACT = ("propext", "Quot.sound")
 USUAL = ("propext", "Classical.choice", "Quot.sound")
 
 
-def check(run):
+def allocation_contract(compiler):
+    source = (HERE / "AllocationContract.lean.in").read_text(encoding="utf8")
+    layout = dict(child_layout((compiler / SOURCE).read_text(encoding="utf8")))
+    for kind in ("Pi", "Lambda", "Apply"):
+        edges = ", ".join(f"({field},{binders})" for field, binders in layout[kind])
+        source = source.replace(f"@@{kind.upper()}@@", f"[{edges}]")
+    return source
+
+
+def check(run, compiler, out):
     nesting = "Omega.DriverFlow.RootCheck.CallNesting."
     check_module(run, "CallNesting", {
         **{nesting + name: EXACT for name in
@@ -69,6 +80,29 @@ def check(run):
     check_module(run, "ArenaAllocationLog", {allocation + name: USUAL for name in
         ("Receipt.chains", "Receipt.summary", "Receipt.covered", "Receipt.retained", "Receipt.row",
          "Receipt.allocated_at", "Receipt.allocated_read", "allocation_prefix", "occupied_slot")}, HERE)
+    execution = RUNTIME + "RecursiveInference.AllocationExecution.Execution."
+    check_module(run, "AllocationExecution", {
+        execution + "agrees": EXACT, execution + "valid": USUAL, execution + "receipt": USUAL,
+    }, HERE)
+    (out / "AllocationContract.lean").write_text(allocation_contract(compiler), encoding="utf8")
+    contract = RUNTIME + "RecursiveInference.AllocationContract."
+    generated = check_module(run, "AllocationContract", {
+        contract + "bound_eq": EXACT, contract + "returned_iff": EXACT,
+    }, out)
+    reject_in_theorem(run, generated, "AllowOverflowingVariable", "bound read limit r = CacheScope.rowBound read limit r",
+                      "bound read limit r = CacheScope.rowBound read (limit+1) r", "bound_eq")
+    replay = RUNTIME + "RecursiveInference.RecordedInsert."
+    recorded = check_module(run, "RecordedInsert", {
+        replay + name: EXACT for name in ("returned", "exact_call", "exhausted")
+    }, HERE)
+    reject_in_theorem(run, recorded, "KeepAllocationCursor", "some (ws[i].key,i.succ)", "some (ws[i].key,i.castSucc)", "returned")
+    allocator = RUNTIME + "RecursiveInference.AllocatorRun."
+    runs = check_module(run, "AllocatorRun", {
+        **{allocator + name: EXACT for name in ("run_iff", "Inputs.steps", "History.execution")},
+        **{allocator + name: ("propext",) for name in ("Exact.call_at", "finish_exact")},
+        allocator + "History.inserted": EXACT, allocator + "Exact.rows": (), allocator + "History.receipt": USUAL,
+    }, HERE)
+    reject_in_theorem(run, runs, "DiscardLastHeap", "stateAt s rs rs.length", "stateAt s rs 0", "finish_exact")
     transform = RUNTIME + "ArenaTransforms."
     check_module(run, "ArenaTransforms", {
         **{transform + name: USUAL for name in ("physical_of_event", "event_iff_physical", "substitution_at", "lift_at",
@@ -81,8 +115,21 @@ def check(run):
     reject_in_theorem(run, comparator, "ReverseComparisonWrites",
                       "st.2.2 last.2.2 :=", "last.2.2 st.2.2 :=", "Evidence.writes")
     transcript = check_module(run, "CheckTranscript", {
-        RUNTIME + "CheckTranscript." + name: USUAL for name in
-        ("body_checked", "authorized", "Capture.changes", "Capture.forest", "Supported.replay")
+        **{RUNTIME + "CheckTranscript." + name: USUAL for name in ("body_checked", "authorized", "Capture.changes")},
+        **{RUNTIME + "CheckTranscript." + name: EXACT for name in ("Capture.forest", "Supported.replay")},
     }, HERE)
     reject_in_theorem(run, transcript, "CheckTranscriptAgainstWitness",
                       "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
+    external = RUNTIME + "PhysicalCheckReturn."
+    endpoint = check_module(run, "PhysicalCheckReturn", {
+        **{external + name: EXACT for name in ("Window.restrict_exact", "Window.insert_exact",
+            "Window.scope_exact", "Window.instantiate_exact", "Window.outside", "Return.raw_output",
+            "Return.unique_output", "Return.recorded_output")},
+        **{external + name: ("propext",) for name in ("Window.reads", "Window.allocator_law",
+            "Window.duplicate_and_absent", "Invocation.allocator_law")},
+        external + "Return.checked": USUAL, external + "authorized_external": USUAL,
+    }, HERE)
+    reject_in_theorem(run, endpoint, "ReturnIncomingHeap", "after = r.evaluate r.exit",
+                      "after = r.evaluate r.entry", "Return.unique_output")
+    reject_in_theorem(run, endpoint, "ReturnIncomingBudget", "left = r.remaining",
+                      "left = r.budget", "Return.unique_output")
