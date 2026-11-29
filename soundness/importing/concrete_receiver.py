@@ -23,8 +23,9 @@ def canonical_decoder(compiler, code):
     body = body.replace("reader.remaining()", "remaining")
     body = replace_once(
         body,
-        "encode(&value)? != bytes",
-        "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
+        "if encode(&value)? != bytes",
+        "let encoded=encode_mathematical_certificate(&value.arena,&value.certificate)?;\n"
+        "    if diff_key(&encoded,bytes.as_slice())",
     )
     body = replace_once(body, "CodecError::TrailingBytes(remaining)", "CodecError{}")
     body = replace_once(body, "CodecError::NonCanonicalEncoding", "CodecError{}")
@@ -35,7 +36,7 @@ def canonical_decoder(compiler, code):
     body = replace_once(
         body,
         "Ok(value)",
-        "proof {physical_read_result(value,bytes@);}" + "\n    Ok(value)",
+        "proof {assert(encoded@==bytes@);physical_read_result(value,bytes@);}" + "\n    Ok(value)",
     )
     contract = replace_once(
         contract,
