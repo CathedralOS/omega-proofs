@@ -135,14 +135,49 @@ def check_boolean_statement(port, report, source):
     return controls
 
 
-def list_interval_port(name, wrapper, original, false_conclusion, citation):
-    diagnostic = (f"cannot prove ensures contract for `ico_{name}`", "no available equality")
-    return Port(
-        f"List.Ico.{name}", "MathlibListIntervals", wrapper,
-        [NegativeControl(original, false_conclusion, diagnostic), NegativeControl(citation, "", diagnostic)],
-        source_directory="Mathlib.List.Ico", mathlib_module="Mathlib.Data.List.Intervals",
-        axiom_dependencies=("propext",), replay=False,
-    )
+def interval_control(machine, original, replacement, reason="no available equality"):
+    return NegativeControl(original, replacement, (f"cannot prove ensures contract for `ico_{machine}`", reason))
+
+
+def list_interval_port(name, wrapper, controls, axioms=("propext",)):
+    return Port(f"List.Ico.{name}", "MathlibListIntervals", wrapper, controls,
+                source_directory="Mathlib.List.Ico", mathlib_module="Mathlib.Data.List.Intervals",
+                axiom_dependencies=axioms, replay=False)
+
+
+def interval_ports():
+    zero = "Nat::Zero"
+    empty = "ensures |proof|::Identity::<NatList>(ico(n, m), NatList::Nil)"
+    eq_zero = f"|proof|::Identity::<Nat>(sub(m, n), {zero})"
+    eq_empty = "|proof|::Identity::<NatList>(ico(n, m), NatList::Nil)"
+    le_left = "|proof|::Identity::<Nat>(m, plus(n, a))"
+    le_right = "|proof|::Identity::<Nat>(l, plus(m, b))"
+    nil_false = interval_control("eq_nil_of_le", empty, empty.replace("NatList::Nil", "NatList::Cons { head: n, tail: NatList::Nil }"))
+    nil_premise = interval_control("eq_nil_of_le", f"requires {eq_zero}\n", "")
+    yield list_interval_port("eq_nil_of_le", "intervalNilOfLe", [nil_false, nil_premise])
+    # The reverse implication is the preceding eq_nil_of_le machine.
+    yield list_interval_port("eq_empty_iff", "intervalEmptyIff", [
+        interval_control("le_of_empty", "ensures " + eq_zero, "ensures " + eq_zero.replace(zero, "Nat::Succ { prev: Nat::Zero }")),
+        interval_control("le_of_empty", f"requires {eq_empty}\n", ""), nil_false, nil_premise,
+    ])
+    yield list_interval_port("eq_cons", "intervalCons", [
+        interval_control("eq_cons", "head: n, tail: ico(", "head: m, tail: ico("),
+        interval_control("eq_cons", "requires |proof|::Identity::<Nat>(sub(m, n), Nat::Succ { prev: sub(m, Nat::Succ { prev: n }) })\n", ""),
+    ], axioms=("propext", "Classical.choice", "Quot.sound"))
+    yield list_interval_port("pred_singleton", "intervalPredSingleton", [
+        interval_control("pred_singleton", "head: pred(m),", "head: m,"),
+        interval_control("pred_singleton", "requires |proof|::Identity::<Nat>(Nat::Succ { prev: pred(m) }, m)\n", ""),
+    ])
+    yield list_interval_port("append_consecutive", "intervalAppend", [
+        interval_control("append_consecutive", "append(ico(n, m), ico(m, l)), ico(n, l)", "append(ico(n, m), ico(m, l)), ico(n, m)"),
+        interval_control("append_consecutive", f"requires {le_left}, {le_right}", f"requires {le_right}"),
+        interval_control("append_consecutive", f"requires {le_left}, {le_right}", f"requires {le_left}"),
+    ], axioms=("propext", "Classical.choice", "Quot.sound"))
+    yield list_interval_port("succ_top", "intervalSuccTop", [
+        interval_control("succ_top", "append(ico(n, m), NatList::Cons { head: m,", "append(ico(n, m), NatList::Cons { head: n,"),
+        interval_control("succ_top", f"requires {le_left}\n", "",
+                         "a cited law's premise is not established at its citation"),
+    ], axioms=("propext", "Classical.choice", "Quot.sound"))
 
 
 def natural_product_port(name, lean_theorem, original, false_conclusion, citation, axioms=()):
@@ -408,14 +443,20 @@ PORTS = (
         mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
         axiom_dependencies=("propext", "Classical.choice", "Quot.sound"),
     ),
-    list_interval_port("length", "intervalLength", "length(ico(n, m)), sub(m, n))",
-                       "length(ico(n, m)), m)", "    range_length(n, sub(m, n));\n"),
-    list_interval_port("self_empty", "intervalSelfEmpty", "ico(n, n), NatList::Nil)",
-                       "ico(n, n), NatList::Cons { head: n, tail: NatList::Nil })", "    sub_self(n);\n"),
-    list_interval_port("succ_singleton", "intervalSuccSingleton",
-                       "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: n,",
-                       "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: Nat::Succ { prev: n },",
-                       "    sub_succ_self(n);\n"),
+    list_interval_port("length", "intervalLength", [
+        interval_control("length", "length(ico(n, m)), sub(m, n))", "length(ico(n, m)), m)"),
+        interval_control("length", "    range_length(n, sub(m, n));\n", ""),
+    ]),
+    list_interval_port("self_empty", "intervalSelfEmpty", [
+        interval_control("self_empty", "ico(n, n), NatList::Nil)", "ico(n, n), NatList::Cons { head: n, tail: NatList::Nil })"),
+        interval_control("self_empty", "    sub_self(n);\n", ""),
+    ]),
+    list_interval_port("succ_singleton", "intervalSuccSingleton", [
+        interval_control("succ_singleton", "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: n,",
+                         "ico(n, Nat::Succ { prev: n }), NatList::Cons { head: Nat::Succ { prev: n },"),
+        interval_control("succ_singleton", "    sub_succ_self(n);\n", ""),
+    ]),
+    *interval_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [

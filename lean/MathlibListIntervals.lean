@@ -34,8 +34,74 @@ example : (List.Ico 3 5).length ≠ 5 := by decide
 example : List.Ico 2 2 ≠ [2] := by decide
 example : List.Ico 2 3 ≠ [3] := by decide
 
+-- These are the forms of ≤ and < used by the Omega contracts.
+example (n m : Nat) : m ≤ n ↔ subtract m n = 0 := by rw [subtract_eq, Nat.sub_eq_zero_iff_le]
+example (n m : Nat) : n < m ↔ subtract m n = Nat.succ (subtract m (n + 1)) := by
+  simp only [subtract_eq]; omega
+example (m : Nat) : 0 < m ↔ m.pred.succ = m := by cases m <;> simp
+example (m : Nat) : m.pred = m - 1 := by cases m <;> rfl
+
+-- The Omega addition recurses on its first input. The gaps range over all of Nat.
+private def plus : Nat → Nat → Nat
+  | 0, d => d
+  | n + 1, d => (plus n d).succ
+
+private theorem plus_eq (n d : Nat) : plus n d = n + d := by
+  induction n with
+  | zero => simp [plus]
+  | succ n ih => simp [plus, ih, Nat.succ_add]
+
+example (n m : Nat) : n ≤ m ↔ ∃ d, m = plus n d := by
+  simp only [plus_eq]
+  constructor
+  · intro h; exact ⟨m - n, by omega⟩
+  · rintro ⟨d, hd⟩; omega
+
+private def append : List Nat → List Nat → List Nat
+  | [], ys => ys
+  | x :: xs, ys => x :: append xs ys
+
+example (xs ys : List Nat) : append xs ys = xs ++ ys := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [append, ih]
+
+theorem intervalNilOfLe {n m : Nat} (h : m ≤ n) : List.Ico n m = [] := List.Ico.eq_nil_of_le h
+
+theorem intervalEmptyIff {n m : Nat} : List.Ico n m = [] ↔ m ≤ n := List.Ico.eq_empty_iff
+
+theorem intervalCons {n m : Nat} (h : n < m) :
+    List.Ico n m = n :: List.Ico (n + 1) m := List.Ico.eq_cons h
+
+theorem intervalPredSingleton {m : Nat} (h : 0 < m) :
+    List.Ico (m - 1) m = [m - 1] := List.Ico.pred_singleton h
+
+theorem intervalAppend {n m l : Nat} (hnm : n ≤ m) (hml : m ≤ l) :
+    List.Ico n m ++ List.Ico m l = List.Ico n l := List.Ico.append_consecutive hnm hml
+
+theorem intervalSuccTop {n m : Nat} (h : n ≤ m) :
+    List.Ico n (m + 1) = List.Ico n m ++ [m] := List.Ico.succ_top h
+
+-- Omitting either bound in the append theorem changes the list.
+example : List.Ico 2 1 ++ List.Ico 1 3 ≠ List.Ico 2 3 := by decide
+example : List.Ico 0 2 ++ List.Ico 2 1 ≠ List.Ico 0 1 := by decide
+example : List.Ico 1 2 ++ List.Ico 2 4 ≠ List.Ico 1 2 := by decide
+example : List.Ico 3 2 ≠ List.Ico 3 1 ++ [1] := by decide
+example : List.Ico 1 3 ≠ List.Ico 1 2 ++ [1] := by decide
+example : List.Ico 2 5 ≠ [] := by decide
+example : List.Ico 2 2 ≠ 2 :: List.Ico 3 2 := by decide
+example : List.Ico 2 4 ≠ 4 :: List.Ico 3 4 := by decide
+example : List.Ico (0 - 1) 0 ≠ [0 - 1] := by decide
+example : List.Ico (2 - 1) 2 ≠ [2] := by decide
+
 end OmegaProofs
 
 #print axioms OmegaProofs.intervalLength
 #print axioms OmegaProofs.intervalSelfEmpty
 #print axioms OmegaProofs.intervalSuccSingleton
+#print axioms OmegaProofs.intervalNilOfLe
+#print axioms OmegaProofs.intervalEmptyIff
+#print axioms OmegaProofs.intervalCons
+#print axioms OmegaProofs.intervalPredSingleton
+#print axioms OmegaProofs.intervalAppend
+#print axioms OmegaProofs.intervalSuccTop
