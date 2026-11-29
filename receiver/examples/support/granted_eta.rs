@@ -104,7 +104,70 @@ fn nested_applications() {
     );
 }
 
+// H(p) is a type only after the checker compares p's function index by eta.
+fn annotated_family(arena: &mut TermArena, witness: u32) -> mathematical_kernel::TermHandle {
+    let function = name(arena, 7);
+    let argument = name(arena, witness);
+    arena.insert(Term::Apply { function, argument })
+}
+
+fn binder_signature(arena: &mut TermArena, t: &Types) -> Vec<Declaration> {
+    let mut rows = signature(arena, t, 1, false);
+    let family = name(arena, 3);
+    let g = name(arena, 2);
+    let other = arena.insert(Term::Apply {
+        function: family,
+        argument: g,
+    });
+    rows.push(Declaration::assumption(0, other));
+    let expanded = name(arena, 5);
+    let builder = arena.insert(Term::Pi {
+        domain: expanded,
+        codomain: t.sort,
+    });
+    rows.push(Declaration::assumption(0, builder));
+    let annotation = annotated_family(arena, 4);
+    let arrow = arena.insert(Term::Pi {
+        domain: annotation,
+        codomain: annotation,
+    });
+    rows.push(Declaration::definition(0, t.sort, arrow));
+    rows
+}
+
+fn binder_annotations() {
+    for (witness, grants) in [(4, &[0, 1, 3, 4, 7][..]), (6, &[0, 1, 2, 3, 4, 6, 7][..])] {
+        let proof = Submission::build(
+            0,
+            binder_signature,
+            |arena, t| {
+                let domain = annotated_family(arena, witness);
+                arena.insert(Term::Lambda {
+                    domain,
+                    body: t.parameter,
+                })
+            },
+            Goal::Declaration(8),
+            grants,
+        );
+        let result = proof.verify(grants);
+        if witness == 4 {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
+                ),
+                "{result:?}"
+            );
+        }
+    }
+    println!("Binder annotations: the eta-indexed type passed and the wrong argument was refused.");
+}
+
 pub(super) fn check() {
+    binder_annotations();
     nested_applications();
     for reverse in [false, true] {
         let good = Submission::build(
