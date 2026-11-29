@@ -579,7 +579,7 @@ def check(lean, compiler, out, modules):
         "SummaryTrace.measured_local_execution": usual,
         "SummaryTrace.measured_request_run": usual,
         "SummaryTrace.request_dispatch_refused": exact,
-        "SummaryTrace.shifted_rows_observed": usual,
+        "SummaryTrace.shifted_rows_observed": exact,
         "SummaryTrace.wrong_parent_allocation_refused": usual,
         "SummaryTrace.allocation_receipt": usual,
         "SummaryTrace.returned_pi_allocated": usual,
