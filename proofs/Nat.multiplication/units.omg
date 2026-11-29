@@ -1,0 +1,89 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use add_cancel.omg as equal;
+
+machine one() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } }
+
+machine choose_zero(k: |nat|::Nat, chosen: |nat|::Nat) -> |nat|::Nat {
+    transition k { |nat|::Nat::Zero -> (chosen), |nat|::Nat::Succ { prev } -> (one()) }
+}
+
+machine choose_one(k: |nat|::Nat, chosen: |nat|::Nat) -> |nat|::Nat {
+    transition k { |nat|::Nat::Zero -> (one()), |nat|::Nat::Succ { prev } -> (choose_zero(prev, chosen)) }
+}
+
+machine zero_choice_one(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(choose_zero(k, one()), one())
+{
+    transition k { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> {} }
+}
+
+machine one_choice_one(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(choose_one(k, one()), one())
+{
+    transition k { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) { zero_choice_one(prev); }
+}
+
+// A product can be one only when its left factor is one.
+machine product_selects_one(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(choose_one(|nat|::mul(n, m), n), one())
+{
+    transition m { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> nonzero(prev, n) }
+    machine nonzero(p: |nat|::Nat, n: |nat|::Nat) {
+        transition n { |nat|::Nat::Zero -> at_zero(p), |nat|::Nat::Succ { prev } -> positive(p, prev) }
+        machine at_zero(p: |nat|::Nat) { |nat|::zero_mul(|nat|::Nat::Succ { prev: p }); }
+        machine positive(p: |nat|::Nat, k: |nat|::Nat) {
+            transition k { |nat|::Nat::Zero -> at_one(p), |nat|::Nat::Succ { prev } -> {} }
+            machine at_one(p: |nat|::Nat) { one_choice_one(|nat|::mul(one(), |nat|::Nat::Succ { prev: p })); }
+        }
+    }
+}
+
+machine factor_of_one(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::mul(n, m), one())
+ensures |proof|::Identity::<|nat|::Nat>(n, one())
+{
+    product_selects_one(n, m);
+}
+
+machine summand_of_zero(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(n, m), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+{
+    |difference|::add_sub_cancel_right(n, m);
+    |difference|::zero_sub(m);
+    |equal|::chain_equality(n, |difference|::sub(|nat|::Nat::Zero, m), |nat|::Nat::Zero);
+}
+
+public machine units_eq_one(n: |nat|::Nat, inverse: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::mul(n, inverse), one()), |proof|::Identity::<|nat|::Nat>(|nat|::mul(inverse, n), one())
+ensures |proof|::Identity::<|nat|::Nat>(n, one()), |proof|::Identity::<|nat|::Nat>(inverse, one())
+{
+    factor_of_one(n, inverse);
+    factor_of_one(inverse, n);
+}
+
+public machine add_units_eq_zero(n: |nat|::Nat, inverse: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(n, inverse), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::add(inverse, n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(inverse, |nat|::Nat::Zero)
+{
+    summand_of_zero(n, inverse);
+    summand_of_zero(inverse, n);
+}
+
+public machine one_has_inverse(n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, one())
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(n, one()), one()), |proof|::Identity::<|nat|::Nat>(|nat|::mul(one(), n), one())
+{
+    |nat|::mul_one(n);
+    |nat|::one_mul(n);
+}
+
+public machine zero_has_add_inverse(n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |nat|::Nat::Zero), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::Nat::Zero, n), |nat|::Nat::Zero)
+{
+    |nat|::zero_add(n);
+}
