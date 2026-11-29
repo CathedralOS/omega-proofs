@@ -449,6 +449,62 @@ def natural_power_port(name, wrapper, operands, citation=None, axioms=()):
                 axiom_dependencies=axioms, replay=False)
 
 
+def natural_add_cancellation_ports():
+    zero = "|nat|::Nat::Zero"
+    def succ(term):
+        return f"|nat|::Nat::Succ {{ prev: {term} }}"
+    def add(left, right):
+        return f"|nat|::add({left}, {right})"
+    def sub(left, right):
+        return f"|difference|::sub({left}, {right})"
+    def equal(left, right):
+        return f"|proof|::Identity::<|nat|::Nat>({left}, {right})"
+    def refusal(machine, original, replacement, reason="no available equality proves the stated Identity"):
+        return NegativeControl(original, replacement, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls, axioms=()):
+        return Port(f"Nat.{name}", "NatAddCancellation", wrapper, controls, source_name="add_cancel.omg",
+                    source_directory="Nat.multiplication", source_dependencies=("law.omg", "subtraction.omg"),
+                    axiom_dependencies=axioms, replay=False)
+
+    one = succ(zero)
+    for name, wrapper, left, right, citation, axioms in [
+        ("add_zero", "addZero", add("n", zero), "n", None, ()),
+        ("add_one", "addOne", add("n", one), succ("n"), None, ()),
+        ("add_succ", "addSucc", add("n", succ("m")), succ(add("n", "m")), None, ()),
+        ("one_add", "oneAdd", add(one, "n"), succ("n"), f"|nat|::add_comm({one}, n);", ()),
+        ("one_add_sub_one", "oneAddSubOne", sub(add(one, "n"), one), "n",
+         f"|difference|::add_sub_cancel_left({one}, n);", ("propext",)),
+    ]:
+        controls = [refusal(name, equal(left, right), equal(left, succ(right)))]
+        if citation:
+            controls.append(refusal(name, citation, ""))
+        yield port(name, wrapper, controls, axioms)
+
+    for side, summed_a, summed_b, subtract_args in [
+        ("left", add("k", "a"), add("k", "b"), ["k, a", "k, b"]),
+        ("right", add("a", "k"), add("b", "k"), ["a, k", "b, k"]),
+    ]:
+        name = f"add_{side}_cancel"
+        sums, values = equal(summed_a, summed_b), equal("a", "b")
+        forward = f"requires {sums}\nensures {values}"
+        missing_premise = "a cited law's premise is not established at its citation"
+        premise = refusal(name, forward, f"ensures {values}", missing_premise)
+        result = refusal(name, forward, f"requires {sums}\nensures {equal('a', succ('b'))}")
+        controls = [premise, result]
+        for args in subtract_args:
+            controls.append(refusal(name, f"|difference|::add_sub_cancel_{side}({args});", "", missing_premise))
+        controls.append(refusal(name, f"chain_equality(a, {sub(summed_b, 'k')}, b);", ""))
+        yield port(name, f"add{side.title()}Cancel", controls, ("propext",))
+
+        reverse_name = f"add_{side}_of_equal"
+        reverse = f"requires {values}\nensures {sums}"
+        yield port(name + "_iff", f"add{side.title()}CancelIff", [
+            premise, result,
+            refusal(reverse_name, reverse, f"ensures {sums}"),
+            refusal(reverse_name, reverse, f"requires {values}\nensures {equal(summed_a, succ(summed_b))}"),
+        ], ("propext",))
+
+
 def natural_subtraction_port(name, wrapper, left, right, citation=None, axioms=()):
     machine = name.replace("'", "_prime")
     diagnostic = (f"cannot prove ensures contract for `{machine}`",)
@@ -1050,6 +1106,7 @@ PORTS = (
         "mul_pow", "natMulPow",
         ("pow(mul(x, y), n)", "mul(pow(x, n), pow(y, n))"), "mul_pow(x, y, prev);", axioms=("propext",),
     ),
+    *natural_add_cancellation_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),

@@ -1,0 +1,62 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+
+public machine add_zero(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |nat|::Nat::Zero), n)
+{}
+
+public machine add_one(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Succ { prev: n })
+{}
+
+public machine add_succ(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |nat|::Nat::Succ { prev: m }), |nat|::Nat::Succ { prev: |nat|::add(n, m) })
+{}
+
+public machine one_add(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, n), |nat|::Nat::Succ { prev: n })
+{
+    |nat|::add_comm(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, n);
+}
+
+public machine one_add_sub_one(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, n), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), n)
+{
+    |difference|::add_sub_cancel_left(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, n);
+}
+
+machine chain_equality(x: |nat|::Nat, y: |nat|::Nat, z: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(x, y), |proof|::Identity::<|nat|::Nat>(y, z)
+ensures |proof|::Identity::<|nat|::Nat>(x, z)
+{}
+
+// Subtracting the shared addend recovers each side of the supplied equality.
+public machine add_left_cancel(k: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(k, a), |nat|::add(k, b))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |difference|::add_sub_cancel_left(k, a);
+    |difference|::add_sub_cancel_left(k, b);
+    chain_equality(a, |difference|::sub(|nat|::add(k, b), k), b);
+}
+
+public machine add_right_cancel(k: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, k), |nat|::add(b, k))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |difference|::add_sub_cancel_right(a, k);
+    |difference|::add_sub_cancel_right(b, k);
+    chain_equality(a, |difference|::sub(|nat|::add(b, k), k), b);
+}
+
+// Adding the same natural to equal inputs supplies the reverse implication of each cancellation law.
+public machine add_left_of_equal(k: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(k, a), |nat|::add(k, b))
+{}
+
+public machine add_right_of_equal(k: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a, k), |nat|::add(b, k))
+{}
