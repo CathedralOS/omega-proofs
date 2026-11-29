@@ -437,6 +437,10 @@ REPORTS = {
         "DependentRules.",
         "of_contextual +substitute +under_converted_domain typed_sides +eta_expansion +pi_instantiations +strict_dependent_body",
     ),
+    "DependentPiInversion": (
+        "DependentPiInversion.",
+        "+core_components +index_image +term_image +contextual_instance +path_invert +transport_body +eta_indexed_pis +strict_indexed_pis strict_sort_obligation",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
