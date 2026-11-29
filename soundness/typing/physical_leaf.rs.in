@@ -36,6 +36,26 @@ pub(super) proof fn polymorphic_result(arena:&Arena,bindings:Seq<Handle>,sig:Seq
     }
 }
 
+// The scoped constant rule reads the input and returned handles in their own heaps.
+pub(super) proof fn represented_constant_write(before:&Arena,after:&Arena,bindings:Seq<Handle>,
+    sig:Seq<Declaration>,query:Handle,caller:u32,id:u32,args:Seq<Level>,result:Handle)
+    requires known(before,query),known(after,result),args.len()>0,
+        read(before,query) matches Some(Term::Constant{declaration,levels}) && declaration==id && levels@==args,
+        synthesis(before,bindings,sig,witness(before,query).0,caller)==Some(witness(after,result).0)
+    ensures witness(before,query).0==(Tree::Node{label:Label::Global(id,args),binders:Seq::empty(),children:Seq::empty()}),
+        id<sig.len(),
+        args.len()==sig[id as int].level_arity,physical_universes::arguments_scoped(args,caller),
+        witness(after,result).0==physical_universes::instance(witness(before,physical(sig[id as int].ty)).0,args)
+{
+    root_equation(before,query);
+    let row=read(before,query).unwrap();
+    reveal(edges);
+    assert(edges(&row) =~= Seq::<Edge>::empty());
+    assert(associated(before,edges(&row)) =~= Seq::<Tree>::empty());
+    assert(edges(&row).map_values(|e:Edge|e.1) =~= Seq::<u32>::empty());
+    polymorphic_result(before,bindings,sig,witness(before,query).0,caller,id,args,witness(after,result).0);
+}
+
 pub(super) fn infer(arena:&mut TermArena,bindings:&[Handle],sig:&[Declaration],term:Handle,arity:u32)->(r:Result<Handle,()>)
     requires allocation_ready(&old(arena).terms),variable_bounds(old(arena)),known(&old(arena).terms,term),
         represented_inputs(&old(arena).terms,bindings@,sig@)

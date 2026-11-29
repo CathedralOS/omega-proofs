@@ -1,0 +1,64 @@
+import Dependent
+
+namespace Omega.ParametricConstant
+open Omega.Dependent
+
+inductive Label where
+  | variable (index : Nat)
+  | universe (kind : Kind) (level : Level)
+  | global (ordinal : Nat) (levels : List Level)
+  | compound (code : Nat)
+  | two | zero | one | empty | dummy
+
+-- Fin indexes exactly the children present, in their physical order.
+inductive Tree where
+  | node (label : Label) (binders : List Nat) (children : Fin binders.length → Tree)
+
+def Tree.leaf (label : Label) : Tree := .node label [] Fin.elim0
+
+inductive Shape where
+@@SHAPES@@
+  | two | zero | one | empty
+
+def Shape.binders : Shape → List Nat
+@@BINDERS@@
+  | .two | .zero | .one | .empty => []
+
+def Shape.label : Shape → Label
+@@LABELS@@
+  | .two => .two | .zero => .zero | .one => .one | .empty => .empty
+
+namespace Physical
+def replace (args : List Level) : Level → Level
+  | .lit n => .lit n
+  | .param i => (args[@@PARAM@@]?).getD (.param i)
+  | .next x => .next (replace args x)
+  | .join a b => .join (replace args @@LEFT@@) (replace args @@RIGHT@@)
+
+def replaceLabel (args : List Level) : Label → Label
+  | .universe .relevant v => .universe .@@RELEVANT@@ (replace args v)
+  | .universe .strict v => .universe .@@STRICT@@ (replace args v)
+  | .global i ls => .global i @@GLOBAL@@
+  | l => l
+
+def instantiate (args : List Level) : Tree → Tree
+  | .node l bs children => .node (replaceLabel args l) bs (fun i => instantiate args (children i))
+end Physical
+
+structure Declaration (H : Type) where
+  arity : Nat
+  type : H
+
+-- These are the physical conclusions for the same row, caller and handle returned
+-- by successful nonempty constant inference. The query is read from a represented leaf.
+structure Returned {H : Type} (before after : H → Tree) (decls : List (Declaration H))
+    (query result : H) (caller : Nat) : Type where
+  id : Fin decls.length
+  args : List Level
+  nonempty : args ≠ []
+  queryRead : before query = .leaf (.global id.val args)
+  arity : args.length = decls[id].arity
+  inScope : ∀ i : Fin args.length, (args[i]).Scoped @@BOUND@@
+  resultRead : after result = Physical.instantiate args (before decls[id].type)
+
+end Omega.ParametricConstant

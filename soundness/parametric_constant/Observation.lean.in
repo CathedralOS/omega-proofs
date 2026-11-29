@@ -1,0 +1,34 @@
+import ConstantRule
+
+namespace Omega.ParametricConstant.Observation
+open Omega.Dependent
+
+def branch (s : Shape) (a b : Tree) : Tree :=
+  .node s.label s.binders (fun i => if i.val = 0 then a else b)
+
+private theorem binary_instance (s : Shape) (a b : Tree) (args : List Level) :
+    Physical.instantiate args (branch s a b) = branch s (Physical.instantiate args a) (Physical.instantiate args b) := by
+  simp only [branch, Physical.instantiate, shape_unaffected]
+  congr 1
+  funext i
+  split <;> rfl
+
+def query : Tree := @@QUERY@@
+def stored : Tree := @@STORED@@
+def result : Tree := @@RESULT@@
+
+def applyQuery (q declaration : Tree) : Option Tree :=
+  match q with
+  | .node (.global _ args) _ _ => some (Physical.instantiate args declaration)
+  | _ => none
+
+private theorem global_query (id : Nat) (args : List Level) (decl : Tree) :
+    applyQuery (.leaf (.global id args)) decl = some (Physical.instantiate args decl) := rfl
+
+-- Read the environment from the observed query. This equality compares the entire
+-- returned type, including the nested global and each occurrence of the shared node.
+theorem compiled_instance : applyQuery query stored = some result := by
+  simp only [query, stored, result, global_query, binary_instance,
+    physical_leaf, Physical.replaceLabel, Physical.replace] <;> rfl
+
+end Omega.ParametricConstant.Observation

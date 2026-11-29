@@ -1,6 +1,6 @@
 use mathematical_kernel::{
-    Budget, Context, CoreError, Declaration, Level, Sort, Term, TermArena, check_signature,
-    infer_type,
+    Budget, Context, CoreError, Declaration, Level, Sort, Term, TermArena, TermHandle,
+    check_signature, infer_type,
 };
 
 fn maximum(left: Level, right: Level) -> Level {
@@ -9,6 +9,42 @@ fn maximum(left: Level, right: Level) -> Level {
 
 fn successor(level: Level) -> Level {
     Level::Successor(Box::new(level))
+}
+
+// The proof harness reads these finite trees from the actual argument and returned
+// handles. The prefix format keeps operands in arena order and preserves every level.
+fn level_tokens(level: &Level) -> String {
+    match level {
+        Level::Constant(n) => format!("lit {n}"),
+        Level::Parameter(i) => format!("param {i}"),
+        Level::Successor(x) => format!("next {}", level_tokens(x)),
+        Level::Maximum(x, y) => format!("join {} {}", level_tokens(x), level_tokens(y)),
+    }
+}
+
+fn observe(arena: &TermArena, handle: TermHandle) -> String {
+    match arena.get(handle) {
+        Term::Constant {
+            declaration,
+            levels,
+        } => {
+            let args: Vec<_> = levels.iter().map(level_tokens).collect();
+            format!("global {declaration} {} {}", args.len(), args.join(" "))
+        }
+        Term::Sort(Sort::Strict(l)) => format!("strict {}", level_tokens(&l)),
+        Term::Sort(Sort::Type(l)) => format!("relevant {}", level_tokens(&l)),
+        Term::Pi { domain, codomain } => {
+            format!("pi {} {}", observe(arena, domain), observe(arena, codomain))
+        }
+        Term::Sigma { domain, codomain } => {
+            format!(
+                "sigma {} {}",
+                observe(arena, domain),
+                observe(arena, codomain)
+            )
+        }
+        _ => panic!("unexpected constructor in the polymorphic lookup fixture"),
+    }
 }
 
 fn main() {
@@ -43,7 +79,10 @@ fn main() {
         declaration: 1,
         levels: vec![first.clone(), second.clone()],
     });
+    println!("constant-query {}", observe(&arena, name));
+    println!("declared-type {}", observe(&arena, decls[1].ty));
     let result = infer_type(&mut arena, &ctx, name, &mut budget).unwrap();
+    println!("inferred-type {}", observe(&arena, result));
     let Term::Pi { domain, codomain } = arena.get(result) else {
         panic!("expected the declared product")
     };
