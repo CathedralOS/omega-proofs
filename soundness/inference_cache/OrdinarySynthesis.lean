@@ -228,6 +228,9 @@ private theorem stored_ren (a : Tm m) (r : Ren m n) (same : SameIndices r) (h : 
       | exact .lam row ((ih _ same _).mpr left) ((jh _ (under_same same) _).mpr right)
       | exact .app row ((ih _ same _).mpr left) ((jh _ same _).mpr right)
 
+theorem stored_closed_weaken {t : Tm 0} (h : Stored get k t) : Stored get k (weaken t : Tm n) :=
+  (stored_ren t Fin.elim0 (fun i => i.elim0) k).mpr h
+
 -- Variables use checked addition. A child under a binder can require one
 -- more local than its parent. A missing child summary propagates.
 private def pairBound (domain body : Option Nat) (binders : Nat) : Option Nat := do

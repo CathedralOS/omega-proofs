@@ -13,17 +13,33 @@ from soundness.strengthening.grant_consistency_check import (
 def check_session_cache(lean, out, module_dirs):
     run = module_runner(lean, out, module_dirs)
     namespace = "Omega.Strengthening.CacheScope.Session."
-    names = ("same_key", "every_entry", "inferred_result", "miss_then_hit")
+    names = (
+        "same_key",
+        "every_entry",
+        "inferred_result",
+        "miss_then_hit",
+        "leaf_writer",
+        "inferred_from_leaf_writes",
+    )
     axioms = dict.fromkeys(
         (namespace + name for name in names),
         ("propext", "Classical.choice", "Quot.sound"),
     )
+    axioms[namespace + "binding_slot_type"] = ("propext", "Quot.sound")
     axioms[namespace + "wrong_open_result"] = ("propext",)
     source = check_module(
         run,
         "SessionCache",
         axioms,
         Path(__file__).resolve().parent,
+    )
+    reject_in_theorem(
+        run,
+        source,
+        "UseInputAsLeafResult",
+        "TypedHandles g (signature g) locals h k",
+        "TypedHandles g (signature g) locals h h",
+        "leaf_writer",
     )
     reject_in_theorem(
         run,

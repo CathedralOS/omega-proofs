@@ -6,6 +6,7 @@ from soundness.ground.driver import change_in_module, function_receiver
 from soundness.importing import physical_receiver
 from soundness.iota_family_type import physical_builder, physical_prefix
 from soundness.levels.check_rust import replace_once
+from soundness.typing import physical as physical_leaves
 from soundness.verus_run import verify_case
 
 HERE = Path(__file__).parent
@@ -31,13 +32,15 @@ def attach(compiler, receiver):
         )
         code = code[:start] + contract + code[end:]
     rules = (HERE / "physical_functions.rs.in").read_text(encoding="utf8")
-    return physical_builder.attach(code + "\nverus! {\n" + rules + "\n}\n", compiler)
+    code = physical_builder.attach(code + "\nverus! {\n" + rules + "\n}\n", compiler)
+    return physical_leaves.attach(code, compiler)
 
 
 def check(verus, compiler, out, receiver):
     code = attach(compiler, receiver)
     physical_receiver.check_projected(verus, out, code)
     physical_builder.controls(verus,compiler,code,out/"recursor-builder")
+    physical_leaves.check(verus, compiler, code, out / "ordinary-leaves")
     physical_prefix.controls(verus, compiler, code, out / "native-block-prefix")
     switched = replace_once(
         code,
