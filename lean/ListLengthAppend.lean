@@ -5,6 +5,10 @@ theorem OmegaProofs.listLengthAppend {α : Type u} {xs ys : List α} :
     (xs ++ ys).length = xs.length + ys.length :=
   List.length_append
 
+theorem OmegaProofs.listLengthAppendType {α : Type} {xs ys : List α} :
+    (xs ++ ys).length = xs.length + ys.length :=
+  List.length_append
+
 theorem OmegaProofs.listLengthAppendBool {xs ys : List Bool} :
     (xs ++ ys).length = xs.length + ys.length :=
   List.length_append
@@ -12,4 +16,5 @@ theorem OmegaProofs.listLengthAppendBool {xs ys : List Bool} :
 example : (([] : List Bool) ++ []).length ≠ Nat.succ (0 + 0) := by decide
 
 #print axioms OmegaProofs.listLengthAppend
+#print axioms OmegaProofs.listLengthAppendType
 #print axioms OmegaProofs.listLengthAppendBool
