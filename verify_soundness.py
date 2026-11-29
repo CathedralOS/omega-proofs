@@ -31,6 +31,7 @@ from soundness.arena_tree.check import check as check_arena_tree
 from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
 from soundness.driver_flow.check import check as check_driver_flow
+from soundness.inference_cache.session_check import check_session_cache
 from soundness.index_family.check import check as check_index_family
 from soundness.index_receiver.check import check as check_index_receiver
 from soundness.index_typing.check import check as check_index_typing
@@ -216,10 +217,11 @@ def checks():
     check_formation_rust(verus, verify.COMPILER, out / "formation-rust")
     check_function_eta_rust(verus, verify.COMPILER, out / "function-eta-rust")
     check_application_conversion_rust(verus, verify.COMPILER, out / "application-conversion-rust")
-    check_formation_typing(lean, verify.COMPILER, out / "formation-typing", out / "term-substitution",
+    formation_modules = check_formation_typing(lean, verify.COMPILER, out / "formation-typing", out / "term-substitution",
                            out / "index-typing", out / "formation-levels", out / "binder-conversion")
     check_recursive_conversion(lean, verify.COMPILER, out / "recursive-conversion", out / "term-substitution",
                                out / "index-typing", out / "formation-levels", out / "formation-typing")
+    check_session_cache(lean, out / "session-cache", [out / "driver-flow", *formation_modules])
     check_formation_lambda(lean, verify.COMPILER, out / "formation-lambda", out / "term-substitution",
                            out / "index-typing", out / "formation-typing")
     check_formation_receiver(verify.COMPILER, out / "formation-receiver")

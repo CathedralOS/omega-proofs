@@ -902,6 +902,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         flush=True,
     )
 
+    return [out / "grant-consistency", grants, consistency, *module_dirs]
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
