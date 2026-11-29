@@ -1,0 +1,27 @@
+spec fn no_arguments()->Mapping<u32> { |i:u32| Err(i) }
+
+proof fn empty_parameters(level:&Level)
+    ensures mapped(level,no_arguments()).is_ok()==super::scoped(level,0),
+        mapped(level,no_arguments()).is_ok() ==> mapped(level,no_arguments())==Ok(*level)
+    decreases level
+{
+    match level {
+        Level::Successor(x)=>empty_parameters(x),
+        Level::Maximum(x,y)=>{empty_parameters(x);empty_parameters(y);}
+        _=>{},
+    }
+}
+
+pub(super) fn instantiate_empty(level:&Level, arguments:&[Level])->(r:Result<Level,u32>)
+    requires arguments.len()==0
+    ensures r.is_ok()==super::scoped(level,0),r.is_ok() ==> r==Ok(*level)
+{
+    proof {empty_parameters(level);}
+    map_parameters(level,&|i:u32|->(r:Result<Level,u32>)
+        ensures r==no_arguments()(i)
+    {
+        match arguments.get(usize::try_from(i).unwrap_or(usize::MAX)) {
+            Some(value)=>Ok(value.clone()),None=>Err(i),
+        }
+    },Ghost(no_arguments()))
+}

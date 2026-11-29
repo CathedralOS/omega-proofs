@@ -1,0 +1,59 @@
+pub(super) closed spec fn represented_inputs(arena:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>)->bool {
+    (forall|i:int|0<=i<bindings.len() ==> known(arena,#[trigger] bindings[i])) &&
+    (forall|i:int|0<=i<sig.len() ==> known(arena,physical((#[trigger] sig[i]).ty)))
+}
+spec fn atom(l:Label)->Tree {Tree::Node{label:l,binders:Seq::empty(),children:Seq::empty()}}
+pub(super) closed spec fn synthesis(arena:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>,term:Tree)->Option<Tree> {
+    match term->Node_label {
+        Label::Variable(i)=>if i<bindings.len() && i<u32::MAX {
+            Some(rewrite(witness(arena,bindings[bindings.len()-1-i]).0,Rewrite::Lift((i+1) as nat),0))
+        } else {None},
+        Label::Universe(Sort::Type(Level::Constant(n)))|Label::Universe(Sort::Strict(Level::Constant(n)))=>
+            if n<u32::MAX {Some(atom(Label::Universe(Sort::Type(Level::Constant((n+1) as u32)))))} else {None},
+        Label::Global(k,args)=>if args.len()==0 && k<sig.len() && sig[k as int].level_arity==0 {
+            Some(witness(arena,physical(sig[k as int].ty)).0)
+        } else {None},
+        Label::Two=>Some(atom(Label::Universe(Sort::Type(Level::Constant(0))))),
+        Label::Zero|Label::One=>Some(atom(Label::Two)),
+        Label::Empty=>Some(atom(Label::Universe(Sort::Strict(Level::Constant(0))))),
+        _=>None,
+    }
+}
+
+pub(super) fn infer(arena:&mut TermArena,bindings:&[Handle],sig:&[Declaration],term:Handle)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(arena).terms),variable_bounds(old(arena)),known(&old(arena).terms,term),
+        represented_inputs(&old(arena).terms,bindings@,sig@)
+    ensures allocation_ready(&final(arena).terms),variable_bounds(final(arena)),final(arena).terms.keeps(&old(arena).terms),
+        r matches Ok(h) ==> known(&final(arena).terms,h) &&
+            synthesis(&old(arena).terms,bindings@,sig@,witness(&old(arena).terms,term).0)==Some(witness(&final(arena).terms,h).0)
+{
+    proof {root_equation(&arena.terms,term);reveal(edges);}
+    let row=arena.represented_row(term);
+    let ty=match row {
+        Term::Variable(index)=>{
+            let distance=index.checked_add(@@DISTANCE@@).ok_or(())?;
+            let pos=bindings.len().checked_sub(usize::try_from(distance).map_err(|_|())?).ok_or(())?;
+            let stored=bindings[pos];
+            return physical_remap::shift(arena,stored,0,@@SHIFT@@);
+        }
+        Term::Sort(Sort::Type(Level::Constant(n)))|Term::Sort(Sort::Strict(Level::Constant(n)))=>{
+            let level=n.checked_add(@@SUCCESSOR@@).ok_or(())?;
+            Term::Sort(Sort::Type(Level::Constant(level)))
+        }
+        Term::Constant{declaration,levels}=>{
+            let row=sig.get(@@ORDINAL@@ as usize).ok_or(())?;
+            if levels.len()!=row.level_arity as usize || !levels.is_empty(){return Err(());}
+            return empty_instantiation(arena,unpack(row.ty),levels);
+        }
+        Term::Two=>Term::Sort(Sort::Type(Level::Constant(0))),
+        Term::TwoZero|Term::TwoOne=>Term::Two,
+        Term::Empty=>Term::Sort(Sort::Strict(Level::Constant(0))),
+        _=>return Err(()),
+    };
+    let ghost a=arena.terms;
+    proof {reveal(edges);assert(edges(&ty).len()==0);
+        assert(synthesis(&a,bindings@,sig@,witness(&a,term).0)==Some(atom(label(&ty))));}
+    let h=physical_remap::insert(arena,ty)?;
+    proof {assert(associated(&a,edges(&ty)) =~= seq![]);assert(node(&ty,seq![])==atom(label(&ty))) by {reveal(edges);assert(edges(&ty).map_values(|e:Edge|e.1) =~= Seq::empty());}}
+    Ok(h)
+}

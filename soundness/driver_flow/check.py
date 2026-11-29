@@ -18,6 +18,7 @@ from soundness.driver_flow.mir import Graph, compile_mir, driver_body, only
 from soundness.driver_flow.schedule import Schedule
 from soundness.driver_flow.scopes import lean_scopes
 from soundness.ground.declarations import KERNEL
+from soundness.typing.compiled_leaf import analyze as compiled_leaves
 
 HERE = Path(__file__).resolve().parent
 
@@ -196,6 +197,7 @@ def check_mir(lean, out, typing, term, mir):
             in log.splitlines(),
             "unexpected axioms",
         )
+    report["ordinary_leaf_handles"] = compiled_leaves(mir, typing, term)
     report["comparison_callbacks"] = callback.counts
     report["comparison_binding_writes"] = callback.branches
     for name, function in callback.bodies.items():

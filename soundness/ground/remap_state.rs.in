@@ -30,9 +30,9 @@ spec fn parts(a:&Arena,h:Handle,d:nat,x:Rewrite)->Seq<Tree>{
 spec fn values(v:Seq<Value>)->Seq<Tree> {v.map_values(|z:Value|z.tree@)}
 spec fn backed(a:&Arena,v:Value)->bool {known(a,v.h) && view(a,v.h)==v.tree@}
 spec fn valid_values(a:&Arena,v:Seq<Value>)->bool {forall|i:int|0<=i<v.len() ==> backed(a,#[trigger] v[i])}
-spec fn code(h:Handle,d:u32)->u128 {((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
-fn key(h:Handle,d:u32)->(k:u128) ensures k==code(h,d){((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
-proof fn unique_key(h:Handle,d:u32,g:Handle,e:u32)
+pub(super) open spec fn code(h:Handle,d:u32)->u128 {((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
+pub(super) fn key(h:Handle,d:u32)->(k:u128) ensures k==code(h,d){((h.arena_index as u128)<<64)|((h.generation as u128)<<32)|(d as u128)}
+pub(super) proof fn unique_key(h:Handle,d:u32,g:Handle,e:u32)
     requires code(h,d)==code(g,e) ensures h==g && d==e
 {
     let a=h.arena_index;let b=h.generation;let c=g.arena_index;let f=g.generation;
