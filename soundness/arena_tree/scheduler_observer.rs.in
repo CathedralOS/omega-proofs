@@ -1,0 +1,74 @@
+    std::thread_local! { static OBSERVING_SCHEDULER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    impl TermArena {
+        pub fn observe_scheduler(active: bool) { OBSERVING_SCHEDULER.with(|v| v.set(active)); }
+    }
+    fn scheduler_enabled() -> bool { OBSERVING_SCHEDULER.with(|v| v.get()) }
+    fn scheduler_key(h: &TermHandle) -> String { format!("{}:{}",h.arena_index(),h.generation()) }
+    fn scheduler_query(q: &comparison::Query<'_>) -> String {
+        format!("{} {} {}",scheduler_key(&q.terms.left),scheduler_key(&q.terms.right),scheduler_key(&q.shared_type))
+    }
+    fn scheduler_sort(s: &Sort) -> String {
+        match s {
+            Sort::Type(crate::Level::Constant(n)) => format!("type:{n}"),
+            Sort::Strict(crate::Level::Constant(n)) => format!("strict:{n}"),
+            _ => panic!("scheduler fixture saw an unrepresented universe expression"),
+        }
+    }
+    fn scheduler_op(op: &Operation<'_>) -> String {
+        match op {
+            Operation::ReusedInference(h) => format!("ReusedInference {}",scheduler_key(h)),
+            Operation::CheckConversion(q) => format!("CheckConversion {}",scheduler_query(q)),
+            Operation::Convert(q) => format!("Convert {}",scheduler_query(q)),
+            Operation::Infer(h) => format!("Infer {}",scheduler_key(h)),
+            Operation::Check { term,expected } => format!("Check {} {}",scheduler_key(term),scheduler_key(expected)),
+            Operation::CheckFormed { term,expected,sort } => format!("CheckFormed {} {} {}",scheduler_key(term),
+                scheduler_key(expected),sort.as_ref().map(scheduler_sort).unwrap_or_else(|| "-".into())),
+        }
+    }
+    fn scheduler_value(v: &JudgmentValue) -> String {
+        match v {
+            JudgmentValue::Inferred(h) => format!("inferred {}",scheduler_key(h)),
+            JudgmentValue::Checked => "checked".into(),
+            JudgmentValue::Converted(b) => format!("converted {b}"),
+        }
+    }
+    fn scheduler_frame(frame: &Pending<'_>) -> String {
+        let k = scheduler_key;
+        let form = |f: &Formation| match f { Formation::Pi => "Pi", Formation::Sigma => "Sigma" };
+        match frame {
+            Pending::RememberInference { scope,term } => format!("RememberInference {} {}",scope.0,k(term)),
+            Pending::CheckExpected { term,expected } => format!("CheckExpected {} {}",k(term),k(expected)),
+            Pending::FormationDomain { formation,domain,codomain } =>
+                format!("FormationDomain {} {} {}",form(formation),k(domain),k(codomain)),
+            Pending::FormationCodomain { formation,codomain,domain_sort,prefix } =>
+                format!("FormationCodomain {} {} {} prefix={prefix}",form(formation),k(codomain),scheduler_sort(domain_sort)),
+            Pending::CheckScope { prefix } => format!("CheckScope prefix={prefix}"),
+            Pending::ConversionScope { prefix } => format!("ConversionScope prefix={prefix}"),
+            Pending::CheckLambdaDomain { domain,body,expected_domain,codomain } =>
+                format!("CheckLambdaDomain {} {} {} {}", k(domain),k(body),k(expected_domain),k(codomain)),
+            Pending::CheckLambdaAnnotation { domain,body,expected_domain,codomain,shared_domain } =>
+                format!("CheckLambdaAnnotation {} {} {} {} {}", k(domain),k(body),k(expected_domain),k(codomain),k(shared_domain)),
+            Pending::Compared(Compared::Annotation { domain,body,expected_domain,codomain }) =>
+                format!("Compared.Annotation {} {} {} {}", k(domain),k(body),k(expected_domain),k(codomain)),
+            Pending::Compared(Compared::Check { expected,actual }) =>
+                format!("Compared.Check {} {}", k(expected),k(actual)),
+            Pending::CheckActual { expected,shared_type } => format!("CheckActual {} {}",k(expected),k(shared_type)),
+            Pending::Conversion(comparison::Work::SharedSort(q)) => format!("Conversion SharedSort {}",scheduler_query(q)),
+            _ => panic!("unrepresented pending frame in named scheduler fixture"),
+        }
+    }
+    fn scheduler_tick(point: String, pending: &[Pending<'_>], context: &Context) {
+        let stack: Vec<_> = pending.iter().rev().map(scheduler_frame).collect();
+        let bindings: Vec<_> = context.bindings.iter().map(scheduler_key).collect();
+        println!("scheduler tick {point} | {} | {}",stack.join(";"),bindings.join(" "));
+    }
+    pub(super) fn scheduler_outcome(result: &Result<(), CoreError>) {
+        if scheduler_enabled() {
+            match result {
+                Ok(()) => println!("scheduler return checked"),
+                Err(CoreError::TypeMismatch { expected, actual }) => println!("scheduler return TypeMismatch {} {}",
+                    scheduler_key(expected),scheduler_key(actual)),
+                _ => panic!("unexpected error from measured public check"),
+            }
+        }
+    }

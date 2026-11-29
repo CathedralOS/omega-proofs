@@ -168,16 +168,17 @@ def expand(actions, callback):
     return product(*choices)
 
 
+def rule_literals(row, callback):
+    src, transfer, actions = row
+    source = "none" if src is None else "some ." + src
+    for edits in expand(actions, callback):
+        yield f"⟨{source}, {str(transfer).lower()}, [{', '.join(edits)}]⟩"
+
+
 def lean_scopes(s, profiles, callback):
     check_context(s)
     rows = {region(src, path) for src, paths in profiles.items() for path in paths}
-    encoded = []
-    for src, transfer, actions in sorted(rows, key=str):
-        mode_expr = "none" if src is None else "some ." + src
-        for row in expand(actions, callback):
-            encoded.append(
-                f"  ⟨{mode_expr}, {str(transfer).lower()}, [{', '.join(row)}]⟩"
-            )
+    encoded = ["  " + text for row in rows for text in rule_literals(row, callback)]
     callback_paths = ", ".join(write_list(edits) for edits in callback.branches)
     return (
         """

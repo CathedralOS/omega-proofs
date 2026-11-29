@@ -8,7 +8,7 @@ import tempfile
 import tomllib
 
 import verify
-from soundness.arena_tree import arena_cache, arena_summary, cache_journal, check_journal, named_heap
+from soundness.arena_tree import arena_cache, arena_summary, cache_journal, check_journal, named_heap, scheduler_observer
 from soundness.ground.declarations import KERNEL
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +46,7 @@ def scratch_kernel(compiler, directory):
     term.write_text(arena_summary.instrument_term(term.read_text(encoding="utf8"), replace_once), encoding="utf8")
 
     named_heap.instrument_kernel(dest, replace_once)
+    typing.write_text(scheduler_observer.instrument(typing.read_text(encoding="utf8"), replace_once), encoding="utf8")
 
     # Keep the production dependency packages in their original workspace.
     # The copy inherits its edition, version, and license from this tiny root.
@@ -63,7 +64,7 @@ def scratch_kernel(compiler, directory):
 
 
 def run(compiler, out, baseline):
-    """Run after run_public. Return the checked Lean fragment for this run."""
+    """Run after run_public. Return the Lean fixture and both measured scheduler traces."""
     compiler, out = Path(compiler).resolve(), Path(out).resolve()
     with tempfile.TemporaryDirectory(prefix="scope-observer-", dir=out) as temp:
         scratch = Path(temp)
@@ -78,13 +79,16 @@ def run(compiler, out, baseline):
             source = cache_journal.mark_client(name, source, replace_once)
             source = check_journal.mark_client(name, source, replace_once)
             source = arena_summary.mark_client(name, source, replace_once)
-            (public / name).write_text(named_heap.mark_client(name, source, replace_once), encoding="utf8")
+            source = named_heap.mark_client(name, source, replace_once)
+            (public / name).write_text(scheduler_observer.mark_client(name, source, replace_once), encoding="utf8")
         observed = verify.run([
             "mbx", "run", "--offline", "--quiet", "--manifest-path", public / "Cargo.toml",
             "--target-dir", HERE.parents[1] / "receiver/target", "--example", "trees",
         ], cwd=compiler)
     (out / "observed-scopes.log").write_text(observed, encoding="utf8")
-    observed, named = named_heap.process(observed, baseline)
+    scheduler = scheduler_observer.capture(observed, baseline)
+    scheduler_observer.controls(observed, baseline)
+    observed, named = named_heap.process(scheduler_observer.stripped(observed), baseline)
     observed, summaries = arena_summary.process(observed, baseline)
     checks = check_journal.check(observed, baseline)
     plain = "\n".join(line for line in observed.splitlines()
@@ -92,7 +96,7 @@ def run(compiler, out, baseline):
     base, calls = parse(plain, baseline)
     controls(base, calls, baseline)
     journal = cache_journal.check(observed, baseline)
-    return render(base, calls, public_result(baseline)) + "\n" + journal + "\n" + checks + "\n" + arena_cache.render(observed, baseline) + "\n" + summaries + "\n" + named
+    return render(base, calls, public_result(baseline)) + "\n" + journal + "\n" + checks + "\n" + arena_cache.render(observed, baseline) + "\n" + summaries + "\n" + named, scheduler
 
 
 def keys(tokens):

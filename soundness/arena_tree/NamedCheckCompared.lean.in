@@ -34,19 +34,59 @@ private theorem projected_case {bs s a d c last} (ok : invocation.ops.arena.comp
 private def childCtx (rs : List (Fin ids.length)) (ok : (readBindings (view.graph ds) rs).isSome) : Locals :=
   (readBindings (view.graph ds) rs).get ok
 
+private abbrev HandleSnapshot := ObservedHandleStep.Snapshot Locals Key
+
+-- The Rust driver emits physical stack tags top first. Both carrier calls in
+-- this Check have ordinary caller frames, whose signatures come from MIR.
+private def pendingFrame (name : String) : Option (Slot Locals Key) := do
+  guard (name != remember.name)
+  DriverFlow.Compiled.program.findSome? fun r => match r.source with
+    | .frame f => if f.name == name then some (.pending f) else none
+    | _ => none
+
+private def carrierSlice (h : Key) : List HandleSnapshot := Id.run do
+  let suffix := NamedCheckDriver.positive.samples.dropWhile fun s => match s.action with
+    | .infer k _ _ => k != h
+    | _ => true
+  let some entry := suffix[0]? | return []
+  let .infer _ closed scope := entry.action | return []
+  let some stored := suffix[1]? | return []
+  let some frame := stored.frames.head? | return []
+  if frame.name != remember.name || frame.memo != some (if closed then 0 else scope,h) then return []
+  return (suffix.take 3).map (fun s => s.handle NamedCheckDriver.host)
+
+private def carrierCaller (h : Key) : Option (List (Slot Locals Key)) := do
+  let entry ← (carrierSlice h).head?
+  entry.frames.mapM pendingFrame
+
+private abbrev firstCaller := (carrierCaller (key 21)).get (by decide)
+private abbrev secondCaller := (carrierCaller (key 23)).get (by decide)
+
+private def expectedLeaf (q : Request Locals Key) (k : Key) (caller : List (Slot Locals Key)) : List HandleSnapshot :=
+  let frames := ObservedHandleStep.frameNames caller
+  [⟨.infer q,frames⟩,⟨.inferred k,remember.name::frames⟩,⟨.inferred k,frames⟩]
+
+theorem carrier_segments :
+    carrierSlice (key 21) = expectedLeaf ⟨NamedCheckDriver.locals [],key 21,true,0⟩ (key 22) firstCaller ∧
+    carrierSlice (key 23) = expectedLeaf ⟨NamedCheckDriver.locals [key 11],key 23,true,0⟩ (key 24) secondCaller := by
+  exact ⟨rfl,rfl⟩
+
 private theorem literalChild (events : List ScopeSession.Event)
     (st0 st1 : Idx) (bs : List Key) (rs : List (Fin ids.length)) (h k : Key) (l : Nat)
     (ct : (readBindings (view.graph ds) rs).isSome)
     (names : rs.map (fun i => ids[i.val]) = bs)
     (required : invocation.ops.cache.required h (65536,st0) = some 0)
     (termRow : rd h = some (.sort l)) (outRow : rd k = some (.sort (l+1)))
-    (level : l < 2^32-1) (t : Table Key) (miss : t (0,h) = none) :
+    (level : l < 2^32-1) (t : Table Key) (caller : List (Slot Locals Key))
+    (ran : let q : Request Locals Key := ⟨childCtx rs ct,h,true,0⟩
+      Invocation Compiled.operands DriverFlow.Compiled.program caller q t
+        ⟨.inferred k,caller,put t (0,h) k⟩ [⟨q,k⟩]) :
     Nonempty (ArenaComparison.Child rd view pre ds invocation.ops.arena events
       (65536,st0,t) bs h k (65536,st1,put t (0,h) k)) := by
   let ctx := childCtx rs ct
   let q : Request Locals Key := ⟨ctx,h,true,0⟩
   have found : readBindings (view.graph ds) rs = some ctx := (Option.some_get ct).symm
-  refine ⟨⟨rs,q,[],[⟨q,k⟩],names,found,rfl,root_invocation (Compiled.miss_path (q:=q) miss k),?_⟩⟩
+  refine ⟨⟨rs,q,caller,[⟨q,k⟩],names,found,rfl,ran,?_⟩⟩
   intro w mem
   obtain rfl := List.mem_singleton.mp mem
   refine ⟨rs,(65536,st0),?_,by intro no; contradiction,found,.literal termRow level outRow⟩
@@ -60,6 +100,34 @@ private def three (h k : Key) : List NamedCheckHeap.Stamp :=
 private theorem three_steps (h k : Key) (t : Table Key) (missing : t (0,h) = none) :
     (three h k).foldlM tableStep t = some (put t (0,h) k) := by
   simp [three,tableStep,List.foldlM,missing]
+
+private theorem firstCarrierRun (t : Table Key) (miss : t (0,key 21) = none) :
+    let q : Request Locals Key := ⟨NamedCheckDriver.locals [],key 21,true,0⟩
+    Invocation Compiled.operands DriverFlow.Compiled.program firstCaller q t
+      ⟨.inferred (key 22),firstCaller,put t q.key (key 22)⟩ [⟨q,key 22⟩] :=
+  (ObservedInvocation.fresh_leaf_segment _ firstCaller _ t (key 22) carrier_segments.1 miss).2
+
+private theorem secondCarrierRun (t : Table Key) (miss : t (0,key 23) = none) :
+    let q : Request Locals Key := ⟨NamedCheckDriver.locals [key 11],key 23,true,0⟩
+    Invocation Compiled.operands DriverFlow.Compiled.program secondCaller q t
+      ⟨.inferred (key 24),secondCaller,put t q.key (key 24)⟩ [⟨q,key 24⟩] :=
+  (ObservedInvocation.fresh_leaf_segment _ secondCaller _ t (key 24) carrier_segments.2 miss).2
+
+-- Use the complete incoming and outgoing tables from the stamped Check
+-- callbacks. Each observed slice writes just its own returned type.
+private def MeasuredCut (record : CheckTranscript.Record Pos) (caller : List (Slot Locals Key)) : Prop :=
+  let q : Request Locals Key := ⟨NamedCheckDriver.locals record.bindings,record.term,true,0⟩
+  let writes := [⟨q,record.returned⟩]
+  ObservedInvocation.leafCut (carrierSlice record.term) caller record.initial.2.2 =
+    some ⟨record.returned,record.final.2.2,writes,[]⟩ ∧
+  Invocation Compiled.operands DriverFlow.Compiled.program caller q record.initial.2.2
+    ⟨.inferred record.returned,caller,record.final.2.2⟩ writes
+
+theorem measured_carrier_returns :
+    MeasuredCut (allRecords[2]'(by decide)) firstCaller ∧
+    MeasuredCut (allRecords[5]'(by decide)) secondCaller := by
+  exact ⟨ObservedInvocation.fresh_leaf_segment _ firstCaller _ _ _ carrier_segments.1 rfl,
+         ObservedInvocation.fresh_leaf_segment _ secondCaller _ _ _ carrier_segments.2 rfl⟩
 
 private theorem rawCarrierOne (t : Table Key) (missing : t (0,key 21) = none) :
     infer (65536,21,t) [] (key 21) = some (key 22,65536,22,put t (0,key 21) (key 22)) := by
@@ -138,7 +206,7 @@ private theorem receiptOne (events : List ScopeSession.Event) (t : Table Key) (m
   let after : Projected := (65536,pos 23,put t (0,key 21) (key 22))
   refine ⟨key 22,some after,65536,after.2,65536,after.2,.complete true,?_,rfl,rfl,rfl,rfl⟩
   exact ⟨_,after,rfl,rfl,projectedInferOne t miss,
-    literalChild events _ _ [] [] _ _ 0 (by decide) rfl rfl rfl rfl (by decide) t miss⟩
+    literalChild events _ _ [] [] _ _ 0 (by decide) rfl rfl rfl rfl (by decide) t firstCaller (firstCarrierRun t miss)⟩
 
 private theorem receiptTwo (events : List ScopeSession.Event) (t : Table Key) (miss : t (0,key 23) = none) :
     Root.PiReceipt rd pre view ds invocation.ops.core.heads
@@ -149,7 +217,7 @@ private theorem receiptTwo (events : List ScopeSession.Event) (t : Table Key) (m
   let after : Projected := (65536,pos 25,put t (0,key 23) (key 24))
   refine ⟨key 24,some after,65536,after.2,65536,after.2,.complete true,?_,rfl,rfl,rfl,rfl⟩
   exact ⟨_,after,rfl,rfl,projectedInferTwo t miss,
-    literalChild events _ _ [key 11] [⟨10,by decide⟩] _ _ 1 (by decide) rfl rfl rfl rfl (by decide) t miss⟩
+    literalChild events _ _ [key 11] [⟨10,by decide⟩] _ _ 1 (by decide) rfl rfl rfl rfl (by decide) t secondCaller (secondCarrierRun t miss)⟩
 
 theorem compared (events : List ScopeSession.Event) {bs : List Key} {s : Projected} {a d c : Key} {last : Projected}
     (ok : invocation.ops.arena.compare bs s a d c = some (true,last)) :
@@ -175,5 +243,6 @@ theorem compared (events : List ScopeSession.Event) {bs : List Key} {s : Project
     cases out
     exact ⟨1,receiptTwo events t miss⟩
 
+#print axioms measured_carrier_returns
 #print axioms compared
 end Omega.Strengthening.Runtime.Example.NamedCheckLogged
