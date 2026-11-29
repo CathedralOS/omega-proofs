@@ -1,4 +1,4 @@
-import Contextual
+import ContextSubstitution
 import ApplicationAgreement
 
 namespace Omega.FormationTyping.RecursiveDecision
@@ -72,7 +72,36 @@ theorem fromFunctionBodies (l r : UnderBinder) (ctx : Formed u Γ)
   obtain ⟨_,_,s⟩ := regularity ctx ta
   exact fromNativeBodies l r ctx ta tb (at_exposed_type ctx ta expose) (at_exposed_type ctx tb expose) s (.known (.core s s (.beta .refl))) child
 
+-- A lambda's recorded body is the beta contraction of its fresh application.
+-- This equation also holds when its annotation differs from the domain
+-- selected by the caller. Typing both sides is a separate requirement.
+private theorem UnderBinder.beta (side : UnderBinder) (f : Tm n) :
+    ParamAgreement.Beta (freshApp f) (side.term f) := by
+  cases side with
+  | applyFresh => exact .refl
+  | body =>
+    cases f with
+    | var | univ | pi | app => exact .refl
+    | lam D b =>
+      have step : ParamAgreement.Beta (freshApp (.lam D b))
+          (plug (.var 0) (ren (upR Fin.succ) b)) := .contract
+      simpa only [UnderBinder.term,bodyAt,cancel_fresh] using step
+
+theorem fromContextualBodies (l r : UnderBinder) (formed : Sorted u Γ (.pi A B))
+    (f : Has u Γ a (.pi A B)) (g : Has u Γ b (.pi A B))
+    (child : Same u (.ext Γ A) (l.term a) (r.term b) B) : Same u Γ a b (.pi A B) := by
+  obtain ⟨_,_,s⟩ := formed
+  obtain ⟨⟨_,_,dom⟩,⟨_,_,cod⟩⟩ := pi_parts s
+  have lhs := f.typedEta ⟨_,_,s⟩
+  have rhs := g.typedEta ⟨_,_,s⟩
+  have expandL := Judgment.betaEq (same_typed lhs).2 (.lam dom cod (same_typed child).1)
+    (.lam .refl (l.beta a))
+  have expandR := Judgment.betaEq (same_typed rhs).2 (.lam dom cod (same_typed child).2)
+    (.lam .refl (r.beta b))
+  exact .trans (.trans lhs expandL) (.trans (.lambdaEq dom cod child) (.symm (.trans rhs expandR)))
+
 #print axioms atAlignedDomain
 #print axioms fromNativeBodies
 #print axioms fromFunctionBodies
+#print axioms fromContextualBodies
 end Omega.FormationTyping.RecursiveDecision

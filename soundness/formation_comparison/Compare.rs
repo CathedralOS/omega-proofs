@@ -323,6 +323,12 @@ fn check_specialized_head(
     assert!(arena.structurally_equal(codomain, shared));
 }
 
+enum ArrowDomain {
+    Variable,
+    Beta,
+    Indexed,
+}
+
 // The two outer functions select different proofs. Check the arrow inferred
 // for each supplied argument, including the shift of its codomain under z.
 fn check_distinct_arrows(
@@ -331,7 +337,7 @@ fn check_distinct_arrows(
     left: TermHandle,
     right: TermHandle,
     universe: TermHandle,
-    beta_domain: bool,
+    expected_domain: ArrowDomain,
 ) {
     let [lt, rt] = [left, right].map(|node| {
         let Term::Apply {
@@ -354,14 +360,16 @@ fn check_distinct_arrows(
         let Term::Pi { domain, codomain } = arena.get(inferred) else {
             panic!("expected function operand")
         };
-        if beta_domain {
-            assert_eq!(show(arena, domain), format!("A L v 7 v 5 v {index}"));
-            let reduced =
-                weak_head_normalize(arena, ctx.signature(), domain, &mut Budget::default())
-                    .unwrap();
-            assert!(matches!(arena.get(reduced), Term::Variable(4)));
-        } else {
-            assert!(matches!(arena.get(domain), Term::Variable(4)));
+        match expected_domain {
+            ArrowDomain::Beta => {
+                assert_eq!(show(arena, domain), format!("A L v 7 v 5 v {index}"));
+                let reduced =
+                    weak_head_normalize(arena, ctx.signature(), domain, &mut Budget::default())
+                        .unwrap();
+                assert!(matches!(arena.get(reduced), Term::Variable(4)));
+            }
+            ArrowDomain::Indexed => assert_eq!(show(arena, domain), format!("A v 4 v {index}")),
+            ArrowDomain::Variable => assert!(matches!(arena.get(domain), Term::Variable(4))),
         }
         let Term::Apply {
             function: family,
@@ -421,9 +429,17 @@ fn compare_eta([name, arity, context, lhs, rhs, shared, expected]: [&str; 7]) {
         check_specialized_head(&mut arena, &ctx, left, ty);
         check_specialized_head(&mut arena, &ctx, right, ty);
     }
-    let beta_domain = name.starts_with("eta-beta-domains");
-    if beta_domain || name.starts_with("eta-distinct-domains") {
-        check_distinct_arrows(&mut arena, &ctx, left, right, ty, beta_domain);
+    let arrow_domain = if name.starts_with("eta-beta-domains") {
+        Some(ArrowDomain::Beta)
+    } else if name.starts_with("eta-dual-fiber") {
+        Some(ArrowDomain::Indexed)
+    } else if name.starts_with("eta-distinct-domains") {
+        Some(ArrowDomain::Variable)
+    } else {
+        None
+    };
+    if let Some(domain) = arrow_domain {
+        check_distinct_arrows(&mut arena, &ctx, left, right, ty, domain);
     }
     let actual = match convertible(&mut arena, &ctx, left, right, ty, &mut Budget::default()) {
         Ok(true) => "equal".to_owned(),

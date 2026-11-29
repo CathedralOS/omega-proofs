@@ -300,6 +300,10 @@ REPORTS = {
     ),
     "Contextual": ("Contextual.", "+same_typed +has_sorted"),
     "Coherence": ("Coherence.", "+instantiate +identity +native_push +extend"),
+    "ContextSubstitution": (
+        "",
+        "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +Contextual.Judgment.weakenTyping +Contextual.Judgment.weakenConversion +Contextual.Judgment.fresh +Contextual.Judgment.typedEta",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
@@ -307,12 +311,13 @@ REPORTS = {
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
-        "+atAlignedDomain +fromNativeBodies +fromFunctionBodies",
+        "+atAlignedDomain +fromNativeBodies +fromFunctionBodies +fromContextualBodies",
     ),
     "TraceAnalysis": (
         "RecursiveDecision.",
         "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound",
     ),
+    "ContextApplication": ("RecursiveDecision.", "*contextualApplication"),
     "TraceReplay": ("RecursiveDecision.", "*replayApplications"),
     "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal"),
     "FunctionEtaCertificate": (
@@ -323,7 +328,7 @@ REPORTS = {
     "EtaShift": ("EtaShift.", "Lift.unique +weakening +applied_handle"),
     "TypedSubstitution": (
         "",
-        "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +FunctionEtaCertificate.Checked.regularity +FunctionEtaCertificate.Checked.substitute",
+        "+FunctionEtaCertificate.Checked.regularity +FunctionEtaCertificate.Checked.substitute",
     ),
 }
 
@@ -438,6 +443,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             for name in (
                 "FunctionBodies",
                 "TraceAnalysis",
+                "ContextApplication",
                 "TraceReplay",
                 "RecursiveSoundness",
             )
@@ -561,6 +567,29 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "RecursiveDecision.fromNativeBodies",
     )
     run(
+        "UseLeftResultForRightApplication",
+        replace(
+            generated["ContextApplication"],
+            "let D := sub (upS c.rhs) B",
+            "let D := sub (upS c.lhs) B",
+        ),
+        "RecursiveDecision.contextualApplication",
+    )
+    run(
+        "UseUnrelatedStrictDomain",
+        replace(
+            generated["ContextApplication"],
+            "termEquality steps L Q fuel",
+            "termEquality steps L L fuel",
+        ),
+        "RecursiveDecision.contextualApplication",
+    )
+    run(
+        "UseLeftBodyForRightExpansion",
+        replace(generated["FunctionBodies"], "(r.beta b)", "(l.beta a)"),
+        "RecursiveDecision.fromContextualBodies",
+    )
+    run(
         "ReverseProofTransport",
         replace(
             generated["TraceReplay"],
@@ -588,7 +617,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Sixteen targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Nineteen targeted changes failed their named proofs.",
         flush=True,
     )
 

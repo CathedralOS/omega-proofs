@@ -1,5 +1,5 @@
 import TraceAnalysis
-import NeutralConversion
+import ContextApplication
 
 namespace Omega.FormationTyping.RecursiveDecision
 open Omega.Dependent Omega.IndexTyping Declarative Contextual NeutralConversion
@@ -12,10 +12,11 @@ private abbrev Arguments (u : Nat) (Γ : Ctx n) (a b : Tm n) :=
 private structure Replay (u : Nat) (Γ : Ctx n) (a b : Tm n) where
   cursor : (F : Tm n) → Derives u Γ a F → Nat → Option (Cursor u Γ a b)
   argument : Arguments u Γ a b
+  bodyAt : (T : Tm n) → Nat → Option (PLift (Same u Γ a b T))
 
 private def identicalReplay (e : a = b) : Replay u Γ a b := by
   subst b
-  refine ⟨fun F typed budget => some ⟨_,Γ,Tm.var,Tm.var,F,budget,?_⟩,?_⟩
+  refine ⟨fun F typed budget => some ⟨_,Γ,Tm.var,Tm.var,F,budget,?_⟩,?_,fun _ _ => none⟩
   · intro ctx _ _
     simp only [sub_vars]
     exact ⟨ctx,Coherence.identity _,regularity ctx typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
@@ -102,7 +103,8 @@ private def atReplay {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat) (a 
      let ⟨rest,rule⟩ ← same r₂
      return ⟨rest,fun {_ _} _ ta tb dest _ => by
        obtain ⟨_,_,s⟩ := sorted
-       exact .atType (rule (.convert ta l s) (.convert tb r s)) l.symm dest⟩⟩
+       exact .atType (rule (.convert ta l s) (.convert tb r s)) l.symm dest⟩,
+   fun _ _ => none⟩
 
 private abbrev AtNative (u : Nat) (Γ : Ctx n) (a b : Tm n) :=
   Nat → Option { _left : Nat // ∀ {X Y}, Derives u Γ a X → Derives u Γ b Y →
@@ -147,8 +149,36 @@ private def nativeArguments (l r : UnderBinder) (steps : Nat) (A : Tm n) {Γ : C
     | _ => none
   | _ => none
 
-private def withNativeArguments (base : Replay u Γ a b) (native : Arguments u Γ a b) : Replay u Γ a b :=
-  { base with argument := fun L R fuel => (base.argument L R fuel).orElse fun _ => native L R fuel }
+-- A recorded body comparison may type its arguments by a conversion that
+-- ordinary inference cannot derive. Use that proof at the Pi selected by
+-- the source. The enclosing arguments keep their independently checked types.
+private def contextualArguments (l r : UnderBinder) (steps : Nat) (sorted : Sorted u Γ Q)
+    (expose : Head.run fuel Q [] = some (.pi A B,remaining))
+    (child : Nat → Option (PLift (Same u (.ext Γ A) (l.term a) (r.term b) B))) :
+    Arguments u Γ a b := fun L _ budget => do
+  let ⟨next,align⟩ ← ConversionDecision.termEquality steps L Q budget
+  let ⟨eq⟩ ← child next
+  return ⟨next,fun {_ _} formed ta tb sort types => by
+    obtain ⟨_,_,s⟩ := sorted
+    have piSort := head_preserves formed s expose
+    have lh := at_exposed_type formed (Derives.convert ta align s) expose
+    have right := Judgment.convert (.base tb) (.symm types) sort
+    have exposed := Judgment.coreConvert (.coreConvert right align s)
+      (.beta (ParamAgreement.run_compatible expose)) piSort
+    have matched := fromContextualBodies l r ⟨_,_,piSort⟩ (.base lh) exposed eq
+    exact .atType matched ((Equal.beta (ParamAgreement.run_compatible expose)).symm.trans align.symm) sort⟩
+
+private def beforeHead {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat)
+    (a h T : Tm n) (typed : Has u Γ h T) (budget : Nat) : Option (PLift (Has u Γ a T)) :=
+  if e : SpineInference.sameTerm a h then
+    some ⟨(SpineInference.term_equal a h |>.mp e) ▸ typed⟩
+  else match ok : Certificate.checkType u steps depth depth Γ a T budget with
+    | none => none
+    | some _ => some ⟨.base (Certificate.check_sound u _ _ _ _ _ _ _ _ formed ok).1⟩
+
+private def binderArguments (base : Replay u Γ a b) (native contextual : Arguments u Γ a b) : Replay u Γ a b :=
+  { base with argument := fun L R fuel =>
+      (base.argument L R fuel).orElse fun _ => (native L R fuel).orElse fun _ => contextual L R fuel }
 
 private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a b Q) : Replay u Γ a b :=
   match tr with
@@ -159,22 +189,30 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
           have eq := (SpineInference.term_equal _ _).mp same
           subst L
           exact .strict strict (.base ta) (.convert (.base tb) (.symm types) sort)⟩
-      else none⟩
+      else none,fun _ _ => none⟩
   | .identical e => identicalReplay e
   | .variable e => identicalReplay (congrArg Tm.var e)
-  | .heads lh rh child =>
+  | @Trace.heads _ _ _ a h _ b j _ _ _ lh rh child =>
     let sub := replay formed steps depth child
     ⟨fun F ta budget => (sub.cursor F (head_preserves formed ta lh) budget).map (headCursor lh rh),
       fun L R budget => do
         let ⟨left,childEq⟩ ← sub.argument L R budget
         return ⟨left,fun {_ _} ctx ta tb sort types => fromHeads lh rh ctx ta tb sort types
-          (childEq ctx (head_preserves ctx ta lh) (head_preserves ctx tb rh) sort types)⟩⟩
+          (childEq ctx (head_preserves ctx ta lh) (head_preserves ctx tb rh) sort types)⟩,
+      fun T budget => do
+        let ⟨eq⟩ ← sub.bodyAt T budget
+        let ⟨ta⟩ ← beforeHead formed steps depth a h T (same_typed eq).1 budget
+        let ⟨tb⟩ ← beforeHead formed steps depth b j T (same_typed eq).2 budget
+        return ⟨.trans (.betaEq ta (same_typed eq).1 (ParamAgreement.run_compatible lh))
+          (.trans eq (.betaEq (same_typed eq).2 tb (ParamAgreement.run_compatible rh).symm))⟩⟩
   | @Trace.etaLeft _ _ _ _ _ _ _ _ v g D expose sorted body =>
     have domain := binderDomain formed sorted expose
     have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
     let child := replay ext steps depth body
     let base := atReplay formed steps depth (.lam D v) g _ sorted (atBinders .body .applyFresh formed sorted expose child)
-    withNativeArguments base (nativeArguments .body .applyFresh steps _ domain (nativeBodies ext steps depth child))
+    binderArguments base
+      (nativeArguments .body .applyFresh steps _ domain (nativeBodies ext steps depth child))
+      (contextualArguments .body .applyFresh steps sorted expose (fun budget => child.bodyAt _ budget))
   | @Trace.etaRight _ _ _ _ _ _ _ _ w f E expose sorted body =>
     have domain := binderDomain formed sorted expose
     have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
@@ -182,13 +220,17 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
     let base := atReplay formed steps depth _ _ _ sorted fun budget => do
       let ⟨rest,rule⟩ ← atBinders (a := .lam E w) (b := f) .body .applyFresh formed sorted expose child budget
       return ⟨rest,fun ta tb => .symm (rule tb ta)⟩
-    withNativeArguments base (nativeArguments .applyFresh .body steps _ domain (exchange (nativeBodies ext steps depth child)))
+    binderArguments base
+      (nativeArguments .applyFresh .body steps _ domain (exchange (nativeBodies ext steps depth child)))
+      (contextualArguments .applyFresh .body steps sorted expose (fun budget => (child.bodyAt _ budget).map (fun p => ⟨.symm p.down⟩)))
   | @Trace.bothLambda _ _ _ _ _ _ _ _ v w D E expose sorted body =>
     have domain := binderDomain formed sorted expose
     have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
     let child := replay ext steps depth body
     let base := atReplay formed steps depth (.lam D v) (.lam E w) _ sorted (atBinders .body .body formed sorted expose child)
-    withNativeArguments base (nativeArguments .body .body steps _ domain (nativeBodies ext steps depth child))
+    binderArguments base
+      (nativeArguments .body .body steps _ domain (nativeBodies ext steps depth child))
+      (contextualArguments .body .body steps sorted expose (fun budget => child.bodyAt _ budget))
   | @Trace.application _ _ _ f F _ _ _ _ x y g _ fn _ args fns =>
     let functions := replay formed steps depth fns
     let arguments := replay formed steps depth args
@@ -201,7 +243,10 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
       let c ← result budget
       return ⟨c.fuel,fun {_ _} ctx ta tb sort _ => by
         obtain ⟨_,_,_,native,_,eq⟩ := c.sound ctx ⟨_,ta⟩ ⟨_,tb⟩
-        exact .atType eq (type_unique native ta) sort⟩⟩
+        exact .atType eq (type_unique native ta) sort⟩,
+     fun T budget => do
+       let c ← functions.cursor F fn budget
+       contextualApplication formed steps depth f g x y T c args⟩
 
 -- The additional budget bounds reconstruction of the telescope. It does
 -- not change a single verdict or the remaining fuel of the recorded run.

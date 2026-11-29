@@ -78,6 +78,25 @@ CASES = (
     "cert-distinct-eta-other",
     "eta-beta-domains",
     "eta-beta-domains-reverse",
+    "eta-strict-native-domain",
+    "eta-strict-native-domain-reverse",
+    "eta-strict-native-domain-other",
+    "eta-strict-native-domain-other-reverse",
+    "cert-strict-native-domain",
+    "cert-strict-native-domain-other",
+    "eta-strict-input-relevant-fibers",
+    "eta-strict-input-relevant-fibers-reverse",
+    "cert-strict-input-relevant-fibers",
+    "eta-relevant-input-strict-fibers",
+    "eta-relevant-input-strict-fibers-reverse",
+    "cert-relevant-input-strict-fibers",
+    "eta-dual-fiber",
+    "eta-dual-fiber-reverse",
+    "eta-dual-fiber-other",
+    "eta-dual-fiber-other-reverse",
+    "cert-eta-dual-fiber",
+    "cert-eta-dual-fiber-reverse",
+    "cert-eta-dual-fiber-other",
 )
 
 
@@ -159,6 +178,44 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
             )
     if key_control[1] == strict_cert[1] or key_control[2:4] != strict_cert[2:4]:
         raise ValueError("The changed caller must reuse the exact strict certificate")
+    for family, index, old_sort, new_sort in (
+        ("strict-input-relevant-fibers", 3, "P v 2 S l 0", "P v 2 T l 0"),
+        ("relevant-input-strict-fibers", 0, "S l 0", "T l 0"),
+    ):
+        for suffix in ("", "-reverse"):
+            original = by_name["eta-strict-native-domain" + suffix]
+            candidate = by_name["eta-" + family + suffix]
+            bindings = original[2].split("|")
+            if bindings[index] != old_sort:
+                raise ValueError("Unexpected source domain for " + family)
+            bindings[index] = new_sort
+            if (
+                bindings != candidate[2].split("|")
+                or original[1:2] + original[3:6] != candidate[1:2] + candidate[3:6]
+            ):
+                raise ValueError(
+                    "Only the indicated sort should differ in " + family + suffix
+                )
+        original = by_name["cert-strict-native-domain"]
+        candidate = by_name["cert-" + family]
+        for before, after in zip(original[1:4], candidate[1:4], strict=True):
+            # The first slot is the domain of the enclosing Pi or lambda.
+            if index == 0:
+                if not before.startswith(("P " + old_sort, "L " + old_sort)):
+                    raise ValueError(
+                        "Unexpected first binder in the closed eta fixture"
+                    )
+                expected = before[:2] + new_sort + before[2 + len(old_sort) :]
+            else:
+                if before.count(old_sort) != 1:
+                    raise ValueError(
+                        "The context must contain a single matching domain"
+                    )
+                expected = before.replace(old_sort, new_sort, 1)
+            if expected != after:
+                raise ValueError(
+                    "The closed evidence differs outside the selected sort: " + family
+                )
     inputs = out / "observations.tsv"
     inputs.write_text(observed, encoding="utf8")
     source = compiler / "source-rust/subsystems/compiler"
@@ -218,7 +275,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         )
     (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries, twenty-two closed certificates and thirty-seven typed conversion comparisons.",
+        "Lean and Rust agree on seven inference queries, twenty-nine closed certificates and forty-nine typed conversion comparisons.",
         flush=True,
     )
 

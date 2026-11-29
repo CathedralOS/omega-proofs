@@ -17,7 +17,16 @@ inductive Judgment (u : Nat) : {n : Nat} → Ctx n → Claim n → Prop where
       Derives u Γ T (.univ k l) → Judgment u Γ (.typing t T)
   | lam : Derives u Γ A (.univ kd i) → Derives u (.ext Γ A) B (.univ kc j) →
       Judgment u (.ext Γ A) (.typing b B) → Judgment u Γ (.typing (.lam A b) (.pi A B))
+  -- Substituting a source operand may change its type through contextual
+  -- conversion. Certify the resulting type in the same context.
+  | applyValue : Judgment u Γ (.typing f (.pi A B)) → Judgment u Γ (.typing x A) →
+      Derives u Γ (plug x B) (.univ k l) → Judgment u Γ (.typing (.app f x) (plug x B))
   | known : Converts u Γ a b T → Judgment u Γ (.conversion a b T)
+  | betaEq : Judgment u Γ (.typing a T) → Judgment u Γ (.typing b T) →
+      Omega.IndexTyping.ParamAgreement.Beta a b → Judgment u Γ (.conversion a b T)
+  | etaEq : Judgment u Γ (.typing f (.pi A B)) → Derives u Γ (.pi A B) (.univ k l) →
+      Judgment u Γ (.typing (.lam A (freshApp f)) (.pi A B)) →
+      Judgment u Γ (.conversion f (.lam A (freshApp f)) (.pi A B))
   | lambdaEq : Derives u Γ A (.univ kd i) → Derives u (.ext Γ A) B (.univ kc j) →
       Judgment u (.ext Γ A) (.conversion b c B) →
       Judgment u Γ (.conversion (.lam A b) (.lam A c) (.pi A B))
@@ -45,6 +54,8 @@ private theorem valid (d : Judgment u Γ claim) : Valid u Γ claim := by
   | base typed => exact fun ctx => regularity ctx typed
   | coreConvert _ _ t _ | convert _ _ t _ _ => exact fun _ => ⟨_,_,t⟩
   | lam a b _ _ => exact fun _ => ⟨_,_,.pi a b⟩
+  | applyValue _ _ r _ _ => exact fun _ => ⟨_,_,r⟩
+  | betaEq a b _ _ _ | etaEq a _ b _ _ => exact ⟨a,b⟩
   | known eq => exact ⟨.base eq.typed.1,.base eq.typed.2⟩
   | lambdaEq dom cod _ ih => exact ⟨.lam dom cod ih.1,.lam dom cod ih.2⟩
   | strict _ a b _ _ => exact ⟨a,b⟩
