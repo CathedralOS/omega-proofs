@@ -1,0 +1,66 @@
+private abbrev sortDeclarations : List DeclarationEntry := @@EXPOSURE_DECLS@@
+private abbrev sortRead : Reader := fun key => exposure.lookup key
+
+private def compareRows (a b : Key) := do
+  let v ← reindex sortRead (exposure.map Prod.fst)
+  let ds ← projectDeclarations v sortDeclarations
+  return Root.equalRows v ds ⟨a,b,@@SORT_DOMAIN@@⟩
+
+-- Declaration 1 has inferred type constant 0. Its definition applies the
+-- identity to U2, so reducing the variable body must return the argument.
+private theorem sortHistory : HeadReduction.Returned sortRead sortDeclarations @@SORT_INFERRED@@ @@SORT_HEAD@@ := by
+  have body : Reads sortRead @@SORT_BODY@@ (.var 0) := .var rfl
+  have argument : Reads sortRead @@SORT_ARGUMENT@@ (.univ @@SORT_LEVEL@@) := .univ rfl
+  have result : Reads sortRead @@SORT_HEAD@@ (.univ @@SORT_LEVEL@@) := .univ rfl
+  have sub : PhysicalReplace sortRead @@SORT_BODY@@ @@SORT_ARGUMENT@@ @@SORT_HEAD@@ := by
+    intro b x original supplied
+    cases unique_read original body
+    cases unique_read supplied argument
+    exact result
+  exact .cons (.delta (i:=0) (e:=sortDeclarations[0]) (body:=@@SORT_BETA@@)
+      rfl rfl rfl .same)
+    (.cons (.down (f:=@@SORT_LAMBDA@@) (arg:=@@SORT_ARGUMENT@@) rfl)
+      (.cons (.stop (.lambda (a:=@@SORT_DOMAIN@@) (b:=@@SORT_BODY@@) rfl))
+        (.cons (.beta (old:=@@SORT_LAMBDA@@) (a:=@@SORT_DOMAIN@@) (body:=@@SORT_BODY@@)
+          (arg:=@@SORT_ARGUMENT@@) rfl rfl sub)
+          (.cons (.stop (.sort (l:=@@SORT_LEVEL@@) rfl)) .done))))
+
+example : ¬ PhysicalReplace sortRead @@SORT_BODY@@ @@SORT_BODY@@ @@SORT_HEAD@@ := by
+  intro wrong
+  have variableRow : Reads sortRead @@SORT_BODY@@ (.var 0) := .var rfl
+  have reused : Reads sortRead @@SORT_HEAD@@ (.var 0) := wrong _ _ variableRow variableRow
+  have returned : Reads sortRead @@SORT_HEAD@@ (.univ @@SORT_LEVEL@@) := .univ rfl
+  cases unique_read reused returned
+
+example : ∃ v ds, reindex sortRead (exposure.map Prod.fst) = some v ∧
+    projectDeclarations v sortDeclarations = some ds ∧
+    CheckedAt sortRead (signature (v.graph ds)) @@SORT_SUBJECT@@ (.univ @@SORT_LEVEL@@) ∧
+    Conv (signature (v.graph ds)) (Tm.const (n:=0) 0) (.univ @@SORT_LEVEL@@) := by
+  obtain ⟨v,live⟩ := Option.isSome_iff_exists.mp
+    (by decide : (reindex sortRead (exposure.map Prod.fst)).isSome = true)
+  have valid : ((reindex sortRead (exposure.map Prod.fst)).bind
+      (fun w => projectDeclarations w sortDeclarations)).isSome = true := by decide
+  rw [live] at valid
+  obtain ⟨ds,packed⟩ := Option.isSome_iff_exists.mp valid
+  change projectDeclarations v sortDeclarations = some ds at packed
+  let decl : Decl := ⟨.const 0,none⟩
+  have found : signature (v.graph ds) 1 = some decl := by
+    apply (signature_readback live sortDeclarations packed 1 decl).mpr
+    refine ⟨sortDeclarations[1],rfl,rfl,rfl,?_,trivial⟩
+    exact .const rfl
+  have typed : PhysicalTyping sortRead (signature (v.graph ds)) ⟨0,.empty⟩ @@SORT_SUBJECT@@ @@SORT_INFERRED@@ :=
+    ⟨.const 1,.const 0,.const rfl,.const rfl,Synth.const found⟩
+  have equal : compareRows @@SORT_HEAD@@ @@SORT_REQUESTED@@ = some true := by decide
+  have same : Root.equalRows v ds ⟨@@SORT_HEAD@@,@@SORT_REQUESTED@@,@@SORT_DOMAIN@@⟩ = true := by
+    simpa [compareRows,live,packed] using equal
+  have rhs : HeadReduction.Returned sortRead sortDeclarations @@SORT_REQUESTED@@ @@SORT_REQUESTED@@ :=
+    .cons (.stop (.sort (l:=@@SORT_LEVEL@@) rfl)) .done
+  exact ⟨v,ds,live,packed,HeadReduction.sort_checked live packed typed sortHistory rfl,
+    Root.returned_heads_convert live packed sortHistory rhs same (.const rfl) (.univ rfl)⟩
+
+example : (@@SORT_HEAD@@ : Key) ≠ @@SORT_REQUESTED@@ := by decide
+example : compareRows @@SORT_INFERRED@@ @@SORT_REQUESTED@@ = some false := by decide
+example : compareRows @@SORT_HEAD@@ @@SORT_DOMAIN@@ = some false := by decide
+
+example : let h : Key := @@SORT_HEAD@@
+    exposure.lookup ⟨h.slot,h.generation+1⟩ = none := by rfl

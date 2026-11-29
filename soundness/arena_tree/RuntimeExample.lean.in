@@ -1,6 +1,8 @@
 import RuntimeGrantPaths
+import RuntimeSortCallback
 import RuntimePrefix
 import RuntimeCheck
+import RuntimeHeadCheck
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -130,4 +132,5 @@ example : refusesDecl ⟨true,0,@@LOCAL@@,none⟩ := by decide
 example : refusesDecl ⟨false,0,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,1,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,0,@@PARENT@@,some @@STALE@@⟩ := by decide
+@@SORT_PROOF@@
 end Omega.Strengthening.Runtime.Example

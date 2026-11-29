@@ -4,7 +4,8 @@ import argparse
 from pathlib import Path
 
 from soundness.arena_tree.check import run_public
-from soundness.driver_flow import application_map, signature_check
+from soundness.driver_flow import application_map, signature_check, sort_calls
+from soundness.driver_flow.mir import compile_mir
 from soundness.strengthening.grant_consistency_check import (
     check_module,
     module_runner,
@@ -20,11 +21,16 @@ CASES = {
     "rootcheck": ("ROOT_INFERRED", "ROOT_GOAL", "ROOT_OTHER"),
     "dangling": ("DANGLING",),
     "names": ("ALIAS", "GOAL"),
+    "exposure": (
+        "SORT_SUBJECT", "SORT_INFERRED", "SORT_HEAD", "SORT_BETA", "SORT_LAMBDA",
+        "SORT_ARGUMENT", "SORT_DOMAIN", "SORT_BODY", "SORT_REQUESTED",
+    ),
 }
 
 
 def fixture(output):
-    physical_decls = []
+    physical_decls = {"names": [], "exposure": []}
+    level = None
     grants = None
     prefix = None
     rows = {}
@@ -59,12 +65,14 @@ def fixture(output):
             prefix = [key(args[i : i + 2]) for i in range(0, 8, 2)]
         elif tag == "grants" and current == "names" and grants is None:
             grants = numbers(args)
-        elif tag == "declaration" and current == "names":
+        elif tag == "level" and current == "exposure" and level is None:
+            (level,) = numbers(args)
+        elif tag == "declaration" and current in physical_decls:
             kind, arity = numbers(args[:2])
             if kind not in (0, 1):
                 raise ValueError(line)
             body = "none" if args[4:] == ["-"] else "some " + key(args[4:])
-            physical_decls.append(
+            physical_decls[current].append(
                 f"⟨{str(bool(kind)).lower()},{arity},{key(args[2:4])},{body}⟩"
             )
         elif tag == "row" and len(args) >= 4:
@@ -86,6 +94,8 @@ def fixture(output):
         raise ValueError("Missing compiled assumption report")
     if prefix is None:
         raise ValueError("Missing declaration type and body inference results")
+    if level is None or not all(physical_decls.values()):
+        raise ValueError("Missing sort result or declaration rows")
     declarations = [
         f"private def {name} : Rows := [{','.join(values)}]"
         for name, values in rows.items()
@@ -93,6 +103,7 @@ def fixture(output):
     src = (
         (HERE / "RuntimeExample.lean.in")
         .read_text(encoding="utf8")
+        .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
         .replace("@@GRANTS@@", str(grants))
     )
@@ -101,7 +112,11 @@ def fixture(output):
             src = src.replace("@@" + label + "@@", value)
     for label, value in zip(("TYPE", "BODY", "TYPE_RESULT", "BODY_RESULT"), prefix, strict=True):
         src = src.replace("@@PREFIX_" + label + "@@", value)
-    return src.replace("@@DECLS@@", "[" + ",".join(physical_decls) + "]")
+    return (
+        src.replace("@@DECLS@@", "[" + ",".join(physical_decls["names"]) + "]")
+        .replace("@@EXPOSURE_DECLS@@", "[" + ",".join(physical_decls["exposure"]) + "]")
+        .replace("@@SORT_LEVEL@@", str(level))
+    )
 
 
 def check(lean, compiler, out, modules):
@@ -267,7 +282,9 @@ def check(lean, compiler, out, modules):
         "q.context q.term q.term :=",
         "arena_application_return",
     )
-    signature_check.check(run, compiler, CACHE)
+    mir = compile_mir(compiler)
+    signature_check.check(run, compiler, CACHE, mir)
+    sort_calls.check(run, compiler, CACHE, mir)
     receiver = check_module(
         run, "RuntimeReceiver", {ns + "authorized_ordinary_writes": usual}, CACHE
     )
@@ -301,6 +318,16 @@ def check(lean, compiler, out, modules):
         "Reads read q.left t := by",
         "Reads read q.carrier t := by",
         "equalRows_read",
+    )
+    heads = check_module(
+        run, "RuntimeHeadCheck",
+        {ns + "Root." + t: usual for t in (
+            "returned_heads_convert", "checked_returned_heads", "authorized_returned_heads",
+        )}, CACHE,
+    )
+    reject_in_theorem(
+        run, heads, "IgnoreRightHead", "⟨leftHead,rightHead,carrier⟩",
+        "⟨leftHead,leftHead,carrier⟩", "returned_heads_convert",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
     status, log = run("RuntimeExample", fixture(output))

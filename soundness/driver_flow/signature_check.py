@@ -2,7 +2,7 @@
 
 import re
 
-from soundness.driver_flow.mir import compile_mir, only
+from soundness.driver_flow.mir import only
 from soundness.driver_flow.signature_loop import module
 from soundness.driver_flow.signature_mir import function, require
 from soundness.levels.check_rust import replace_once
@@ -84,7 +84,7 @@ def forgotten_failure(mir):
     )
 
 
-def check(run, compiler, directory):
+def check(run, compiler, directory, mir):
     src = (
         compiler
         / "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs"
@@ -96,7 +96,6 @@ def check(run, compiler, directory):
         ),
         "review the ordinary declaration discriminant",
     )
-    mir = compile_mir(compiler)
     program = module(mir)
     rc, log = run("SignatureProgram", program)
     if rc or "sorryAx" in log:

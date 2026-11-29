@@ -1,5 +1,5 @@
 import RuntimeGrantPaths
-import RuntimeSignatureLoop
+import RuntimeSortCallback
 import ApplicationWrites
 
 namespace Omega.Strengthening.Runtime
@@ -13,9 +13,12 @@ open Omega.DriverFlow.Application (selectedBody selectedArgument)
 theorem authorized_ordinary_writes {read : Reader} {ids : List Key} {v : View ids}
     {ds : List (DeclRow (Fin ids.length))} (live : reindex read ids = some v) (actual : List DeclarationEntry)
     (declarations : projectDeclarations v actual = some ds)
-    (op : SignatureLoop.Operations σ) (calls : SignatureLoop.Sound read v op)
-    (prior : SignatureLoop.Accepted op pre)
-    (checked : SignatureLoop.extendSignature op pre added state = some (.accepted actual last))
+    (p : SortCallback.Phases σ) (sorts : SortCallback.Evidence read v p)
+    (bodies : ∀ {pre ds h ty s last}, projectDeclarations v pre = some ds →
+      checkBody pre 0 h ty s = (true,last) →
+      ∃ T : Tm 0, Reads read ty (erase T) ∧ CheckedAt read (signature (v.graph ds)) h T)
+    (prior : SignatureLoop.Accepted (SortCallback.operations read p checkBody) pre)
+    (checked : SignatureLoop.extendSignature (SortCallback.operations read p checkBody) pre added state = some (.accepted actual last))
     (h e : Fin ids.length) (I T : Tm 0)
     (inferred : Reads read k (erase I)) (requested : Reads read ids[e.val] (erase T))
     (comparison : Conv (signature (v.graph ds)) I T)
@@ -33,6 +36,7 @@ theorem authorized_ordinary_writes {read : Reader} {ids : List Key} {v : View id
     ∃ t : Tm 0, Reads read q.term (erase t) ∧
       ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
         ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  have calls := SortCallback.signature_calls live sorts bodies
   have report := completed_physical_report walk
   rw [subject] at report
   have formation := (SignatureLoop.extend_signature_formed live calls prior checked declarations).2
