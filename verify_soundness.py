@@ -30,6 +30,9 @@ from soundness.binder_entry.check import check as check_binder_entry
 from soundness.arena_tree.check import check as check_arena_tree
 from soundness.id_conversion.check import check as check_id_conversion
 from soundness.dependent.check import check as check_dependent
+from soundness.index_family.check import check as check_index_family
+from soundness.index_receiver.check import check as check_index_receiver
+from soundness.index_typing.check import check as check_index_typing
 from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.module_roster.check import check as check_module_roster
 from soundness.identity.check import check as check_identity
@@ -193,6 +196,11 @@ def checks():
     check_iota_family_type(lean, verify.COMPILER, out / "iota-family-type")
     check_iota_formation(lean, verify.COMPILER, out / "iota-formation", out / "term-substitution",
                          out / "telescope", out / "iota", out / "iota-hypothesis", out / "iota-family-type")
+    check_index_family(verus, verify.COMPILER, out / "index-family")
+    check_index_typing(lean, verify.COMPILER, out / "index-typing", out / "term-substitution",
+                       out / "telescope", out / "iota-formation", out / "iota",
+                       out / "iota-hypothesis", out / "iota-family-type")
+    check_index_receiver(verify.COMPILER, out / "index-receiver")
     check_iota_formation_cases(verify.COMPILER, out / "iota-formation-cases")
     check_level_bounds(verus, verify.COMPILER, out / "universe-bounds")
     check_compiler_source(verify.COMPILER, out / "compiler-source")

@@ -29,6 +29,8 @@ For an opaque constant used as a certificate witness, the binder proof also foll
 
 The arena proof now connects a live handle to the finite ordered syntax it represents. Inserting a row with represented children preserves the meaning of every previously represented handle, including when a vacant slot is reused. A caller that frees a referenced child can invalidate the parent's tree. [Generation, insertion and tree preservation](arena_tree/README.md)
 
+For an inductive family whose second index depends on its first, Lean now derives the type of the selected index from the original constructor typing judgment in the dependent-function fragment. It also follows a recursive field beneath its own binders. Verus identifies the family telescope supplied by Rust. A compiled receiver example rejects a constructor returning a witness for the wrong index. The interpretation of arbitrary Rust inference and conversion decisions in the calculus remains open. [Typing proof and assumptions](index_typing/) · [Family admission](index_family/) · [Receiver decisions](index_receiver/)
+
 ## What the checks establish
 
 | Component | Evidence | Remaining implication |

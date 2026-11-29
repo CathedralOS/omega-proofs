@@ -1,0 +1,78 @@
+import Preservation
+
+namespace Omega.IndexTyping.Head
+open Omega.Dependent
+open Omega.IndexTyping.Preservation (WhStep wh_spine wh_preservation)
+
+-- Frames are listed from the next argument to the outermost argument.
+def focus (t : Tm n) (pending : List (Tm n)) : Tm n × List (Tm n) :=
+  match t with
+  | .app f a => focus @@DESCEND@@ (@@PUSH@@)
+  | head => (head,pending)
+
+theorem focus_term (t : Tm n) (pending : List (Tm n)) :
+    (focus t pending).2.foldl Tm.app (focus t pending).1 = pending.foldl Tm.app t := by
+  induction t with
+  | app f a ih _ => exact ih (pending := a::pending)
+  | var | univ | pi | lam => rfl
+
+def contract (head : Tm n) (pending : List (Tm n)) : Option (Tm n × List (Tm n)) :=
+  match head, pending with
+  | .lam _ body, arg :: rest => some (@@BETA@@, rest)
+  | _, _ => none
+
+theorem contract_step (h : contract t xs = some (next,rest)) :
+    WhStep (xs.foldl Tm.app t) (rest.foldl Tm.app next) := by
+  cases t <;> cases xs <;> simp [contract] at h
+  obtain ⟨rfl,rfl⟩ := h
+  exact wh_spine .beta _
+
+def run (fuel : Nat) (t : Tm n) (pending : List (Tm n)) : Option (Tm n × Nat) :=
+  let (head,stack) := focus t pending
+  match contract head stack with
+  | none => some (stack.foldl Tm.app head,fuel)
+  | some (next,rest) => match fuel with
+    | 0 => none
+    | more+1 => run more next rest
+
+inductive Reductions : Nat → Tm n → Tm n → Prop where
+  | done : Reductions 0 t t
+  | step : WhStep t q → Reductions k q v → Reductions (k+1) t v
+
+theorem budget_and_steps (fuel : Nat) (t : Tm n) (xs : List (Tm n))
+    (ok : run fuel t xs = some (out,left)) :
+    left ≤ fuel ∧ Reductions (fuel-left) (xs.foldl Tm.app t) out := by
+  induction fuel generalizing t xs with
+  | zero =>
+    unfold run at ok
+    split at ok
+    next hc =>
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj ok)
+      exact ⟨by omega,focus_term t xs ▸ Reductions.done⟩
+    next => contradiction
+  | succ fuel ih =>
+    unfold run at ok
+    split at ok
+    next hc =>
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj ok)
+      simp only [Nat.sub_self,focus_term]
+      exact ⟨Nat.le_refl _,.done⟩
+    next pair hc =>
+      obtain ⟨bound,path⟩ := ih _ _ ok
+      have first := contract_step hc
+      rw [focus_term] at first
+      exact ⟨by omega, (show fuel+1-left = (fuel-left)+1 by omega) ▸ Reductions.step first path⟩
+
+theorem Reductions.typed (steps : Reductions k t v) (typed : HasType u Γ t A) : HasType u Γ v A := by
+  induction steps with
+  | done => exact typed
+  | step h _ ih => exact ih (wh_preservation typed h)
+
+theorem normalized_typed (ok : run fuel t [] = some (out,left)) (h : HasType u Γ t A) :
+    HasType u Γ out A := (budget_and_steps _ _ _ ok).2.typed h
+
+#print axioms focus_term
+#print axioms contract_step
+#print axioms budget_and_steps
+#print axioms normalized_typed
+end Omega.IndexTyping.Head

@@ -1,0 +1,138 @@
+import Selection
+
+namespace Omega.IndexTyping.Child
+open Omega.Dependent Omega.IndexTyping.Context Omega.IndexTyping.Cursor Omega.IndexTyping.Selection
+
+-- Locate the original domain in the context preceding its field. Shared
+-- parameters extend that context without incrementing the field ordinal.
+inductive FieldAt : {n m : Nat} → Row n → Ctx n → Nat → Ctx m → Tm m → Prop where
+  | here : FieldAt (.field domain tail) Γ 0 Γ domain
+  | param : FieldAt tail (.ext Γ A) j Δ d → FieldAt (.param A tail) Γ j Δ d
+  | later : FieldAt tail (.ext Γ A) j Δ d → FieldAt (.field A tail) Γ (j+1) Δ d
+
+theorem field_sorted (atField : FieldAt row Γ j Δ d) (valid : row.Valid u Γ) :
+    Sorted u Δ d := by
+  induction atField with
+  | here => exact valid.1
+  | param _ ih | later _ ih => exact ih valid.2
+
+-- The positivity test on each local domain is a separate source-checked
+-- obligation. Its successful branch consumes no reduction fuel.
+inductive Local : Nat → Type where
+  | leaf (term : Tm n) (fuel : Nat) : Local n
+  | pi (domain : Tm n) (tail : Local (n+1)) : Local n
+
+def Local.scope : {n : Nat} → Local n → Nat
+  | n,.leaf _ _ => n
+  | _,.pi _ tail => tail.scope
+
+def Local.context (Γ : Ctx n) : (xs : Local n) → Ctx xs.scope
+  | .leaf _ _ => Γ
+  | .pi A tail => tail.context (.ext Γ A)
+
+def Local.endTerm : {n : Nat} → (xs : Local n) → Tm xs.scope
+  | _,.leaf t _ => t
+  | _,.pi _ tail => tail.endTerm
+
+def Local.remaining : Local n → Nat
+  | .leaf _ fuel => fuel
+  | .pi _ tail => tail.remaining
+
+def Local.count : Local n → Nat
+  | .leaf _ _ => 0
+  | .pi _ tail => tail.count+1
+
+def peel (positive : {m : Nat} → Tm m → Bool) :
+    (limit : Nat) → Ctx n → Tm n → Nat → Option (Local n)
+  | 0,_,_,_ => none
+  | limit+1,Γ,current,fuel => do
+    let (h,left) ← Head.run fuel current []
+    match h with
+    | .pi domain body =>
+      if positive domain then
+        return .pi @@DOMAIN@@ (← peel positive limit (.ext Γ @@EXTEND@@) @@NEXT@@ left)
+      else none
+    | h => return .leaf h left
+
+theorem peel_sorted {positive : {s : Nat} → Tm s → Bool} {n : Nat} {xs : Local n} (limit : Nat) (Γ : Ctx n) (d : Tm n)
+    (typed : Sorted u Γ d) (success : peel positive limit Γ d fuel = some xs) :
+    Sorted u (xs.context Γ) xs.endTerm := by
+  induction limit generalizing n fuel with
+  | zero => contradiction
+  | succ limit ih =>
+    obtain ⟨k,l,typed⟩ := typed
+    cases norm : Head.run fuel d [] with
+    | none => simp [peel,norm] at success
+    | some pair =>
+      obtain ⟨h,left⟩ := pair
+      have hs : Sorted u Γ h := ⟨k,l,Head.normalized_typed norm typed⟩
+      cases h with
+      | pi A B =>
+        cases check : positive A with
+        | false => simp [peel,norm,check] at success
+        | true =>
+          cases next : peel positive limit (.ext Γ A) B left with
+          | none => simp [peel,norm,check,next] at success
+          | some tail =>
+            simp [peel,norm,check,next] at success
+            subst xs
+            exact ih (.ext Γ A) B (pi_parts hs).2 next
+      | var | univ | app | lam =>
+        simp [peel,norm] at success
+        subst xs
+        exact hs
+
+-- Rust adds the ordinal of this field to its own local binder count.
+def selectChild (xs : Local m) (family : Fin xs.scope) (np ni ordinal : Nat) :=
+  select family np ni (@@DEPTH@@) xs.remaining xs.endTerm
+
+theorem child_parameters (xs : Local m) {r : Stored xs.scope} (family : Fin xs.scope)
+    (ok : selectChild xs family np ni ordinal = some r) (fits : ordinal+xs.count+np ≤ 2^32) :
+    UniformSteps np (ordinal+xs.count) 0 xs.remaining r.parameters r.left :=
+  (selection_trace family np ni (ordinal+xs.count) xs.remaining xs.endTerm fits ok).2
+
+theorem field_call {row : Row n} {d : Tm m} (atField : FieldAt row Γ ordinal Δ d)
+    (trace : Descent ops shared Γ t fuel row last) :
+    ∃ left more, ops.field Δ d left = some more := by
+  induction atField generalizing fuel with
+  | here => cases trace with | field _ checked _ => exact ⟨_,_,checked⟩
+  | param _ ih => cases trace with | param _ _ next => exact ih next
+  | later _ ih => cases trace with | field _ _ next => exact ih next
+
+theorem field_position {row : Row n} {d : Tm m} (atField : FieldAt row Γ ordinal Δ d)
+    (trace : Descent ops shared Γ t fuel row last) : m = n+shared.count+ordinal := by
+  induction atField generalizing fuel with
+  | here => cases trace; simp [Shared.count]
+  | param _ ih =>
+    cases trace with
+    | param _ _ next => have eq := ih next; simp only [Shared.count]; omega
+  | later _ ih =>
+    cases trace with
+    | field _ _ next => have eq := ih next; simp only [Shared.count] at *; omega
+
+theorem recursive_index {row : Row n} {xs : Local m} {r : Stored xs.scope} {P A : Tm xs.scope} {B : Tm (xs.scope+1)}
+    (typed : Sorted u Γ t) (sound : ParameterEvidence u ops)
+    (parsed : scan ops limit shared Γ t fuel = some row)
+    (field : FieldAt row Γ ordinal Δ d)
+    (child : peel positive observations Δ d childFuel = some xs)
+    (family : Fin xs.scope)
+    (matched : selectChild xs family np ni ordinal = some r)
+    (fits : ordinal+xs.count+np ≤ 2^32)
+    (j : Nat) (inBounds : j < r.indices.length)
+    (layers : Declared.Layers ((xs.context Δ).get family) (r.parameters ++ r.indices.take j) P)
+    (next : Cast u (xs.context Δ) P (.pi A B)) :
+    HasType u (xs.context Δ) r.indices[j] A ∧
+    HasType u (xs.context Δ) (.app ((r.parameters++r.indices.take j).foldl Tm.app (.var family)) r.indices[j])
+      (plug r.indices[j] B) := by
+  have domain := field_sorted field (cursor_typed _ sound _ _ _ _ typed parsed)
+  obtain ⟨_,_,judge⟩ := peel_sorted _ _ _ domain child
+  rw [← (selection_exact family np ni (ordinal+xs.count) xs.remaining xs.endTerm fits matched).term] at judge
+  exact (Declared.declared_index family judge j inBounds layers next).2.2.imp_right And.left
+
+#print axioms field_sorted
+#print axioms peel_sorted
+#print axioms child_parameters
+#print axioms field_call
+#print axioms field_position
+#print axioms recursive_index
+end Omega.IndexTyping.Child

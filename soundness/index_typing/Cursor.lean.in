@@ -1,0 +1,173 @@
+import Context
+import Head
+
+namespace Omega.IndexTyping.Cursor
+open Omega.Dependent
+open Omega.IndexTyping.Context
+
+inductive Shared : Nat → Type where
+  | nil : Shared n
+  | cons (expected : Tm n) (remaining : Shared (n+1)) : Shared n
+
+inductive Row : Nat → Type where
+  | result (head : Tm n) : Row n
+  | param (domain : Tm n) (tail : Row (n+1)) : Row n
+  | field (domain : Tm n) (tail : Row (n+1)) : Row n
+
+def Shared.count : Shared n → Nat
+  | .nil => 0
+  | .cons _ rest => rest.count+1
+
+def Row.paramCount : Row n → Nat
+  | .result _ => 0
+  | .param _ rest => rest.paramCount+1
+  | .field _ rest => rest.paramCount
+
+def Row.fieldCount : Row n → Nat
+  | .result _ => 0
+  | .param _ rest => rest.fieldCount
+  | .field _ rest => rest.fieldCount+1
+
+def Row.scope : {n : Nat} → Row n → Nat
+  | n,.result _ => n
+  | _,.param _ rest | _,.field _ rest => rest.scope
+def Row.context (Γ : Ctx n) : (r : Row n) → Ctx r.scope
+  | .result _ => Γ
+  | .param A rest | .field A rest => rest.context (.ext Γ A)
+def Row.head : {n : Nat} → (r : Row n) → Tm r.scope
+  | _,.result t => t
+  | _,.param _ rest | _,.field _ rest => rest.head
+
+-- The remaining fuel returned by each successful callback is passed to the
+-- next normalization. The field callback can check predicativity/positivity.
+structure Checks where
+  parameter : {n : Nat} → Ctx n → Tm n → Tm n → Nat → Option Nat
+  field : {n : Nat} → Ctx n → Tm n → Nat → Option Nat
+
+-- The first argument bounds the length of the recorded successful parser
+-- trace. A row with k parameters and fields together needs k+1 observations.
+def scanBudget (ops : Checks) : (limit : Nat) → Shared n → Ctx n → Tm n → Nat → Option (Row n × Nat)
+  | 0,_,_,_,_ => none
+  | limit+1,shared,Γ,t,fuel => do
+    let (h,left) ← Head.run fuel t []
+    match shared,h with
+    | .cons expected tail,.pi domain codomain => do
+      let rest ← ops.parameter Γ @@COMPARE@@ left
+      let (rs,remaining) ← scanBudget ops limit tail (.ext Γ @@PARAM_CTX@@) @@PARAM_NEXT@@ rest
+      return (.param expected rs,remaining)
+    | .cons _ _,_ => none
+    | .nil,.pi domain codomain => do
+      let rest ← ops.field Γ @@FIELD_CHECK@@ left
+      let (rs,remaining) ← scanBudget ops limit .nil (.ext Γ @@FIELD_CTX@@) @@FIELD_NEXT@@ rest
+      return (.field @@FIELD_ROW@@ rs,remaining)
+    | .nil,h => some (.result h,left)
+
+def scan (ops : Checks) (limit : Nat) (shared : Shared n) (Γ : Ctx n) (t : Tm n) (fuel : Nat) :
+    Option (Row n) := (scanBudget ops limit shared Γ t fuel).map Prod.fst
+
+theorem Row.scope_counts (row : Row n) : row.scope = n+row.paramCount+row.fieldCount := by
+  induction row with
+  | result => simp [scope,paramCount,fieldCount]
+  | param _ _ ih | field _ _ ih => simp [scope,paramCount,fieldCount,ih]; omega
+
+def ParameterEvidence (u : Nat) (ops : Checks) : Prop :=
+  ∀ {n} (Γ : Ctx n) (actual expected : Tm n) fuel left,
+    ops.parameter Γ actual expected fuel = some left → Sorted u Γ expected ∧ Cast u Γ actual expected
+
+def Row.Valid (u : Nat) (Γ : Ctx n) : Row n → Prop
+  | .result t => Sorted u Γ t
+  | .param A rest | .field A rest => Sorted u Γ A ∧ rest.Valid u (.ext Γ A)
+
+-- The budgets on this trace meet at every transition. In particular a result
+-- returns the fuel after the final head observation, even when it contracted beta.
+def endOfFields : Tm n → Prop
+  | .pi _ _ => False
+  | _ => True
+
+inductive Descent (ops : Checks) : {n : Nat} → Shared n → Ctx n → Tm n → Nat → Row n → Nat → Prop where
+  | result (norm : Head.run fuel t [] = some (h,left)) (finished : endOfFields h) : Descent ops .nil Γ t fuel (.result h) left
+  | param (norm : Head.run fuel t [] = some (.pi A B,left))
+      (check : ops.parameter Γ A expected left = some more)
+      (next : Descent ops shared (.ext Γ expected) B more row last) :
+      Descent ops (.cons expected shared) Γ t fuel (.param expected row) last
+  | field (norm : Head.run fuel t [] = some (.pi A B,left))
+      (check : ops.field Γ A left = some more)
+      (next : Descent ops .nil (.ext Γ A) B more row last) :
+      Descent ops .nil Γ t fuel (.field A row) last
+
+theorem cursor_budget_typed {n : Nat} {row : Row n} (ops : Checks) (sound : ParameterEvidence u ops)
+    (limit : Nat) (shared : Shared n) (Γ : Ctx n) (t : Tm n) (typed : Sorted u Γ t)
+    (ok : scanBudget ops limit shared Γ t fuel = some (row,endFuel)) : row.Valid u Γ ∧ row.paramCount=shared.count ∧ Descent ops shared Γ t fuel row endFuel := by
+  induction limit generalizing n fuel endFuel with
+  | zero => contradiction
+  | succ limit ih =>
+    obtain ⟨k,l,typed⟩ := typed
+    cases norm : Head.run fuel t [] with
+    | none => simp [scanBudget,norm] at ok
+    | some p =>
+      obtain ⟨h,left⟩ := p
+      have hs : Sorted u Γ h := ⟨k,l,Head.normalized_typed norm typed⟩
+      cases shared with
+      | nil =>
+        cases h with
+        | pi A B =>
+          obtain ⟨domain,body⟩ := pi_parts hs
+          cases chk : ops.field Γ A left with
+          | none => simp [scanBudget,norm,chk] at ok
+          | some remain =>
+            cases cont : scanBudget ops limit .nil (.ext Γ A) B remain with
+            | none => simp [scanBudget,norm,chk,cont] at ok
+            | some pair =>
+              obtain ⟨rs,last⟩ := pair
+              simp [scanBudget,norm,chk,cont] at ok
+              obtain ⟨rfl,rfl⟩ := ok
+              obtain ⟨valid,count,path⟩ := ih _ _ _ body cont
+              exact ⟨⟨domain,valid⟩,count,.field norm chk path⟩
+        | var | univ | lam | app =>
+          simp [scanBudget,norm] at ok
+          obtain ⟨rfl,rfl⟩ := ok
+          exact ⟨hs,rfl,.result norm trivial⟩
+      | cons expected tail =>
+        cases h with
+        | pi A B =>
+          cases chk : ops.parameter Γ A expected left with
+          | none => simp [scanBudget,norm,chk] at ok
+          | some remain =>
+            obtain ⟨domain,eq⟩ := sound _ _ _ _ _ chk
+            cases cont : scanBudget ops limit tail (.ext Γ expected) B remain with
+            | none => simp [scanBudget,norm,chk,cont] at ok
+            | some pair =>
+              obtain ⟨rs,last⟩ := pair
+              simp [scanBudget,norm,chk,cont] at ok
+              obtain ⟨rfl,rfl⟩ := ok
+              obtain ⟨valid,count,path⟩ := ih _ _ _ (replace_sorted eq (pi_parts hs).2) cont
+              exact ⟨⟨domain,valid⟩,congrArg Nat.succ count,.param norm chk path⟩
+        | var | univ | lam | app => simp [scanBudget,norm] at ok
+
+theorem cursor_typed {n : Nat} {row : Row n} (ops : Checks) (sound : ParameterEvidence u ops)
+    (limit : Nat) (shared : Shared n) (Γ : Ctx n) (t : Tm n) (typed : Sorted u Γ t)
+    (ok : scan ops limit shared Γ t fuel = some row) : row.Valid u Γ := by
+  obtain ⟨⟨r,left⟩,h,eq⟩ := Option.map_eq_some_iff.mp ok
+  change r = row at eq
+  subst row
+  exact (cursor_budget_typed ops sound limit shared Γ t typed h).1
+
+theorem Row.end_sorted (r : Row n) (h : r.Valid u Γ) : Sorted u (r.context Γ) r.head := by
+  induction r with
+  | result => exact h
+  | param _ _ ih | field _ _ ih => exact ih h.2
+
+theorem Row.end_formed (r : Row n) (start : WellFormed u Γ) (h : r.Valid u Γ) :
+    WellFormed u (r.context Γ) := by
+  induction r with
+  | result => exact start
+  | param _ _ ih | field _ _ ih =>
+    obtain ⟨⟨_,_,ty⟩,next⟩ := h
+    exact ih (.ext start ty) next
+
+#print axioms Row.scope_counts
+#print axioms cursor_budget_typed
+#print axioms cursor_typed
+#print axioms Row.end_sorted
+#print axioms Row.end_formed
+end Omega.IndexTyping.Cursor

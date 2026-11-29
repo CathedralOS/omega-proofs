@@ -1,0 +1,217 @@
+use vstd::prelude::*;
+verus! {
+type H=u64;
+type Level=u64;
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum DeclarationKind { Inductive{num_mutual:u32,mutual_index:u32,num_params:u32,num_constructors:u32}, Other }
+fn same_kind(a:DeclarationKind,b:DeclarationKind)->(eq:bool) ensures eq==(a==b) {
+    match (a,b) {
+        (DeclarationKind::Inductive{num_mutual:x,mutual_index:i,num_params:p,num_constructors:c},
+         DeclarationKind::Inductive{num_mutual:y,mutual_index:j,num_params:q,num_constructors:d})=>x==y && i==j && p==q && c==d,
+        (DeclarationKind::Other,DeclarationKind::Other)=>true,_=>false }
+}
+#[derive(Clone,Copy)]
+struct Decl {identity:H, ty:H, kind:DeclarationKind, body:Option<H>, level_arity:u32}
+enum CoreError { InvalidInductiveDeclaration, InductiveSortNotRelevant, InductiveParameterMismatch }
+enum Sort {Type(Level),Strict(Level)}
+enum Term {Pi{domain:H,codomain:H}, Sort(Sort), Other}
+struct Arena {}
+struct Budget {}
+@@CONTEXT@@
+uninterp spec fn sorted(sg:Sig,ar:u32,ctx:Seq<H>,t:H)->Option<Sort>;
+uninterp spec fn sort_term(s:Sort)->H;
+uninterp spec fn converted(sg:Sig,ar:u32,ctx:Seq<H>,a:H,b:H,t:H,retain:bool)->bool;
+uninterp spec fn normal(sg:Sig,t:H)->H;
+uninterp spec fn height(sg:Sig,t:H)->nat;
+uninterp spec fn form(h:H)->Term;
+#[verifier::external_body]
+fn infer_sort(_: &mut Arena,ctx:&Context,t:H,_:&mut Budget)->(r:Result<Sort,CoreError>)
+    ensures r is Ok ==> sorted(ctx.sg,ctx.ar,ctx.domains@,t)==Some(r->Ok_0)
+{unimplemented!()}
+#[verifier::external_body]
+fn insert_sort(_:&mut Arena,s:Sort)->(h:H) ensures h==sort_term(s) {unimplemented!()}
+#[verifier::external_body]
+fn convert_retaining(_:&mut Arena,ctx:&Context,a:H,b:H,t:H,_:&mut Budget,retain:bool)->(r:Result<bool,CoreError>)
+    ensures r==Ok(true) ==> converted(ctx.sg,ctx.ar,ctx.domains@,a,b,t,retain)
+{unimplemented!()}
+#[verifier::external_body]
+fn weak_head_normalize(_:&mut Arena,sg:Sig,t:H,_:&mut Budget)->(r:Result<H,CoreError>)
+    ensures r is Ok ==> r->Ok_0==normal(sg,t) && match form(r->Ok_0) {
+        Term::Pi{codomain,..}=>height(sg,codomain)<height(sg,t), _=>true }
+{unimplemented!()}
+impl Arena {
+    #[verifier::external_body]
+    fn get(&self,h:H)->(v:Term) ensures v==form(h) {unimplemented!()}
+}
+spec fn cursor(sg:Sig,t:H,k:nat)->H decreases k {
+    if k==0 {t} else { let prev=cursor(sg,t,(k-1) as nat);
+        match form(normal(sg,prev)) {Term::Pi{codomain,..}=>codomain,_=>prev} }
+}
+spec fn head(sg:Sig,t:H,k:nat)->Term {form(normal(sg,cursor(sg,t,k)))}
+spec fn binder(sg:Sig,t:H,k:int,d:H)->bool {
+    match head(sg,t,k as nat) {Term::Pi{domain,..}=>domain==d,_=>false}
+}
+proof fn advance(sg:Sig,t:H,k:nat,d:H,next:H)
+    requires head(sg,t,k)==(Term::Pi{domain:d,codomain:next})
+    ensures cursor(sg,t,k+1)==next
+{reveal_with_fuel(cursor,2);}
+spec fn parsed(sg:Sig,ar:u32,t:H,p:Seq<H>,xs:Seq<H>,l:Level,np:usize)->bool {
+    &&& sorted(sg,ar,Seq::empty(),t) is Some
+    &&& p.len()==np
+    &&& forall|i:int| 0<=i<p.len() ==> #[trigger] binder(sg,t,i,p[i])
+    &&& forall|j:int| 0<=j<xs.len() ==> #[trigger] binder(sg,t,p.len()+j,xs[j])
+    &&& head(sg,t,p.len()+xs.len())==Term::Sort(Sort::Type(l))
+}
+fn peel(arena:&mut Arena,signature:Sig,level_arity:u32,inductive_decl:&Decl,np:usize,
+        budget:&mut Budget)->(r:Result<(Vec<H>,Vec<H>,Level),CoreError>)
+    ensures r is Ok ==> parsed(signature,level_arity,inductive_decl.ty,r->Ok_0.0@,r->Ok_0.1@,r->Ok_0.2,np)
+{
+    @@START_PEEL@@
+    loop
+        invariant ctx.sg==signature,ctx.ar==level_arity,ctx.domains@==binders@,
+            current==cursor(signature,inductive_decl.ty,binders.len() as nat),
+            sorted(signature,level_arity,Seq::empty(),inductive_decl.ty) is Some,
+            forall|i:int| 0<=i<binders.len() ==> #[trigger] binder(signature,inductive_decl.ty,i,binders@[i])
+        decreases height(signature,current)
+    {
+        let ghost old=binders@;
+        @@READ@@
+            Term::Pi { domain, codomain } => {
+                @@PI@@
+                proof {
+                    advance(signature,inductive_decl.ty,old.len(),domain,codomain);
+                    assert forall|i:int| 0<=i<binders.len() implies #[trigger] binder(signature,inductive_decl.ty,i,binders@[i]) by {
+                        if i<old.len() {assert(binders@[i]==old[i]);}
+                    }
+                }
+            }
+            @@SORT@@ => {
+                @@PARTITION@@
+                assert forall|j:int| 0<=j<index_types.len() implies #[trigger] binder(signature,inductive_decl.ty,binders.len()+j,index_types@[j]) by {
+                    assert(old[binders.len()+j]==index_types@[j]);
+                }
+                @@RETURN@@
+            }
+            @@REJECT@@
+        }
+    }
+}
+spec fn agrees(sg:Sig,ar:u32,params:Seq<H>,actual:Seq<H>,i:int)->bool {
+    let prefix=params.take(i);
+    let s=sorted(sg,ar,prefix,params[i]);
+    &&& s is Some
+    &&& converted(sg,ar,prefix,actual[i],params[i],sort_term(s->Some_0),false)
+}
+fn uniform(arena:&mut Arena,signature:Sig,level_arity:u32,param_types:&[H],params_m:&[H],
+        budget:&mut Budget)->(r:Result<(),CoreError>)
+    requires param_types.len()==params_m.len()
+    ensures r is Ok ==> forall|i:int| 0<=i<param_types.len() ==> #[trigger] agrees(signature,level_arity,param_types@,params_m@,i)
+{
+    @@COMPARE_CTX@@
+    assert(param_types@.take(0)=~=Seq::<H>::empty());
+    let mut i=0usize;
+    while i<param_types.len()
+        invariant param_types.len()==params_m.len(),i<=param_types.len(),ctx.sg==signature,ctx.ar==level_arity,
+            ctx.domains@==param_types@.take(i as int),
+            forall|j:int| 0<=j<i ==> #[trigger] agrees(signature,level_arity,param_types@,params_m@,j)
+        decreases param_types.len()-i
+    {
+        let expected_param=param_types[i];
+        let actual_param=params_m[i];
+        @@COMPARE@@
+        assert(agrees(signature,level_arity,param_types@,params_m@,i as int));
+        assert(ctx.domains@=~=param_types@.take((i+1) as int));
+        i+=1;
+    }
+    Ok(())
+}
+spec fn telescope(d:Decl,sg:Sig,ar:u32,m:int,np:u32,p:Seq<H>,xs:Seq<H>,l:Level,actual:Seq<H>)->bool {
+    &&& parsed(sg,ar,d.ty,actual,xs,l,np as usize)
+    &&& if m==0 {actual==p} else {forall|j:int| 0<=j<p.len() ==> #[trigger] agrees(sg,ar,p,actual,j)}
+}
+spec fn admitted(d:Decl,sg:Sig,ar:u32,m:int,nm:u32,np:u32,nc:u32,p:Seq<H>,xs:Seq<H>,l:Level)->bool {
+    &&& d.kind==(DeclarationKind::Inductive{num_mutual:nm,mutual_index:m as u32,num_params:np,num_constructors:nc})
+    &&& d.body is None && d.level_arity==ar
+    &&& exists|actual:Seq<H>| #[trigger] telescope(d,sg,ar,m,np,p,xs,l,actual)
+}
+struct Output {params:Vec<H>, indices:Vec<Vec<H>>, levels:Vec<Level>, counts:Vec<usize>, signature:Sig}
+#[verifier::rlimit(25)]
+fn families(arena:&mut Arena,initial:Sig,declarations:&[Decl],position:usize,num_mutual:u32,
+    num_params:u32,num_constructors:u32,budget:&mut Budget)->(r:Result<Output,CoreError>)
+    requires num_mutual>0,position+num_mutual<=declarations.len(),initial.rows@==declarations@.take(position as int)
+    ensures r is Ok ==> {
+        let o=r->Ok_0;
+        &&& o.params.len()==num_params && o.indices.len()==num_mutual && o.levels.len()==num_mutual && o.counts.len()==num_mutual
+        &&& o.signature.rows@==initial.rows@+declarations@.subrange(position as int,position+num_mutual)
+        &&& o.signature.metadata==initial.metadata
+        &&& forall|m:int| 0<=m<num_mutual ==>
+            #[trigger] admitted(declarations@[position+m],initial,declarations@[position as int].level_arity,m,
+                num_mutual,num_params,num_constructors,o.params@,o.indices@[m]@,o.levels@[m]) && o.counts@[m]==o.indices@[m].len()
+    }
+{
+    let nm=num_mutual as usize;
+    let mut signature=initial;
+    @@SIZES@@
+    @@EMPTY@@
+    let mut m=0usize;
+    while m<nm
+        invariant m<=nm,nm==num_mutual,nm>0,np==num_params,position+nm<=declarations.len(),signature==initial,
+            level_arity==declarations@[position as int].level_arity, all_index_types.len()==m,inductive_levels.len()==m,
+            m>0 ==> param_types.len()==np,
+            forall|j:int| 0<=j<m ==> #[trigger] admitted(declarations@[position+j],initial,level_arity,j,
+                num_mutual,num_params,num_constructors,param_types@,all_index_types@[j]@,inductive_levels@[j])
+        decreases nm-m
+    {
+        @@HEADER@@
+        let (params_m,index_types_m,level_m)=peel(arena,signature,level_arity,inductive_decl,np,budget)?;
+        let ghost actual=params_m@;
+        let ghost old_params=param_types@;
+        @@IF_FIRST@@
+            @@FIRST@@
+        } else {
+            uniform(arena,signature,level_arity,&param_types,&params_m,budget)?;
+        }
+        let ghost old_ix=all_index_types@;
+        let ghost old_levels=inductive_levels@;
+        @@PUBLISH@@
+        proof {
+            assert(parsed(initial,level_arity,inductive_decl.ty,actual,all_index_types@[m as int]@,inductive_levels@[m as int],np));
+            assert(inductive_decl.kind==(DeclarationKind::Inductive{num_mutual,mutual_index:m as u32,num_params,num_constructors}));
+            assert(inductive_decl.body is None && inductive_decl.level_arity==level_arity);
+            assert(if m==0 {actual==param_types@} else {forall|j:int| 0<=j<param_types.len() ==>
+                #[trigger] agrees(initial,level_arity,param_types@,actual,j)});
+            assert(telescope(*inductive_decl,initial,level_arity,m as int,num_params,param_types@,
+                all_index_types@[m as int]@,inductive_levels@[m as int],actual));
+            assert(admitted(*inductive_decl,initial,level_arity,m as int,num_mutual,num_params,num_constructors,
+                param_types@,all_index_types@[m as int]@,inductive_levels@[m as int]));
+            assert forall|j:int| 0<=j<m+1 implies #[trigger] admitted(declarations@[position+j],initial,level_arity,j,
+                num_mutual,num_params,num_constructors,param_types@,all_index_types@[j]@,inductive_levels@[j]) by {
+                if j<m {assert(old_params==param_types@ && old_ix[j]==all_index_types@[j] && old_levels[j]==inductive_levels@[j]);}
+            }
+        }
+        m+=1;
+    }
+    let mut index_counts:Vec<usize>=Vec::new();
+    let mut j=0usize;
+    while j<all_index_types.len()
+        invariant j==index_counts.len(),j<=all_index_types.len(),
+            forall|k:int| 0<=k<j ==> #[trigger] index_counts@[k]==all_index_types@[k].len()
+        decreases all_index_types.len()-j
+    {
+        index_counts.push(@@COUNT@@);
+        j+=1;
+    }
+    let mut m=0usize;
+    assert(initial.rows@+declarations@.subrange(position as int,position as int)=~=initial.rows@);
+    while m<nm
+        invariant nm==num_mutual,m<=nm,position+nm<=declarations.len(),signature.metadata==initial.metadata,
+            signature.rows@==initial.rows@+declarations@.subrange(position as int,position+m)
+        decreases nm-m
+    {
+        @@APPEND@@
+        assert(signature.rows@=~=initial.rows@+declarations@.subrange(position as int,position+m+1));
+        m+=1;
+    }
+    Ok(Output{params:param_types,indices:all_index_types,levels:inductive_levels,counts:index_counts,signature})
+}
+}

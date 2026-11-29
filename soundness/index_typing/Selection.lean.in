@@ -1,0 +1,205 @@
+import Cursor
+import Declared
+import ParamAgreement
+
+namespace Omega.IndexTyping.Selection
+open Omega.Dependent Omega.IndexTyping.Cursor
+
+-- Rust appends as it descends from the last operand to the first.
+def unwind (t : Tm n) (seen : List (Tm n)) : Tm n × List (Tm n) :=
+  match t with
+  | .app f a => unwind @@NEXT@@ (seen ++ [@@ARG@@])
+  | h => (h,@@REVERSE@@)
+
+theorem unwind_focus (t : Tm n) (seen : List (Tm n)) : unwind t seen = Head.focus t seen.reverse := by
+  induction t with
+  | app f a ih _ => simpa [unwind,Head.focus] using ih (seen := seen++[a])
+  | var | univ | pi | lam => rfl
+
+def uniforms (np depth : Nat) : (p fuel : Nat) → List (Tm n) → Option Nat
+  | _,fuel,[] => some fuel
+  | p,fuel,x::xs => do
+    let (.var i,left) ← Head.run fuel x [] | none
+    if i.val = (@@EXPECTED@@) % 2^32 then uniforms np depth (p+1) left xs else none
+
+theorem uniforms_exact (xs : List (Tm n)) (fits : depth+np ≤ 2^32) (size : p+xs.length ≤ np)
+    (ok : uniforms np depth p fuel xs = some left) (j : Fin xs.length) :
+    ∃ (budget remaining : Nat) (i : Fin n), Head.run budget xs[j] [] = some (.var i,remaining) ∧
+      i.val = depth+(np-1-(p+j.val)) := by
+  induction xs generalizing p fuel with
+  | nil => exact Fin.elim0 j
+  | cons x xs ih =>
+    cases hx : Head.run fuel x [] with
+    | none => simp [uniforms,hx] at ok
+    | some pair =>
+      obtain ⟨h,rem⟩ := pair
+      cases h with
+      | var i =>
+        simp [uniforms,hx] at ok
+        obtain ⟨hi,tail⟩ := ok
+        have small : depth + (np-1-p) < 2^32 := by simp at size; omega
+        rw [Nat.mod_eq_of_lt small] at hi
+        refine Fin.cases ?_ (fun k => ?_) j
+        · exact ⟨_,_,i,hx,by simpa using hi⟩
+        · obtain ⟨b,l,v,hv,eq⟩ := ih (p := p+1) (by simp at size; omega) tail k
+          exact ⟨b,l,v,hv,by change v.val = depth+(np-1-(p+(k.val+1))); omega⟩
+      | univ | app | lam | pi => simp [uniforms,hx] at ok
+
+-- A successful prefix spends each argument's remaining budget on its successor.
+inductive UniformSteps (np depth : Nat) : Nat → Nat → List (Tm n) → Nat → Prop where
+  | nil : UniformSteps np depth p fuel [] fuel
+  | cons (observed : Head.run fuel t [] = some (.var i,left))
+      (ordinal : i.val = depth+(np-1-p)) (rest : UniformSteps np depth (p+1) left xs last) :
+      UniformSteps np depth p fuel (t::xs) last
+
+theorem uniforms_trace (xs : List (Tm n)) (fits : depth+np ≤ 2^32) (size : p+xs.length ≤ np)
+    (ok : uniforms np depth p fuel xs = some left) : UniformSteps np depth p fuel xs left := by
+  induction xs generalizing p fuel with
+  | nil => simp [uniforms] at ok; exact ok ▸ .nil
+  | cons x xs ih =>
+    cases hx : Head.run fuel x [] with
+    | none => simp [uniforms,hx] at ok
+    | some pair =>
+      obtain ⟨h,remain⟩ := pair
+      cases h with
+      | var i =>
+        simp [uniforms,hx] at ok
+        obtain ⟨position,tail⟩ := ok
+        have small : depth+(np-1-p) < 2^32 := by simp at size; omega
+        rw [Nat.mod_eq_of_lt small] at position
+        exact .cons hx position (ih (by simp at size; omega) tail)
+      | univ | app | lam | pi => simp [uniforms,hx] at ok
+
+structure Stored (n : Nat) where
+  parameters : List (Tm n)
+  indices : List (Tm n)
+  left : Nat
+
+-- The family has been resolved to a declaration in the ambient signature
+-- context. The original parameters are retained as proof evidence. Rust
+-- publishes only the index suffix after the separate positivity check.
+def select (family : Fin n) (np ni depth fuel : Nat) (t : Tm n) : Option (Stored n) := do
+  let (h,args) := unwind t []
+  let .var i := h | none
+  if i ≠ family ∨ args.length ≠ np+ni then none else
+    let left ← uniforms np depth 0 fuel (args.take @@TAKE@@)
+    return ⟨args.take np, args.drop @@DROP@@, left⟩
+
+structure Facts (family : Fin n) (np ni depth : Nat) (t : Tm n) (r : Stored n) : Prop where
+  term : (r.parameters++r.indices).foldl Tm.app (.var family) = t
+  paramCount : r.parameters.length = np
+  indexCount : r.indices.length = ni
+  normalized : ∀ j : Fin r.parameters.length, ∃ (budget left : Nat) (i : Fin n),
+    Head.run budget r.parameters[j] [] = some (.var i,left) ∧ i.val = depth+(np-1-j.val)
+
+theorem selection_trace (family : Fin n) (np ni depth fuel : Nat) (t : Tm n)
+    (fits : depth+np ≤ 2^32) (ok : select family np ni depth fuel t = some r) :
+    Facts family np ni depth t r ∧ UniformSteps np depth 0 fuel r.parameters r.left := by
+  have spine := Head.focus_term t []
+  cases hr : unwind t [] with
+  | mk h xs =>
+    have focus : Head.focus t [] = (h,xs) := by simpa [unwind_focus] using hr
+    rw [focus] at spine
+    cases h with
+    | var k =>
+      simp only [select,hr] at ok
+      split at ok
+      next => contradiction
+      next cond =>
+        simp at cond
+        obtain ⟨rfl,count⟩ := cond
+        cases params : uniforms np depth 0 fuel (xs.take np) with
+        | none => simp [params] at ok
+        | some left =>
+          simp [params] at ok
+          subst r
+          have size : (xs.take np).length = np := by simp [count]
+          refine ⟨⟨by simpa using spine,size,by simp [count],?_⟩,uniforms_trace _ fits (by simp [size]) params⟩
+          intro j
+          simpa using uniforms_exact _ fits (by simp [size]) params j
+    | univ | app | lam | pi => simp [select,hr] at ok
+
+-- Every index derives its declared dependent type from the initial sort
+-- judgment. The observed Pi layers record shapes and conversions, never
+-- typing judgments for the argument whose type we recover.
+theorem selection_exact (family : Fin n) (np ni depth fuel : Nat) (t : Tm n)
+    (fits : depth+np ≤ 2^32) (ok : select family np ni depth fuel t = some r) :
+    Facts family np ni depth t r := (selection_trace _ _ _ _ _ _ fits ok).1
+
+theorem Facts.parameter_runs {r : Stored n} {t : Tm n} {family : Fin n} (facts : Facts family np ni depth t r) (scope : depth+r.parameters.length ≤ n) :
+    ∀ i : Fin r.parameters.length, ∃ fuel left,
+      Head.run fuel r.parameters[i] [] = some (ParamAgreement.parameter depth scope i,left) := by
+  intro i
+  obtain ⟨f,l,v,run,position⟩ := facts.normalized i
+  refine ⟨f,l,?_⟩
+  have ordinal : v = ⟨depth+(r.parameters.length-1-i.val),by omega⟩ := by
+    apply Fin.ext
+    simpa only [facts.paramCount] using position
+  simpa only [ParamAgreement.parameter,ordinal] using run
+
+theorem parsed_index {row : Row n} {r : Stored row.scope} {P A : Tm row.scope}
+    {B : Tm (row.scope+1)} (typed : Context.Sorted u Γ t)
+    (sound : ParameterEvidence u ops) (parsed : scan ops limit shared Γ t fuel = some row)
+    (family : Fin row.scope) (matchHead : select family np ni depth remaining row.head = some r)
+    (fits : depth+np ≤ 2^32) (j : Nat) (inBounds : j < r.indices.length)
+    (layers : Declared.Layers ((row.context Γ).get family) (r.parameters ++ r.indices.take j) P)
+    (next : Cast u (row.context Γ) P (.pi A B)) :
+    HasType u (row.context Γ) r.indices[j] A ∧
+    HasType u (row.context Γ) (.app ((r.parameters++r.indices.take j).foldl Tm.app (.var family)) r.indices[j])
+      (plug r.indices[j] B) := by
+  have form := row.end_sorted (cursor_typed _ sound _ _ _ _ typed parsed)
+  obtain ⟨k,l,judgment⟩ := form
+  rw [← (selection_exact _ _ _ _ _ _ fits matchHead).term] at judgment
+  obtain ⟨_,_,selected,applied,_⟩ := Declared.declared_index family judgment j inBounds layers next
+  exact ⟨selected,applied⟩
+
+-- The raw selector receives the shared telescope length, the number of fields
+-- actually peeled and the remaining fuel of that same successful descent.
+theorem parsed_selection {row : Row n} {r : Stored row.scope} {shared : Shared n} {Γ : Ctx n} {t : Tm n} (typed : Context.Sorted u Γ t)
+    (sound : ParameterEvidence u ops) (parsed : scanBudget ops limit shared Γ t fuel = some (row,left))
+    (family : Fin row.scope)
+    (matchHead : select family shared.count ni row.fieldCount left row.head = some r)
+    (fits : row.fieldCount+shared.count ≤ 2^32) :
+    row.paramCount=shared.count ∧ Descent ops shared Γ t fuel row left ∧
+    Facts family shared.count ni row.fieldCount row.head r ∧
+    UniformSteps shared.count row.fieldCount 0 left r.parameters r.left := by
+  obtain ⟨_,count,descent⟩ := cursor_budget_typed _ sound _ _ _ _ typed parsed
+  exact ⟨count,descent,selection_trace _ _ _ _ _ _ fits matchHead⟩
+
+def priorAt (r : Stored n) (j : Nat) (atIndex : j < r.indices.length) (i : Fin j) : Tm n :=
+  r.indices[i.val]'(by omega)
+
+-- The declared next Pi exposes the domain instantiated with the actual
+-- parameter expressions. The typing derivation therefore remains at that
+-- domain. Congruence relates it to the same template at the checked variables.
+theorem parsed_canonical_index {row : Row n} {P : Tm row.scope} {B : Tm (row.scope+1)} {r : Stored row.scope} {shared : Shared n} {Γ : Ctx n} {t : Tm n} (typed : Context.Sorted u Γ t)
+    (sound : ParameterEvidence u ops) (parsed : scanBudget ops limit shared Γ t fuel = some (row,left))
+    (family : Fin row.scope)
+    (matchHead : select family shared.count ni row.fieldCount left row.head = some r)
+    (fits : row.fieldCount+shared.count ≤ 2^32) (j : Nat) (inBounds : j < r.indices.length)
+    (ambient : Sub m row.scope) (D : Tm (m+r.parameters.length+j))
+    (layers : Declared.Layers ((row.context Γ).get family) (r.parameters ++ r.indices.take j) P)
+    (next : Cast u (row.context Γ) P
+        (.pi (sub (ParamAgreement.prefixEnv ambient (fun i => r.parameters[i]) (priorAt r j inBounds)) D) B)) :
+    ∃ scope : row.fieldCount+r.parameters.length ≤ row.scope,
+      ParamAgreement.TypedModulo u (row.context Γ) r.indices[j]
+        (sub (ParamAgreement.prefixEnv ambient (ParamAgreement.parameter row.fieldCount scope) (priorAt r j inBounds)) D) := by
+  obtain ⟨count,_,facts,_⟩ := parsed_selection typed sound parsed family matchHead fits
+  have scope : row.fieldCount+r.parameters.length ≤ row.scope := by
+    rw [facts.paramCount,←count,row.scope_counts]
+    omega
+  have short : scan ops limit shared Γ t fuel = some row := by simp [scan,parsed]
+  obtain ⟨arg,_⟩ := parsed_index typed sound short family matchHead fits j inBounds layers next
+  exact ⟨scope,ParamAgreement.typed_canonical_index ambient (fun i => r.parameters[i]) (priorAt r j inBounds)
+    row.fieldCount scope (facts.parameter_runs scope) 0 D (row.context Γ) r.indices[j] arg⟩
+
+#print axioms uniforms_trace
+#print axioms selection_trace
+#print axioms Facts.parameter_runs
+#print axioms parsed_selection
+#print axioms parsed_canonical_index
+#print axioms unwind_focus
+#print axioms uniforms_exact
+#print axioms selection_exact
+#print axioms parsed_index
+end Omega.IndexTyping.Selection
