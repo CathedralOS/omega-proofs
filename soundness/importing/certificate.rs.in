@@ -1,0 +1,65 @@
+verus! {
+type TermHandle=H;
+#[derive(Copy,Clone)]
+@@KIND@@
+#[derive(Copy,Clone)]
+@@DECL@@
+struct Certificate {
+    signature:Vec<Declaration>,level_arity:u32,context:Vec<H>,term:H,expected:H,
+}
+struct DeclView {kind:DeclarationKind,arity:u32,ty:int,body:Option<int>}
+struct Judgment {signature:Seq<DeclView>,arity:u32,context:Seq<int>,term:int,expected:int}
+spec fn declaration(d:Declaration,denote:spec_fn(H)->int)->DeclView {
+    DeclView{kind:d.kind,arity:d.level_arity,ty:denote(d.ty),
+        body:match d.body {Some(h)=>Some(denote(h)),None=>None}}
+}
+spec fn view(c:&Certificate,denote:spec_fn(H)->int)->Judgment {
+    Judgment{signature:c.signature@.map_values(|d:Declaration| declaration(d,denote)),
+        arity:c.level_arity,context:c.context@.map_values(denote),
+        term:denote(c.term),expected:denote(c.expected)}
+}
+#[verifier::loop_isolation(false)]
+fn certificate_from(source:Source,c:&Certificate,by_syntax:&mut Intern)->(r:Result<Certificate,()>)
+    requires interns(old(by_syntax)@),hash_map_inv(&*old(by_syntax)),obeys_key_model::<H>(),authenticated(source),
+    ensures r matches Ok(result) ==> view(&result,|h:H|dest(h)) == view(c,|h:H|origin(source,h)) &&
+        interns(final(by_syntax)@) && hash_map_inv(&*final(by_syntax)),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let mut local=Local::new();
+    let mut signature=Vec::new();
+    let mut context=Vec::new();
+    let ghost from=|h:H|origin(source,h);
+    let ghost to=|h:H|dest(h);
+    let mut i=0usize;
+    while i<c.signature.len()
+        invariant i<=c.signature.len(),signature.len()==i,
+            forall|j:int| 0<=j<i ==> declaration(#[trigger] signature@[j],to)==declaration(c.signature@[j],from),
+            local_ok(source,local@),interns(by_syntax@),hash_map_inv(&local),hash_map_inv(&*by_syntax),
+        decreases c.signature.len()-i,
+    {
+        let d=&c.signature[i];
+        let ty=term(source,@@TY@@,&mut local,by_syntax)?;
+        let body=match d.body {None=>None,Some(b)=>Some(term(source,@@BODY@@,&mut local,by_syntax)?)};
+        signature.push(Declaration{level_arity:@@DECL_ARITY@@,kind:@@DECL_KIND@@,ty,body});
+        i+=1;
+    }
+    let mut i=0usize;
+    while i<c.context.len()
+        invariant i<=c.context.len(),context.len()==i,
+            forall|j:int| 0<=j<i ==> dest(#[trigger] context@[j])==origin(source,c.context@[j]),
+            local_ok(source,local@),interns(by_syntax@),hash_map_inv(&local),hash_map_inv(&*by_syntax),
+        decreases c.context.len()-i,
+    {
+        let binding=c.context[i];
+        let result=term(source,@@BINDING@@,&mut local,by_syntax)?;
+        context.push(result);
+        i+=1;
+    }
+    let proof=term(source,@@PROOF@@,&mut local,by_syntax)?;
+    let expected=term(source,@@EXPECTED@@,&mut local,by_syntax)?;
+    let result=Certificate{signature,level_arity:@@ARITY@@,context,term:proof,expected};
+    assert(view(&result,to).signature =~= view(c,from).signature);
+    assert(view(&result,to).context =~= view(c,from).context);
+    Ok(result)
+}
+}

@@ -1,0 +1,69 @@
+type Level=u32;
+#[derive(Clone,Copy)]
+@@REMAPPING@@
+enum Term {Variable(u32), Other}
+struct TermArena {}
+impl TermArena {
+    #[verifier::external_body]
+    fn node(&self,h:TermHandle)->(out:&Term)
+        ensures match head(h) {
+            Head::Variable(i)=>*out==Term::Variable(i), Head::Other(_)=>*out==Term::Other,
+        },
+    {unimplemented!()}
+    #[verifier::external_body]
+    fn insert(&mut self,t:Term)->(out:TermHandle)
+        requires t is Variable,
+        ensures meaning(out)==Tree::Var(t->Variable_0 as nat),
+    {unimplemented!()}
+}
+#[verifier::external_body]
+fn required_bindings(h:TermHandle)->(out:Option<u32>)
+    ensures out matches Some(n) ==> closed(meaning(h),n as nat),
+{unimplemented!()}
+
+fn preserves(shift_amount:u32,h:TermHandle,scope:u32)->(out:bool)
+    ensures out ==> meaning(h)==wanted(shift_amount,h,scope),
+{
+    match required_bindings(h) {
+        Some(required)=>{
+            if @@THRESHOLD@@ {
+                proof {closed_lift(meaning(h),scope as nat,shift_amount as nat,required as nat);}
+                true
+            } else {false}
+        },
+        None=>false,
+    }
+}
+impl Remapping<'_> {
+    fn leaf(self,arena:&mut TermArena,term:TermHandle,scope:u32)->(r:Result<TermHandle,u32>)
+        requires self is Shift,arena_shape(),edges(term).len()==0,
+            fits(meaning(term),scope as nat,self->Shift_amount as nat),
+        ensures r matches Ok(out) && meaning(out)==wanted(self->Shift_amount,term,scope),
+    {
+        proof {
+            assert(path_fits(meaning(term),scope as nat,self->Shift_amount as nat,seq![]));
+            if head(term) is Other {
+                let xs=meaning(term)->Node_1;
+                assert(xs =~= Seq::<(nat,Tree)>::empty());
+                assert(closed(meaning(term),0));
+                closed_lift(meaning(term),scope as nat,self->Shift_amount as nat,0);
+            }
+        }
+        match (self,arena.node(term)) {
+            @@SHIFT_ARM@@
+            @@FALLBACK@@
+        }
+    }
+    fn child_scope(self,scope:u32,binders:u32)->(r:u32)
+        requires self is Shift,scope as nat+binders<=u32::MAX,
+        ensures r as nat == scope as nat+binders,
+    @@CHILD@@
+}
+fn leaf(shift_amount:u32,h:TermHandle,d:u32)->(r:Result<TermHandle,u32>)
+    requires arena_shape(),edges(h).len()==0,fits(meaning(h),d as nat,shift_amount as nat),
+    ensures r matches Ok(out) && meaning(out)==wanted(shift_amount,h,d),
+{ Remapping::Shift{amount:shift_amount}.leaf(&mut TermArena{},h,d) }
+fn child_scope(shift_amount:u32,d:u32,b:u32)->(r:u32)
+    requires d as nat+b<=u32::MAX,
+    ensures r==depth(d,b),
+{ Remapping::Shift{amount:shift_amount}.child_scope(d,b) }

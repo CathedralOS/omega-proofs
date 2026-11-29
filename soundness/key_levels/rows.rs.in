@@ -1,0 +1,153 @@
+use std::convert::Infallible;
+@@CLONE_PROOF@@
+
+spec fn sort_level(s:Sort) -> Level {
+    match s { Sort::Type(x) | Sort::Strict(x) => x }
+}
+spec fn sort_bytes(s:Sort) -> Seq<u8> {
+    seq![match s {Sort::Type(_)=>1u8,Sort::Strict(_)=>2u8}] + wire(&sort_level(s))
+}
+proof fn read_prefix(bytes:Seq<u8>,offset:int,prefix:Seq<u8>,tail:Seq<u8>)
+    requires 0<=offset<=bytes.len(), bytes.skip(offset)==prefix+tail,
+    ensures offset+prefix.len()<=bytes.len(), bytes.subrange(offset,offset+prefix.len())==prefix,
+        bytes.skip(offset+prefix.len())==tail,
+{
+    broadcast use {vstd::seq::group_seq_axioms, vstd::seq_lib::group_seq_properties};
+    assert(bytes.skip(offset).len()==bytes.len()-offset);
+    assert(bytes.subrange(offset,offset+prefix.len()) =~= prefix);
+    assert(bytes.skip(offset+prefix.len()) =~= tail);
+}
+impl Sort {
+    fn level(&self) -> (result:Level)
+        ensures result == sort_level(*self),
+    @@LEVEL_ACCESSOR@@
+}
+fn encode_sort(writer:&mut Writer,sort:Sort) -> (res:Result<(),CodecError>)
+    ensures res.is_ok(), final(writer).bytes@ == old(writer).bytes@ + sort_bytes(sort),
+@@ENCODE_SORT@@
+fn decode_sort(reader:&mut Reader,Ghost(expected):Ghost<Sort>,Ghost(tail):Ghost<Seq<u8>>) -> (res:Result<Sort,CodecError>)
+    requires old(reader).offset <= old(reader).bytes.len(), unread(old(reader)) == sort_bytes(expected)+tail,
+    ensures res==Ok(expected), final(reader).bytes==old(reader).bytes, final(reader).offset <= final(reader).bytes.len(),
+        unread(final(reader))==tail,
+@@DECODE_SORT@@
+
+spec fn argument_bytes(xs:Seq<Level>) -> Seq<u8>
+    decreases xs.len(),
+{
+    if xs.len()==0 {seq![]} else {wire(&xs.first())+argument_bytes(xs.skip(1))}
+}
+proof fn argument_size(xs:Seq<Level>)
+    ensures argument_bytes(xs).len()>=xs.len(),
+    decreases xs.len(),
+{
+    if xs.len()>0 {prefix_shape(&xs.first()); argument_size(xs.skip(1));}
+}
+proof fn argument_step(xs:Seq<Level>, i:int)
+    requires 0<=i<xs.len(),
+    ensures argument_bytes(xs.skip(i)) == wire(&xs[i])+argument_bytes(xs.skip(i+1)),
+{
+    assert(xs.skip(i).skip(1) =~= xs.skip(i+1));
+    assert(xs.skip(i).first()==xs[i]);
+}
+
+impl Writer {
+    fn len(&mut self,label:&'static str,len:usize)->(res:Result<(),CodecError>)
+        requires len<=u32::MAX,
+        ensures res.is_ok(), final(self).bytes@==old(self).bytes@+le(len as u32),
+    @@LEN@@
+}
+impl<'a> Reader<'a> {
+    fn remaining(&self)->(n:usize)
+        requires self.offset<=self.bytes.len(),
+        ensures n==unread(self).len(),
+    @@REMAINING@@
+    fn count(&mut self)->(res:Result<u32,CodecError>)
+        requires old(self).offset as int+4<=old(self).bytes.len(),
+        ensures res==Ok(word(old(self).bytes@.subrange(old(self).offset as int,old(self).offset+4))),
+            final(self).bytes==old(self).bytes, final(self).offset==old(self).offset+4,
+    @@COUNT@@
+}
+fn bounded_count(reader:&mut Reader,min_element_bytes:usize,Ghost(n):Ghost<u32>,Ghost(tail):Ghost<Seq<u8>>)
+    ->(res:Result<usize,CodecError>)
+    requires old(reader).offset<=old(reader).bytes.len(), unread(old(reader))==le(n)+tail,
+        min_element_bytes==1, n<=tail.len(),
+    ensures res==Ok(n as usize), final(reader).bytes==old(reader).bytes,
+        final(reader).offset==old(reader).offset as int+4, unread(final(reader))==tail, final(reader).offset<=final(reader).bytes.len(),
+@@BOUNDED@@
+
+#[verifier::loop_isolation(false)]
+#[verifier::rlimit(32)]
+fn decode_counted(reader:&mut Reader,Ghost(xs):Ghost<Seq<Level>>,Ghost(tail):Ghost<Seq<u8>>) ->(res:Result<Vec<Level>,CodecError>)
+    requires old(reader).offset<=old(reader).bytes.len(), xs.len()<=u32::MAX,
+        unread(old(reader))==le(xs.len() as u32)+argument_bytes(xs)+tail,
+    ensures res.is_ok(), res.unwrap()@==xs, final(reader).bytes==old(reader).bytes,
+        final(reader).offset<=final(reader).bytes.len(), unread(final(reader))==tail,
+@@COUNTED@@
+
+enum Term {Sort(Sort),Constant {declaration:u32,levels:Vec<Level>}}
+spec fn row(t:Term) -> Seq<u8> {
+    match t {
+        Term::Sort(s)=> seq![2u8]+sort_bytes(s),
+        Term::Constant{declaration,levels}=> seq![20u8]+le(declaration)+le(levels.len() as u32)+argument_bytes(levels@),
+    }
+}
+spec fn fits_wire(t:Term) -> bool {
+    match t {Term::Constant{levels,..}=> levels.len()<=u32::MAX, _=>true}
+}
+spec fn same_row(t:Term,u:Term) -> bool {
+    match (t,u) {
+        (Term::Sort(a),Term::Sort(b))=>a==b,
+        (Term::Constant{declaration:d,levels:a},Term::Constant{declaration:e,levels:b})=>d==e && a@==b@,
+        _=>false,
+    }
+}
+
+#[verifier::loop_isolation(false)]
+fn encode_row(node:&mut Writer,term:Term)->(res:Result<(),CodecError>)
+    requires fits_wire(term),
+    ensures res.is_ok(), final(node).bytes@==old(node).bytes@+row(term),
+{
+    let ghost original=node.bytes@;
+    match term {
+        @@SORT_ARM@@
+        @@CONST_ARM@@
+    }
+    Ok(())
+}
+fn decode_row(reader:&mut Reader,Ghost(expected):Ghost<Term>,Ghost(tail):Ghost<Seq<u8>>)->(res:Result<Term,CodecError>)
+    requires fits_wire(expected), old(reader).offset<=old(reader).bytes.len(), unread(old(reader))==row(expected)+tail,
+    ensures res.is_ok(), same_row(res.unwrap(),expected), final(reader).bytes==old(reader).bytes,
+        unread(final(reader))==tail, final(reader).offset<=final(reader).bytes.len(),
+{
+    broadcast use {vstd::seq::group_seq_axioms, vstd::seq_lib::group_seq_properties};
+    proof {lemma_auto_spec_u32_to_from_le_bytes(); match expected {
+        Term::Sort(s)=>{}, Term::Constant{..}=>{},
+    } }
+    let ghost offset=reader.offset;
+    assert(unread(reader)[0]==row(expected)[0]);
+    let tag=reader.u8()?;
+    assert(tag==row(expected)[0]);
+    Ok(match tag {
+        @@READ_SORT@@
+        @@READ_CONST@@
+        tag => return Err(CodecError::InvalidTag("MathematicalTerm",tag)),
+    })
+}
+
+fn roundtrip(node:&mut Writer,term:Term,suffix:&[u8])->(res:Result<Term,CodecError>)
+    requires fits_wire(term), old(node).bytes.len() as int+row(term).len()+suffix.len()<=usize::MAX,
+    ensures final(node).bytes@==old(node).bytes@+row(term)+suffix@,
+        res.is_ok() && same_row(res.unwrap(),term),
+{
+    broadcast use {vstd::seq::group_seq_axioms, vstd::seq_lib::group_seq_properties};
+    let ghost expected=term;
+    let offset=node.bytes.len();
+    encode_row(node,term)?;
+    let end=node.bytes.len();
+    node.bytes(suffix);
+    let reader=&mut Reader{bytes:node.bytes.as_slice(),offset};
+    assert(unread(reader) =~= row(expected)+suffix@);
+    let result=decode_row(reader,Ghost(expected),Ghost(suffix@))?;
+    assert(reader.offset==end);
+    Ok(result)
+}

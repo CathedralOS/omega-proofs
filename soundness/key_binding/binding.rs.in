@@ -1,0 +1,60 @@
+verus! {
+
+spec fn requested(actual:ProofTerm, source:Seq<char>, wanted:Judgment, grants:Set<u32>)->bool {
+    match actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{type_identity,certificate}=> match structural_read(certificate@) {
+            None=>false,
+            Some(witness)=>{
+                &&& type_identity@==source
+                &&& wanted.arity==0 && wanted.context.len()==0
+                &&& carrier(witness)==wanted
+                &&& formed_signature(wanted.signature)
+                &&& derives(wanted.signature,wanted.arity,wanted.context,witness.term,wanted.expected)
+                &&& forall|i:u32| #[trigger] dependencies(witness).contains(i) ==> grants.contains(i)
+            }
+        }
+    }
+}
+
+proof fn exact_request(actual:ProofTerm, source:Seq<char>, key:Seq<u8>, wanted:Judgment, grants:Set<u32>)
+    requires authorized(actual,source,key,grants), structural_read(key)==Some(wanted),
+    ensures requested(actual,source,wanted,grants),
+{
+    if let ProofTerm::Mathematical{certificate,..}=actual {
+        if let Some(witness)=structural_read(certificate@) {
+            assert(structural_read(key)==Some(carrier(witness)));
+            assert(carrier(witness)==wanted);
+        }
+    }
+}
+
+// The raw-key entry retains independent caller intent: the supplied bytes read as the intended statement.
+fn verify_requested(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32>,budget:&mut Budget,
+    Ghost(wanted):Ghost<Judgment>)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<H>(),u32::MAX<usize::MAX,
+        structural_read(key@)==Some(wanted),
+    ensures r.is_ok() ==> requested(*actual,source@,wanted,grants@),
+{
+    let r=verify_mathematical_proof_actual(actual,source,key,grants,budget);
+    proof {if r.is_ok() {exact_request(*actual,source@,key@,wanted,grants@);}}
+    r
+}
+
+// A receiver with a chosen certificate can generate its key and propagate any encoding failure.
+fn verify_for_certificate(actual:&ProofTerm,source:&str,arena:&TermArena,expected:&Certificate,
+    grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<H>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(*arena,*expected)),grants@),
+{
+    let key=mathematical_carrier_key(arena,expected).map_err(|e|MathematicalProofActualError::Wire(e))?;
+    verify_requested(actual,source,&key,grants,budget,Ghost(carrier(judgment(*arena,*expected))))
+}
+
+proof fn statement_fields(left:Judgment,right:Judgment)
+    ensures (carrier(left)==carrier(right)) ==
+        (left.signature==right.signature && left.arity==right.arity &&
+         left.context==right.context && left.expected==right.expected),
+{}
+
+}

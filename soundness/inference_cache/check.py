@@ -1,0 +1,399 @@
+"""Verify the pinned inference cache's scope interning and cache protocol."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT))
+from soundness.verus_run import verify_case
+
+TYPING = "source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing.rs"
+BLOB = "2d3033af1165a8de3eb9eae58c91b1d8c476c823"
+VERSION = "0.2026.11.22.1ce6a59"
+
+
+def replace(text, before, after):
+    if text.count(before) != 1:
+        raise ValueError(f"Expected one occurrence of {before!r}")
+    return text.replace(before, after)
+
+
+def one(text, pattern):
+    found = re.findall(pattern, text, re.DOTALL | re.MULTILINE)
+    if len(found) != 1:
+        raise ValueError(f"Expected one occurrence of {pattern!r}, got {len(found)}")
+    return found[0]
+
+
+def generate(text):
+    one(
+        text,
+        r"#\[derive\(Default\)\]\s*struct InferredTypes \{\s*initial_bindings: usize,\s*scopes: HashMap<\(InferenceScope, TermHandle\), InferenceScope>,\s*active_bindings: Vec<\(TermHandle, InferenceScope\)>,\s*types: HashMap<\(InferenceScope, TermHandle\), TermHandle>,\s*\}",
+    )
+    under = one(
+        text,
+        r"fn under\(context: &Context\) -> Self \{\s*Self \{\s*initial_bindings: (.*?),\s*\.\.Self::default\(\)",
+    )
+    under = (
+        replace(under, "context.len()", "context.bindings.len()")
+        if under == "context.len()"
+        else under
+    )
+    one(text, r"pub fn len\(&self\) -> usize \{\s*self.bindings.len\(\)\s*\}")
+    one(
+        text,
+        r"let mut context = context.clone\(\);\s*let mut inferred_types = InferredTypes::under\(&context\);\s*let mut pending = Vec::new\(\);\s*let mut current = operation;\s*loop",
+    )
+    one(text, r"Operation::ReusedInference\(ty\) => JudgmentValue::Inferred\(ty\)")
+    body = one(
+        text,
+        r"fn scope\(&mut self, context: &Context\) -> InferenceScope \{(.*?)^        \}",
+    )
+    offset = one(body, r"let bindings = &context.bindings\[(.*?)\.\.\];").replace(
+        "self.initial_bindings", "initial_bindings"
+    )
+    drive = one(
+        text,
+        r"    fn drive<'a>\(.*?\) -> Result<JudgmentValue, CoreError> (\{.*?^    \})",
+    )
+    comparison = one(text, r"    mod comparison \{(.*?)^    \}")
+    # Inventory the mutable binder accesses across the driver and the two
+    # comparison routines receiving its mutable context.
+    operations = re.findall(
+        r"context\.bindings\.([a-z_]+\([^)]*\))", drive + comparison
+    )
+    if sorted(set(operations)) != ["len()", "push(domain)", "truncate(prefix)"]:
+        raise ValueError(f"Unreviewed context access: {sorted(set(operations))}")
+    saves = re.findall(r"(?:let prefix = |prefix: )(context\.bindings\.\w+\(\))", drive)
+    if len(saves) != 7 or len(set(saves)) != 1:
+        raise ValueError("Unreviewed origin of a restoration prefix")
+    if (
+        drive.count("&mut context") != 1
+        or "work.resume(arena, &mut context, value, budget)?" not in drive
+    ):
+        raise ValueError("Unreviewed mutable context borrow")
+    if re.search(
+        r"context\.(?:signature|level_arity)\s*=|\*context\s*=|context\.bindings\s*=",
+        drive + comparison,
+    ):
+        raise ValueError("Unreviewed replacement of the drive context")
+    common, bump = one(
+        body, r"(let mut common = 0;\s*while .*?)\s*\{\s*(common \+= 1;)\s*\}"
+    )
+    truncate, last = one(
+        body, r"(self.active_bindings.truncate\([^)]*\);)\s*(let mut scope = .*?;)"
+    )
+    last = replace(last, "InferenceScope(0)", "0")
+    # The option combinator is expanded so Verus can see the last frame.
+    last = replace(
+        last,
+        ".last()\n                .map_or(0, |&(_, scope)| scope)",
+        ".last() { Some(item)=>item.1, None=>0 }",
+    )
+    last = replace(last, "let mut scope = self", "let mut scope = match self")
+    iterator, intern, push, end = one(
+        body,
+        r"(for &binding in &bindings\[common\.\.\]) \{\s*(let next = .*?;\s*scope = .*?;)\s*(self.active_bindings.push\(.*?\);)\s*\}\s*(scope)\s*$",
+    )
+    del iterator
+    intern = re.sub(r"InferenceScope\((self.scopes.len\(\) \+ [01])\)", r"\1", intern)
+    intern = replace(
+        intern, "scope = *self.scopes.entry(", "let result = self.scopes.or_insert("
+    )
+    intern = replace(intern, ").or_insert(next)", ",next)")
+    lookup = one(
+        text,
+        r"let mut current = operation;\s*loop \{\s*(if let Operation::\w+\(term\).*?^            \})\s*let mut value = match current",
+    )
+    lookup = replace(lookup, " = &current", " = op")
+    lookup = replace(lookup, "let term = *term;", "")
+    lookup = replace(lookup, "arena.required_bindings", "required_bindings")
+    lookup = replace(lookup, "InferenceScope(0)", "0")
+    lookup = replace(
+        lookup, "inferred_types.scope(&context)", "interner.scope(bindings)"
+    )
+    lookup = replace(
+        lookup,
+        "if let Some(&ty) = inferred_types.types.get(&",
+        "if let Some(ty) = types.get(",
+    )
+    lookup = replace(
+        lookup,
+        "current = Operation::ReusedInference(ty);",
+        "return Action::ReusedInference(ty);",
+    )
+    frame = one(lookup, r"pending.push\(Pending::RememberInference \{(.*?)\}\);")
+    lookup = replace(
+        lookup,
+        "pending.push(Pending::RememberInference {" + frame + "});",
+        "return Action::RememberInference {" + frame + "};",
+    )
+    lookup = replace(
+        lookup,
+        "if let Some(ty)",
+        """
+        proof {
+            assert forall|k:Key| #[trigger] types.entries@.contains_key(k) implies
+                k.0<interner.paths@.len() && typed(w,interner.paths@[k.0 as int],k.1,types.entries@[k]) by {
+                assert(k.0<original.len());
+                assert(interner.paths@[k.0 as int]==original[k.0 as int]);
+            }
+        }
+        if let Some(ty)""",
+    )
+    lookup += "\nAction::Other"
+    lookup = replace(
+        lookup,
+        "return Action::ReusedInference(ty);",
+        "proof {assert(correct_scope(term,scope,bindings@,interner.paths@));}\nreturn Action::ReusedInference(ty);",
+    )
+    remember = one(
+        text,
+        r"Some\(Pending::RememberInference \{ scope, term \}\) => \{(.*?)^                    \}",
+    )
+    remember = replace(remember, "let ty = value.require_inferred();", "")
+    remember = replace(remember, "inferred_types.types.insert", "types.insert")
+    remember = replace(remember, "value = JudgmentValue::Inferred(ty);", "ty")
+    tags = {
+        "COMMON_START": common,
+        "BUMP": bump,
+        "TRUNCATE": truncate,
+        "LAST": last,
+        "INSERT_EDGE": intern,
+        "PUSH": push,
+        "END": end,
+        "LOOKUP": lookup,
+        "REMEMBER": remember,
+    }
+    tags.update(
+        INITIAL=under,
+        SLICE=f"context.bindings.as_slice().split_at({offset}).1",
+        SAVE=saves[0],
+        EXTEND="context.bindings."
+        + next(op for op in operations if op.startswith("push"))
+        + ";",
+        RESTORE="context.bindings."
+        + next(op for op in operations if op.startswith("truncate"))
+        + ";",
+    )
+    program = (HERE / "Cache.rs.in").read_text(encoding="utf-8")
+    for key, code in tags.items():
+        program = replace(program, "@@" + key + "@@", code)
+    return program
+
+
+def check(verus, compiler, out, lean=None):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", compiler, *args], text=True
+        ).strip()
+
+    rev = (ROOT / "omega-revision").read_text().strip()
+    if (
+        git("rev-parse", "HEAD") != rev
+        or git("rev-parse", rev + ":" + TYPING) != BLOB
+        or git("hash-object", "--path", TYPING, TYPING) != BLOB
+    ):
+        raise ValueError("Unexpected Omega revision or typing.rs")
+    if VERSION not in subprocess.check_output([verus, "--version"], text=True):
+        raise ValueError("Unexpected Verus version")
+    text = (compiler / TYPING).read_text(encoding="utf-8")
+    verify_case(verus, out, "inference_cache", generate(text))
+    controls = [
+        (
+            "wrong_initial_depth",
+            "initial_bindings: context.len(),",
+            "initial_bindings: 0,",
+        ),
+        (
+            "include_initial_binders",
+            "&context.bindings[self.initial_bindings..]",
+            "&context.bindings[0..]",
+        ),
+        (
+            "same_depth_siblings",
+            "self.active_bindings[common].0 == bindings[common]",
+            "self.active_bindings[common].0 == self.active_bindings[common].0",
+        ),
+        (
+            "truncate_to_root",
+            "self.active_bindings.truncate(common)",
+            "self.active_bindings.truncate(0)",
+        ),
+        (
+            "colliding_new_scope",
+            "InferenceScope(self.scopes.len() + 1)",
+            "InferenceScope(self.scopes.len() + 0)",
+        ),
+        ("ignore_parent", "entry((scope, binding))", "entry((0, binding))"),
+        (
+            "remember_wrong_binding",
+            "active_bindings.push((binding, scope))",
+            "active_bindings.push((0, scope))",
+        ),
+        (
+            "known_open_as_closed",
+            "required_bindings(term) == Some(0)",
+            "required_bindings(term).is_some()",
+        ),
+        (
+            "unknown_as_closed",
+            "required_bindings(term) == Some(0)",
+            "required_bindings(term).is_none()",
+        ),
+        (
+            "wrong_operation",
+            "if let Operation::Infer(term) = &current",
+            "if let Operation::ReusedInference(term) = &current",
+        ),
+        (
+            "suspend_wrong_scope",
+            "pending.push(Pending::RememberInference { scope, term });",
+            "pending.push(Pending::RememberInference { scope: 0, term });",
+        ),
+        ("lookup_root_for_open", "types.get(&(scope, term))", "types.get(&(0, term))"),
+        ("lookup_wrong_term", "types.get(&(scope, term))", "types.get(&(scope, 0))"),
+        (
+            "insert_wrong_scope",
+            "types.insert((scope, term), ty)",
+            "types.insert((0, term), ty)",
+        ),
+        (
+            "insert_wrong_term",
+            "types.insert((scope, term), ty)",
+            "types.insert((scope, 0), ty)",
+        ),
+        (
+            "insert_wrong_type",
+            "types.insert((scope, term), ty)",
+            "types.insert((scope, term), term)",
+        ),
+    ]
+    diagnostics = {
+        "same_depth_siblings": "invariant not satisfied at end of loop body",
+        "include_initial_binders": "assertion failed",
+        "remember_wrong_binding": "assertion failed",
+        "truncate_to_root": "assertion failed",
+    }
+    for label, before, after in controls:
+        verify_case(
+            verus,
+            out,
+            label,
+            generate(replace(text, before, after)),
+            diagnostics.get(label, "postcondition not satisfied"),
+        )
+    audits = [
+        (
+            "share_cache_across_drives",
+            "let mut inferred_types = InferredTypes::under(&context);",
+            "let mut inferred_types = shared_cache;",
+            "Expected one occurrence",
+        ),
+        (
+            "replace_signature",
+            "let mut value = match current {",
+            "context.signature = Signature::new();\n            let mut value = match current {",
+            "Unreviewed replacement",
+        ),
+        (
+            "restore_below_base",
+            "Some(Pending::ConversionScope { prefix }) => {\n                        let equal = value.require_converted();\n                        context.bindings.truncate(prefix);",
+            "Some(Pending::ConversionScope { prefix }) => {\n                        let equal = value.require_converted();\n                        context.bindings.truncate(0);",
+            "Unreviewed context access",
+        ),
+    ]
+    for label, before, after, diagnostic in audits:
+        try:
+            generate(replace(text, before, after))
+        except ValueError as err:
+            if diagnostic not in str(err):
+                raise
+            (out / (label + ".log")).write_text(str(err), encoding="utf-8")
+        else:
+            raise RuntimeError(f"Source audit accepted {label}")
+    cases = [
+        "only_binders_introduced_during_inference_receive_scope_keys",
+        "shared_variables_keep_their_exact_binding_scope",
+        "failed_inference_and_checking_do_not_supply_reusable_success",
+        "public_retaining_conversion_checks_operands_and_keeps_opaque_heads",
+    ]
+    for name in cases:
+        proc = subprocess.run(
+            ["mbx", "test", "--locked", "-p", "mathematical-kernel", "--lib", name],
+            cwd=compiler,
+            check=False,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+        )
+        report = proc.stdout + proc.stderr
+        (out / (name + ".log")).write_text(report, encoding="utf-8")
+        if (
+            proc.returncode
+            or f"::{name} ... ok" not in report
+            or "1 passed; 0 failed" not in report
+        ):
+            raise RuntimeError(report)
+    lean = lean or os.getenv("LEAN") or shutil.which("lean")
+    if not lean:
+        raise ValueError("Set LEAN to the repository's pinned Lean executable.")
+    import verify
+
+    version = subprocess.check_output([lean, "--version"], text=True)
+    if verify.LEAN_COMMIT not in version:
+        raise ValueError("Unexpected Lean revision")
+    core = ROOT / "soundness/dependent/Dependent.lean"
+    proof = HERE / "Ground.lean"
+    env = dict(os.environ, LEAN_PATH=str(out.resolve()))
+    for name, cmd, cwd in [
+        (
+            "core",
+            [
+                lean,
+                "-DwarningAsError=true",
+                "-o",
+                out.resolve() / "Dependent.olean",
+                core.name,
+            ],
+            core.parent,
+        ),
+        ("ground", [lean, "-DwarningAsError=true", proof.name], proof.parent),
+    ]:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        report = proc.stdout + proc.stderr
+        (out / (name + ".log")).write_text(report, encoding="utf-8")
+        if proc.returncode:
+            raise RuntimeError(report)
+    for theorem in ["ground_weakening", "ground_independent_of_renaming"]:
+        if (
+            f"'Omega.Dependent.{theorem}' depends on axioms: [propext, Quot.sound]"
+            not in report
+        ):
+            raise ValueError(f"Unexpected dependencies for {theorem}: {report}")
+    print(
+        f"Inference cache passed Verus, {len(controls)} proof controls, {len(audits)} source audit controls, {len(cases)} kernel tests and Lean ground weakening. Evidence: {out}",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    exe = ROOT / "soundness/levels/target/verus-release/verus-x86-win/verus.exe"
+    check(
+        os.getenv("VERUS") or (str(exe) if exe.exists() else "verus"),
+        ROOT / ".omega",
+        ROOT / ".out/inference-cache",
+    )

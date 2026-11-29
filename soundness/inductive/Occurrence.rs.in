@@ -1,0 +1,124 @@
+use vstd::prelude::*;
+verus! {
+type H = u64;
+uninterp spec fn declaration(h:H)->Option<u32>;
+uninterp spec fn children(h:H)->Seq<H>;
+spec fn target(h:H,base:u32,n:u32)->bool {
+    match declaration(h) {Some(i)=>base<=i<base+n,None=>false}
+}
+spec fn closed(s:Set<H>)->bool {
+    forall|h:H| s.contains(h) ==> #[trigger] children(h).to_set().subset_of(s)
+}
+spec fn reachable(root:H,h:H)->bool {
+    forall|s:Set<H>| s.contains(root) && closed(s) ==> #[trigger] s.contains(h)
+}
+spec fn occurrence(root:H,base:u32,n:u32)->bool {
+    exists|h:H| #[trigger] reachable(root,h) && target(h,base,n)
+}
+proof fn child_reachable(root:H,h:H,k:H)
+    requires reachable(root,h),children(h).contains(k)
+    ensures reachable(root,k)
+{
+    assert forall|s:Set<H>| s.contains(root) && closed(s) implies #[trigger] s.contains(k) by {
+        assert(s.contains(h)); assert(children(h).to_set().subset_of(s));
+    }
+}
+struct HashSet {members:Ghost<Set<H>>}
+impl HashSet {
+    fn new()->(s:Self) ensures s.members@==Set::<H>::empty() {Self{members:Ghost(Set::empty())}}
+    #[verifier::external_body]
+    fn insert(&mut self,h:H)->(fresh:bool)
+        ensures fresh==!old(self).members@.contains(h),final(self).members@==old(self).members@.insert(h)
+    {unimplemented!()}
+}
+enum Term { Constant{declaration:u32}, Other }
+struct Arena {}
+impl Arena {
+    #[verifier::external_body]
+    fn node(&self,h:H)->(node:Term)
+        ensures match node {Term::Constant{declaration:d}=>declaration(h)==Some(d) && children(h).len()==0,
+            Term::Other=>declaration(h) is None}
+    {unimplemented!()}
+}
+// Vec::extend over the term's subterms appends exactly the handles in the
+// kernel layout. The separate closure proof checks those fields for every tag.
+#[verifier::external_body]
+fn append_children(pending:&mut Vec<H>,h:H)
+    ensures final(pending)@==old(pending)@+children(h)
+{unimplemented!()}
+spec fn frontier(root:H,base:u32,n:u32,seen:Set<H>,pending:Seq<H>)->bool {
+    let cover=seen.union(pending.to_set());
+    &&& cover.contains(root)
+    &&& forall|h:H| #[trigger] cover.contains(h) ==> reachable(root,h)
+    &&& forall|h:H| #[trigger] seen.contains(h) ==> !target(h,base,n) && children(h).to_set().subset_of(cover)
+}
+#[verifier::exec_allows_no_decreases_clause]
+fn contains_any_inductive(arena:&Arena,root:H,base:u32,num_mutual:u32)->(result:bool)
+    requires base+num_mutual<=u32::MAX
+    ensures result==occurrence(root,base,num_mutual)
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties,
+        vstd::set::group_set_lemmas};
+    @@START@@
+    assert(pending@=~=seq![root]);
+    assert(reachable(root,root));
+    while pending.len()>0
+        invariant frontier(root,base,num_mutual,seen.members@,pending@),
+            end==base+num_mutual
+    {
+        let ghost prior_seen=seen.members@;
+        let ghost prior=seen.members@.union(pending@.to_set());
+        let ghost old_pending=pending@;
+        let term=pending.pop().unwrap();
+        assert(old_pending=~=pending@.push(term));
+        assert(old_pending.to_set()=~=pending@.to_set().insert(term));
+        assert(prior.contains(term));
+        assert(reachable(root,term));
+        if !seen.insert(term) {
+            assert(seen.members@.union(pending@.to_set())=~=prior);
+            continue;
+        }
+        assert(seen.members@.union(pending@.to_set())=~=prior);
+        let ghost remainder=pending@;
+        let node=arena.node(term);
+        if let Term::Constant{declaration}=node {
+            if @@RANGE@@ {
+                assert(reachable(root,term) && target(term,base,num_mutual));
+                assert(occurrence(root,base,num_mutual));
+                return true;
+            }
+        } else {
+            @@CHILDREN@@
+        }
+        proof {
+            let after=seen.members@.union(pending@.to_set());
+            assert(pending@=~=remainder+children(term));
+            assert forall|h:H| #[trigger] pending@.contains(h) == (remainder.contains(h)||children(term).contains(h)) by {
+                if pending@.contains(h) {
+                    let i=pending@.index_of(h);
+                    if i<remainder.len() {assert(remainder[i]==h);} else {assert(children(term)[i-remainder.len()]==h);}
+                }
+                if remainder.contains(h) {let i=remainder.index_of(h);assert(pending@[i]==h);}
+                if children(term).contains(h) {let i=children(term).index_of(h);assert(pending@[i+remainder.len()]==h);}
+            }
+            assert(pending@.to_set()=~=remainder.to_set().union(children(term).to_set()));
+            assert(after=~=prior.union(children(term).to_set()));
+            assert forall|h:H| #[trigger] after.contains(h) implies reachable(root,h) by {
+                if children(term).contains(h) {child_reachable(root,term,h);}
+            }
+            assert forall|h:H| #[trigger] seen.members@.contains(h) implies
+                !target(h,base,num_mutual) && children(h).to_set().subset_of(after) by {
+                if h!=term {assert(prior_seen.contains(h)); assert(children(h).to_set().subset_of(prior));}
+            }
+        }
+    }
+    proof {
+        assert(seen.members@.union(pending@.to_set())=~=seen.members@);
+        assert(closed(seen.members@));
+        assert forall|h:H| #[trigger] reachable(root,h) implies !target(h,base,num_mutual) by {
+            assert(seen.members@.contains(h));
+        }
+    }
+    false
+}
+}

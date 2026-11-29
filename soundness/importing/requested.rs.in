@@ -1,0 +1,25 @@
+verus! {
+// The caller gives independently chosen key bytes. Its ghost judgment records
+// what the caller intended them to designate. No witness is supplied by the caller.
+fn verify_requested(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32>,budget:&mut Budget,
+    Ghost(wanted):Ghost<Judgment>)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<H>(),u32::MAX<usize::MAX,
+        key@==encode(wanted),forall|j:Judgment| #[trigger] encode(j)==key@ ==> j==wanted,
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{type_identity,certificate}=>{
+            let witness=read(certificate@);
+            &&& type_identity@==source@
+            &&& wanted.arity==0 && wanted.context.len()==0
+            &&& carrier(witness)==wanted
+            &&& formed_signature(wanted.signature)
+            &&& derives(wanted.signature,wanted.arity,wanted.context,witness.term,wanted.expected)
+            &&& forall|i:u32| #[trigger] dependencies(witness).contains(i) ==> grants@.contains(i)
+        }
+    },
+{
+    let r=verify_mathematical_proof_actual(actual,source,key,grants,budget);
+    proof {if r.is_ok() {exact_request(*actual,source@,wanted,grants@);}}
+    r
+}
+}

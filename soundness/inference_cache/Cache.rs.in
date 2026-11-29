@@ -1,0 +1,267 @@
+use vstd::prelude::*;
+verus! {
+type Handle = u64;   // Identity includes the generation.
+type Scope = usize;
+type Key = (Scope, Handle);
+type Path = Seq<Handle>;
+struct World { signature: int, level_arity: u32, initial_bindings: Path }
+uninterp spec fn typed(world:World, suffix:Path, term:Handle, ty:Handle)->bool;
+uninterp spec fn admissible(world:World, suffix:Path)->bool;
+uninterp spec fn bound(term:Handle)->Option<u32>;
+
+// Both syntax handles denote terms from a judgment with no free local binders.
+// The same signature and universe parameters may still be used.
+uninterp spec fn ground_derivation(w:World,t:Handle,y:Handle)->bool;
+spec fn ground_weakening(w:World)->bool {
+    forall|to:Path,t:Handle,y:Handle| admissible(w,to) && #[trigger] ground_derivation(w,t,y)
+        ==> #[trigger] typed(w,to,t,y)
+}
+
+struct Edges { entries:Ghost<Map<Key,Scope>>, count:usize }
+impl Edges {
+    fn len(&self)->(n:usize) ensures n==self.count {self.count}
+    // Exact standard HashMap Entry::or_insert behavior, including its cardinality.
+    #[verifier::external_body]
+    fn or_insert(&mut self,k:Key,new:Scope)->(s:Scope)
+        requires old(self).count<usize::MAX
+        ensures
+            if old(self).entries@.contains_key(k) {
+                s==old(self).entries@[k] && final(self).entries@==old(self).entries@ &&
+                final(self).count==old(self).count
+            } else {
+                s==new && final(self).entries@==old(self).entries@.insert(k,new) &&
+                final(self).count==old(self).count+1
+            }
+    {unimplemented!()}
+}
+spec fn edges_valid(e:Edges,paths:Seq<Path>)->bool {
+    &&& paths.len()==e.count+1
+    &&& paths[0]==Seq::<Handle>::empty()
+    &&& forall|k:Key| #[trigger] e.entries@.contains_key(k) ==>
+        k.0<paths.len() && e.entries@[k]<paths.len() &&
+        paths[e.entries@[k] as int]==paths[k.0 as int].push(k.1)
+}
+spec fn parent(active:Seq<(Handle,Scope)>,i:int)->Scope {
+    if i==0 {0} else {active[i-1].1}
+}
+spec fn chain_valid(active:Seq<(Handle,Scope)>,paths:Seq<Path>)->bool {
+    forall|i:int| 0<=i<active.len() ==> #[trigger] active[i].1 < paths.len() &&
+        parent(active,i)<paths.len() && paths[active[i].1 as int] ==
+                paths[parent(active,i) as int].push(active[i].0)
+}
+struct Interner {scopes:Edges,active_bindings:Vec<(Handle,Scope)>,paths:Ghost<Seq<Path>>}
+proof fn distinct_suffixes_get_distinct_scopes(paths:Seq<Path>,a:Scope,b:Scope,p:Path,q:Path)
+    requires a<paths.len(),b<paths.len(),paths[a as int]==p,paths[b as int]==q,p!=q
+    ensures a!=b
+{}
+impl Interner {
+    spec fn valid(&self)->bool {
+        edges_valid(self.scopes,self.paths@) && chain_valid(self.active_bindings@,self.paths@)
+    }
+    fn intern(&mut self,scope:Scope,binding:Handle)->(result:Scope)
+        requires old(self).valid(),scope<old(self).paths@.len(),old(self).scopes.count<usize::MAX
+        ensures final(self).valid(),final(self).active_bindings@==old(self).active_bindings@,
+            final(self).paths@.take(old(self).paths@.len() as int)==old(self).paths@,
+            old(self).paths@.len()<=final(self).paths@.len(), final(self).scopes.count<=old(self).scopes.count+1,
+            result<final(self).paths@.len(),
+            final(self).paths@[result as int]==old(self).paths@[scope as int].push(binding)
+    {
+        let ghost before=*self;
+        @@INSERT_EDGE@@
+        proof {
+            if !before.scopes.entries@.contains_key((scope,binding)) {
+                self.paths=Ghost(before.paths@.push(before.paths@[scope as int].push(binding)));
+            }
+            assert forall|k:Key| #[trigger] self.scopes.entries@.contains_key(k) implies
+                k.0<self.paths@.len() && self.scopes.entries@[k]<self.paths@.len() &&
+                self.paths@[self.scopes.entries@[k] as int]==self.paths@[k.0 as int].push(k.1) by {
+                if k!=(scope,binding) || before.scopes.entries@.contains_key(k) {
+                    assert(before.scopes.entries@.contains_key(k));
+                }
+            }
+            assert(self.paths@.take(before.paths@.len() as int)=~=before.paths@);
+        }
+        result
+    }
+
+    fn scope(&mut self,bindings:&[Handle])->(out:Scope)
+        requires old(self).valid(),old(self).scopes.count+bindings.len()<usize::MAX
+        ensures final(self).valid(),out<final(self).paths@.len(),final(self).paths@[out as int]==bindings@,
+            old(self).paths@.len()<=final(self).paths@.len(),
+            final(self).paths@.take(old(self).paths@.len() as int)==old(self).paths@
+    {
+        let ghost initial_paths=self.paths@;
+        @@COMMON_START@@
+            invariant self.valid(),0<=common<=self.active_bindings.len(),common<=bindings.len(),
+                parent(self.active_bindings@,common as int)<self.paths@.len(),
+                self.paths@[parent(self.active_bindings@,common as int) as int]==bindings@.take(common as int)
+            decreases bindings.len()-common
+        {
+            assert(bindings@.take(common as int+1)=~=bindings@.take(common as int).push(bindings@[common as int]));
+            @@BUMP@@
+        }
+        let ghost old_active=self.active_bindings@;
+        @@TRUNCATE@@
+        assert(self.active_bindings@=~=old_active.take(common as int));
+        @@LAST@@
+        let mut position=common;
+        while position<bindings.len()
+            invariant self.valid(),scope<self.paths@.len(),self.paths@[scope as int]==bindings@.take(position as int),
+                parent(self.active_bindings@,position as int)==scope,self.active_bindings.len()==position,
+                position<=bindings.len(),self.scopes.count+bindings.len()-position<usize::MAX,
+                initial_paths.len()<=self.paths@.len(),self.paths@.take(initial_paths.len() as int)==initial_paths
+            decreases bindings.len()-position
+        {
+            let binding=bindings[position];
+            let ghost before=*self;
+            let ghost previous=scope;
+            scope=self.intern(scope,binding);
+            @@PUSH@@
+            proof {
+                assert(self.paths@.take(initial_paths.len() as int)=~=initial_paths);
+                assert(bindings@.take(position as int+1)=~=bindings@.take(position as int).push(binding));
+                assert forall|i:int| 0<=i<self.active_bindings@.len() implies
+                    #[trigger] self.active_bindings@[i].1<self.paths@.len() &&
+                    parent(self.active_bindings@,i)<self.paths@.len() &&
+                    self.paths@[self.active_bindings@[i].1 as int]==self.paths@[parent(self.active_bindings@,i) as int].push(self.active_bindings@[i].0) by {
+                    if i<position { assert(self.active_bindings@[i]==before.active_bindings@[i]); }
+                    else { assert(i==position); assert(parent(self.active_bindings@,i)==previous); }
+                }
+            }
+            position+=1;
+        }
+        assert(bindings@.take(position as int)=~=bindings@);
+        @@END@@
+    }
+}
+
+struct Types {entries:Ghost<Map<Key,Handle>>}
+struct Context {signature:u64,level_arity:u32,bindings:Vec<Handle>}
+spec fn under_root(c:&Context,w:World)->bool {
+    c.signature as int==w.signature && c.level_arity==w.level_arity &&
+    w.initial_bindings.len()<=c.bindings.len() &&
+    c.bindings@.take(w.initial_bindings.len() as int)==w.initial_bindings
+}
+proof fn contexts_of_one_drive(c:&Context,d:&Context,w:World)
+    requires under_root(c,w), under_root(d,w)
+    ensures c.signature==d.signature,c.level_arity==d.level_arity,
+        c.bindings@.take(w.initial_bindings.len() as int)==d.bindings@.take(w.initial_bindings.len() as int)
+{}
+fn initialize(context:&Context)->(res:(usize,Interner,Types,Ghost<World>))
+    ensures res.0==context.bindings.len(),under_root(context,res.3@),
+        res.3@.initial_bindings==context.bindings@,
+        res.1.valid(),res.1.scopes.count==0,res.1.active_bindings.len()==0,
+        res.2.entries@==Map::<Key,Handle>::empty()
+{
+    let initial_bindings=@@INITIAL@@;
+    let ghost root_paths: Seq<Path> = seq![Seq::<Handle>::empty()];
+    let table=Interner {scopes:Edges{count:0,entries:Ghost(Map::empty())},
+        active_bindings:Vec::new(),paths:Ghost(root_paths)};
+    let world=Ghost(World{signature:context.signature as int,level_arity:context.level_arity,
+        initial_bindings:context.bindings@});
+    assert(context.bindings@.take(context.bindings@.len() as int)=~=context.bindings@);
+    (initial_bindings,table,Types{entries:Ghost(Map::empty())},world)
+}
+fn suffix<'a>(context:&'a Context,initial_bindings:usize,Ghost(w):Ghost<World>)->(bindings:&'a [Handle])
+    requires under_root(context,w),initial_bindings==w.initial_bindings.len()
+    ensures w.initial_bindings + bindings@ == context.bindings@,
+        bindings@==context.bindings@.skip(initial_bindings as int)
+{
+    let bindings=@@SLICE@@;
+    assert(w.initial_bindings+bindings@=~=context.bindings@);
+    bindings
+}
+fn save_prefix(context:&Context,Ghost(w):Ghost<World>)->(prefix:usize)
+    requires under_root(context,w)
+    ensures prefix==context.bindings.len(),prefix>=w.initial_bindings.len()
+{ @@SAVE@@ }
+fn extend(context:&mut Context,domain:Handle,Ghost(w):Ghost<World>)
+    requires under_root(old(context),w)
+    ensures under_root(final(context),w),final(context).bindings@==old(context).bindings@.push(domain)
+{
+    @@EXTEND@@
+    assert(context.bindings@.take(w.initial_bindings.len() as int)=~=w.initial_bindings);
+}
+fn restore(context:&mut Context,prefix:usize,Ghost(w):Ghost<World>)
+    requires under_root(old(context),w),w.initial_bindings.len()<=prefix<=old(context).bindings.len()
+    ensures under_root(final(context),w),final(context).bindings@==old(context).bindings@.take(prefix as int)
+{
+    @@RESTORE@@
+    assert(context.bindings@.take(w.initial_bindings.len() as int)=~=w.initial_bindings);
+}
+impl Types {
+    #[verifier::external_body]
+    fn get(&self,key:Key)->(r:Option<Handle>)
+        ensures r==if self.entries@.contains_key(key) {Some(self.entries@[key])} else {None}
+    {unimplemented!()}
+    #[verifier::external_body]
+    fn insert(&mut self,key:Key,ty:Handle)
+        ensures final(self).entries@==old(self).entries@.insert(key,ty)
+    {unimplemented!()}
+}
+spec fn cache_valid(types:Types,w:World,paths:Seq<Path>)->bool {
+    forall|k:Key| #[trigger] types.entries@.contains_key(k) ==>
+        k.0<paths.len() && typed(w,paths[k.0 as int],k.1,types.entries@[k]) &&
+        (bound(k.1)==Some(0u32) ==> ground_derivation(w,k.1,types.entries@[k]))
+}
+enum Operation {Infer(Handle),ReusedInference(Handle),Convert{retained:u64},CheckConversion{retained:u64},Other}
+enum Action {ReusedInference(Handle),RememberInference{scope:Scope,term:Handle},Other}
+#[verifier::external_body]
+fn required_bindings(t:Handle)->(r:Option<u32>) ensures r==bound(t) {unimplemented!()}
+spec fn correct_scope(t:Handle,scope:Scope,bindings:Path,paths:Seq<Path>)->bool {
+    scope<paths.len() && (if bound(t)==Some(0u32) { scope==0 } else { paths[scope as int]==bindings })
+}
+proof fn suspended_request_stays_valid(term:Handle,scope:Scope,request:Path,before:Seq<Path>,after:Seq<Path>)
+    requires correct_scope(term,scope,request,before),before.len()<=after.len(),after.take(before.len() as int)==before
+    ensures correct_scope(term,scope,request,after)
+{assert(after[scope as int]==before[scope as int]);}
+fn lookup(interner:&mut Interner,types:&Types,bindings:&[Handle],op:Operation,Ghost(w):Ghost<World>)->(result:Action)
+    requires old(interner).valid(),cache_valid(*types,w,old(interner).paths@),ground_weakening(w),
+        admissible(w,bindings@),admissible(w,Seq::<Handle>::empty()),
+        old(interner).scopes.count+bindings.len()<usize::MAX
+    ensures final(interner).valid(),cache_valid(*types,w,final(interner).paths@),
+        match (op,result) {
+            (Operation::Infer(t),Action::ReusedInference(ty))=>typed(w,bindings@,t,ty) &&
+                exists|s:Scope| #[trigger] correct_scope(t,s,bindings@,final(interner).paths@)
+                    && types.entries@.contains_key((s,t)) && types.entries@[(s,t)]==ty,
+            (Operation::Infer(t),Action::RememberInference{scope,term})=>term==t &&
+                correct_scope(t,scope,bindings@,final(interner).paths@) && !types.entries@.contains_key((scope,t)),
+            (Operation::ReusedInference(_),Action::Other) | (Operation::Convert{..},Action::Other)
+            | (Operation::CheckConversion{..},Action::Other) | (Operation::Other,Action::Other)=>true,
+            _=>false
+        }
+{
+    let ghost original=interner.paths@;
+    @@LOOKUP@@
+}
+
+// Compose the source's root-relative slice with the cache hit judgment.
+fn lookup_current(context:&Context,initial:usize,interner:&mut Interner,types:&Types,
+    term:Handle,Ghost(w):Ghost<World>)->(result:Action)
+    requires under_root(context,w),initial==w.initial_bindings.len(),
+        old(interner).valid(),cache_valid(*types,w,old(interner).paths@),ground_weakening(w),
+        admissible(w,context.bindings@.skip(initial as int)),admissible(w,Seq::<Handle>::empty()),
+        old(interner).scopes.count + context.bindings.len() - initial < usize::MAX
+    ensures final(interner).valid(),cache_valid(*types,w,final(interner).paths@),
+        match result {
+            Action::ReusedInference(y)=>typed(w,context.bindings@.skip(initial as int),term,y),
+            Action::RememberInference{scope,term:t}=>t==term &&
+                correct_scope(term,scope,context.bindings@.skip(initial as int),final(interner).paths@),
+            Action::Other=>false
+        }
+{
+    let locals=suffix(context,initial,Ghost(w));
+    lookup(interner,types,locals,Operation::Infer(term),Ghost(w))
+}
+
+fn remember(types:&mut Types,scope:Scope,term:Handle,ty:Handle,Ghost(w):Ghost<World>,
+    Ghost(request):Ghost<Path>,Ghost(paths):Ghost<Seq<Path>>)->(out:Handle)
+    requires paths.len()>0,paths[0]==Seq::<Handle>::empty(),ground_weakening(w),
+        admissible(w,request),admissible(w,Seq::<Handle>::empty()),
+        cache_valid(*old(types),w,paths),correct_scope(term,scope,request,paths),
+        typed(w,request,term,ty),bound(term)==Some(0u32) ==> ground_derivation(w,term,ty)
+    ensures cache_valid(*final(types),w,paths),out==ty,final(types).entries@==old(types).entries@.insert((scope,term),ty)
+{
+    @@REMEMBER@@
+}
+}

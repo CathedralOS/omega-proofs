@@ -1,0 +1,139 @@
+enum Tree { Var(nat), Node(nat,Seq<(nat,Tree)>) }
+enum Head { Variable(u32), Other(nat) }
+uninterp spec fn head(h:TermHandle)->Head;
+uninterp spec fn meaning(h:TermHandle)->Tree;
+uninterp spec fn edges(h:TermHandle)->Seq<Edge>;
+
+spec fn lift(t:Tree,d:nat,k:nat)->Tree decreases t {
+    match t {
+        Tree::Var(i)=>Tree::Var(if i<d {i} else {i+k}),
+        Tree::Node(tag,xs)=>Tree::Node(tag,Seq::new(xs.len(),|j:int| if 0<=j<xs.len() {
+            (xs[j].0,lift(xs[j].1,d+xs[j].0,k))
+        } else {arbitrary()})),
+    }
+}
+spec fn closed(t:Tree,d:nat)->bool decreases t {
+    match t {
+        Tree::Var(i)=> i<d,
+        Tree::Node(_,xs)=>forall|j:int| 0<=j<xs.len() ==> closed(#[trigger] xs[j].1,d+xs[j].0),
+    }
+}
+proof fn closed_lift(t:Tree,d:nat,k:nat, bound:nat)
+    requires closed(t,bound),bound<=d,
+    ensures lift(t,d,k)==t,
+    decreases t,
+{
+    if let Tree::Node(tag,xs)=t {
+        let ys=lift(t,d,k)->Node_1;
+        assert(ys =~= xs) by {
+            assert forall|j:int| 0<=j<xs.len() implies #[trigger] ys[j] == xs[j] by {
+                closed_lift(xs[j].1,d+xs[j].0,k,bound+xs[j].0);
+            }
+        }
+    }
+}
+proof fn zero_shift(t:Tree,d:nat)
+    ensures lift(t,d,0)==t, decreases t,
+{
+    if let Tree::Node(tag,xs)=t {
+        let ys=lift(t,d,0)->Node_1;
+        assert(ys =~= xs) by {
+            assert forall|j:int| 0<=j<xs.len() implies #[trigger] ys[j] == xs[j] by {
+                zero_shift(xs[j].1,d+xs[j].0);
+            }
+        }
+    }
+}
+// A sufficient local arithmetic bound on the finite input. It also covers
+// paths that the production cache or free-variable summary may bypass.
+spec fn path_fits(t:Tree,d:nat,k:nat,path:Seq<int>)->bool decreases path.len() {
+    match t {
+        Tree::Var(i)=>i<d || i+k<=u32::MAX,
+        Tree::Node(_,xs)=> if path.len()>0 && 0<=path[0]<xs.len() {
+            let e=xs[path[0]];
+            d+e.0<=u32::MAX && path_fits(e.1,d+e.0,k,path.skip(1))
+        } else {true},
+    }
+}
+spec fn fits(t:Tree,d:nat,k:nat)->bool {
+    forall|p:Seq<int>| #[trigger] path_fits(t,d,k,p)
+}
+proof fn parts_fit(tag:nat,xs:Seq<(nat,Tree)>,d:nat,k:nat,j:int)
+    requires fits(Tree::Node(tag,xs),d,k),0<=j<xs.len(),
+    ensures d+xs[j].0<=u32::MAX && fits(xs[j].1,d+xs[j].0,k),
+{
+    assert(path_fits(Tree::Node(tag,xs),d,k,seq![j]));
+    assert forall|p:Seq<int>| #[trigger] path_fits(xs[j].1,d+xs[j].0,k,p) by {
+        let whole=seq![j]+p;
+        assert(whole.skip(1) =~= p);
+        assert(path_fits(Tree::Node(tag,xs),d,k,whole));
+    }
+}
+spec fn depth(d:u32,b:u32)->u32 {(d+b) as u32}
+spec fn construct(h:TermHandle,children:Seq<Tree>)->Tree {
+    match head(h) {
+        Head::Variable(i)=>Tree::Var(i as nat),
+        Head::Other(tag)=>Tree::Node(tag,Seq::new(children.len(),|j:int|(edges(h)[j].1 as nat,children[j]))),
+    }
+}
+spec fn original(h:TermHandle)->Seq<Tree> {edges(h).map_values(|e:Edge|meaning(e.0))}
+spec fn arena_shape()->bool {
+    forall|h:TermHandle| #[trigger] meaning(h)==construct(h,original(h)) && edges(h).len()<=MAX_SUBTERMS &&
+        (head(h) is Variable ==> edges(h).len()==0)
+}
+spec fn wanted(shift_amount:u32,h:TermHandle,d:u32)->Tree {lift(meaning(h),d as nat,shift_amount as nat)}
+spec fn parts(shift_amount:u32,h:TermHandle,d:u32)->Seq<Tree> {
+    edges(h).map_values(|e:Edge|wanted(shift_amount,e.0,depth(d,e.1)))
+}
+spec fn meanings(hs:Seq<TermHandle>)->Seq<Tree> {hs.map_values(|h:TermHandle|meaning(h))}
+proof fn child_fits(k:u32,h:TermHandle,d:u32,j:int)
+    requires arena_shape(),fits(meaning(h),d as nat,k as nat),0<=j<edges(h).len(),
+    ensures d as nat+edges(h)[j].1 as nat<=u32::MAX &&
+        fits(meaning(edges(h)[j].0),d as nat+edges(h)[j].1 as nat,k as nat),
+{
+    assert(head(h) is Other);
+    let xs=meaning(h)->Node_1;
+    assert(meaning(h)==construct(h,original(h)));
+    assert(xs.len()==edges(h).len());
+    assert(fits(Tree::Node(head(h)->Other_0,xs),d as nat,k as nat));
+    parts_fit(head(h)->Other_0,xs,d as nat,k as nat,j);
+    assert(xs[j]==(edges(h)[j].1 as nat,meaning(edges(h)[j].0)));
+}
+proof fn compose(k:u32,h:TermHandle,d:u32)
+    requires arena_shape(),edges(h).len()>0,fits(meaning(h),d as nat,k as nat),
+    ensures wanted(k,h,d)==construct(h,parts(k,h,d)),
+{
+    assert(head(h) is Other);
+    let before=meaning(h)->Node_1;
+    let after=wanted(k,h,d)->Node_1;
+    let rebuilt=construct(h,parts(k,h,d))->Node_1;
+    assert(after =~= rebuilt) by {
+        assert forall|i:int| 0<=i<after.len() implies #[trigger] after[i]==rebuilt[i] by {
+            child_fits(k,h,d,i);
+            assert(before[i]==(edges(h)[i].1 as nat,meaning(edges(h)[i].0)));
+        }
+    }
+}
+spec fn safe_item(w:Work,k:u32)->bool {
+    match w {Work::Enter{term,scope}|Work::Finish{term,scope}=>fits(meaning(term),scope as nat,k as nat)}
+}
+spec fn safe_work(w:Seq<Work>,k:u32)->bool {
+    forall|i:int|0<=i<w.len() ==> safe_item(#[trigger] w[i],k)
+}
+proof fn safe_push(w:Seq<Work>,x:Work,k:u32)
+    requires safe_work(w,k),safe_item(x,k),
+    ensures safe_work(w.push(x),k),
+{
+    assert forall|i:int| 0<=i<w.push(x).len() implies safe_item(#[trigger] w.push(x)[i],k) by {
+        if i<w.len() {assert(w.push(x)[i]==w[i]);}
+    }
+}
+proof fn safe_pop(w:Seq<Work>,x:Work,k:u32)
+    requires safe_work(w.push(x),k),
+    ensures safe_item(x,k),safe_work(w,k),
+{
+    assert(w.push(x)[w.len() as int]==x);
+    assert forall|i:int| 0<=i<w.len() implies safe_item(#[trigger] w[i],k) by {
+        assert(w.push(x)[i]==w[i]);
+    }
+}

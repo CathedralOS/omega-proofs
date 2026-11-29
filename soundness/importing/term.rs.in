@@ -1,0 +1,213 @@
+use std::collections::HashMap;
+use vstd::prelude::*;
+use vstd::std_specs::hash::{group_hash_axioms,hash_map_inv,obeys_key_model};
+verus! {
+type H=(u32,u32);
+type Local=HashMap<H,Option<H>>;
+type Intern=HashMap<u64,H>;
+struct Node { tag:u64, children:Vec<H> }
+enum Pending { Enter(H), Finish{original:H,node:Node} }
+#[derive(Copy,Clone)]
+enum Source<'a> { AnotherArena(u64), Destination(Ghost<u64>, &'a [Option<u32>]) }
+uninterp spec fn foreign(id:u64,h:H)->int;
+uninterp spec fn dest(h:H)->int;
+uninterp spec fn compose(tag:u64,children:Seq<int>)->int;
+uninterp spec fn key_meaning(key:u64)->int;
+uninterp spec fn initial_live(id:u64,h:H)->bool;
+spec fn identity(s:Source)->u64 {
+    match s {Source::AnotherArena(id)=>id,Source::Destination(id,_)=>id@}
+}
+spec fn origin(s:Source,h:H)->int {
+    match s {Source::AnotherArena(i)=>foreign(i,h),Source::Destination(i,_)=>foreign(i@,h)}
+}
+spec fn represents(s:Source,h:H,n:&Node)->bool {
+    initial_live(identity(s),h) && n.children.len()<=4 && origin(s,h)==compose(n.tag,n.children@.map_values(|k:H|origin(s,k)))
+}
+#[verifier::external_body]
+fn foreign_row(i:u64,h:H)->(r:Option<Node>)
+    ensures r matches Some(n) ==> represents(Source::AnotherArena(i),h,&n),
+{unimplemented!()}
+#[verifier::external_body]
+fn destination_row(initial:Ghost<u64>,table:&[Option<u32>],h:H)->(r:Option<Node>)
+    requires permitted(Source::Destination(initial,table),h),initial_live(initial@,h),
+    ensures r matches Some(n) ==> represents(Source::Destination(initial,table),h,&n),
+{unimplemented!()}
+#[verifier::external_body]
+fn rebuild(n:&Node,kids:&[H])->(key:u64)
+    requires n.children.len()==kids.len(),
+    ensures key_meaning(key)==compose(n.tag,kids@.map_values(|k:H|dest(k))),
+{unimplemented!()}
+#[verifier::external_body]
+fn insert(key:u64)->(h:H) ensures dest(h)==key_meaning(key)
+{unimplemented!()}
+
+spec fn permitted(s:Source,h:H)->bool {
+    match s { Source::AnotherArena(_)=>true,Source::Destination(_,t)=>
+        h.0<t.len() && t@[h.0 as int]==Some(h.1) }
+}
+spec fn local_ok(s:Source,m:Map<H,Option<H>>)->bool {
+    forall|h:H| m.contains_key(h) ==> permitted(s,h) && initial_live(identity(s),h) &&
+        match #[trigger] m[h] { Some(r)=>origin(s,h)==dest(r),None=>true }
+}
+spec fn authenticated(s:Source)->bool {
+    match s {Source::AnotherArena(_)=>true,Source::Destination(initial,t)=>
+        forall|h:H| permitted(s,h) ==> #[trigger] initial_live(initial@,h)}
+}
+spec fn interns(m:Map<u64,H>)->bool {
+    forall|k:u64| m.contains_key(k) ==> dest(#[trigger] m[k])==key_meaning(k)
+}
+spec fn done(m:Map<H,Option<H>>)->Set<H> {
+    m.dom().filter(|h:H| m[h].is_some())
+}
+spec fn scheduled(s:Source,p:Seq<Pending>,d:Set<H>,root:H)->bool
+    decreases p.len(),
+{
+    if p.len()==0 { d.contains(root) } else {
+        match p.last() {
+            Pending::Enter(h)=>scheduled(s,p.drop_last(),d.insert(h),root),
+            Pending::Finish{original:h,node:n}=>represents(s,h,&n) && permitted(s,h) &&
+                n.children@.to_set().subset_of(d) && scheduled(s,p.drop_last(),d.insert(h),root),
+        }
+    }
+}
+proof fn enter(s:Source,p:Seq<Pending>,d:Set<H>,root:H,h:H)
+    ensures scheduled(s,p.push(Pending::Enter(h)),d,root)==scheduled(s,p,d.insert(h),root),
+{ assert(p.push(Pending::Enter(h)).drop_last() =~= p); }
+proof fn monotone(s:Source,p:Seq<Pending>,a:Set<H>,b:Set<H>,root:H)
+    requires a.subset_of(b),scheduled(s,p,a,root),
+    ensures scheduled(s,p,b,root),
+    decreases p.len(),
+{
+    if p.len()>0 {
+        let h=match p.last() {Pending::Enter(h)=>h,Pending::Finish{original,..}=>original};
+        monotone(s,p.drop_last(),a.insert(h),b.insert(h),root);
+    }
+}
+proof fn finish(s:Source,p:Seq<Pending>,d:Set<H>,root:H,h:H,n:Node)
+    requires permitted(s,h),represents(s,h,&n),scheduled(s,p,d.insert(h),root),
+    ensures scheduled(s,p.push(Pending::Finish{original:h,node:n}),d.union(n.children@.to_set()),root),
+{
+    let item=Pending::Finish{original:h,node:n};
+    assert(p.push(item).drop_last() =~= p);
+    monotone(s,p,d.insert(h),d.union(n.children@.to_set()).insert(h),root);
+}
+proof fn recorded(s:Source,m:Map<H,Option<H>>,h:H,r:H)
+    requires local_ok(s,m),permitted(s,h),initial_live(identity(s),h),dest(r)==origin(s,h),
+    ensures local_ok(s,m.insert(h,Some(r))),done(m.insert(h,Some(r)))==done(m).insert(h),
+{assert(done(m.insert(h,Some(r))) =~= done(m).insert(h));}
+proof fn visiting(s:Source,m:Map<H,Option<H>>,h:H)
+    requires local_ok(s,m),permitted(s,h),initial_live(identity(s),h),!m.contains_key(h),
+    ensures local_ok(s,m.insert(h,None)),done(m.insert(h,None))==done(m),
+{assert(done(m.insert(h,None)) =~= done(m));}
+proof fn interned(m:Map<u64,H>,key:u64,h:H)
+    requires interns(m),dest(h)==key_meaning(key),
+    ensures interns(m.insert(key,h)),
+{}
+
+#[verifier::loop_isolation(false)]
+#[verifier::exec_allows_no_decreases_clause]
+fn term(source:Source,handle:H,local:&mut Local,by_syntax:&mut Intern)->(r:Result<H,()>)
+    requires hash_map_inv(&*old(local)),hash_map_inv(&*old(by_syntax)),
+        local_ok(source,old(local)@),interns(old(by_syntax)@),obeys_key_model::<H>(),authenticated(source),
+    ensures r matches Ok(value) ==> dest(value)==origin(source,handle) && permitted(source,handle) && initial_live(identity(source),handle)
+        && local_ok(source,final(local)@) && interns(final(by_syntax)@) &&
+        hash_map_inv(&*final(local)) && hash_map_inv(&*final(by_syntax)),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties,
+        vstd::set::group_set_lemmas};
+    let mut pending=vec![Pending::Enter(handle)];
+    proof {
+        assert(pending@ =~= Seq::empty().push(Pending::Enter(handle)));
+        enter(source,Seq::empty(),done(local@),handle,handle);
+    }
+    loop
+        invariant hash_map_inv(&*local),hash_map_inv(&*by_syntax),local_ok(source,local@),
+            interns(by_syntax@),scheduled(source,pending@,done(local@),handle),
+    {
+        let ghost worklist=pending@;
+        let ghost local_before=local@;
+        let Some(work)=pending.pop() else {
+            assert(done(local@).contains(handle));
+            return Ok((*local.get(&handle).expect("completed root")).expect("completed root"));
+        };
+        assert(worklist.last()==work && worklist.drop_last()==pending@);
+        match work {
+            Pending::Enter(original)=>{
+                if let Some(term)=local.get(&original) {
+                    (*term).ok_or(())?;
+                    assert(done(local@).insert(original) =~= done(local@));
+                    continue;
+                }
+                local.insert(original,None);
+                let node=match source {
+                    Source::AnotherArena(i)=>foreign_row(i,original),
+                    Source::Destination(initial,table)=>{
+                        if @@GENERATION@@ {return Err(());}
+                        destination_row(initial,table,original)
+                    }
+                }.ok_or(())?;
+                proof {
+                    visiting(source,local_before,original);
+                    finish(source,pending@,done(local@),handle,original,node);
+                }
+                // The production subterm iterator owns its small copy of the slots.
+                let mut slots=Vec::new();
+                for index in cursor: 0..node.children.len()
+                    invariant slots@ == node.children@.take(cursor.index() as int),
+                {
+                    slots.push(node.children[index]);
+                    assert(slots@ =~= node.children@.take(index+1));
+                }
+                assert(slots@==node.children@);
+                let ghost previous=pending@;
+                pending.push(Pending::Finish{original,node});
+                assert(pending@==previous.push(Pending::Finish{original,node}));
+                assert(scheduled(source,pending@,done(local@).union(node.children@.to_set()),handle));
+                let mut i=slots.len();
+                assert(slots@.take(i as int) =~= slots@);
+                while i>0
+                    invariant i<=slots.len(),scheduled(source,pending@,done(local@).union(slots@.take(i as int).to_set()),handle),
+                    decreases i,
+                {
+                    i-=1;
+                    let child=slots[i];
+                    proof {
+                        let a=done(local@).union(slots@.take(i as int).to_set());
+                        assert(slots@.take(i+1) =~= slots@.take(i as int).push(child));
+                        assert(a.insert(child) =~= done(local@).union(slots@.take(i+1).to_set()));
+                        enter(source,pending@,a,handle,child);
+                    }
+                    pending.push(Pending::Enter(child));
+                }
+                assert(done(local@).union(slots@.take(0).to_set()) =~= done(local@));
+            }
+            Pending::Finish{original,node}=>{
+                let slots=&node.children;
+                let mut children=[original;4];
+                let mut i=0usize;
+                while i<slots.len()
+                    invariant i<=slots.len(),forall|j:int| 0<=j<i ==>
+                        dest(#[trigger] children@[j])==origin(source,slots@[j]),
+                    decreases slots.len()-i,
+                {
+                    let child=slots[i];
+                    assert(slots@.to_set().contains(child));
+                    children[i]=(*local.get(&child).expect("preceding child")).expect("preceding child");
+                    i+=1;
+                }
+                let kids=&children[..slots.len()];
+                assert(kids@.map_values(|h:H|dest(h)) =~= slots@.map_values(|h:H|origin(source,h)));
+                let key=rebuild(&node,kids);
+                let result=if let Some(h)=by_syntax.get(&key) { *h } else {
+                    let h=insert(key);
+                    proof {interned(by_syntax@,key,h);}
+                    by_syntax.insert(key,h);
+                    h
+                };
+                proof {recorded(source,local@,original,result);}
+                local.insert(original,Some(result));
+            }
+        }
+    }
+}
+}

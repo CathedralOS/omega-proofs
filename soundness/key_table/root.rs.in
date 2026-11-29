@@ -1,0 +1,13 @@
+type TermHandle = u64;
+
+fn decode_root(reader:&mut Reader, handles:&[TermHandle], Ghost(index):Ghost<u32>,
+    Ghost(suffix):Ghost<Seq<u8>>) -> (r:Result<TermHandle,CodecError>)
+    requires old(reader).offset <= old(reader).bytes.len(),
+        old(reader).bytes@.skip(old(reader).offset as int) == le(index)+suffix,
+    ensures final(reader).bytes == old(reader).bytes,
+        final(reader).offset == old(reader).offset as int+4,
+        final(reader).bytes@.skip(final(reader).offset as int)==suffix,
+        r == if index < handles.len() { Ok(handles@[index as int]) }
+            else {Err(CodecError::MalformedMathematicalCertificate("root index outside the term table"))},
+@@ROOT@@
+}

@@ -1,0 +1,243 @@
+// The arena projection retains the constructor fields used by the head test.
+#[derive(Clone)]
+enum Form {Constant{declaration:u32,levels:Vec<u64>},Variable(u32),Pi{domain:H,codomain:H},Apply{function:H,argument:H},Other}
+uninterp spec fn form(h:H)->Form;
+uninterp spec fn spine(h:H)->(H,Seq<H>);
+uninterp spec fn normal(h:H)->H;
+uninterp spec fn parameter(level:u64,i:u32)->bool;
+uninterp spec fn height(h:H)->nat;
+uninterp spec fn leq(a:u64,b:u64)->bool;
+struct Context {}
+struct Budget {}
+enum CoreError {WrongHead,InductiveParameterMismatch,NonStrictlyPositiveOccurrence,InductiveUniverseViolation,Other}
+impl Context {
+    fn signature(&self)->u64 { 0 }
+    fn extend(&self,_:H)->Self {Self{}}
+    fn clone(&self)->Self {Self{}}
+}
+impl Arena {
+    #[verifier::external_body]
+    fn get(&self,h:H)->(v:Form)
+        ensures v==form(h),
+            match v {Form::Apply{function,argument}=>spine(h)==(spine(function).0,spine(function).1.push(argument)),
+                _=>spine(h)==(h,Seq::<H>::empty())},
+            match v {Form::Constant{declaration:d,..}=>declaration(h)==Some(d),_=>declaration(h) is None}
+    {unimplemented!()}
+}
+#[verifier::external_body]
+fn weak_head_normalize(_:&mut Arena,_:u64,h:H,_:&mut Budget)->(r:Result<H,CoreError>)
+    ensures r is Ok ==> r->Ok_0==normal(h) &&
+        (match form(r->Ok_0) {Form::Pi{codomain,..}=>height(codomain)<height(h),_=>true})
+{unimplemented!()}
+#[verifier::external_body]
+fn level_leq(a:&u64,b:&u64)->(yes:bool) ensures yes==leq(*a,*b) {unimplemented!()}
+#[verifier::external_body]
+fn equal_parameter(l:u64,i:u32)->(yes:bool) ensures yes==parameter(l,i) {unimplemented!()}
+spec fn identity(levels:Seq<u64>,arity:u32)->bool {
+    levels.len()==arity && forall|i:int| 0<=i<arity ==> parameter(#[trigger] levels[i],i as u32)
+}
+fn levels_match_identity(levels:&[u64],arity:u32)->(yes:bool) ensures yes==identity(levels@,arity)
+{
+    if levels.len()!=arity as usize {return false;}
+    let mut i=0usize;
+    while i<levels.len()
+        invariant levels.len()==arity,i<=levels.len(),forall|j:int| 0<=j<i ==> parameter(#[trigger] levels@[j],j as u32)
+        decreases levels.len()-i
+    {
+        if !equal_parameter(levels[i],i as u32) {return false;}
+        i+=1;
+    }
+    true
+}
+#[verifier::external_body]
+fn reverse(arguments:&mut Vec<H>) ensures final(arguments)@==old(arguments)@.reverse() {unimplemented!()}
+#[verifier::external_body]
+fn copy_slice(slice:&[H])->(v:Vec<H>) ensures v@==slice@ {unimplemented!()}
+#[verifier::exec_allows_no_decreases_clause]
+fn unwind_app(arena:&mut Arena,input:H)->(result:(H,Vec<H>))
+    ensures result.0==spine(input).0,result.1@==spine(input).1
+{
+    let mut term=input;
+    let ghost root=input;
+    let mut args=Vec::new();
+    loop
+        invariant spine(root).0==spine(term).0,spine(root).1==spine(term).1+args@.reverse()
+        ensures term==spine(root).0,args@.reverse()==spine(root).1
+    {
+        let Form::Apply{function,argument}=arena.get(term) else {
+            assert(spine(term).1==Seq::<H>::empty());
+            assert(args@.reverse()=~=spine(root).1);
+            break;
+        };
+        let ghost prev=args@;
+        @@SPINE_STEP@@
+        assert(args@.reverse()=~=seq![argument]+prev.reverse());
+        assert(spine(root).1=~=spine(term).1+args@.reverse());
+    }
+    @@REVERSE@@
+    (term,args)
+}
+spec fn head_ok(term:H,base:u32,n:u32,expected:Option<usize>,counts:Seq<usize>,arity:u32,np:usize,depth:usize,
+                m:usize,indices:Seq<H>)->bool {
+    let (h,args)=spine(term);
+    &&& m<n && (expected is Some ==> m==expected->Some_0)
+    &&& match form(h) {Form::Constant{declaration,levels}=>declaration==base+m && identity(levels@,arity),_=>false}
+    &&& args.len()==np+counts[m as int] && indices==args.skip(np as int)
+    &&& forall|p:int| 0<=p<np ==> #[trigger] form(normal(args[p]))==Form::Variable((depth+np-1-p) as u32)
+    &&& forall|i:int| 0<=i<indices.len() ==> !occurrence(#[trigger] indices[i],base,n)
+}
+spec fn sizes(counts:Seq<usize>,n:u32,np:usize)->bool {
+    counts.len()==n && forall|i:int| 0<=i<counts.len() ==> np+#[trigger] counts[i]<=usize::MAX
+}
+fn check_inductive_head(arena:&mut Arena,signature:u64,term:H,base:u32,num_mutual:u32,
+    expected_target:Option<usize>,index_counts:&[usize],level_arity:u32,num_params:usize,
+    depth_after_params:usize,budget:&mut Budget,wrong_head_error:CoreError)->(r:Result<(usize,Vec<H>),CoreError>)
+    requires base+num_mutual<=u32::MAX,sizes(index_counts@,num_mutual,num_params),
+        depth_after_params+num_params<=u32::MAX
+    ensures r is Ok ==> head_ok(term,base,num_mutual,expected_target,index_counts@,level_arity,num_params,
+        depth_after_params,r->Ok_0.0,r->Ok_0.1@)
+{
+    @@HEAD_START@@
+    let mut p=0usize;
+    while p<num_params
+        invariant p<=num_params,num_params<=args.len(),depth_after_params+num_params<=u32::MAX,
+            forall|j:int| 0<=j<p ==> #[trigger] form(normal(args@[j]))==Form::Variable((depth_after_params+num_params-1-j) as u32)
+        decreases num_params-p
+    {
+        let arg=args[p];
+        @@PARAMETER@@
+        p+=1;
+    }
+    @@INDICES@@
+    let mut i=0usize;
+    while i<indices.len()
+        invariant i<=indices.len(),base+num_mutual<=u32::MAX,
+            forall|j:int| 0<=j<i ==> !occurrence(#[trigger] indices@[j],base,num_mutual)
+        decreases indices.len()-i
+    {
+        let idx=indices[i];
+        @@INDEX_CHECK@@
+        i+=1;
+    }
+    @@HEAD_RETURN@@
+}
+
+struct RecursiveFieldSpec {field_index:usize,target_inductive:usize,arg_binders:Vec<H>,index_args:Vec<H>}
+spec fn prefix(start:H,binders:Seq<H>,walk:Seq<H>,base:u32,n:u32)->bool {
+    &&& walk.len()==binders.len()+1 && walk[0]==start
+    &&& forall|i:int| 0<=i<binders.len() ==>
+        #[trigger] form(normal(walk[i]))==(Form::Pi{domain:binders[i],codomain:walk[i+1]}) &&
+        !occurrence(binders[i],base,n)
+}
+spec fn positive(start:H,f:usize,s:RecursiveFieldSpec,base:u32,n:u32,counts:Seq<usize>,
+    levels:Seq<u64>,target:u64,arity:u32,np:usize)->bool {
+    s.field_index==f && s.target_inductive<n && leq(levels[s.target_inductive as int],target) &&
+    exists|walk:Seq<H>| #[trigger] prefix(start,s.arg_binders@,walk,base,n) &&
+        head_ok(normal(walk.last()),base,n,None,counts,arity,np,(f+s.arg_binders.len()) as usize,
+            s.target_inductive,s.index_args@)
+}
+fn check_field(arena:&mut Arena,ctx:&Context,domain:H,base:u32,num_mutual:u32,index_counts:&[usize],
+    inductive_levels:&[u64],target_level:&u64,level_arity:u32,np:usize,field_index:usize,
+    recursive_fields:&mut Vec<RecursiveFieldSpec>,budget:&mut Budget)->(r:Result<(),CoreError>)
+    requires base+num_mutual<=u32::MAX,sizes(index_counts@,num_mutual,np),inductive_levels.len()==num_mutual,
+        field_index+np+height(domain)<=u32::MAX
+    ensures r is Ok ==> if occurrence(domain,base,num_mutual) {
+        final(recursive_fields)@.len()==old(recursive_fields)@.len()+1 &&
+        final(recursive_fields)@.drop_last()==old(recursive_fields)@ &&
+        positive(domain,field_index,final(recursive_fields)@.last(),base,num_mutual,index_counts@,
+            inductive_levels@,*target_level,level_arity,np)
+    } else {final(recursive_fields)@==old(recursive_fields)@}
+{
+    @@FIELD_START@@
+        let ghost mut walk=seq![domain];
+        loop
+            invariant base+num_mutual<=u32::MAX,sizes(index_counts@,num_mutual,np),inductive_levels.len()==num_mutual,
+                occurrence(domain,base,num_mutual),
+                prefix(domain,arg_binders@,walk,base,num_mutual),walk.last()==field_cur,
+                field_index+np+arg_binders.len()+height(field_cur)<=u32::MAX,
+                recursive_fields@==old(recursive_fields)@
+            decreases height(field_cur)
+        {
+            @@PEEL@@
+                let ghost before=arg_binders@;
+                @@DESCEND@@
+                proof {
+                    let prev=walk; walk=walk.push(arg_cod);
+                    assert forall|i:int| 0<=i<arg_binders.len() implies
+                        #[trigger] form(normal(walk[i]))==(Form::Pi{domain:arg_binders@[i],codomain:walk[i+1]})
+                        && !occurrence(arg_binders@[i],base,num_mutual) by {
+                        if i<before.len() {assert(walk[i]==prev[i]);}
+                    }
+                }
+            } else {
+                @@ACCEPT@@
+                proof {
+                    assert(recursive_fields@.drop_last()=~=old(recursive_fields)@);
+                    assert(prefix(domain,recursive_fields@.last().arg_binders@,walk,base,num_mutual));
+                    assert(positive(domain,field_index,recursive_fields@.last(),base,num_mutual,index_counts@,
+                        inductive_levels@,*target_level,level_arity,np));
+                }
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+// A constructor has one record for each recursive payload in declaration
+// order, and the record describes that payload's own type and target family.
+spec fn records_for(fields:Seq<H>,records:Seq<RecursiveFieldSpec>,base:u32,n:u32,counts:Seq<usize>,
+    levels:Seq<u64>,target:u64,arity:u32,np:usize)->bool {
+    &&& forall|j:int| 0<=j<records.len() ==> #[trigger] records[j].field_index<fields.len() &&
+        occurrence(fields[records[j].field_index as int],base,n) &&
+        positive(fields[records[j].field_index as int],records[j].field_index,records[j],base,n,counts,levels,target,arity,np)
+    &&& forall|i:int| 0<=i<fields.len() && occurrence(#[trigger] fields[i],base,n) ==>
+        exists|j:int| 0<=j<records.len() && #[trigger] records[j].field_index==i
+    &&& forall|j:int,k:int| 0<=j<k<records.len() ==> #[trigger] records[j].field_index < #[trigger] records[k].field_index
+}
+proof fn empty_constructor(base:u32,n:u32,counts:Seq<usize>,levels:Seq<u64>,target:u64,arity:u32,np:usize)
+    ensures records_for(Seq::empty(),Seq::empty(),base,n,counts,levels,target,arity,np)
+{}
+#[verifier::rlimit(32)]
+fn append_field(arena:&mut Arena,ctx:&Context,domain:H,base:u32,num_mutual:u32,index_counts:&[usize],
+    inductive_levels:&[u64],target_level:&u64,level_arity:u32,np:usize,field_types:&mut Vec<H>,
+    recursive_fields:&mut Vec<RecursiveFieldSpec>,budget:&mut Budget)->(r:Result<(),CoreError>)
+    requires base+num_mutual<=u32::MAX,sizes(index_counts@,num_mutual,np),inductive_levels.len()==num_mutual,
+        old(field_types).len()+np+height(domain)<=u32::MAX,
+        records_for(old(field_types)@,old(recursive_fields)@,base,num_mutual,index_counts@,inductive_levels@,*target_level,level_arity,np)
+    ensures r is Ok ==> final(field_types)@==old(field_types)@.push(domain) &&
+        records_for(final(field_types)@,final(recursive_fields)@,base,num_mutual,index_counts@,inductive_levels@,*target_level,level_arity,np)
+{
+    let ghost old_fields=field_types@;
+    let ghost old_records=recursive_fields@;
+    @@FIELD_INDEX@@
+    check_field(arena,ctx,domain,base,num_mutual,index_counts,inductive_levels,target_level,level_arity,np,
+        field_index,recursive_fields,budget)?;
+    @@FIELD_ADVANCE@@
+    proof {
+        let fs=field_types@;
+        let rs=recursive_fields@;
+        assert(rs.take(old_records.len() as int)=~=old_records);
+        assert forall|i:int| 0<=i<fs.len() && occurrence(#[trigger] fs[i],base,num_mutual) implies
+            exists|j:int| 0<=j<rs.len() && #[trigger] rs[j].field_index==i by {
+            if i<old_fields.len() {
+                assert(occurrence(old_fields[i],base,num_mutual));
+                let j=choose|j:int| 0<=j<old_records.len() && #[trigger] old_records[j].field_index==i;
+                assert(rs[j].field_index==i);
+            } else {assert(rs[old_records.len() as int].field_index==i);}
+        }
+        assert forall|j:int| 0<=j<rs.len() implies #[trigger] rs[j].field_index<fs.len() &&
+            occurrence(fs[rs[j].field_index as int],base,num_mutual) &&
+            positive(fs[rs[j].field_index as int],rs[j].field_index,rs[j],base,num_mutual,index_counts@,
+                inductive_levels@,*target_level,level_arity,np) by {
+            if j<old_records.len() {assert(old_records[j].field_index<old_fields.len());}
+            else {assert(j==old_records.len());}
+        }
+        assert forall|j:int,k:int| 0<=j<k<rs.len() implies #[trigger] rs[j].field_index < #[trigger] rs[k].field_index by {
+            if k<old_records.len() { assert(old_records[j].field_index<old_records[k].field_index); }
+            else {assert(old_records[j].field_index<old_fields.len());}
+        }
+        assert(records_for(fs,rs,base,num_mutual,index_counts@,inductive_levels@,*target_level,level_arity,np));
+    }
+    Ok(())
+}

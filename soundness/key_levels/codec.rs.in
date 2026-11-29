@@ -1,0 +1,102 @@
+@@PRIMITIVES@@
+
+@@LEVEL@@
+@@SORT@@
+@@FRAME@@
+
+spec fn wire(x: &Level) -> Seq<u8>
+    decreases x,
+{
+    match x {
+        Level::Constant(n) => seq![1u8] + le(*n),
+        Level::Parameter(n) => seq![2u8] + le(*n),
+        Level::Successor(a) => seq![3u8] + wire(a),
+        Level::Maximum(a,b) => seq![4u8] + wire(a) + wire(b),
+    }
+}
+proof fn prefix_shape(x:&Level)
+    ensures wire(x).len()>0,
+        (wire(x)[0]==1) == matches!(x, Level::Constant(..)), (wire(x)[0]==2) == matches!(x, Level::Parameter(..)),
+        (wire(x)[0]==3) == matches!(x, Level::Successor(..)), (wire(x)[0]==4) == matches!(x, Level::Maximum(..)),
+{
+    match x { Level::Constant(_) => {}, Level::Parameter(_) => {},
+              Level::Successor(_) => {}, Level::Maximum(_,_) => {} }
+}
+
+spec fn stack_bytes(pending: Seq<&Level>) -> Seq<u8>
+    decreases pending.len(),
+{
+    if pending.len()==0 {seq![]} else {wire(pending.last()) + stack_bytes(pending.drop_last())}
+}
+
+proof fn stack_push(s:Seq<&Level>, x:&Level)
+    ensures stack_bytes(s.push(x)) == wire(x)+stack_bytes(s),
+{ assert(s.push(x).drop_last() =~= s); }
+proof fn stack_empty(s:Seq<&Level>)
+    requires s.len()==0, ensures stack_bytes(s)==Seq::<u8>::empty(),
+{}
+#[verifier::loop_isolation(false)]
+fn encode_level(writer: &mut Writer, level: Level) -> (res: Result<(),CodecError>)
+    ensures res.is_ok(), final(writer).bytes@ == old(writer).bytes@ + wire(&level),
+@@ENCODE@@
+
+enum Edge { Succ, Left(Level), Right(Level) }
+
+spec fn fits(f:&Frame,e:&Edge)->bool {
+    match (f,e) {
+        (Frame::Successor,Edge::Succ) | (Frame::MaximumLeft,Edge::Left(_)) => true,
+        (Frame::MaximumRight(a),Edge::Right(b)) => *a==*b,
+        _ => false,
+    }
+}
+spec fn aligned(frames:Seq<Frame>, trail:Seq<Edge>) -> bool {
+    frames.len()==trail.len() && forall|i:int| 0<=i<frames.len() ==> #[trigger] fits(&frames[i],&trail[i])
+}
+
+spec fn plug(x:Level, trail:Seq<Edge>) -> Level
+    decreases trail.len(),
+{
+    if trail.len()==0 {x} else {
+        let parent = match trail.last() {
+            Edge::Succ => Level::Successor(Box::new(x)),
+            Edge::Left(right) => Level::Maximum(Box::new(x), Box::new(right)),
+            Edge::Right(left) => Level::Maximum(Box::new(left), Box::new(x)),
+        };
+        plug(parent,trail.drop_last())
+    }
+}
+
+spec fn after(trail:Seq<Edge>) -> Seq<u8>
+    decreases trail.len(),
+{
+    if trail.len()==0 {seq![]} else {
+        match trail.last() {
+            Edge::Left(right) => wire(&right) + after(trail.drop_last()),
+            _ => after(trail.drop_last()),
+        }
+    }
+}
+
+proof fn extend(x:Level, tr:Seq<Edge>, e:Edge)
+    ensures plug(x,tr.push(e)) == plug(match e {
+            Edge::Succ => Level::Successor(Box::new(x)),
+            Edge::Left(y) => Level::Maximum(Box::new(x),Box::new(y)),
+            Edge::Right(y) => Level::Maximum(Box::new(y),Box::new(x))},tr),
+        after(tr.push(e)) == match e {Edge::Left(y) => wire(&y)+after(tr), _=>after(tr)},
+{
+    assert(tr.push(e).drop_last() =~= tr);
+    assert(tr.push(e).last()==e);
+}
+spec fn unread(reader:&Reader) -> Seq<u8> { reader.bytes@.skip(reader.offset as int) }
+
+#[verifier::loop_isolation(false)]
+#[verifier::rlimit(24)]
+fn decode_level(reader:&mut Reader, Ghost(expected):Ghost<Level>, Ghost(suffix):Ghost<Seq<u8>>)
+    -> (res:Result<Level,CodecError>)
+    requires old(reader).offset<=old(reader).bytes.len(), unread(old(reader)) == wire(&expected) + suffix,
+    ensures res==Ok(expected), final(reader).bytes==old(reader).bytes,
+        final(reader).offset==old(reader).offset as int+wire(&expected).len(),
+        unread(final(reader))==suffix, final(reader).offset<=final(reader).bytes.len(),
+@@DECODE@@
+@@ROWS@@
+}

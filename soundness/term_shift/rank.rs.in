@@ -1,0 +1,45 @@
+spec fn weight(t:Tree)->nat decreases t {
+    match t {
+        Tree::Var(_)=>1,
+        Tree::Node(_,xs)=>2
+            +(if xs.len()>0 {weight(xs[0].1)} else {0})
+            +(if xs.len()>1 {weight(xs[1].1)} else {0})
+            +(if xs.len()>2 {weight(xs[2].1)} else {0})
+            +(if xs.len()>3 {weight(xs[3].1)} else {0}),
+    }
+}
+spec fn costs()->Cost {|h:TermHandle|weight(meaning(h))}
+spec fn fee(xs:Seq<Edge>,j:int,c:Cost)->nat {
+    if 0 <= j < xs.len() {c(xs[j].0)} else {0}
+}
+proof fn cost_sum(xs:Seq<Edge>,c:Cost)
+    requires xs.len()<=4,
+    ensures child_cost(xs,c)==fee(xs,0,c)+fee(xs,1,c)+fee(xs,2,c)+fee(xs,3,c),
+    decreases xs.len(),
+{
+    if xs.len()>0 {
+        let tail=xs.drop_last();
+        cost_sum(tail,c);
+        if xs.len()==1 {} else if xs.len()==2 {} else if xs.len()==3 {} else {assert(xs.len()==4);}
+    }
+}
+proof fn shape_rank()
+    requires arena_shape(),
+    ensures ranked(costs()),
+{
+    let c=costs();
+    assert forall|h:TermHandle| #[trigger] c(h)>0 &&
+        (edges(h).len()>0 ==> c(h)>1+child_cost(edges(h),c)) by {
+        let t=meaning(h);
+        match t {Tree::Var(_)=>{assert(c(h)==1);}, Tree::Node(_,_)=>{assert(c(h)>=2);}}
+        if edges(h).len()>0 {
+            assert(head(h) is Other);
+            assert(t==construct(h,original(h)));
+            let xs=t->Node_1;
+            assert(xs.len()==edges(h).len());
+            assert forall|i:int| 0<=i<xs.len() implies #[trigger] xs[i].1==meaning(edges(h)[i].0) by {};
+            cost_sum(edges(h),c);
+            if xs.len()==1 {} else if xs.len()==2 {} else if xs.len()==3 {} else {assert(xs.len()==4);}
+        }
+    }
+}

@@ -1,0 +1,51 @@
+spec fn replace(t:Tree,d:nat,a:Tree)->Tree decreases t {
+    match t {
+        Tree::Var(i)=>if i<d {Tree::Var(i)} else if i==d {lift(a,0,d)}
+            else {Tree::Var((i-1) as nat)},
+        Tree::Node(tag,xs)=>Tree::Node(tag,Seq::new(xs.len(),|j:int| if 0<=j<xs.len() {
+            (xs[j].0,replace(xs[j].1,d+xs[j].0,a))
+        } else {arbitrary()})),
+    }
+}
+proof fn closed_replace(t:Tree,d:nat,a:Tree,bound:nat)
+    requires closed(t,bound),bound<=d,
+    ensures replace(t,d,a)==t,
+    decreases t,
+{
+    if let Tree::Node(tag,xs)=t {
+        let ys=replace(t,d,a)->Node_1;
+        assert(ys =~= xs) by {
+            assert forall|j:int| 0<=j<xs.len() implies #[trigger] ys[j]==xs[j] by {
+                closed_replace(xs[j].1,d+xs[j].0,a,bound+xs[j].0);
+            }
+        }
+    }
+}
+impl Remapping<'_> {
+    fn substitution_leaf(self,arena:&mut TermArena,term:TermHandle,scope:u32)->(r:Result<TermHandle,u32>)
+        requires self is Substitute,arena_shape(),obeys_key_model::<Key>(),
+            edges(term).len()==0,sub_fits(meaning(term),scope as nat,self->Substitute_argument),
+        ensures r matches Ok(out) && meaning(out)==sub_wanted(self->Substitute_argument,term,scope),
+    {
+        proof {
+            assert(sub_path_fits(meaning(term),scope as nat,self->Substitute_argument,seq![]));
+            if head(term) is Other {
+                assert(meaning(term)->Node_1 =~= Seq::<(nat,Tree)>::empty());
+                assert(closed(meaning(term),0));
+                closed_replace(meaning(term),scope as nat,meaning(self->Substitute_argument),0);
+            }
+        }
+        match (self,arena.node(term)) {
+            @@VAR_ARM@@
+            @@FALLBACK@@
+        }
+    }
+}
+fn sub_leaf(argument:TermHandle,h:TermHandle,d:u32)->(r:Result<TermHandle,u32>)
+    requires arena_shape(),obeys_key_model::<Key>(),edges(h).len()==0,sub_fits(meaning(h),d as nat,argument),
+    ensures r matches Ok(out) && meaning(out)==sub_wanted(argument,h,d),
+{ Remapping::Substitute{argument}.substitution_leaf(&mut TermArena{},h,d) }
+fn sub_child_scope(argument:TermHandle,d:u32,b:u32)->(r:u32)
+    requires d as nat+b<=u32::MAX,
+    ensures r==depth(d,b),
+{ Remapping::Substitute{argument}.child_scope(d,b) }

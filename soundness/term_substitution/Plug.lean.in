@@ -1,0 +1,91 @@
+import Variables
+
+namespace Omega.TermSubstitution
+open Omega.Dependent
+open Omega.Remap (Raw erase)
+
+-- A finite ordered family indexed by the child's position, with the binder
+-- count on each edge. The natural tag carries the entire non-child payload.
+inductive Tree where
+  | var (i : Nat)
+  | node (tag arity : Nat) (binders : Fin arity → Nat) (child : Fin arity → Tree)
+
+@@LIFT@@
+
+@@REPLACE@@
+
+def two (z l r : Nat) (x y : Tree) : Tree :=
+  .node z 2 (fun i => if i.val = 0 then l else r) (fun i => if i.val = 0 then x else y)
+
+def atom (z : Nat) : Tree := .node z 0 Fin.elim0 Fin.elim0
+
+theorem lift_two (z l r d k : Nat) (x y : Tree) :
+    lift (two z l r x y) d k = two z l r (lift x (d+l) k) (lift y (d+r) k) := by
+  simp only [lift, two, Tree.node.injEq, heq_eq_eq, true_and]
+  funext i
+  by_cases h : i.val = 0 <;> simp [h]
+
+theorem replace_two (z l r d : Nat) (a x y : Tree) :
+    replace (two z l r x y) d a = two z l r (replace x (d+l) a) (replace y (d+r) a) := by
+  simp only [replace, two, Tree.node.injEq, heq_eq_eq, true_and]
+  funext i
+  by_cases h : i.val = 0 <;> simp [h]
+
+theorem lift_atom (z d k : Nat) : lift (atom z) d k = atom z := by
+  simp only [atom, lift, Tree.node.injEq, heq_eq_eq, true_and]
+  funext i
+  exact i.elim0
+
+theorem replace_atom (z d : Nat) (a : Tree) : replace (atom z) d a = atom z := by
+  simp only [atom, replace, Tree.node.injEq, heq_eq_eq, true_and]
+  funext i
+  exact i.elim0
+
+def encode (sortPayload : Kind → Level → Nat) : Raw → Tree
+  | .var i => .var i
+  | .univ k l => atom (4 * sortPayload k l)
+  | .pi A B => two 1 @@PI@@ (encode sortPayload A) (encode sortPayload B)
+  | .lam A t => two 2 @@LAMBDA@@ (encode sortPayload A) (encode sortPayload t)
+  | .app f a => two 3 @@APPLY@@ (encode sortPayload f) (encode sortPayload a)
+
+theorem encode_shift (p) (t : Raw) (d k : Nat) :
+    encode p (Omega.Remap.shift d k t) = lift (encode p t) d k := by
+  induction t generalizing d with
+  | var => rfl
+  | univ => exact (lift_atom ..).symm
+  | pi _ _ ih it | lam _ _ ih it | app _ _ ih it =>
+    simp [Omega.Remap.shift, encode, lift_two, ih, it]
+
+theorem encode_replace (p) (t a : Raw) (d : Nat) :
+    encode p (Omega.Remap.replace d a t) = replace (encode p t) d (encode p a) := by
+  induction t generalizing d with
+  | var i =>
+    simp only [Omega.Remap.replace, Omega.Remap.replaceVar, encode, replace]
+    by_cases h : i = d
+    · simp [h, encode_shift]
+    · by_cases h' : d < i
+      · simp [h, h', Nat.not_lt_of_ge (Nat.le_of_lt h'), encode]
+      · have lt : i < d := by omega
+        simp [h, h', lt, encode]
+  | univ => exact (replace_atom ..).symm
+  | pi _ _ ih it | lam _ _ ih it | app _ _ ih it =>
+    simp [Omega.Remap.replace, encode, replace_two, ih, it]
+
+theorem encoded_plug (p) (a : Tm n) (body : Tm (n+1)) :
+    encode p (erase (plug a body)) = replace (encode p (erase body)) 0 (encode p (erase a)) := by
+  rw [Omega.Remap.erase_plug, encode_replace]
+
+#print axioms encoded_plug
+
+-- The inserted free variable crosses two lambdas. The variable bound by the
+-- inner lambda stays at zero, and the variable beyond the removed binder
+-- moves inward by one.
+theorem under_two_lambdas (p) :
+    replace (encode p (.lam (.var 1) (.lam (.var 0) (.app (.var 2) (.var 0))))) 0
+      (encode p (.var 0)) =
+    encode p (.lam (.var 0) (.lam (.var 0) (.app (.var 2) (.var 0)))) := by
+  rw [← encode_replace]
+  rfl
+
+#print axioms under_two_lambdas
+end Omega.TermSubstitution

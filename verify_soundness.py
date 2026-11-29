@@ -18,8 +18,16 @@ from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
 from soundness.conversion.check import check as check_conversion
 from soundness.dependent.check import check as check_dependent
+from soundness.inference_cache.check import check as check_inference_cache
+from soundness.importing.check import check as check_import
 from soundness.level_substitution.check import check as check_level_substitution
 from soundness.key.check import check as check_carrier_rows
+from soundness.key_levels.check import check as check_level_rows
+from soundness.key_binding.check import check as check_key_binding
+from soundness.key_table.check import check as check_key_table
+from soundness.key_framing.check import check as check_key_framing
+from soundness.strengthening.check import check as check_strengthening
+from soundness.inductive.check import check as check_inductive
 from soundness.closure.check import checked_closure
 from soundness.levels.check_rust import check as check_universe_rust
 from soundness.levels.check_loop import check as check_universe_loop
@@ -31,6 +39,8 @@ from soundness.reduction.check_rebuild import check as check_rebuild
 from soundness.receiver.check import check as check_receiver
 from soundness.remapping.check import check as check_remapping
 from soundness.remap_leaves.check import check as check_remap_leaves
+from soundness.term_shift.check import check as check_term_shift
+from soundness.term_substitution.check import check as check_term_substitution
 from soundness.signature.check import check as check_signature
 from soundness.structural.check import check as check_structural
 from soundness.typing.check import check as check_leaf_typing
@@ -109,9 +119,12 @@ def checks():
     check_rebuild(verus, verify.COMPILER, out / "rebuild-rust")
     check_remapping(verus, verify.COMPILER, out / "remapping")
     check_remap_leaves(lean, verus, verify.COMPILER, out / "remap-leaves")
+    check_term_shift(verus, verify.COMPILER, out / "term-shift")
+    check_term_substitution(lean, verus, verify.COMPILER, out / "term-substitution")
     check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_conversion(verus, verify.COMPILER, out / "conversion")
     check_application(verus, verify.COMPILER, out / "application")
+    check_inference_cache(verus, verify.COMPILER, out / "inference-cache", lean)
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")
     check_level_substitution(verus, verify.COMPILER, out / "level-substitution-rust")
@@ -122,6 +135,13 @@ def checks():
     checked_admission(lean, omega, out / "admission")
     check_receiver(verus, verify.COMPILER, out / "receiver")
     check_carrier_rows(verus, verify.COMPILER, out / "carrier-rows")
+    check_level_rows(verus, verify.COMPILER, out / "carrier-level-rows")
+    check_key_table(lean, verus, verify.COMPILER, out / "carrier-key-table")
+    check_key_framing(lean, verify.COMPILER, out / "carrier-framing", out / "carrier-key-table")
+    check_key_binding(lean, verus, verify.COMPILER, out / "carrier-key-binding", out / "carrier-key-table")
+    check_strengthening(lean, out / "strengthening")
+    check_inductive(verus, verify.COMPILER, out / "inductive")
+    check_import(verus, verify.COMPILER, out / "certificate-import")
     checked_closure(lean, out / "closure")
 
 

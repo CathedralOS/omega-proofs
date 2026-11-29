@@ -1,0 +1,54 @@
+verus! {
+// State the formation rule on the semantic declaration sequence itself, so
+// it remains the same judgment after a change in handle numbering or sharing.
+uninterp spec fn native_block(prefix:Seq<DeclView>,block:Seq<DeclView>,m:u32,p:u32,k:u32)->bool;
+spec fn semantic_step(prefix:Seq<DeclView>,block:Seq<DeclView>)->bool {
+    block.len()>0 && match block[0].kind {
+        DeclarationKind::Ordinary=>block.len()==1 && is_type(prefix,block[0].arity,seq![],block[0].ty)
+            && match block[0].body {Some(v)=>derives(prefix,block[0].arity,seq![],v,block[0].ty),None=>true},
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}=>
+            num_mutual>0 && mutual_index==0 && native_block(prefix,block,num_mutual,num_params,num_constructors),
+        _=>false,
+    }
+}
+spec fn semantic_forms(ds:Seq<DeclView>,ws:Seq<nat>)->bool
+    decreases ws.len(),
+{
+    if ws.len()==0 {ds.len()==0} else {
+        let pos=ds.len()-ws.last();
+        ws.last()>0 && 0<=pos && semantic_forms(ds.take(pos),ws.drop_last()) &&
+            semantic_step(ds.take(pos),ds.skip(pos))
+    }
+}
+proof fn interprets_formation(ds:Seq<Declaration>,ws:Seq<nat>)
+    requires forms(ds,ws),
+    ensures semantic_forms(signature_meanings(ds),ws),
+    decreases ws.len(),
+{
+    if ws.len()>0 {
+        let pos=ds.len()-ws.last();
+        let prefix=ds.take(pos);
+        let block=ds.skip(pos);
+        assert(signature_meanings(ds).take(pos) =~= signature_meanings(prefix));
+        assert(signature_meanings(ds).skip(pos) =~= signature_meanings(block));
+        interprets_formation(prefix,ws.drop_last());
+        assert(signature_meanings(block)[0]==declaration(block[0],|h:H|dest(h)));
+        assert(semantic_step(signature_meanings(prefix),signature_meanings(block)));
+    }
+}
+fn checked_signature(arena:&TermArena,ds:&Vec<Declaration>,budget:&mut Budget)->(r:Result<Signature,CoreError>)
+    ensures r matches Ok(sig) ==> sig.declarations@==signature_meanings(ds@) && formed_signature(signature_meanings(ds@)),
+{
+    match formation_check_signature(arena,ds,budget) {
+        Err(_)=>Err(()),
+        Ok(s)=>{
+            proof {
+                let w=choose|w:Seq<nat>| forms(s.entries@,w);
+                interprets_formation(s.entries@,w);
+                assert(exists|widths:Seq<nat>| semantic_forms(signature_meanings(ds@),widths));
+            }
+            Ok(Signature{declarations:Ghost(signature_meanings(ds@))})
+        }
+    }
+}
+}
