@@ -8,3 +8,10 @@ ensures |proof|::Identity::<bool>(|instance|::BoolProduct::mul($a, |instance|::B
 {
     |semigroup|::mul_left_comm::<bool, |instance|::BoolProduct>(a, b, c);
 }
+
+machine main() {
+    let f: bool = false;
+    let t: bool = true;
+    use_left_comm(@f, @t, @t);
+    use_left_comm(@t, @f, @t);
+}

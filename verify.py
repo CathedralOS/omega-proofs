@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 ROOT = Path(__file__).resolve().parent
@@ -38,6 +38,7 @@ class Port:
     compiled_boolean_form: str = ""
     source_dependencies: tuple[str, ...] = ()
     lean_type: str = ""
+    run_source: bool = False
 
 
 def product_ports():
@@ -80,6 +81,33 @@ def product_ports():
                        "|prod|::map::<C, D, E, F>(h, i, |prod|::map::<A, B, C, D>(f, g, p))",
                        "|prod|::map::<A, B, E, F>(|prod|::compose::<A, C, E>(h, f), |prod|::compose::<B, D, F>(i, g), p)",
                        [("C -> E", "(h, f)", "(other, f)"), ("D -> F", "(i, g)", "(other, g)")])
+
+
+def product_projection_ports():
+    maps = "(f: A -> C) -> (g: B -> D) -> "
+    source_pair = "|prod|::swap::<A, B>(p)"
+    mapped_pair = "|prod|::map::<A, B, C, D>(f, g, p)"
+    for name, wrapper, parameters, output, left, right in [
+        ("fst_swap", "fstSwap", "A, B", "B", f"|prod|::first::<B, A>({source_pair})", "|prod|::second::<A, B>(p)"),
+        ("snd_swap", "sndSwap", "A, B", "A", f"|prod|::second::<B, A>({source_pair})", "|prod|::first::<A, B>(p)"),
+        ("map_fst", "mapFst", "A, B, C, D", "C", f"|prod|::first::<C, D>({mapped_pair})", "f(|prod|::first::<A, B>(p))"),
+        ("map_snd", "mapSnd", "A, B, C, D", "D", f"|prod|::second::<C, D>({mapped_pair})", "g(|prod|::second::<A, B>(p))"),
+    ]:
+        equality = f"|proof|::Identity::<{output}>("
+        if name.startswith("map_"):
+            equality = maps + equality + f"\n        {left},\n        "
+        else:
+            equality += left + ", "
+        original = equality + right + ");"
+        wrong = f"(change: {output} -> {output}) -> " + equality + f"change({right}));"
+        case = f"ensures {name}_statement::<{parameters}>(p)\n{{\n"
+        split = "    transition p { |prod|::Pair::Mk { first, second } -> {} }"
+        failure = f"cannot prove ensures contract for `{name}`"
+        reason = "no available equality proves the stated Identity"
+        yield Port(f"Prod.{name}", "ProdProjections", f"ProductProjections.{wrapper}", [
+            NegativeControl(original, wrong, (failure + " in the case `Mk`", reason)),
+            NegativeControl(case + split, case, (failure + ":", reason)),
+        ], source_directory="Prod", source_name="projections.omg", source_dependencies=("operations.omg",), replay=False)
 
 
 def option_consumer_ports():
@@ -278,6 +306,38 @@ def sum_getter_ports():
             yield Port(f"Sum.get{side.title()}?_{case}", "SumGetters", f"SumGetters.{side}{case.title()}", controls,
                        source_directory="Sum", source_name="get_laws.omg",
                        source_dependencies=("observations.omg", "operations.omg"), replay=False)
+
+
+def mathlib_product_map_ports():
+    module = "Mathlib.Data.Prod.Basic"
+    # LeftInverse and RightInverse here both unfold to swap (swap p) = p for every p.
+    double_swap = next(port for port in product_ports() if port.name == "Prod.swap_swap")
+    for name, wrapper in [("swap_leftInverse", "swapLeftInverse"), ("swap_rightInverse", "swapRightInverse")]:
+        yield replace(double_swap, name=f"Prod.{name}", lean_file="MathlibProductMaps",
+                      lean_theorem=f"MathlibProductMaps.{wrapper}", mathlib_module=module)
+
+    for name, machine, wrapper, args, binders, lhs, rhs, changes, axioms in [
+        ("Prod.map_apply'", "map_apply_pair", "mapApplyPair", "A, B, C, D", "(f: A -> C) -> (g: B -> D) -> ",
+         "|prod|::map::<A, B, C, D>(f, g, p)", "|prod|::make::<C, D>(f(|prod|::first::<A, B>(p)), g(|prod|::second::<A, B>(p)))",
+         [("A -> C", "(f(", "(other("), ("B -> D", ", g(", ", other(")], ()),
+        ("Function.Semiconj.swap_map", "swap_map", "swapMap", "A, B", "(f: A -> A) -> (g: B -> B) -> ",
+         "|prod|::swap::<A, B>(|prod|::map::<A, B, A, B>(f, g, p))",
+         "|prod|::map::<B, A, B, A>(g, f, |prod|::swap::<A, B>(p))",
+         [("A -> A", ", f,", ", other,"), ("B -> B", "(g,", "(other,")], ("Quot.sound",)),
+    ]:
+        result = "C, D" if machine == "map_apply_pair" else "B, A"
+        equality = binders + f"|proof|::Identity::<|prod|::Pair<{result}>>(\n        {lhs},\n        "
+        original = equality + rhs + ");"
+        reason = "no available equality proves the stated Identity"
+        branch_error = (f"cannot prove ensures contract for `{machine}` in the case `Mk`", reason)
+        controls = [NegativeControl(original, f"(other: {domain}) -> " + equality + rhs.replace(old, new) + ");",
+                                    branch_error) for domain, old, new in changes]
+        header = f"ensures {machine}_statement::<{args}>(p)\n{{\n"
+        controls.append(NegativeControl(header + "    transition p { |prod|::Pair::Mk { first, second } -> {} }",
+                                        header, (f"cannot prove ensures contract for `{machine}`:", reason)))
+        yield Port(name, "MathlibProductMaps", f"MathlibProductMaps.{wrapper}", controls, source_directory="Prod",
+                   source_name="mathlib_map.omg", source_dependencies=("operations.omg",), mathlib_module=module,
+                   axiom_dependencies=axioms, replay=False)
 
 
 def boolean_parameters(arity):
@@ -666,6 +726,10 @@ def fixed_width_comparison_ports():
         ("lt_of_lt_of_le", "xyz", ("x < y", "y <= z"), "x < z", "z < x"),
         ("lt_of_le_of_ne", "xy", ("x <= y", "x != y"), "x < y", "y < x"),
         ("le_total", "xy", (), "x <= y || y <= x", "x < y || y < x"),
+        ("lt_or_lt_of_ne", "xy", ("x != y",), "x < y || y < x", "x < y || x == y"),
+        ("lt_or_le", "xy", (), "x < y || y <= x", "x < y || y < x"),
+        ("le_or_lt", "xy", (), "x <= y || y < x", "x < y || y < x"),
+        ("lt_or_eq_of_le", "xy", ("x <= y",), "x < y || x == y", "x < y || y < x"),
     )
     def lean_relation(clause):
         if clause.startswith("!(") and clause.endswith(")"):
@@ -695,12 +759,16 @@ def fixed_width_comparison_ports():
                 axioms = ("propext",)
                 if prefix == "UInt" and name == "le_antisymm":
                     axioms = ()
-                elif prefix == "Int" and name in ("ne_of_lt", "le_antisymm", "lt_of_le_of_ne"):
+                elif name in ("lt_or_le", "le_or_lt") or (
+                    prefix == "Int" and name in ("ne_of_lt", "le_antisymm", "lt_of_le_of_ne", "lt_or_lt_of_ne")
+                ):
                     axioms = ("propext", "Quot.sound")
+                elif prefix == "Int" and name == "lt_or_eq_of_le":
+                    axioms = ("propext", "Classical.choice", "Quot.sound")
                 carrier = f"{prefix}{width}"
                 declaration = f"{carrier}.{name}"
                 binders = " ".join(variables) + f" : {carrier}"
-                binders = f"({binders})" if name in ("le_refl", "le_total") else f"{{{binders}}}"
+                binders = f"({binders})" if name in ("le_refl", "le_total", "lt_or_le", "le_or_lt") else f"{{{binders}}}"
                 lean_type = f"∀ {binders}, " + " → ".join(lean_relation(clause) for clause in (*premises, goal))
                 yield Port(declaration, "FixedWidthOrder", declaration, controls, source_directory="FixedWidth.order",
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
@@ -762,7 +830,9 @@ PORTS = (
     *option_consumer_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *mathlib_product_map_ports(),
     *product_ports(),
+    *product_projection_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
@@ -896,7 +966,7 @@ PORTS = (
         ],
         source_directory="Mathlib.mul_left_comm", source_name="boolean.omg",
         source_dependencies=("law.omg", "and.omg", "left_projection.omg"),
-        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False, run_source=True,
     ),
     Port(
         "mul_right_comm", "MathlibSemigroup", "mulRightComm",
@@ -1879,16 +1949,20 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         (negative / "omega-refusal.log").write_text(refusal, encoding="utf-8")
         if not all(fragment in refusal for fragment in control.refusal):
             raise RuntimeError(f"Unexpected negative-control diagnostic for {twin}.\n{refusal}")
-    if not port.replay:
+    if not (port.replay or port.run_source):
         print(f"{port.name} passed Lean and Omega source checks and its negative controls. "
               f"Evidence: {out}", flush=True)
         return
     artifact = out / "theorem.psi"
-    compiler("--emit-psi", str(artifact), "main.omg")
+    compiler("--emit-psi", str(artifact), source.name if port.run_source else "main.omg")
     execution = compiler("run", str(artifact))
     (out / "omega-run.log").write_text(execution, encoding="utf-8")
     if "Psi exit 0" not in execution.splitlines():
         raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
+    if not port.replay:
+        print(f"{port.name} passed Lean, Omega and its negative controls. Its saved caller returned Psi exit 0. "
+              f"Evidence: {out}", flush=True)
+        return
     if receiver is None:
         receiver = prepare_receiver()
     replay = run(["mbx", "exec", receiver, port.name, artifact], cwd=COMPILER, env=env)
