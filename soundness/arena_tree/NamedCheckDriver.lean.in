@@ -1,0 +1,226 @@
+namespace Omega.Strengthening.Runtime.Example.NamedCheckDriver
+open ArenaGrants StoredGraph CacheScope.Session NamedCheckHeap NamedCheckLogged
+open Omega.DriverFlow Omega.DriverFlow.RootCheck Omega.DriverFlow.Handles
+
+set_option maxRecDepth 16000
+set_option maxHeartbeats 4000000
+
+def locals (bs : List Key) : Locals :=
+  ((bs.mapM (rank ids)).bind (readBindings (view.graph ds))).getD ⟨0,.empty⟩
+
+def host : Host Key Locals Key where
+  context := locals
+  cacheKey _ h := (((final.cells.find? (fun cell => cell.key == h)).bind Cell.bound) == some 0,0)
+  sharedSort bs expected ty :=
+    if bs = [] ∧ expected = key 11 ∧ ty = key 1 then comparisonQueries[0]?.map (·.2.2)
+    else if bs = [key 11] ∧ expected = key 1 ∧ ty = key 19 then comparisonQueries[1]?.map (·.2.2) else none
+  observed bs q verdict := verdict = true ∧
+    ((bs = [] ∧ comparisonQueries[0]? = some (q.left,q.right,q.carrier)) ∨
+     (bs = [key 11] ∧ comparisonQueries[1]? = some (q.left,q.right,q.carrier)))
+
+abbrev script := publicCheck initial.witness initial.goal
+abbrev query (bs : List Key) (h : Key) := host.request bs h
+private abbrev P := Handles.Point Locals Key
+private abbrev S := Handles.State Locals Key
+private abbrev C := List Key × List (Omega.DriverScope.Slot Key)
+private abbrev K := @Handles.Step Key _ Handles.Compiled.operands Compiled.program Locals
+private abbrev V := @Omega.DriverScope.Step Key Omega.DriverScope.Compiled.program
+
+-- Compose ticks first, then read the journal they emitted. The final table
+-- and stores below are computed by the Step constructors for this run.
+private structure Tail (c : C) (s : S) where
+  table : Table Key
+  writes : List (Write Locals Key)
+  events : List (CallTrace.Event Key Locals Key)
+  proof : CallTrace.Execution host (.busy (.check initial.witness initial.goal) (fun _ => .accept) c s)
+    table writes events
+
+private def advance {before after : S} (transition : K before after added) (bindings : V here there)
+    (rest : Tail there after) : Tail here before :=
+  ⟨rest.table,rest.writes ++ added,CallTrace.event here.1 before ++ rest.events,
+    .tick transition bindings rest.proof⟩
+
+private def finish (t : Table Key) : Tail ([],[]) ⟨.checked,[],t⟩ :=
+  ⟨t,[],[],.deliver (op:=.check initial.witness initial.goal) () trivial .done⟩
+
+private theorem dispatch (fs : List Frame) (next : P)
+    (rule : Rule.mk (.op n k) fs next.erase ∈ Compiled.program := by decide)
+    (fresh : n ≠ "Infer" := by decide) :
+    K ⟨.run n k,stack,t⟩ ⟨next,push fs stack,t⟩ [] := .fresh _ rule rfl fresh rfl
+
+private theorem resume (fs : List Frame) (next : P)
+    (rule : Rule.mk (.frame f) fs next.erase ∈ Compiled.program := by decide)
+    (ordinary : f ≠ remember := by decide)
+    (ready : old.erase = .delivered old.erase.kind := by rfl) :
+    K ⟨old,.pending f::stack,t⟩ ⟨next,push fs stack,t⟩ [] :=
+  .parent _ rule rfl ordinary ready rfl
+
+private theorem miss (fs : List Frame) (next : P)
+    (rule : Rule.mk (.op "Infer" .inferred) (remember::fs) next.erase ∈ Compiled.program := by decide)
+    (absent : t q.key = none := by rfl) :
+    K ⟨.infer q,stack,t⟩ ⟨next,push fs (.memo q::stack),t⟩ [] :=
+  .miss _ rule rfl rfl absent rfl
+
+private theorem hit (result : Key) (found : t q.key = some result := by rfl) :
+    K ⟨.infer q,stack,t⟩ ⟨.inferred result,stack,t⟩ [] :=
+  .hit ⟨.op "Infer" .inferred,[],.delivered .inferred⟩ (by decide) rfl rfl found
+
+private theorem storeResult : K ⟨.inferred h,.memo q::stack,t⟩
+    ⟨.inferred h,stack,put t q.key h⟩ [⟨q,h⟩] :=
+  .record ⟨.frame remember,[],.delivered .inferred⟩ (by decide) rfl
+
+private inductive Edit
+  | plain | saved | guarded | append (binding : Key) | callback
+
+private def actions : List Edit → List Omega.DriverScope.Action
+  | [] => []
+  | .plain::es => .push .plain :: actions es
+  | .saved::es => .push .saved :: actions es
+  | .guarded::es => .push .guarded :: actions es
+  | .append _::es => .write [.append] :: actions es
+  | .callback::es => .write [] :: actions es
+
+private def applyEdits : List Edit → C → C
+  | [],s => s
+  | .plain::es,(bs,stack) => applyEdits es (bs,.plain::stack)
+  | .saved::es,(bs,stack) => applyEdits es (bs,.saved bs::stack)
+  | .guarded::es,(bs,stack) => applyEdits es (bs,.guarded::stack)
+  | .append b::es,(bs,stack) => applyEdits es (bs++[b],stack)
+  | .callback::es,s => applyEdits es s
+
+private theorem effects (edits : List Edit) (bs stack) :
+    Omega.DriverScope.Effects (actions edits) bs stack (applyEdits edits (bs,stack)).1
+      (applyEdits edits (bs,stack)).2 := by
+  induction edits generalizing bs stack with
+  | nil => exact .done
+  | cons e es ih =>
+    cases e with
+    | plain => exact .plain (ih _ _)
+    | saved => exact .save (ih _ _)
+    | guarded => exact .guarded (ih _ _)
+    | append h => exact .write (.append h .done) (ih _ _)
+    | callback => exact .write .done (ih _ _)
+
+private theorem opening (edits : List Edit)
+    (rule : Omega.DriverScope.Rule.mk none false (actions edits) ∈ Omega.DriverScope.Compiled.program := by decide) :
+    V (bs,stack) (applyEdits edits (bs,stack)) := .run _ rule rfl rfl (effects _ _ _)
+
+private def mode : Omega.DriverScope.Slot Key → Omega.DriverScope.Mode
+  | .plain => .plain | .guarded => .guarded | .saved _ => .saved
+
+private def restored (bs : List Key) : Omega.DriverScope.Slot Key → List Key
+  | .saved saved => bs.take saved.length | _ => bs
+
+private theorem closing (edits : List Edit)
+    (rule : Omega.DriverScope.Rule.mk (some (mode top)) false (actions edits) ∈ Omega.DriverScope.Compiled.program := by decide) :
+    V (bs,top::stack) (applyEdits edits (restored bs top,stack)) := by
+  cases top with
+  | plain => exact .plain _ rule rfl rfl (effects _ _ _)
+  | guarded => exact .guarded _ rule rfl rfl (effects _ _ _)
+  | saved saved => exact .restore _ rule rfl rfl (effects _ _ _)
+
+private abbrev inf (bs : List Key) (n : Nat) : P := .infer (query bs (key n))
+private abbrev inferred (n : Nat) : P := .inferred (key n)
+private abbrev formed : P := .run "CheckFormed" .checked
+private abbrev convert : P := .run "Convert" .converted
+private abbrev binder := [key 11]
+
+private abbrev checkExpected : Frame := ⟨"CheckExpected",some .inferred,.checked⟩
+private abbrev formDomain : Frame := ⟨"FormationDomain",some .inferred,.inferred⟩
+private abbrev formCodomain : Frame := ⟨"FormationCodomain",some .inferred,.inferred⟩
+private abbrev checkScope : Frame := ⟨"CheckScope",some .checked,.checked⟩
+private abbrev checkDomain : Frame := ⟨"CheckLambdaDomain",some .inferred,.checked⟩
+private abbrev checkAnnotation : Frame := ⟨"CheckLambdaAnnotation",some .checked,.checked⟩
+private abbrev comparedAnnotation : Frame := ⟨"Compared.Annotation",some .converted,.checked⟩
+private abbrev comparedCheck : Frame := ⟨"Compared.Check",some .converted,.checked⟩
+private abbrev checkActual : Frame := ⟨"CheckActual",some .inferred,.checked⟩
+private abbrev conversion : Frame := ⟨"Conversion",none,.converted⟩
+private abbrev conversionScope : Frame := ⟨"ConversionScope",some .converted,.converted⟩
+
+-- Rust reported the rows, query operands and cache accesses. The intervening
+-- ticks are reconstructed. Each dispatch, resume and binder edit below must
+-- belong to the rule tables extracted from this compiler's MIR.
+private def checkTail : Tail ([],[]) ⟨.run "Check" .checked,[],fun _ => none⟩ := by
+  refine advance (dispatch [checkExpected] (inf [] 18)) (opening [.plain]) ?_
+  refine advance (miss [formDomain] (inf [] 11)) (opening [.plain,.plain]) ?_
+  refine advance (miss [] (inferred 1)) (opening [.plain]) ?_
+  refine advance storeResult (closing []) ?_
+  refine advance (resume [formCodomain] (inf binder 1)) (closing [.saved,.append (key 11)]) ?_
+  refine advance (miss [] (inferred 19)) (opening [.plain]) ?_
+  refine advance storeResult (closing []) ?_
+  refine advance (resume [] (inferred 20)) (closing []) ?_
+  refine advance storeResult (closing []) ?_
+  refine advance (resume [] formed) (closing []) ?_
+
+  refine advance (dispatch [checkScope,checkDomain] (inf [] 11)) (opening [.saved,.guarded]) ?_
+  refine advance (hit (key 1)) (opening []) ?_
+  refine advance (resume [checkAnnotation] .checked) (closing [.guarded]) ?_
+  refine advance (resume [comparedAnnotation] convert) (closing [.guarded]) ?_
+  refine advance (dispatch [conversionScope,conversion] (inf [] 21)) (opening [.saved,.guarded]) ?_
+  refine advance (miss [] (inferred 22)) (opening [.plain]) ?_
+  refine advance storeResult (closing []) ?_
+  refine advance (resume [] (.converted true)) (closing [.callback]) ?_
+  refine advance (resume [] (.converted true)) (closing []) ?_
+  refine advance (resume [] (.run "Check" .checked)) (closing [.append (key 11)]) ?_
+
+  refine advance (dispatch [checkExpected] (inf binder 1)) (opening [.plain]) ?_
+  refine advance (hit (key 19)) (opening []) ?_
+  refine advance (resume [] formed) (closing []) ?_
+  refine advance (dispatch [checkScope,checkActual] (inf binder 11)) (opening [.saved,.plain]) ?_
+  refine advance (hit (key 1)) (opening []) ?_
+  refine advance (resume [comparedCheck] convert) (closing [.plain]) ?_
+  refine advance (dispatch [conversionScope,conversion] (inf binder 23)) (opening [.saved,.guarded]) ?_
+  refine advance (miss [] (inferred 24)) (opening [.plain]) ?_
+  refine advance storeResult (closing []) ?_
+  refine advance (resume [] (.converted true)) (closing [.callback]) ?_
+  refine advance (resume [] (.converted true)) (closing []) ?_
+  refine advance (resume [] .checked) (closing []) ?_
+  refine advance (resume [] .checked) (closing []) ?_
+  refine advance (resume [] .checked) (closing []) ?_
+  exact finish _
+
+def events := checkTail.events
+def writes := checkTail.writes
+
+theorem compiled_check : CallTrace.Execution host (.ready script [] (fun _ => none))
+    (tableAt 18) writes events := .issue checkTail.proof
+
+theorem physical_check :
+    ∃ log : PhysicalScopeDriver.Log Locals, PhysicalScopeDriver.Execution [] host
+      (.ready script [] (fun _ => none)) (tableAt 18) writes log ∧ log.events = events ∧ log.scopes [] [] := by
+  obtain ⟨log,run,eq,lift⟩ := PhysicalScopeDriver.record compiled_check []
+  refine ⟨log,run,eq,lift ?_⟩
+  change PhysicalScopeReadback.Returns [] [] [] []
+  exact .done
+
+private def stampData : CallTrace.Event Key Locals Key → List (Phase × Nat × Key × Option Key)
+  | .miss _ q => [(.miss,q.localScope,q.term,none)]
+  | .hit _ q result => [(.hit,q.localScope,q.term,some result)]
+  | .store q result => [(.beforeStore,q.localScope,q.term,some result),(.afterStore,q.localScope,q.term,some result)]
+
+theorem cache_stamps : stamps.map (fun s => (s.phase,s.scope,s.term,s.returned)) = events.flatMap stampData ∧
+    stamps.length = 18 ∧ events.length = 13 ∧ writes.length = 5 := ⟨rfl,rfl,rfl,rfl⟩
+
+theorem public_question : script = publicCheck (key 17) (key 18) ∧
+    host.observed [] ⟨key 11,key 11,key 21⟩ true ∧
+    host.observed [key 11] ⟨key 1,key 1,key 23⟩ true :=
+  ⟨rfl,⟨rfl,Or.inl ⟨rfl,rfl⟩⟩,⟨rfl,Or.inr ⟨rfl,rfl⟩⟩⟩
+
+-- Returning the first carrier's type from the last store changes the compiled
+-- write history, even if the asserted end table is kept identical.
+private def wrongStore := events.take 12 ++ [.store (query [key 11] (key 23)) (key 22)]
+
+theorem changed_store_refused :
+    ¬ CallTrace.Execution host (.ready script [] (fun _ => none)) (tableAt 18) writes wrongStore := by
+  intro bad
+  have mismatch := congrArg (fun ws => (ws.map (Write.child (C:=Locals) (H:=Key))).head?)
+    (CallTrace.original bad).2
+  change some (key 22) = some (key 24) at mismatch
+  contradiction
+
+#print axioms cache_stamps
+#print axioms public_question
+#print axioms changed_store_refused
+#print axioms compiled_check
+#print axioms physical_check
+end Omega.Strengthening.Runtime.Example.NamedCheckDriver
