@@ -1,0 +1,105 @@
+verus! {
+enum Action { Lift(nat), Replace(Raw) }
+
+spec fn action(op: Action) -> Rewrite {
+    match op { Action::Lift(k) => Rewrite::Lift(k), Action::Replace(x) => Rewrite::Replace(embed(x)) }
+}
+
+spec fn map_raw(t: Raw, op: Action, d: nat) -> Raw
+    decreases (if op is Replace {1nat} else {0nat}), t,
+{
+    if op == Action::Lift(0) { t } else {
+        match t {
+            Raw::Variable(i) => match op {
+                Action::Lift(k) => if i < d { t } else { Raw::Variable((i+k) as u32) },
+                Action::Replace(x) => if i == d { map_raw(x,Action::Lift(d),0) }
+                    else if i > d { Raw::Variable((i-1) as u32) } else { t },
+            },
+            Raw::Pi(a,b) => Raw::Pi(Box::new(map_raw(*a,op,d)),Box::new(map_raw(*b,op,d+1))),
+            Raw::Lambda(a,b) => Raw::Lambda(Box::new(map_raw(*a,op,d)),Box::new(map_raw(*b,op,d+1))),
+            Raw::Apply(a,b) => Raw::Apply(Box::new(map_raw(*a,op,d)),Box::new(map_raw(*b,op,d))),
+            _ => t,
+        }
+    }
+}
+
+// Every index addition performed by this successful rewrite agrees with the
+// unbounded natural index used in the scoped calculus.
+spec fn fits(t:Raw,op:Action,d:nat)->bool
+    decreases (if op is Replace {1nat} else {0nat}), t,
+{
+    if op == Action::Lift(0) { true } else {
+        match t {
+            Raw::Variable(i) => match op {
+                Action::Lift(k) => i < d || i+k <= u32::MAX,
+                Action::Replace(x) => i != d || fits(x,Action::Lift(d),0),
+            },
+            Raw::Pi(a,b) | Raw::Lambda(a,b) => fits(*a,op,d) && fits(*b,op,d+1),
+            Raw::Apply(a,b) => fits(*a,op,d) && fits(*b,op,d),
+            _ => true,
+        }
+    }
+}
+
+#[verifier::rlimit(25)]
+proof fn mapped_raw(t: Raw, op: Action, d: nat)
+    requires no_dummy(rewrite(embed(t),action(op),d)),
+    ensures rewrite(embed(t),action(op),d) == embed(map_raw(t,op,d)), fits(t,op,d),
+    decreases (if op is Replace {1nat} else {0nat}), t,
+{
+    let w = rewrite(embed(t),action(op),d);
+    if op == Action::Lift(0) { return; }
+    reveal_with_fuel(rewrite,2);
+    reveal_with_fuel(map_raw,2);
+    reveal_with_fuel(embed,2);
+    match t {
+        Raw::Variable(i) => {
+            match op {
+                Action::Replace(x) => { if i == d { mapped_raw(x,Action::Lift(d),0); } },
+                Action::Lift(k) => { if i>=d { assert(i+k<=u32::MAX); } },
+            }
+        },
+        Raw::Pi(a,b) | Raw::Lambda(a,b) | Raw::Apply(a,b) => {
+            let next = if t is Apply {d} else {d+1};
+            assert(no_dummy(w->Node_children[0]));
+            assert(no_dummy(w->Node_children[1]));
+            mapped_raw(*a,op,d);
+            mapped_raw(*b,op,next);
+            assert(w->Node_children =~= seq![embed(map_raw(*a,op,d)), embed(map_raw(*b,op,next))]);
+        },
+        _ => { assert(w->Node_children =~= Seq::<Tree>::empty()); },
+    }
+}
+
+struct Arguments { domain:Handle, codomain:Handle, argument:Handle, argument_type:Handle }
+
+spec fn substituted(a:&Arena,q:Arguments,k:Handle)->bool {
+    forall|body:Raw,x:Raw| #[trigger] follows(a,q.codomain,body) && #[trigger] follows(a,q.argument,x)
+        ==> fits(body,Action::Replace(x),0) && follows(a,k,map_raw(body,Action::Replace(x),0))
+}
+
+fn application_substitute(s:&mut TermArena, q:Arguments)
+    -> (r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms), variable_bounds(old(s)),
+        known(&old(s).terms,q.domain), known(&old(s).terms,q.codomain),
+        known(&old(s).terms,q.argument), known(&old(s).terms,q.argument_type),
+    ensures final(s).terms.keeps(&old(s).terms), r matches Ok(h) ==> known(&final(s).terms,h) &&
+        substituted(&final(s).terms,q,h),
+{
+    let ghost before=s.terms;
+    let k=super::physical_remap::replace(s,q.@@BODY@@,0,q.@@ARG@@)?;
+    proof {
+        old_witness(&before,&s.terms,q.codomain);
+        old_witness(&before,&s.terms,q.argument);
+        assert forall|body:Raw,x:Raw| #[trigger] follows(&s.terms,q.codomain,body) &&
+            #[trigger] follows(&s.terms,q.argument,x) implies
+                fits(body,Action::Replace(x),0) && follows(&s.terms,k,map_raw(body,Action::Replace(x),0)) by {
+            raw_tree_exact(&s.terms,q.codomain,body);
+            raw_tree_exact(&s.terms,q.argument,x);
+            mapped_raw(body,Action::Replace(x),0);
+            raw_tree_exact(&s.terms,k,map_raw(body,Action::Replace(x),0));
+        }
+    }
+    Ok(k)
+}
+}

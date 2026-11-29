@@ -1,5 +1,6 @@
 use mathematical_kernel::{
-    Budget, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+    Budget, Context, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+    infer_type,
 };
 use semantic_vocabulary::ProofTerm;
 use std::collections::BTreeSet;
@@ -79,6 +80,37 @@ fn refusal(
     .err()
 }
 fn main() {
+    // f : (A : Type 1) → A. A successful application to Type 0 returns the
+    // actual argument handle. Saving Type 1 in place of the codomain would
+    // instead return the handle for the function's domain.
+    let mut arena = TermArena::new();
+    let domain = arena.insert(universe(false, 1));
+    let fiber = arena.insert(Term::Variable(0));
+    let pi = arena.insert(Term::Pi {
+        domain,
+        codomain: fiber,
+    });
+    let context = Context::empty().extend(pi);
+    let function = arena.insert(Term::Variable(0));
+    let argument = arena.insert(universe(false, 0));
+    let app = arena.insert(Term::Apply { function, argument });
+    assert_eq!(
+        infer_type(&mut arena, &context, app, &mut Budget::default()),
+        Ok(argument)
+    );
+    let invalid = arena.insert(Term::TwoZero);
+    let bad = arena.insert(Term::Apply {
+        function,
+        argument: invalid,
+    });
+    assert!(matches!(
+        infer_type(&mut arena, &context, bad, &mut Budget::default()),
+        Err(CoreError::ArgumentTypeMismatch { .. })
+    ));
+    println!(
+        "Application inference returned the supplied handle and refused the ill-typed argument."
+    );
+
     let live = Function {
         domain: universe(false, 1),
         result: Term::Variable(0),
