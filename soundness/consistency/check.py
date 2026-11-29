@@ -122,6 +122,8 @@ def check(lean, out, module_dirs):
     for module, name, old, new, theorem in (
         ("SemanticComparison", "ReverseSemanticEta",
          "st child b a)", "st child a b)", "run_sound"),
+        ("SemanticComparison", "UseNativeArgumentAtChangedDomain",
+         "have yA := Typed.convert yD dom.symm", "have yA := yD", "run_sound"),
         ("SemanticCertificate", "AcceptCompletedInequality",
          "| some (true,left) =>", "| some (false,left) =>", "checked_witness"),
         ("ProductHeads", "ReturnApplicationInsteadOfProduct",
@@ -141,7 +143,7 @@ def check(lean, out, module_dirs):
         if not code or not re.search(rf"'{target}' depends on axioms: \[[^\]]*\bsorryAx\b", report):
             raise RuntimeError(f"{name} did not fail at {theorem}:\n{report}")
     print("Verified dependent interpretation, closed consistency, product reflection, typing separation, "
-          "recursive comparison and caller-keyed semantic certificates. All eight changes failed their stated conclusions.", flush=True)
+          "recursive comparison and caller-keyed semantic certificates. All nine changes failed their stated conclusions.", flush=True)
 
 
 if __name__ == "__main__":

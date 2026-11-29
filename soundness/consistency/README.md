@@ -23,7 +23,7 @@ Universe separation is also proved in an open context whenever the context admit
 
 The formation typing runner now includes the consistency checks. To rerun them against compiled prerequisites, call `soundness.consistency.check.check(lean, out, module_dirs)` with that stage's import directories, including the stage's own output. The standalone command is `python -B -m soundness.consistency.check --lean <pinned-lean> --out <output> --module-path <prerequisite>`, repeating the last argument for each prerequisite directory.
 
-The runner rebuilds the model and compares the exact Lean axiom reports. The fundamental theorem, closed consistency, recursive comparison and receiver refusal use `propext`, `Classical.choice` and `Quot.sound`. The controls alter universe classification, the caller's request, codomain comparison, argument inspection, the interpretation of an open variable, the head constructor of a reduct, the right-eta operands and the decision on a completed inequality. Each change fails its named conclusion. [Runner](check.py)
+The runner rebuilds the model and compares the exact Lean axiom reports. The fundamental theorem, closed consistency, recursive comparison and receiver refusal use `propext`, `Classical.choice` and `Quot.sound`. The controls alter universe classification, the caller's request, codomain comparison, argument inspection, the interpretation of an open variable, the head constructor of a reduct, the right-eta operands, transport of a dependent argument to its new domain and the decision on a completed inequality. Each change fails its named conclusion. [Runner](check.py)
 
 ## Function types in the full contextual judgment
 
