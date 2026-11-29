@@ -50,6 +50,7 @@ def check(compiler, out):
     (out / "receiver.log").write_text(report, encoding="utf-8")
 
     expected = [
+        *(f"recursive field {b} accepted; opposite child result TypeMismatch" for b in ("false", "true")),
         "recursor type None accepted",
         *(
             f"recursor type {site} ArgumentTypeMismatch"
@@ -73,6 +74,7 @@ def check(compiler, out):
         if line.startswith(
             (
                 "recursor type ",
+                "recursive field ",
                 "different recursive child ",
                 "well-formed forged declaration ",
                 "fold ",
@@ -84,7 +86,7 @@ def check(compiler, out):
             f"Unexpected public receiver decisions in {out / 'receiver.log'}"
         )
     print(
-        "The receiver accepted the named dependent recursor type and both closed bit equations, and refused all ten negative controls.",
+        "The receiver accepted the named dependent recursor type, both closed bit equations and both recursive field selections, and refused all twelve negative controls.",
         flush=True,
     )
 

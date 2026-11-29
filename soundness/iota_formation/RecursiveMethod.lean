@@ -281,7 +281,7 @@ inductive FieldPrefix (u : Nat) (Δ : Ctx m) (endGlobals : Globals k) (endSub : 
       FieldPrefix u Δ endGlobals endSub (weaken g) (Fin.cases a s) ds xs →
       FieldPrefix u Δ endGlobals endSub g s (d::ds) (a::xs)
 
-private theorem partial_application (args : FieldPrefix u Δ endGlobals endSub g s domains xs)
+theorem partial_application (args : FieldPrefix u Δ endGlobals endSub g s domains xs)
     (decl : decode g (Minor.wrap domains body) = some T) (typed : HasType u Δ fn (sub s T)) :
     ∃ B, decode endGlobals body = some B ∧ HasType u Δ (xs.foldl Tm.app fn) (sub endSub B) := by
   induction args generalizing fn with

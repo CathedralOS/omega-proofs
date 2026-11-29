@@ -45,6 +45,9 @@ AXIOMS = {
     "RecursiveMethod": (
         "RecursiveMethod", "open_field_branch typed_telescope reduced_child reduced_method",
     ),
+    "RecursiveSequence": (
+        "RecursiveSequence", "reduced_method_sequence two_fields dependent_result_order",
+    ),
     "TypedStep": ("TypedStep", "recursive_demands operand_demands typed_step"),
     "Block": (
         "Block",
@@ -58,6 +61,8 @@ AXIOMS = {
     "StepExample": ("StepExample", "context_formed successor_step"),
 }
 ONLY_PROPEXT = {
+    "RecursiveSequence.two_fields",
+    "RecursiveSequence.dependent_result_order",
     "RecursiveMethod.open_field_branch",
     "RawInstantiation.argument_order",
     "GrantTrees.lift_preserves",
@@ -125,12 +130,13 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
                 "RecursiveMethod.typed_telescope",
                 "RecursiveMethod.reduced_child",
                 "RecursiveMethod.reduced_method",
+                "RecursiveSequence.reduced_method_sequence",
             }:
                 axioms = "propext, Classical.choice, Quot.sound"
             expected.append(
                 f"'Omega.IotaFormation.{theorem}' depends on axioms: [{axioms}]"
             )
-        if result.returncode or report.splitlines() != expected:
+        if result.returncode or re.sub(r",\n +", ", ", report).splitlines() != expected:
             raise RuntimeError(f"Failed to certify {name}:\n{report}")
 
     substitution_source = raw_instantiation.substitution_source(compiler)
@@ -155,6 +161,28 @@ def check(lean, compiler, out, substitution, telescope, assembly, hypothesis, fa
         changed = raw_instantiation.project(src, replace(substitution_source, before, after))
         run(name, changed, "RawInstantiation." + failed)
     branch = (HERE / "RecursiveMethod.lean").read_text(encoding="utf-8")
+    sequence = (HERE / "RecursiveSequence.lean").read_text(encoding="utf-8")
+    for name, before, after, target in (
+        (
+            "ReverseChildHistory",
+            "vector (slots prev ++ (slots b.fields).take (nf-j))",
+            "vector ((slots b.fields).take (nf-j) ++ slots prev)",
+            "reduced_method_sequence",
+        ),
+        (
+            "ReverseMethodChildren",
+            "result = some (branchExample false) ∧",
+            "result = some (branchExample true) ∧",
+            "two_fields",
+        ),
+        (
+            "LosePreviousResult",
+            "let body := Raw.pi (.var 1) (.app (.var 1) (.var 0))",
+            "let body := Raw.pi (.var 0) (.app (.var 1) (.var 0))",
+            "dependent_result_order",
+        ),
+    ):
+        run(name, replace(sequence, before, after), "RecursiveSequence." + target)
     run(
         "ForgetRecursiveOperand",
         replace(branch, "(sub (Fin.cases t w.allArgs.lookup) B) := by",
