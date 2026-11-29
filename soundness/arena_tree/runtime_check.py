@@ -129,6 +129,7 @@ def fixture(output):
         .read_text(encoding="utf8")
         .replace("@@BINDER_PROOF@@", (HERE / "BinderWriteExample.lean.in").read_text(encoding="utf8"))
         .replace("@@BINDER_EXECUTION@@", (HERE / "BinderExecutionExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@RECURSIVE_BINDER@@", (HERE / "RecursiveBinderExample.lean.in").read_text(encoding="utf8"))
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))

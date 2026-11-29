@@ -1,0 +1,60 @@
+section
+open RecursiveBinder
+
+-- Increment the heap state at every observed callback. A Pi with two delta
+-- contractions consumes two budget units and performs five heap operations.
+private def countedHead : HeadMachine.Operations Nat :=
+  ⟨fun b s => (some b,s+1),fun _ _ _ => none,fun _ _ _ => none⟩
+
+private theorem countedPrimitives : HeadMachine.PrimitiveReads binderRead countedHead := by
+  constructor
+  · intro b s h last ok
+    exact (Option.some.inj (congrArg Prod.fst ok)).symm
+  · intro b x s h last ok; cases ok
+  · intro f x s h last ok; cases ok
+
+private def countedChild : Child binderIds.length Nat := fun hs h (remaining,s) =>
+  match childCall hs h (some (remaining,())) with
+  | .ok k _ => some (k,(remaining,s+1))
+  | .error .. => none
+
+private def countedAlloc : Allocate Nat
+  | .sort 3, s => some (@@BINDER_FORMATION@@,s+1)
+  | .pi a b, s =>
+    if a = @@BINDER_SMALL@@ ∧ b = @@BINDER_BODY_TYPE@@ then some (@@BINDER_LAMBDA_TYPE@@,s+1) else none
+  | _, _ => none
+
+private theorem countedChildren {hs h s k next}
+    (ok : countedChild hs h s = some (k,next)) :
+    Observation binderRead binderView binderDeclarations binderRows hs h k := by
+  obtain ⟨budget,heap⟩ := s
+  cases event : childCall hs h (some (budget,())) with
+  | error => simp [countedChild,event] at ok
+  | ok result after =>
+    simp [countedChild,event] at ok
+    exact ok.1 ▸ children event
+
+private theorem keptAllocation {row s k last} (allocated : countedAlloc row s = some (k,last)) :
+    binderRead k = some row := by
+  unfold countedAlloc at allocated
+  split at allocated
+  · cases allocated; rfl
+  · split at allocated
+    · rename_i hit
+      obtain ⟨rfl,rfl⟩ := hit
+      cases allocated; rfl
+    · cases allocated
+  · cases allocated
+
+private abbrev recur := runAt binderIds binderRead binderDeclarations countedHead countedAlloc countedChild
+
+example : recur [] @@BINDER_PI@@ (2,0) = some (@@BINDER_FORMATION@@,(0,5)) := by rfl
+example : recur active @@BINDER_LAMBDA@@ (1,0) = some (@@BINDER_LAMBDA_TYPE@@,(0,4)) := by rfl
+example : recur [] @@BINDER_PI@@ (1,0) = none := by rfl
+example : recur [] @@BINDER_BAD_PI@@ (1,0) = none := by rfl
+example : runAt binderIds binderRead binderDeclarations countedHead (fun _ _ => none)
+    countedChild [] @@BINDER_PI@@ (2,0) = none := by rfl
+
+example : Observation binderRead binderView binderDeclarations binderRows active @@BINDER_LAMBDA@@ @@BINDER_LAMBDA_TYPE@@ :=
+  RecursiveBinder.observed (allocate:=countedAlloc) (child:=countedChild) countedPrimitives countedChildren keptAllocation (initial:=(1,0)) (last:=(0,4)) (by rfl)
+end
