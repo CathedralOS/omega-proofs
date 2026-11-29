@@ -1,4 +1,5 @@
 import RuntimeGrantPaths
+import RuntimePrefix
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -46,6 +47,28 @@ example : readRoot reused @@PARENT@@ 0 = some (.pi (.univ 3) (.var 0)) := by dec
 example : readRoot reused @@STALE@@ 0 = none := by decide
 example : (reindex (fun key => dangling.lookup key) (dangling.map Prod.fst)).isNone := by decide
 private def declarations : List DeclarationEntry := @@DECLS@@
+private def earlier (count : Nat) : Sig := fun i => do
+  let ids := names.map Prod.fst
+  let v ← reindex (fun h => names.lookup h) ids
+  let ds ← projectDeclarations v (declarations.take count)
+  signature (v.graph ds) i
+
+-- Infer the definition's type and body in the emitted two-row prefix. Each
+-- judgment reads both the original source handle and Omega's returned handle.
+example : ∃ entry, declarations[2]? = some entry ∧
+    DeclarationChecks (fun h => names.lookup h) (earlier 2) entry := by
+  refine ⟨⟨true,0,@@PREFIX_TYPE@@,some @@PREFIX_BODY@@⟩,by decide,?_⟩
+  have ty := root_interprets names @@PREFIX_TYPE@@ (Tm.const (n:=0) 0) (by decide)
+  have body := root_interprets names @@PREFIX_BODY@@ (Tm.const (n:=0) 1) (by decide)
+  have tyResult := root_interprets names @@PREFIX_TYPE_RESULT@@ (Tm.univ (n:=0) 0) (by decide)
+  have bodyResult := root_interprets names @@PREFIX_BODY_RESULT@@ (Tm.const (n:=0) 0) (by decide)
+  constructor
+  · exact ⟨0,@@PREFIX_TYPE_RESULT@@,.univ 0,⟨_,_,ty,tyResult,.const (D:=⟨.univ 0,none⟩) (by rfl)⟩,
+      tyResult,_,.refl,.refl⟩
+  · intro h hit
+    cases hit
+    exact ⟨_,ty,@@PREFIX_BODY_RESULT@@,.const 0,
+      ⟨_,_,body,bodyResult,.const (D:=⟨.const 0,none⟩) (by rfl)⟩,bodyResult,_,.refl,.refl⟩
 private def reported : List Nat := @@GRANTS@@
 
 -- Check the observed Rust list against the completed walk on the two-coordinate

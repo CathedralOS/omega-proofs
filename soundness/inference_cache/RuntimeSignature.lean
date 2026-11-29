@@ -159,6 +159,31 @@ open Omega.DriverFlow.Compiled (program)
 -- A successful ordinary certificate may infer a different representation of
 -- the submitted goal. The final comparison justifies that change. The grant
 -- walk starts from precisely the submitted witness and requested type.
+theorem authorized_physical_typing (ok : reindex read ids = some v) (actual : List DeclarationEntry)
+    (declarations : projectDeclarations v actual = some ds)
+    (wf : GoodSig (signature (v.graph ds))) (h e : Fin ids.length) (I T : Tm 0)
+    (inferred : Reads read k (erase I)) (requested : Reads read ids[e.val] (erase T))
+    (comparison : Conv (signature (v.graph ds)) I T)
+    (q : Request Locals Key) (subject : q.term = ids[h.val]) (atRoot : q.context = ⟨0,.empty⟩)
+    (typed : PhysicalTyping read (signature (v.graph ds)) q.context q.term k)
+    (walk : Report (StoredGraph.get (v.graph ds)) (rows (v.graph ds)) (heapRoots [] h e) found)
+    (grants : List Nat) (policy : found.all (fun i => grants.contains i) = true) :
+    ∃ t : Tm 0, Reads read q.term (erase t) ∧
+      ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
+        ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
+  rw [atRoot] at typed
+  change ∃ t A : Tm 0, Reads read q.term (erase t) ∧ Reads read k (erase A) ∧ Synth _ .empty t A at typed
+  obtain ⟨t,A,it,rt,der⟩ := typed
+  have eq : A = I := Option.some.inj (((scope_exact 0 _ A).mpr rfl).symm.trans
+    ((scope_exact 0 _ I).mpr (unique_read rt inferred)))
+  subst A
+  have rootRead := (physical_readback ok ds h t).mp (subject ▸ it)
+  obtain ⟨allowed,good,_,checked,perm⟩ := grants_preserve_judgment wf GoodCtx.empty
+    (show Checks (signature (v.graph ds)) .empty t T from ⟨I,der,comparison⟩)
+    (signature_agrees (projected_declarations declarations).2) Paired.nil (read_exact.mp rootRead)
+    (read_exact.mp ((physical_readback ok ds e T).mp requested)) walk policy
+  exact ⟨t,it,allowed,good,checked,perm⟩
+
 theorem authorized_physical_result (ok : reindex read ids = some v) (actual : List DeclarationEntry)
     (declarations : projectDeclarations v actual = some ds)
     (wf : GoodSig (signature (v.graph ds))) (h e : Fin ids.length) (I T : Tm 0)
@@ -175,19 +200,8 @@ theorem authorized_physical_result (ok : reindex read ids = some v) (actual : Li
     ∃ t : Tm 0, Reads read q.term (erase t) ∧
       ∃ allowed, GoodSig allowed ∧ Checks allowed .empty t T ∧
         ∀ i d, allowed i = some d → d.body = none → i ∈ grants := by
-  have typed := arena_handle_return ok past wanted run fresh
-  rw [atRoot] at typed
-  change ∃ t A : Tm 0, Reads read q.term (erase t) ∧ Reads read k (erase A) ∧ Synth _ .empty t A at typed
-  obtain ⟨t,A,it,rt,der⟩ := typed
-  have eq : A = I := Option.some.inj (((scope_exact 0 _ A).mpr rfl).symm.trans
-    ((scope_exact 0 _ I).mpr (unique_read rt inferred)))
-  subst A
-  have rootRead := (physical_readback ok ds h t).mp (subject ▸ it)
-  obtain ⟨allowed,good,_,checked,perm⟩ := grants_preserve_judgment wf GoodCtx.empty
-    (show Checks (signature (v.graph ds)) .empty t T from ⟨I,der,comparison⟩)
-    (signature_agrees (projected_declarations declarations).2) Paired.nil (read_exact.mp rootRead)
-    (read_exact.mp ((physical_readback ok ds e T).mp requested)) walk policy
-  exact ⟨t,it,allowed,good,checked,perm⟩
+  exact authorized_physical_typing ok actual declarations wf h e I T inferred requested comparison
+    q subject atRoot (arena_handle_return ok past wanted run fresh) walk grants policy
 
 #print axioms authorized_physical_result
 #print axioms named_result
