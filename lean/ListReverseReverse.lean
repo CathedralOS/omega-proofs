@@ -5,6 +5,10 @@ theorem OmegaProofs.listReverseReverse {α : Type u} (xs : List α) :
     xs.reverse.reverse = xs :=
   List.reverse_reverse xs
 
+theorem OmegaProofs.listReverseReverseType {α : Type} (xs : List α) :
+    xs.reverse.reverse = xs :=
+  List.reverse_reverse xs
+
 theorem OmegaProofs.listReverseReverseUInt64 (xs : List UInt64) :
     xs.reverse.reverse = xs :=
   List.reverse_reverse xs
@@ -17,5 +21,6 @@ theorem OmegaProofs.listReverseReverseInstances :
 example : ([0, 1] : List UInt64).reverse ≠ [0, 1] := by decide
 
 #print axioms OmegaProofs.listReverseReverse
+#print axioms OmegaProofs.listReverseReverseType
 #print axioms OmegaProofs.listReverseReverseUInt64
 #print axioms OmegaProofs.listReverseReverseInstances

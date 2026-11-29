@@ -186,6 +186,22 @@ PORTS = (
         ],
     ),
     Port(
+        "List.reverse_reverse", "ListReverseReverse", "listReverseReverseType",
+        [
+            NegativeControl("reverse::<T>(reverse::<T>(xs)), xs", "reverse::<T>(xs), xs", (
+                "cannot prove ensures contract for `reverse_reverse`", "no available equality",
+            )),
+            NegativeControl("aux_twice::<T>(tail, List::Cons { head: head, tail: ys });", "", (
+                "cannot prove ensures contract for `aux_twice`", "::Cons", "no available equality",
+            )),
+            NegativeControl("aux_twice::<T>(xs, List::Nil);", "", (
+                "cannot prove ensures contract for `reverse_reverse`", "no available equality",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
         "List.reverse_reverse.instances", "ListReverseReverse", "listReverseReverseInstances",
         [
             NegativeControl("reverse::<T>(reverse::<T>(xs)), xs", "reverse::<T>(xs), xs", (

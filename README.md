@@ -22,6 +22,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
 | [Eq.trans](lean/EqTrans.lean) | [Identity composes on borrowed values of generic type T](proofs/Eq.trans/generic.omg) | Named citation could not resolve the generic callable type |
 | [Eq.trans on Bool](lean/EqTrans.lean) | [From x = y and y = z, derive x = z](proofs/Eq.trans.Bool/law.omg) | Replayed with both premises |
+| [List.reverse_reverse for any element type](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of elements of an arbitrary type](proofs/List.reverse_reverse/law.omg) | Omega checks the proof with its element type left arbitrary during compilation |
 | [List.reverse_reverse on UInt64](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of u64 values](proofs/List.reverse_reverse.UInt64/law.omg) | Omega checks this law during compilation and publishes its list type |
 | [List.reverse_reverse on Bool and UInt64](lean/ListReverseReverse.lean) | [Two callers use the same generic proof on Boolean and u64 lists](proofs/List.reverse_reverse.instances/law.omg) | Both callers and their guarantees are checked during compilation |
 
@@ -98,16 +99,18 @@ proof report zero axioms. [Lean transitivity](https://github.com/leanprover/lean
 the helper law by induction on the input list, then applies it with an empty
 accumulator. Deleting the recursive proof call fails at the nonempty list
 case. Changing the conclusion to say that a *single* reversal restores every
-list also fails. The port covers arbitrary finite lengths with `u64` elements.
-The Lean reference checks both the general theorem and its UInt64 instance;
-Lean reports `propext` (propositional extensionality) for both. Omega's saved
+list also fails. The general Omega port checks the theorem as written, without a caller.
+Its only assumption about the elements is that they form a type. The
+kernel checks that the final proof cites the accumulator law at this type. Deleting
+the helper call in the final theorem also makes that theorem fail. The Lean
+reference checks this statement at `α : Type` and the upstream statement at
+`α : Type u`. Lean reports `propext` (propositional extensionality) for both. Omega's saved
 Psi carries the list type; its compiler checks the plain-data law before
-publication. [Lean reverse definitions](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L546-L567) · [Lean reversal proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2478-L2485) · [Omega publication contract](https://github.com/CathedralOS/Omega/blob/dba5c228665f74e5358e3c9ff85dbce2fef5be4c/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/publication/mathematics.rs#L1-L12)
+publication. [Lean reverse definitions](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L546-L567) · [Lean reversal proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2478-L2485) · [Omega's checks on the two proofs](https://github.com/CathedralOS/Omega/blob/a8fbce99bbc7f5c0e1f8c7fc92041e1e0506d5a8/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/tests/seq_laws.rs#L414-L485) · [Omega publication contract](https://github.com/CathedralOS/Omega/blob/a8fbce99bbc7f5c0e1f8c7fc92041e1e0506d5a8/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/publication/mathematics.rs#L1-L12)
 
-The generic list source has two callers. One asks for the theorem at
+A separate source checks two concrete callers. One asks for the theorem at
 `List<bool>` and one at `List<u64>`. Each states double reversal as its own
 guarantee and cites the generic proof. Changing just the Boolean caller to
 claim that a single reverse suffices fails at that caller. Changing just the
-integer caller fails at the integer caller. Checking both instances still
-leaves a separate question about whether Omega checks the declaration with
-its element type left arbitrary.
+integer caller fails at the integer caller. The UInt64-only source also checks the
+monomorphic proof directly.
