@@ -375,6 +375,25 @@ spec fn selected_at(t:Handle,scope:Scope,bindings:Path,i:Interner)->bool {
     if bound(t)==Some(0u32) {scope==0}
     else {bindings_match(i.active_bindings@,bindings) && parent(i.active_bindings@,bindings.len() as int)==scope}
 }
+// A closed lookup bypasses scope interning entirely. For an open lookup,
+// these observations identify the returned ID and every edge used by its
+// physical active stack, including which entries this call appended.
+spec fn lookup_scope_return(t:Handle,scope:Scope,bindings:Path,before:Interner,after:Interner)->bool {
+    if bound(t)==Some(0u32) {
+        scope==0 && after==before
+    } else {
+        let edges=snapshot(after.scopes);
+        let active=after.active_bindings@;
+        &&& indexed(after.scopes,edges)
+        &&& keeps_edges(before.scopes,after.scopes)
+        &&& edges.len()>=before.scopes.count
+        &&& edges.take(before.scopes.count as int)==snapshot(before.scopes)
+        &&& new_edges_used(before.scopes.count,edges,active)
+        &&& active_edges(after.scopes,active)
+        &&& bindings_match(active,bindings)
+        &&& parent(active,bindings.len() as int)==scope
+    }
+}
 proof fn suspended_request_stays_valid(term:Handle,scope:Scope,request:Path,before:Seq<Path>,after:Seq<Path>)
     requires correct_scope(term,scope,request,before),before.len()<=after.len(),after.take(before.len() as int)==before
     ensures correct_scope(term,scope,request,after)
@@ -390,9 +409,11 @@ fn lookup(interner:&mut Interner,types:&Types,bindings:&[Handle],op:Operation,Gh
             (Operation::Infer(t),Action::ReusedInference(ty))=>typed(w,bindings@,t,ty) &&
                 exists|s:Scope| #[trigger] correct_scope(t,s,bindings@,final(interner).paths@)
                     && selected_at(t,s,bindings@,*final(interner))
+                    && lookup_scope_return(t,s,bindings@,*old(interner),*final(interner))
                     && types.entries@.contains_key((s,t)) && types.entries@[(s,t)]==ty,
             (Operation::Infer(t),Action::RememberInference{scope,term})=>term==t &&
                 correct_scope(t,scope,bindings@,final(interner).paths@) && selected_at(t,scope,bindings@,*final(interner))
+                    && lookup_scope_return(t,scope,bindings@,*old(interner),*final(interner))
                     && !types.entries@.contains_key((scope,t)),
             (Operation::ReusedInference(_),Action::Other) | (Operation::Convert{..},Action::Other)
             | (Operation::CheckConversion{..},Action::Other) | (Operation::Other,Action::Other)=>true,
@@ -417,9 +438,13 @@ fn lookup_current(context:&Context,initial:usize,interner:&mut Interner,types:&T
         match result {
             Action::ReusedInference(y)=>typed(w,context.bindings@.skip(initial as int),term,y) &&
                 exists|s:Scope| #[trigger] selected_at(term,s,context.bindings@.skip(initial as int),*final(interner)) &&
+                    lookup_scope_return(term,s,context.bindings@.skip(initial as int),*old(interner),*final(interner)) &&
+                    correct_scope(term,s,context.bindings@.skip(initial as int),final(interner).paths@) &&
                     types.entries@.contains_key((s,term)) && types.entries@[(s,term)]==y,
             Action::RememberInference{scope,term:t}=>t==term &&
                 selected_at(term,scope,context.bindings@.skip(initial as int),*final(interner)) &&
+                lookup_scope_return(term,scope,context.bindings@.skip(initial as int),*old(interner),*final(interner)) &&
+                !types.entries@.contains_key((scope,term)) &&
                 correct_scope(term,scope,context.bindings@.skip(initial as int),final(interner).paths@),
             Action::Other=>false
         }

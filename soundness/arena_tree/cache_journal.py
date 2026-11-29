@@ -421,12 +421,15 @@ def check(observed, baseline):
             ("PEAK", str(max(levels))),
         ):
             depth = depth.replace(f"@@{name.upper()}_{field}@@", value)
-    from soundness.arena_tree.scope_observer import snapshot
+    from soundness.arena_tree.scope_observer import lean_lookup, snapshot
 
     base = runs["variable"][0]
     snapshots = [snapshot(line) for line in data["variable"] if line.startswith("observed-scope lookup ")]
     calls = (f"⟨{lean_list(map(lean_key, call.stack))},{call.scope}⟩" for call in snapshots)
     edges = (f"({parent},{lean_key(binding)})" for _, parent, binding in snapshots[-1].edges)
+    samples = (f"⟨{lean_key(call.subject)},{lean_list(map(lean_key, call.stack))},{lean_lookup(call)}⟩"
+               for call in snapshots)
+    depth = depth.replace("@@VARIABLE_SAMPLES@@", lean_list(samples))
     depth = depth.replace("@@VARIABLE_BASE@@", lean_list(map(lean_key, base)))
     depth = depth.replace("@@VARIABLE_CALLS@@", lean_list(calls)).replace(
         "@@VARIABLE_EDGES@@", lean_list(edges)

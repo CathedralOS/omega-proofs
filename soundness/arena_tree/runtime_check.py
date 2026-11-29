@@ -552,15 +552,18 @@ def check(lean, compiler, out, modules):
         raise RuntimeError(output)
     example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
     example += "\n" + (HERE / "AlignedInferenceExample.lean.in").read_text(encoding="utf8")
+    example += "\n" + (HERE / "PhysicalScopeDriverExample.lean.in").read_text(encoding="utf8")
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
     transcript_reports = {
         "InferenceDepthExample.observed_profiles": ("propext",),
+        "InferenceDepthExample.observed_physical_scopes": usual,
         "InferenceDepthExample.observed_variable_scopes": usual,
         "RecursiveCacheExample.shared_lookup_valid": exact,
         "RecursiveCacheExample.shared_measured_depth": exact,
         "RecursiveCacheExample.shared_alignment": exact,
+        "RecursiveCacheExample.measured_physical_execution": usual,
         "RecursiveCacheExample.swapped_siblings_refused": usual,
         "RecursiveCacheExample.changed_input_refused": usual,
         "CheckJournal.checked_callbacks": ("propext",),

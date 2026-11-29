@@ -34,9 +34,27 @@ def check(run):
         log + name: EXACT for name in
         ("record_check", "erase_check", "actual_calls", "replay_check", "Example.finite_replay")
     }, DRIVER)
+    scope = RUNTIME + "ScopeSession."
+    check_module(run, "PhysicalScopeLookup", {scope + name: USUAL for name in
+        ("physical_lookup_exact", "PhysicalReturn.activeSnapshot", "unrelated_allocation_refused")}, HERE)
+    check_module(run, "PhysicalScopeJournal", {RUNTIME + "PhysicalScopeJournal." + name: USUAL for name in
+        ("active_snapshot", "run_replay_tail", "run_replay", "reverse_required")}, HERE)
+    readback = RUNTIME + "PhysicalScopeReadback."
+    read_source = check_module(run, "PhysicalScopeReadback", {
+        **{readback + name: USUAL for name in ("verified", "completed", "physical")},
+        readback + "requests_scopes": ("propext",),
+    }, HERE)
+    reject_in_theorem(run, read_source, "DiscardObservedScopeAllocations",
+                      "(RecordedScopes.calls events) = some last", "(RecordedScopes.calls events) = some []", "completed")
+    check_module(run, "PhysicalScopeCompleteness", {readback + name: USUAL for name in
+        ("authentic_iff", "verify_iff", "Returns.samples", "verify_exists_iff", "relabeled_samples_refused")}, HERE)
+    driver = RUNTIME + "PhysicalScopeDriver."
+    check_module(run, "PhysicalScopeDriver", {
+        driver + "completed": USUAL, driver + "captured": ("propext",), driver + "record": ("propext",),
+    }, HERE)
     transcript = check_module(run, "CheckTranscript", {
-        RUNTIME + "CheckTranscript." + name: USUAL for name in
-        ("Capture.forest", "Supported.replay", "body_checked", "authorized")
+        **{RUNTIME + "CheckTranscript." + name: USUAL for name in ("body_checked", "authorized")},
+        **{RUNTIME + "CheckTranscript." + name: EXACT for name in ("Capture.forest", "Supported.replay")},
     }, HERE)
     reject_in_theorem(run, transcript, "CheckTranscriptAgainstWitness",
                       "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")

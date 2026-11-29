@@ -1,0 +1,31 @@
+namespace Omega.Strengthening.Runtime.Example.RecursiveCacheExample
+open ArenaGrants CacheScope.Session Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
+
+-- The body lookup hits under a binder, but its term is closed. Both misses
+-- are also closed, so no step in the observed journal allocates a scope ID.
+theorem measured_physical_execution :
+    ∃ log : PhysicalScopeDriver.Log Locals,
+      PhysicalScopeDriver.Execution [] closedHost (.ready sharedScript [] empty) afterLambda
+        [parentReturn.write,domainReturn.write] log ∧
+      log.events = measured ∧
+      (∀ edges, log.scopes [] edges ↔ edges = []) ∧
+      RecordedScopes.replay [] [] [] (RecordedScopes.calls log.events) = some [] := by
+  obtain ⟨log,ran,events,record⟩ := PhysicalScopeDriver.record sharedExecution []
+  have emptyCalls : PhysicalScopeReadback.requests measured = [] := rfl
+  have done : PhysicalScopeReadback.Returns [] [] (PhysicalScopeReadback.requests measured) [] := by
+    rw [emptyCalls]
+    exact .done
+  have physical := record done
+  refine ⟨log,ran,events,?_,PhysicalScopeDriver.completed ran physical⟩
+  intro edges
+  constructor
+  · intro finalMap
+    have calls := (PhysicalScopeDriver.captured ran).2 finalMap
+    rw [events,emptyCalls] at calls
+    cases calls
+    rfl
+  · rintro rfl
+    exact physical
+
+#print axioms measured_physical_execution
+end Omega.Strengthening.Runtime.Example.RecursiveCacheExample

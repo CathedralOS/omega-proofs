@@ -1,6 +1,7 @@
 import CheckCallLog
 import CallAlignment
 import CheckSession
+import PhysicalScopeDriver
 
 namespace Omega.Strengthening.Runtime.CheckTranscript
 open ArenaGrants StoredGraph CacheScope.Session RecursiveInference Omega.DriverFlow.Handles
@@ -38,12 +39,12 @@ def session (p : Operations σ) (log : Events) (f : CallAlignment.Calls) : Check
 structure Capture (read : Reader) (v : View ids) (pre : List DeclarationEntry)
     (ds : List (DeclRow (Fin ids.length))) (p : Operations σ) (w goal : Key) where
   host : Host Key Locals Key
-  journal : Events
+  log : PhysicalScopeDriver.Log Locals
   finalTable : Table Key
   writes : List (Write Locals Key)
-  execution : CallTrace.Execution host (.ready (publicCheck w goal) [] (fun _ => none)) finalTable writes journal
+  steps : PhysicalScopeDriver.Execution [] host (.ready (publicCheck w goal) [] (fun _ => none)) finalTable writes log
   edges : ScopeHistory.Edges
-  interner : RecordedScopes.replay [] [] [] (RecordedScopes.calls journal) = some edges
+  scopeReturns : log.scopes [] edges
   limit : Nat
   primitives : RecursiveInference.Effects read v pre ds p.core
   changes : CacheChanges read v ds limit (ScopeHistory.registry v ds [] edges) p.core p.cache
@@ -51,9 +52,11 @@ structure Capture (read : Reader) (v : View ids) (pre : List DeclarationEntry)
 variable {read : Reader} {ids : List Key} {v : View ids} {pre : List DeclarationEntry}
     {ds : List (DeclRow (Fin ids.length))} {p : Operations σ}
 
+abbrev Capture.journal (c : Capture read v pre ds p w goal) := c.log.events
+
 def Capture.evidence (c : Capture read v pre ds p w goal) (f : CallAlignment.Calls) :
     CheckSession.Evidence read v pre ds (session p c.journal f) :=
-  ⟨c.limit,c.edges,c.interner,c.primitives,c.changes⟩
+  ⟨c.limit,c.edges,PhysicalScopeDriver.completed c.steps c.scopeReturns,c.primitives,c.changes⟩
 
 theorem Capture.forest (c : Capture read v pre ds p w goal) :
     ∃ f, CallNesting.callForest (fun _ => none) c.journal = some f ∧
@@ -61,7 +64,7 @@ theorem Capture.forest (c : Capture read v pre ds p w goal) :
       CallNesting.Measured c.host (.ready (publicCheck w goal) [] (fun _ => none)) c.finalTable c.writes
         (c.journal,CallNesting.levels 0 c.journal) ∧
       (CallNesting.levels 0 c.journal).foldr max 0 = f.height := by
-  obtain ⟨f,found,valid,events,_,observed,height⟩ := CallNesting.compiled_forest c.execution
+  obtain ⟨f,found,valid,events,_,observed,height⟩ := CallNesting.compiled_forest (PhysicalScopeDriver.captured c.steps).1
   exact ⟨f,found,valid,events,observed,height⟩
 
 

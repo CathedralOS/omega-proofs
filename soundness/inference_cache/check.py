@@ -187,6 +187,7 @@ def generate(text):
         "if let Some(ty)",
         """
         proof {
+            snapshot_exact(interner.scopes,interner.order@);
             assert forall|k:Key| #[trigger] types.entries@.contains_key(k) implies
                 k.0<interner.paths@.len() && typed(w,interner.paths@[k.0 as int],k.1,types.entries@[k]) by {
                 assert(k.0<original.len());
@@ -269,6 +270,31 @@ def check_projection(verus, text, out):
         "assertion failed",
         function="lost_mapping_changes_snapshot",
     )
+    # Both mutations passed the previous lookup postconditions. The first
+    # clears the last open path on a closed hit or miss. The second inserts
+    # an unrelated edge although an open lookup at the root traverses none.
+    closed = "let scope = if required_bindings(term) == Some(0) {"
+    for label, before, after in (
+        (
+            "closed_lookup_clears_active_path",
+            closed,
+            closed + "\n                    interner.active_bindings.truncate(0);",
+        ),
+        (
+            "open_lookup_creates_unused_edge",
+            "interner.scope(bindings)",
+            """{
+                        if bindings.len()==0 && interner.scopes.count==0 {
+                            interner.intern(0,term);
+                        }
+                        interner.scope(bindings)
+                    }""",
+        ),
+    ):
+        verify_case(
+            verus, out, label, replace(program, before, after),
+            "postcondition not satisfied", function="lookup",
+        )
     controls = [
         (
             "wrong_initial_depth",
@@ -401,7 +427,7 @@ def check_projection(verus, text, out):
             (out / (label + ".log")).write_text(str(err), encoding="utf-8")
         else:
             raise RuntimeError(f"Source audit accepted {label}")
-    return 1 + len(controls), len(audits)
+    return 3 + len(controls), len(audits)
 
 
 def check_kernel_and_ground(compiler, out, lean, controls, audits):
