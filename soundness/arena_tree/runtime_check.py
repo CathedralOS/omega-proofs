@@ -14,12 +14,14 @@ HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / "inference_cache"
 CASES = {
     "inference": ("WITNESS", "RESULT", "APPLY"),
-    "reused": ("PARENT", "STALE"),
+    "reused": ("PARENT", "STALE", "LOCAL"),
     "dangling": ("DANGLING",),
+    "names": ("ALIAS", "GOAL"),
 }
 
 
 def fixture(output):
+    physical_decls = []
     rows = {}
     roots = {}
     current = None
@@ -48,6 +50,14 @@ def fixture(output):
 
         if tag == "roots" and len(args) == 2 * len(CASES[current]):
             roots[current] = [key(args[i : i + 2]) for i in range(0, len(args), 2)]
+        elif tag == "declaration" and current == "names":
+            kind, arity = numbers(args[:2])
+            if kind not in (0, 1):
+                raise ValueError(line)
+            body = "none" if args[4:] == ["-"] else "some " + key(args[4:])
+            physical_decls.append(
+                f"⟨{str(bool(kind)).lower()},{arity},{key(args[2:4])},{body}⟩"
+            )
         elif tag == "row" and len(args) >= 4:
             handle, op, payload = key(args[:2]), args[2], args[3:]
             if op in {"var", "const", "univ"} and len(payload) == 1:
@@ -75,7 +85,7 @@ def fixture(output):
     for name, labels in CASES.items():
         for label, value in zip(labels, roots[name], strict=True):
             src = src.replace("@@" + label + "@@", value)
-    return src
+    return src.replace("@@DECLS@@", "[" + ",".join(physical_decls) + "]")
 
 
 def check(lean, compiler, out, modules):
@@ -118,6 +128,39 @@ def check(lean, compiler, out, modules):
         "PhysicalTyping read s q.context q.term k :=",
         "PhysicalTyping read s q.context q.term q.term :=",
         "arena_handle_return",
+    )
+    declarations = check_module(
+        run,
+        "RuntimeSignature",
+        dict.fromkeys(
+            (
+                ns + name
+                for name in (
+                    "declaration_readback",
+                    "signature_readback",
+                    "named_result",
+                    "authorized_physical_result",
+                )
+            ),
+            usual,
+        ),
+        CACHE,
+    )
+    reject_in_theorem(
+        run,
+        declarations,
+        "CertifyWithoutGrants",
+        "found.all (fun i => grants.contains i) = true",
+        "True",
+        "authorized_physical_result",
+    )
+    reject_in_theorem(
+        run,
+        declarations,
+        "ReturnTheBodyAsType",
+        "Reads read entry.type x → Reads read k x",
+        "Reads read k x → Reads read k x",
+        "named_result",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
     status, log = run("RuntimeExample", fixture(output))

@@ -1,5 +1,9 @@
 use arena::Arena;
 use mathematical_kernel::{Budget, Context, Level, Sort, Term, TermArena, TermHandle, infer_type};
+use mathematical_kernel::{
+    Declaration, DeclarationKind, MathematicalCertificate, certificate_assumption_closure,
+    verify_mathematical_certificate,
+};
 
 include!("ordinary_row.rs");
 
@@ -31,7 +35,47 @@ fn emit(arena: &TermArena, h: TermHandle, seen: &mut Vec<TermHandle>) {
     seen.push(h);
 }
 
+fn declaration_case() {
+    let mut arena = TermArena::new();
+    let sort = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let [ty, value, alias] = [0, 1, 2].map(|declaration| {
+        arena.insert(Term::Constant {
+            declaration,
+            levels: vec![],
+        })
+    });
+    let rows = vec![
+        Declaration::assumption(0, sort),
+        Declaration::assumption(0, ty),
+        Declaration::definition(0, ty, value),
+    ];
+    let certificate = MathematicalCertificate::with_signature(rows.clone(), vec![], alias, ty);
+    verify_mathematical_certificate(&mut arena, &certificate, &mut Budget::default()).unwrap();
+    let grants = certificate_assumption_closure(&arena, &certificate);
+    assert_eq!(grants, [0, 1].into_iter().collect());
+    println!("physical case names");
+    let mut seen = Vec::new();
+    for h in [sort, ty, value, alias] {
+        emit(&arena, h, &mut seen);
+    }
+    for d in &rows {
+        let ordinary = u32::from(matches!(d.kind, DeclarationKind::Ordinary));
+        let body = d.body.map(key).unwrap_or_else(|| "-".to_owned());
+        println!(
+            "physical declaration {ordinary} {} {} {body}",
+            d.level_arity,
+            key(d.ty)
+        );
+    }
+    println!("physical roots {} {}", key(alias), key(ty));
+    let mut wrong = rows;
+    wrong[2].body = Some(ty);
+    let changed = MathematicalCertificate::with_signature(wrong, vec![], alias, ty);
+    assert!(verify_mathematical_certificate(&mut arena, &changed, &mut Budget::default()).is_err());
+}
+
 fn main() {
+    declaration_case();
     let mut arena = TermArena::new();
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let var = arena.insert(Term::Variable(0));
@@ -86,7 +130,7 @@ fn main() {
     for h in [domain, local, parent] {
         row(h, raw.try_get(h).unwrap());
     }
-    println!("physical roots {} {}", key(parent), key(old));
+    println!("physical roots {} {} {}", key(parent), key(old), key(local));
 
     assert!(raw.free(domain));
     let replacement = raw.insert(Term::Sort(Sort::Type(Level::Constant(9))));

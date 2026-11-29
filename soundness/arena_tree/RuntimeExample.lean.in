@@ -1,4 +1,4 @@
-import RuntimeArena
+import RuntimeSignature
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -22,4 +22,32 @@ example : readRoot inference @@APPLY@@ 0 = some (.app (.const 7) identity) := by
 example : readRoot reused @@PARENT@@ 0 = some (.pi (.univ 3) (.var 0)) := by decide
 example : readRoot reused @@STALE@@ 0 = none := by decide
 example : (reindex (fun key => dangling.lookup key) (dangling.map Prod.fst)).isNone := by decide
+private def declarations : List DeclarationEntry := @@DECLS@@
+
+private def declarationsMatch : Bool := Id.run do
+  let ids := names.map Prod.fst
+  let some v := reindex (fun k => names.lookup k) ids | return false
+  let some ds := projectDeclarations v declarations | return false
+  let g := v.graph ds
+  let some h := rank ids @@ALIAS@@ | return false
+  let some e := rank ids @@GOAL@@ | return false
+  let some seen := walk (next (StoredGraph.get g) (rows g)) 50 [] (heapRoots [] h e) | return false
+  let found := seen.val.filterMap (onlyOpaque (rows g))
+  match signature g 0, signature g 1, signature g 2, signature g 3 with
+  | some ⟨.univ 0,none⟩, some ⟨.const 0,none⟩, some ⟨.const 0,some (.const 1)⟩, none =>
+    return found.length == 2 && found.contains 0 && found.contains 1
+  | _,_,_,_ => return false
+
+example : declarationsMatch = true := by decide
+
+-- Scope, declaration arity, kind and physical liveness are independent requirements.
+private def refusesDecl (entry : DeclarationEntry) : Bool := Id.run do
+  let ids := reused.map Prod.fst
+  let some v := reindex (fun k => reused.lookup k) ids | return false
+  return (projectDeclarations v [entry]).isNone
+
+example : refusesDecl ⟨true,0,@@LOCAL@@,none⟩ := by decide
+example : refusesDecl ⟨false,0,@@PARENT@@,none⟩ := by decide
+example : refusesDecl ⟨true,1,@@PARENT@@,none⟩ := by decide
+example : refusesDecl ⟨true,0,@@PARENT@@,some @@STALE@@⟩ := by decide
 end Omega.Strengthening.Runtime.Example
