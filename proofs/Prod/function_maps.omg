@@ -1,0 +1,50 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+// Currying the pair argument lets the checker compare whole functions at their full types.
+let identity<u: |proof|::Level, A: |proof|::Type<u>>(a: A): A = a;
+
+let map_identity_left<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A, b: B): |prod|::Pair<A, B> =
+    |prod|::map::<A, B, A, B>(identity::<A>(), identity::<B>(), |prod|::make::<A, B>(a, b));
+
+let pair_coordinates<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A, b: B): |prod|::Pair<A, B> =
+    |prod|::make::<A, B>(a, b);
+
+public let map_identity<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, r: |proof|::Level>(
+    eq: (A -> B -> |prod|::Pair<A, B>) -> (A -> B -> |prod|::Pair<A, B>) -> |proof|::Type<r>,
+    refl: (f: A -> B -> |prod|::Pair<A, B>) -> eq(f, f)
+): eq(map_identity_left::<A, B>(), pair_coordinates::<A, B>()) =
+    refl(pair_coordinates::<A, B>());
+
+let swap_twice_left<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A, b: B): |prod|::Pair<A, B> =
+    |prod|::swap::<B, A>(|prod|::swap::<A, B>(|prod|::make::<A, B>(a, b)));
+
+public let swap_twice<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, r: |proof|::Level>(
+    eq: (A -> B -> |prod|::Pair<A, B>) -> (A -> B -> |prod|::Pair<A, B>) -> |proof|::Type<r>,
+    refl: (f: A -> B -> |prod|::Pair<A, B>) -> eq(f, f)
+): eq(swap_twice_left::<A, B>(), pair_coordinates::<A, B>()) =
+    refl(pair_coordinates::<A, B>());
+
+let map_swap_left<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(f: A -> C, g: B -> D, a: B, b: A): |prod|::Pair<C, D> =
+    |prod|::map::<A, B, C, D>(f, g, |prod|::swap::<B, A>(|prod|::make::<B, A>(a, b)));
+
+let map_swap_right<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(f: A -> C, g: B -> D, a: B, b: A): |prod|::Pair<C, D> =
+    |prod|::swap::<D, C>(|prod|::map::<B, A, D, C>(g, f, |prod|::make::<B, A>(a, b)));
+
+public let map_swap<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, r: |proof|::Level>(
+    f: A -> C, g: B -> D, eq: (B -> A -> |prod|::Pair<C, D>) -> (B -> A -> |prod|::Pair<C, D>) -> |proof|::Type<r>,
+    refl: (f: B -> A -> |prod|::Pair<C, D>) -> eq(f, f)
+): eq(map_swap_left::<A, B, C, D>(f, g), map_swap_right::<A, B, C, D>(f, g)) =
+    refl(map_swap_right::<A, B, C, D>(f, g));
+
+let compose_maps_left<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, y: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, E: |proof|::Type<y>, F: |proof|::Type<z>>(f: A -> C, g: B -> D, h: C -> E, i: D -> F, a: A, b: B): |prod|::Pair<E, F> =
+    |prod|::map::<C, D, E, F>(h, i, |prod|::map::<A, B, C, D>(f, g, |prod|::make::<A, B>(a, b)));
+
+let compose_maps_right<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, y: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, E: |proof|::Type<y>, F: |proof|::Type<z>>(f: A -> C, g: B -> D, h: C -> E, i: D -> F, a: A, b: B): |prod|::Pair<E, F> =
+    |prod|::map::<A, B, E, F>(|prod|::compose::<A, C, E>(h, f), |prod|::compose::<B, D, F>(i, g), |prod|::make::<A, B>(a, b));
+
+public let compose_maps<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, y: |proof|::Level, z: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>, E: |proof|::Type<y>, F: |proof|::Type<z>, r: |proof|::Level>(
+    f: A -> C, g: B -> D, h: C -> E, i: D -> F, eq: (A -> B -> |prod|::Pair<E, F>) -> (A -> B -> |prod|::Pair<E, F>) -> |proof|::Type<r>,
+    refl: (f: A -> B -> |prod|::Pair<E, F>) -> eq(f, f)
+): eq(compose_maps_left::<A, B, C, D, E, F>(f, g, h, i), compose_maps_right::<A, B, C, D, E, F>(f, g, h, i)) =
+    refl(compose_maps_right::<A, B, C, D, E, F>(f, g, h, i));

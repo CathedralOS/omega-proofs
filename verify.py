@@ -49,6 +49,26 @@ class Port:
     saved_caller: str = "main.omg"
 
 
+def product_function_equalities():
+    for theorem, machine, right_machine, types, args, curried in (
+        ("map_id", "map_identity", "pair_coordinates", "A, B", "", "A -> B -> |prod|::Pair<A, B>"),
+        ("map_id'", "map_identity", "pair_coordinates", "A, B", "", "A -> B -> |prod|::Pair<A, B>"),
+        ("swap_swap_eq", "swap_twice", "pair_coordinates", "A, B", "", "A -> B -> |prod|::Pair<A, B>"),
+        ("map_comp_swap", "map_swap", "map_swap_right", "A, B, C, D", "f, g", "B -> A -> |prod|::Pair<C, D>"),
+        ("map_comp_map", "compose_maps", "compose_maps_right", "A, B, C, D, E, F", "f, g, h, i", "A -> B -> |prod|::Pair<E, F>"),
+    ):
+        left = f"{machine}_left::<{types}>({args})"
+        right = f"{right_machine}::<{types}>({args})"
+        begin = f"refl: (f: {curried}) -> eq(f, f)"
+        original = begin + f"\n): eq({left}, {right})"
+        wrong = begin + f", unrelated: {curried}\n): eq({left}, unrelated)"
+        yield Port(f"Prod.{theorem}", "ProductFunctionEqualities", f"ProductFunctions.{theorem}",
+                   [NegativeControl(original, wrong, (f"the mathematical declaration `{machine}` is not well formed", "TypeMismatch"))],
+                   axiom_dependencies=("Quot.sound",) if theorem == "swap_swap_eq" else (),
+                   source_directory="Prod", source_name="function_maps.omg", source_dependencies=("operations.omg",),
+                   replay=False)
+
+
 def product_ports():
     first = "|prod|::first::<A, B>(p)"
     second = "|prod|::second::<A, B>(p)"
@@ -2640,6 +2660,7 @@ PORTS = (
     *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
+    *product_function_equalities(),
     *product_projection_ports(),
     Port("Std.IsPreorder.le_refl", "StdPreorder", "StdPreorder.reflexivity", [
         NegativeControl("a: A\n): r(a, a) = order", "a: A, b: A\n): r(a, b) = order",
