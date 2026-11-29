@@ -1,0 +1,115 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use distance.omg as metric;
+
+machine maximum(n: |nat|::Nat, m: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> (m),
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: maximum(prev, |difference|::pred(m)) }
+    }
+}
+
+machine extend_min(m: |nat|::Nat, rest: |nat|::Nat) -> |nat|::Nat {
+    transition m { |nat|::Nat::Zero -> |nat|::Nat::Zero, |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: rest } }
+}
+
+machine minimum(n: |nat|::Nat, m: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (extend_min(m, minimum(prev, |difference|::pred(m))))
+    }
+}
+
+machine max_zero_right(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(maximum(n, |nat|::Nat::Zero), n)
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) { max_zero_right(prev); }
+}
+
+public machine dist_eq_max_sub_min(i: |nat|::Nat, j: |nat|::Nat)
+terminates by i
+ensures |proof|::Identity::<|nat|::Nat>(|metric|::dist(i, j), |difference|::sub(maximum(i, j), minimum(i, j)))
+{
+    transition i { |nat|::Nat::Zero -> base(j), |nat|::Nat::Succ { prev } -> step(prev, j) }
+    machine base(j: |nat|::Nat) { |metric|::dist_zero_left(j); }
+    machine step(a: |nat|::Nat, j: |nat|::Nat) {
+        transition j { |nat|::Nat::Zero -> at_zero(a), |nat|::Nat::Succ { prev } -> next(a, prev) }
+        machine at_zero(a: |nat|::Nat) {
+            |metric|::dist_zero_right(|nat|::Nat::Succ { prev: a });
+            max_zero_right(a);
+        }
+        machine next(a: |nat|::Nat, b: |nat|::Nat) {
+            |metric|::dist_succ_succ(a, b);
+            |difference|::succ_sub_succ(maximum(a, b), minimum(a, b));
+            dist_eq_max_sub_min(a, b);
+        }
+    }
+}
+
+machine zero_mark(n: |nat|::Nat) -> |nat|::Nat {
+    transition n { |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev } -> |nat|::Nat::Zero }
+}
+
+machine keep_if_succ(m: |nat|::Nat, mark: |nat|::Nat) -> |nat|::Nat {
+    transition m { |nat|::Nat::Zero -> |nat|::Nat::Zero, |nat|::Nat::Succ { prev } -> (mark) }
+}
+
+// This equality test removes one successor from both inputs at each step.
+machine equal_mark(n: |nat|::Nat, m: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> (zero_mark(m)),
+        |nat|::Nat::Succ { prev } -> (keep_if_succ(m, equal_mark(prev, |difference|::pred(m))))
+    }
+}
+
+machine one_sub_succ(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev: k }), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(|nat|::Nat::Zero, k);
+    |difference|::zero_sub(k);
+}
+
+machine one_sub_mark(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, n), zero_mark(n))
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) { one_sub_succ(prev); }
+}
+
+machine zero_distance_mark(i: |nat|::Nat, j: |nat|::Nat)
+terminates by i
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |metric|::dist(i, j)), equal_mark(i, j))
+{
+    transition i { |nat|::Nat::Zero -> base(j), |nat|::Nat::Succ { prev } -> step(prev, j) }
+    machine base(j: |nat|::Nat) {
+        |metric|::dist_zero_left(j);
+        one_sub_mark(j);
+    }
+    machine step(a: |nat|::Nat, j: |nat|::Nat) {
+        transition j { |nat|::Nat::Zero -> at_zero(a), |nat|::Nat::Succ { prev } -> next(a, prev) }
+        machine at_zero(a: |nat|::Nat) {
+            |metric|::dist_zero_right(|nat|::Nat::Succ { prev: a });
+            one_sub_succ(a);
+        }
+        machine next(a: |nat|::Nat, b: |nat|::Nat) {
+            |metric|::dist_succ_succ(a, b);
+            zero_distance_mark(a, b);
+        }
+    }
+}
+
+public machine dist_pos_of_ne(i: |nat|::Nat, j: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(equal_mark(i, j), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |metric|::dist(i, j)), |nat|::Nat::Zero)
+{
+    zero_distance_mark(i, j);
+}

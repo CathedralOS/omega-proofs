@@ -1,0 +1,49 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use distance.omg as metric;
+
+machine mul_sub_right(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(|nat|::mul(n, k), |nat|::mul(m, k)), |nat|::mul(|difference|::sub(n, m), k))
+{
+    transition n { |nat|::Nat::Zero -> base(m, k), |nat|::Nat::Succ { prev } -> step(prev, m, k) }
+    machine base(m: |nat|::Nat, k: |nat|::Nat) {
+        |nat|::zero_mul(k);
+        |difference|::zero_sub(|nat|::mul(m, k));
+        |difference|::zero_sub(m);
+    }
+    machine step(a: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat) {
+        transition m { |nat|::Nat::Zero -> at_zero(k), |nat|::Nat::Succ { prev } -> next(a, prev, k) }
+        machine at_zero(k: |nat|::Nat) { |nat|::zero_mul(k); }
+        machine next(a: |nat|::Nat, b: |nat|::Nat, k: |nat|::Nat) {
+            |nat|::succ_mul(a, k);
+            |nat|::succ_mul(b, k);
+            |metric|::sub_add_right(|nat|::mul(a, k), |nat|::mul(b, k), k);
+            |difference|::succ_sub_succ(a, b);
+            mul_sub_right(a, b, k);
+        }
+    }
+}
+
+public machine dist_mul_right(n: |nat|::Nat, k: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|metric|::dist(|nat|::mul(n, k), |nat|::mul(m, k)), |nat|::mul(|metric|::dist(n, m), k))
+{
+    mul_sub_right(n, m, k);
+    mul_sub_right(m, n, k);
+    |nat|::add_mul(|difference|::sub(n, m), |difference|::sub(m, n), k);
+}
+
+public machine dist_mul_left(k: |nat|::Nat, n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|metric|::dist(|nat|::mul(k, n), |nat|::mul(k, m)), |nat|::mul(k, |metric|::dist(n, m)))
+{
+    |nat|::mul_comm(k, n);
+    |nat|::mul_comm(k, m);
+    |nat|::mul_comm(k, |metric|::dist(n, m));
+    dist_mul_right(n, k, m);
+}
+
+public machine dist_eq_1(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|metric|::dist(n, m), |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)))
+{}
