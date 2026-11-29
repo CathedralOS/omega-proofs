@@ -95,9 +95,9 @@ def check_pass(verus, compiler, sources, stored, out):
         ),
         (
             "skip_canonical_byte_comparison",
-            "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
+            "diff_key(&encoded,bytes.as_slice())",
             "diff_key(bytes,bytes.as_slice())",
-            "postcondition not satisfied",
+            "assert(encoded@==bytes@)",
             None,
             "decode_mathematical_certificate",
         ),

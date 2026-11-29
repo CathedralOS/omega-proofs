@@ -1,7 +1,8 @@
-import os
-from pathlib import Path
 import hashlib
+import os
 import subprocess
+import tempfile
+from pathlib import Path
 
 from soundness.levels.check_equality import RUST
 from soundness.levels.check_rust import replace_once, unique_match
@@ -32,11 +33,33 @@ def inline_copy_adapter(body, slots_needed):
     return body.replace(get, "*" + get)
 
 
-def rebuild_body(compiler, layout):
+def expanded_kernel(compiler):
+    # On Windows an mbx helper can outlive rustc with its stdout handle open.
+    # Wait for command completion and read the finished expansion from a file.
     env = dict(os.environ, RUSTC_BOOTSTRAP="1", RUSTUP_TOOLCHAIN=RUST)
-    expanded = subprocess.check_output(
-        ["mbx", "rustc", "-p", "mathematical-kernel", "--lib", "--", "-Zunpretty=expanded"],
-        env=env, cwd=compiler, encoding="utf-8")
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(
+            [
+                "mbx",
+                "rustc",
+                "-p",
+                "mathematical-kernel",
+                "--lib",
+                "--",
+                "-Zunpretty=expanded",
+            ],
+            env=env,
+            cwd=compiler,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            check=True,
+        )
+        output.seek(0)
+        return output.read().decode("utf-8").replace("\r\n", "\n")
+
+
+def rebuild_body(compiler, layout):
+    expanded = expanded_kernel(compiler)
     body = unique_match(expanded, r"^        pub\(crate\) fn with_children\(&self, children: &\[TermHandle\]\) -> Term \{(.*?)^        \}")
     # The excluded debug assertion checks exactly the length precondition. A
     # change to the active calculation before the iterator requires review.

@@ -1,14 +1,14 @@
 """Project Rust's structural equality for the certificate sharing table."""
 
-import os
 import re
 import subprocess
 from pathlib import Path
 
-from soundness.importing.row_clone import clone_program
 from soundness.batch.check import reviewed
+from soundness.importing.row_clone import clone_program
 from soundness.levels.check_equality import RUST
 from soundness.levels.check_rust import replace_once, unique_match
+from soundness.reduction.check_rebuild import expanded_kernel
 
 HERE = Path(__file__).resolve().parent
 
@@ -36,20 +36,7 @@ def vector_operands(library):
 
 
 def row_equality(compiler, layout):
-    expanded = subprocess.check_output(
-        [
-            "mbx",
-            "rustc",
-            "-p",
-            "mathematical-kernel",
-            "--lib",
-            "--",
-            "-Zunpretty=expanded",
-        ],
-        cwd=compiler,
-        env=dict(os.environ, RUSTC_BOOTSTRAP="1", RUSTUP_TOOLCHAIN=RUST),
-        encoding="utf-8",
-    )
+    expanded = expanded_kernel(compiler)
     level = unique_match(
         expanded,
         r"impl PartialEq for Level \{\s*fn eq\(&self, other: &Self\) -> bool \{(.*?)^            \}",

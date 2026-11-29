@@ -1,0 +1,98 @@
+// The literal stored type has no free term variables. The checked remapper's
+// closed fast path and its leaf fall-through both return the original handle.
+fn shift_literal(s:&Storage,id:super::H,t:super::Atom,_distance:u32)->(r:super::H)
+    requires super::atom_of(super::tree_at(&s.terms,id))==Some(t)
+    ensures r==id
+{
+    if s.required_bindings(super::unpack(id))==Some(0) {return id;}
+    proof {super::root_equation(&s.terms,super::physical(id));super::known_is_live(&s.terms,super::physical(id));reveal(super::edges);}
+    let row=s.try_node(super::unpack(id)).unwrap();
+    match row {
+      super::Term::Two|super::Term::TwoZero|super::Term::TwoOne|super::Term::Empty|super::Term::Sort(_)=>id,
+      _=>unreachable!(),
+    }
+}
+fn child(s:&mut Storage,o:Ghost<Origin>,h:Handle,bindings:&[super::H],cache:&mut Cache,pending:&mut Vec<Pending>)->(r:Result<Handle,()>)
+    requires stable(old(s),o@),old(cache).valid(world(old(s),o@)),backed(world(old(s),o@),h),
+        bindings.len()==0 || bindings@==seq![o@.product.domain],
+        match h.row {Row::Complex(Extra::Variable(_,d))=>bindings@==seq![o@.product.domain] && d==o@.product.shape.domain,
+            Row::Complex(Extra::Product(_))=>false,_=>true}
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r.is_ok() ==> final(pending)@==old(pending)@,
+        r matches Ok(v) ==> proves_row(h.row,v.row) && backed(world(final(s),o@),v) && !(v.row is Complex)
+{
+    let scope=if s.required_bindings(super::unpack(h.identity))==Some(0) {0usize} else {cache.scope(bindings)};
+    if let Some(ty)=cache.get((scope,h)) {
+        proof {
+            let prev=cache.entries@[(scope,h.identity)].0;
+            assert(proves_row(prev.row,ty.row));assert(prev.row==h.row);
+        }
+        return Ok(ty);
+    }
+    pending.push(Pending::RememberInference{scope,term:h});
+    let ghost before=world(s,o@);
+    let result=match h.row {
+        Row::Complex(Extra::Variable(index,annotation))=>{
+            let distance=index.checked_add(1).ok_or(())?;
+            let position=bindings.len().checked_sub(distance as usize).ok_or(())?;
+            let stored=bindings[position];
+            proof {super::old_witness(&o@.arena,&s.terms,super::physical(stored));literal_backed(s,o@,stored,annotation);}
+            let id=shift_literal(s,stored,annotation,distance);
+            Ok(Handle{identity:id,row:literal(annotation)})
+        }
+        Row::Complex(Extra::Product(_))=>unreachable!(),
+        _=>{let inferred=infer_atom(h.row)?;store(s,o,inferred)}
+    };
+    proof {retain(before,world(s,o@),Seq::empty(),cache);}
+    let ty=result?;
+    let Some(Pending::RememberInference{scope:saved,term})=pending.pop() else {unreachable!()};
+    cache.insert((saved,term),ty);
+    Ok(ty)
+}
+
+fn infer_leaf(s:&mut Storage,o:Ghost<Origin>,h:Handle,cache:&mut Cache,pending:&mut Vec<Pending>,bindings:&mut Vec<super::H>)->(r:Result<Handle,()>)
+    requires old(bindings).len()==0,stable(old(s),o@),backed(world(old(s),o@),h),old(cache).valid(world(old(s),o@))
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r.is_ok() ==> final(pending)@==old(pending)@ && final(bindings)@==old(bindings)@,
+        r matches Ok(v) ==> proves_row(h.row,v.row) && backed(world(final(s),o@),v) && !(v.row is Complex)
+{
+    let ghost before=world(s,o@);
+    let Row::Complex(extra)=h.row else {
+        let result=store(s,o,infer_atom(h.row)?);
+        proof {retain(before,world(s,o@),Seq::empty(),cache);}
+        return result;
+    };
+    let Extra::Product(p)=extra else { return Err(()); };
+    proof {
+        assert(h.identity==o@.term && p==o@.product);
+        super::old_witness(&o@.arena,&s.terms,super::physical(p.domain));
+        super::old_witness(&o@.arena,&s.terms,super::physical(p.codomain));
+        literal_backed(s,o@,p.domain,p.shape.domain);
+    }
+    let domain=Handle{identity:p.domain,row:literal(p.shape.domain)};
+    let fiber=match p.shape.fiber {super::Fiber::Literal(a)=>literal(a),
+        super::Fiber::Variable(i)=>Row::Complex(Extra::Variable(i,p.shape.domain))};
+    let codomain=Handle{identity:p.codomain,row:fiber};
+    proof {if let super::Fiber::Literal(a)=p.shape.fiber {literal_backed(s,o@,p.codomain,a);}}
+@@FRAMES@@
+}
+proof fn transitive(a:Rows,b:Rows,c:Rows) requires preserves(a,b),preserves(b,c) ensures preserves(a,c) {}
+
+#[derive(Copy,Clone,PartialEq,Eq,Structural)] enum Formation {Pi,Sigma}
+#[derive(Copy,Clone,PartialEq,Eq,Structural)] enum Sort {Strict(u32),Type(u32)}
+impl Sort {
+    spec fn value(self)->super::Atom {match self {Self::Type(n)=>super::Atom::Universe(false,n),Self::Strict(n)=>super::Atom::Universe(true,n)}}
+    fn level(&self)->(r:u32) ensures r==self.value()->Universe_1 {
+        match self {Self::Strict(n)|Self::Type(n)=>*n}
+    }
+    fn as_row(self)->(r:Row) ensures r==lift(self.value()) {
+        match self {Self::Strict(n)=>Row::Universe(true,n),Self::Type(n)=>Row::Universe(false,n)}
+    }
+}
+fn read_sort(h:Handle)->(r:Result<Sort,()>)
+    requires !(h.row is Complex)
+    ensures r matches Ok(s) ==> lift(s.value())==h.row
+{
+    match formed_sort(h)? {Row::Universe(true,n)=>Ok(Sort::Strict(n)),
+        Row::Universe(false,n)=>Ok(Sort::Type(n)),_=>unreachable!()}
+}

@@ -1,0 +1,15 @@
+pub(super) fn check(storage:&mut Storage,term:super::H,p:super::ProductInput,goal:super::H,expected:super::Atom)
+    ->(r:Result<(),()>)
+    requires super::allocation_ready(&old(storage).terms),super::supplied(&old(storage).terms,term,p),
+        super::atom_of(super::tree_at(&old(storage).terms,goal))==Some(expected)
+    ensures final(storage).terms.keeps(&old(storage).terms),
+        r.is_ok() ==> super::product_rule(p.shape,expected)
+{
+    let origin=Ghost(Origin{arena:storage.terms,term,product:p});
+    proof {literal_backed(storage,origin@,goal,expected);}
+    let mut cache=Cache::new();
+    let left=Handle{identity:term,row:Row::Complex(Extra::Product(p))};
+    let right=Handle{identity:goal,row:literal(expected)};
+    drive(storage,origin,left,right,&mut cache)?;
+    Ok(())
+}

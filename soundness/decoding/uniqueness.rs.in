@@ -1,0 +1,287 @@
+// Each level is self-delimiting. This includes two subtrees at Maximum,
+// where equal input bytes must put the boundary in the same place.
+proof fn level_prefix(left:Level,right:Level,lt:Seq<u8>,rt:Seq<u8>)
+    requires level_bytes(left)+lt==level_bytes(right)+rt,
+    ensures left==right,lt==rt,
+    decreases left,
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    let b=level_bytes(left)+lt;
+    assert(level_bytes(left)[0]==b[0]); assert(level_bytes(right)[0]==b[0]);
+    match (left,right) {
+        (Level::Constant(x),Level::Constant(y)) | (Level::Parameter(x),Level::Parameter(y))=>{
+            assert(b.subrange(1,5) =~= vstd::bytes::spec_u32_to_le_bytes(x));
+            assert(b.subrange(1,5) =~= vstd::bytes::spec_u32_to_le_bytes(y));
+            assert(lt =~= b.skip(5)); assert(rt =~= b.skip(5));
+        },
+        (Level::Successor(x),Level::Successor(y))=>{
+            assert(level_bytes(*x)+lt =~= b.skip(1)); assert(level_bytes(*y)+rt =~= b.skip(1));
+            level_prefix(*x,*y,lt,rt);
+        },
+        (Level::Maximum(x,z),Level::Maximum(y,w))=>{
+            assert(level_bytes(*x)+(level_bytes(*z)+lt) =~= b.skip(1));
+            assert(level_bytes(*y)+(level_bytes(*w)+rt) =~= b.skip(1));
+            level_prefix(*x,*y,level_bytes(*z)+lt,level_bytes(*w)+rt);
+            level_prefix(*z,*w,lt,rt);
+        },
+        _=>{},
+    }
+}
+proof fn list_head(xs:Seq<Level>)
+    requires xs.len()>0,
+    ensures level_list_bytes(xs)==level_bytes(xs.first())+level_list_bytes(xs.skip(1)),
+    decreases xs.len(),
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if xs.len()>1 {
+        list_head(xs.drop_last());
+        assert(xs.drop_last().skip(1) =~= xs.skip(1).drop_last());
+    }
+}
+proof fn level_list_prefix(xs:Seq<Level>,ys:Seq<Level>,lt:Seq<u8>,rt:Seq<u8>)
+    requires xs.len()==ys.len(),level_list_bytes(xs)+lt==level_list_bytes(ys)+rt,
+    ensures xs==ys,lt==rt,
+    decreases xs.len(),
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    if xs.len()>0 {
+        list_head(xs);list_head(ys);
+        assert(level_bytes(xs.first())+(level_list_bytes(xs.skip(1))+lt) =~= level_list_bytes(xs)+lt);
+        assert(level_bytes(ys.first())+(level_list_bytes(ys.skip(1))+rt) =~= level_list_bytes(ys)+rt);
+        level_prefix(xs.first(),ys.first(),level_list_bytes(xs.skip(1))+lt,level_list_bytes(ys.skip(1))+rt);
+        level_list_prefix(xs.skip(1),ys.skip(1),lt,rt);
+        assert(xs =~= ys) by {
+            assert forall|i:int| 0<=i<xs.len() implies xs[i]==ys[i] by {
+                if i>0 {assert(xs.skip(1)[i-1]==ys.skip(1)[i-1]);}
+            }
+        }
+    } else {assert(xs =~= ys);}
+}
+
+proof fn after_prefix(b:Seq<u8>,p:int,e:int,x:Seq<u8>)
+    requires 0<=p<=b.len(),0<=e<=b.len(),b.take(e)==b.take(p)+x,
+    ensures p<=e,x+b.skip(e)==b.skip(p),
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    assert(e==p+x.len());
+    assert(x+b.skip(e) =~= b.skip(p)) by {
+        assert forall|i:int| 0<=i<b.len()-p implies (x+b.skip(e))[i]==b.skip(p)[i] by {
+            if i<x.len() {assert((b.take(p)+x)[p+i]==x[i]);}
+        }
+    }
+}
+proof fn sort_prefix(l:Sort,r:Sort,lt:Seq<u8>,rt:Seq<u8>)
+    requires sort_wire(l)+lt==sort_wire(r)+rt,
+    ensures l==r,lt==rt,
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    let b=sort_wire(l)+lt;
+    match (l,r) {
+        (Sort::Type(x),Sort::Type(y)) | (Sort::Strict(x),Sort::Strict(y))=>{
+            assert(level_bytes(x)+lt =~= b.skip(1)); assert(level_bytes(y)+rt =~= b.skip(1));
+            level_prefix(x,y,lt,rt);
+        },
+        _=>{assert(sort_wire(l)[0]==b[0]); assert(sort_wire(r)[0]==b[0]);}
+    }
+}
+proof fn count_prefix(n:u32,m:u32,a:Seq<u8>,b:Seq<u8>)
+    requires vstd::bytes::spec_u32_to_le_bytes(n)+a==vstd::bytes::spec_u32_to_le_bytes(m)+b,
+    ensures n==m,a==b,
+{
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    let bytes=vstd::bytes::spec_u32_to_le_bytes(n)+a;
+    assert(vstd::bytes::spec_u32_to_le_bytes(n) =~= bytes.take(4));
+    assert(vstd::bytes::spec_u32_to_le_bytes(m) =~= bytes.take(4));
+    assert(a =~= bytes.skip(4)); assert(b =~= bytes.skip(4));
+}
+proof fn inline_row(l:Term,r:Term,b:Seq<u8>,p:int,e:int,f:int,hs:Seq<Handle>,ks:Seq<Handle>)
+    requires row_bytes(l,b,p,e,hs),row_bytes(r,b,p,f,ks), l is Sort || l is Constant,
+    ensures label(&l)==label(&r),e==f,
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    match (l,r) {
+        (Term::Sort(x),Term::Sort(y))=>{
+            after_prefix(b,p+1,e,sort_wire(x)); after_prefix(b,p+1,f,sort_wire(y));
+            sort_prefix(x,y,b.skip(e),b.skip(f));
+        },
+        (Term::Constant{levels:xs,..},Term::Constant{levels:ys,..})=>{
+            let n=xs.len() as u32;let m=ys.len() as u32;
+            let a=level_list_bytes(xs@);let z=level_list_bytes(ys@);
+            let nl=vstd::bytes::spec_u32_to_le_bytes(n);
+            let ml=vstd::bytes::spec_u32_to_le_bytes(m);
+            assert(b.take(e) =~= b.take(p+5)+(nl+a));assert(b.take(f) =~= b.take(p+5)+(ml+z));
+            after_prefix(b,p+5,e,nl+a);after_prefix(b,p+5,f,ml+z);
+            assert(nl+(a+b.skip(e)) =~= b.skip(p+5));assert(ml+(z+b.skip(f)) =~= b.skip(p+5));
+            count_prefix(n,m,a+b.skip(e),z+b.skip(f));level_list_prefix(xs@,ys@,b.skip(e),b.skip(f));
+        },
+        _=>{},
+    }
+}
+
+proof fn represented_children(a:&Arena,h:Handle)
+    requires known(a,h),
+    ensures witness(a,h).0==node(&read(a,h).unwrap(),associated(a,edges(&read(a,h).unwrap()))),
+{
+    witness_valid(a,h);
+    let (tree,d)=witness(a,h);
+    unfold(a,h,tree,d);
+    let row=read(a,h).unwrap();
+    let es=edges(&row);
+    assert(tree->Node_children =~= associated(a,es)) by {
+        assert forall|i:int| 0<=i<es.len() implies tree->Node_children[i]==associated(a,es)[i] by {
+            let child=es[i].0;
+            let t=tree->Node_children[i];
+            assert(denotes(a,child,t,(d-1) as nat)) by {if i==0 {} else if i==1 {} else if i==2 {} else {}}
+            assert(known(a,child));
+            witness_valid(a,child);
+            unique_tree(a,child,t,witness(a,child).0,(d-1) as nat,witness(a,child).1);
+        }
+    }
+}
+// A placeholder handle lets the constructor determine its binder counts
+// independently of every producer-local slot and generation.
+spec fn skeleton(tag:u8)->Term {
+    let h=Handle{arena_index:0,generation:0};
+    match tag { @@SKELETON@@ _=>Term::Dummy }
+}
+spec fn binder_counts(t:Term)->Seq<u32> {edges(&t).map_values(|s:Edge|s.1)}
+spec fn edge_indices(t:Term,b:Seq<u8>,p:int,hs:Seq<Handle>)->bool {
+    forall|i:int| 0<=i<edges(&t).len() ==> wire_handle(b,p+1+4*i,hs,#[trigger] edges(&t)[i].0)
+}
+proof fn row_shape(t:Term,b:Seq<u8>,p:int,e:int,hs:Seq<Handle>)
+    requires row_bytes(t,b,p,e,hs),
+    ensures
+        (t is Sort)==(b[p]==2), (t is Constant)==(b[p]==20),
+        b[p]!=2 && b[p]!=20 ==> e==p+1+4*(if b[p]==1 {1int} else {edges(&skeleton(b[p])).len() as int}),
+        b[p]!=2 && b[p]!=20 ==> label(&t)==(if b[p]==1 {Label::Variable(wire_word(b,p+1))} else {label(&skeleton(b[p]))}),
+        binder_counts(t)==binder_counts(skeleton(b[p])),edge_indices(t,b,p,hs),
+{
+    reveal(edges);
+    match t { @@ALIGN_ARMS@@ }
+}
+proof fn aligned_rows(l:Term,r:Term,b:Seq<u8>,p:int,e:int,f:int,hs:Seq<Handle>,ks:Seq<Handle>)
+    requires row_bytes(l,b,p,e,hs),row_bytes(r,b,p,f,ks),
+    ensures label(&l)==label(&r),e==f,binder_counts(l)==binder_counts(r),
+        edges(&l).len()==edges(&r).len(),edge_indices(l,b,p,hs),edge_indices(r,b,p,ks),
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    assert(binder_counts(l).len()==edges(&l).len());assert(binder_counts(r).len()==edges(&r).len());
+    row_shape(l,b,p,e,hs);row_shape(r,b,p,f,ks);
+    if l is Sort || l is Constant {inline_row(l,r,b,p,e,f,hs,ks);}
+}
+spec fn trees_agree(a:&Arena,b:&Arena,hs:Seq<Handle>,ks:Seq<Handle>,i:int)->bool {
+    witness(a,hs[i]).0==witness(b,ks[i]).0
+}
+proof fn table_prefix(a:&Arena,c:&Arena,hs:Seq<Handle>,ks:Seq<Handle>,ps:Seq<int>,qs:Seq<int>,b:Seq<u8>,start:int,e:int,f:int,n:nat)
+    requires table_bytes(a,hs,ps,b,start,e),table_bytes(c,ks,qs,b,start,f),all_known(a),all_known(c),
+        n<=hs.len(),n<=ks.len(),
+    ensures ps[n as int]==qs[n as int],
+        forall|i:int| 0<=i<n ==> #[trigger] trees_agree(a,c,hs,ks,i),
+    decreases n,
+{
+    if n>0 {
+        let j=n-1;
+        table_prefix(a,c,hs,ks,ps,qs,b,start,e,f,j as nat);
+        assert(row_at(a,hs,ps,b,j));assert(row_at(c,ks,qs,b,j));
+        let h=hs[j];let k=ks[j];let l=read(a,h).unwrap();let r=read(c,k).unwrap();
+        aligned_rows(l,r,b,ps[j],ps[j+1],qs[j+1],hs.take(j),ks.take(j));
+        represented_children(a,h);represented_children(c,k);
+        let x=edges(&l);let y=edges(&r);
+        assert(associated(a,x) =~= associated(c,y)) by {
+            assert forall|i:int| 0<=i<x.len() implies associated(a,x)[i]==associated(c,y)[i] by {
+                let pos=ps[j]+1+4*i;
+                assert(wire_handle(b,pos,hs.take(j),x[i].0));
+                let idx=wire_word(b,pos) as int;
+                assert(trees_agree(a,c,hs,ks,idx));
+            }
+        }
+        assert(x.map_values(|s:Edge|s.1) =~= y.map_values(|s:Edge|s.1));
+        assert(trees_agree(a,c,hs,ks,j));
+    }
+}
+
+spec fn table_agreement(a:&Arena,c:&Arena,hs:Seq<Handle>,ks:Seq<Handle>)->bool {
+    hs.len()==ks.len() && forall|i:int| 0<=i<hs.len() ==> {
+        &&& #[trigger] trees_agree(a,c,hs,ks,i)
+        &&& known(a,hs[i]) && known(c,ks[i])
+    }
+}
+proof fn same_root(a:&Arena,c:&Arena,hs:Seq<Handle>,ks:Seq<Handle>,b:Seq<u8>,p:int,h:H,k:H)
+    requires table_agreement(a,c,hs,ks),wire_handle(b,p,hs,physical(h)),wire_handle(b,p,ks,physical(k)),
+    ensures tree_at(a,h)==tree_at(c,k),
+{
+    assert(trees_agree(a,c,hs,ks,wire_word(b,p) as int));
+}
+spec fn decl_agreement(a:&Arena,c:&Arena,xs:Seq<Declaration>,ys:Seq<Declaration>,j:int)->bool {
+    declaration(xs[j],|h:H|tree_at(a,h))==declaration(ys[j],|h:H|tree_at(c,h))
+}
+proof fn signature_prefix(a:&Arena,c:&Arena,hs:Seq<Handle>,ks:Seq<Handle>,b:Seq<u8>,
+    xs:Seq<Declaration>,ys:Seq<Declaration>,ps:Seq<int>,qs:Seq<int>,n:nat)
+    requires table_agreement(a,c,hs,ks),xs.len()==ys.len(),n<=xs.len(),ps[0]==qs[0],
+        forall|i:int| 0<=i<xs.len() ==> #[trigger] wire_declaration_at(xs,b,hs,ps,i),
+        forall|i:int| 0<=i<ys.len() ==> #[trigger] wire_declaration_at(ys,b,ks,qs,i),
+    ensures ps[n as int]==qs[n as int],
+        forall|i:int| 0<=i<n ==> #[trigger] decl_agreement(a,c,xs,ys,i),
+    decreases n,
+{
+    if n>0 {
+        let j=n-1;
+        signature_prefix(a,c,hs,ks,b,xs,ys,ps,qs,j as nat);
+        assert(wire_declaration_at(xs,b,hs,ps,j)); assert(wire_declaration_at(ys,b,ks,qs,j));
+        let x=xs[j];let y=ys[j];let p=ps[j];
+        same_root(a,c,hs,ks,b,p+4,x.ty,y.ty);
+        if x.body.is_some() {same_root(a,c,hs,ks,b,p+9,x.body.unwrap(),y.body.unwrap());}
+        assert(decl_agreement(a,c,xs,ys,j));
+    }
+}
+spec fn parsed_judgment(d:DecodedCertificate)->Judgment {
+    view(&d.certificate,|h:H|tree_at(&d.arena.terms,h))
+}
+// Two readers may allocate different physical handles. Row boundaries,
+// declaration boundaries and the meaning of every root still agree.
+proof fn unique_receipt(left:DecodedCertificate,right:DecodedCertificate,b:Seq<u8>,e:int,f:int)
+    requires read_certificate_bytes(left,b,e),read_certificate_bytes(right,b,f),
+    ensures parsed_judgment(left)==parsed_judgment(right),e==f,
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+    let (hs,ps,ds)=choose|hs:Seq<Handle>,ps:Seq<int>,ds:Seq<int>| certificate_bytes(left,b,e,hs,ps,ds);
+    let (ks,qs,rs)=choose|ks:Seq<Handle>,qs:Seq<int>,rs:Seq<int>| certificate_bytes(right,b,f,ks,qs,rs);
+    let a=&left.arena.terms; let c=&right.arena.terms;
+    table_prefix(a,c,hs,ks,ps,qs,b,18,ps.last(),qs.last(),hs.len());
+    assert(table_agreement(a,c,hs,ks));
+    let x=left.certificate;let y=right.certificate;
+    signature_prefix(a,c,hs,ks,b,x.signature@,y.signature@,ds,rs,x.signature@.len());
+    let j=parsed_judgment(left);let k=parsed_judgment(right);
+    assert(j.signature =~= k.signature) by {
+        assert forall|i:int| 0<=i<j.signature.len() implies j.signature[i]==k.signature[i] by {
+            assert(decl_agreement(a,c,x.signature@,y.signature@,i));
+        }
+    }
+    let ctx=ds.last()+4;
+    assert(j.context =~= k.context) by {
+        assert forall|i:int| 0<=i<j.context.len() implies j.context[i]==k.context[i] by {
+            assert(wire_context_at(x.context@,b,hs,ctx,i));assert(wire_context_at(y.context@,b,ks,ctx,i));
+            same_root(a,c,hs,ks,b,ctx+4*i,x.context@[i],y.context@[i]);
+        }
+    }
+    let p=ctx+4*x.context.len();same_root(a,c,hs,ks,b,p,x.term,y.term);
+    same_root(a,c,hs,ks,b,p+4,x.expected,y.expected);
+}
+
+// This partial reader depends only on the supplied bytes. Uniqueness removes
+// the choice of a physical arena from its observable result.
+spec fn physical_statement(b:Seq<u8>)->Option<Judgment> {
+    if exists|d:DecodedCertificate| read_certificate_bytes(d,b,b.len() as int) {
+        let d=choose|d:DecodedCertificate| read_certificate_bytes(d,b,b.len() as int);
+        Some(parsed_judgment(d))
+    } else {None}
+}
+proof fn physical_read_result(d:DecodedCertificate,b:Seq<u8>)
+    requires read_certificate_bytes(d,b,b.len() as int),
+    ensures physical_statement(b)==Some(parsed_judgment(d)),
+{
+    assert(exists|other:DecodedCertificate| read_certificate_bytes(other,b,b.len() as int));
+    let other=choose|other:DecodedCertificate| read_certificate_bytes(other,b,b.len() as int);
+    unique_receipt(d,other,b,b.len() as int,b.len() as int);
+}

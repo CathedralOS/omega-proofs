@@ -1,0 +1,26 @@
+impl Cache {
+    fn scope(&mut self,bindings:&[super::H])->(r:usize)
+        requires old(self).represents(),bindings.len()<=1,
+        ensures final(self).represents(),final(self).entries@==old(self).entries@,
+            bindings.len()==0 ==> r==0
+    {
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        let mut common=0usize;
+        while common<self.active_bindings.len() && common<bindings.len() && self.active_bindings[common].0==bindings[common]
+            invariant common<=bindings.len(),common<=self.active_bindings.len()
+            decreases bindings.len()-common
+        { common+=1; }
+        self.active_bindings.truncate(common);
+        let mut scope=match self.active_bindings.last() {Some(pair)=>pair.1,None=>0usize};
+        for i in it:common..bindings.len()
+            invariant self.represents(),self.entries@==old(self).entries@,bindings.len()==0 ==> scope==0,
+        {
+            let binding=bindings[i];
+            let next=self.scopes.len().wrapping_add(1);
+            let key=physical_key((scope,binding));
+            scope=match self.scopes.get(&key) {Some(s)=>*s,None=>{self.scopes.insert(key,next);next}};
+            self.active_bindings.push((binding,scope));
+        }
+        scope
+    }
+}

@@ -1,0 +1,94 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Fiber { Literal(Atom), Variable(u32) }
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct ProductShape { sigma:bool, domain:Atom, fiber:Fiber }
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct ProductInput { domain:H, codomain:H, shape:ProductShape }
+
+spec fn fiber_of(t:Option<Tree>)->Option<Fiber> {
+    if let Some(a)=atom_of(t) {Some(Fiber::Literal(a))} else {
+        match t {
+            Some(Tree::Node{label:Label::Variable(i),children,binders})
+                if children.len()==0 && binders.len()==0=>Some(Fiber::Variable(i)),_=>None,
+        }
+    }
+}
+spec fn product_shape(t:Option<Tree>)->Option<ProductShape> {
+    let v=t.unwrap();
+    let children=v->Node_children;
+    if t.is_some() && (v->Node_label==Label::Compound(0) || v->Node_label==Label::Compound(3)) &&
+       v->Node_binders==seq![0u32,1] && children.len()==2 {
+        match (atom_of(Some(children[0])),fiber_of(Some(children[1]))) {
+            (Some(d),Some(f))=>Some(ProductShape{sigma:v->Node_label==Label::Compound(3),domain:d,fiber:f}),_=>None,
+        }
+    } else {None}
+}
+spec fn product_rule(s:ProductShape,out:Atom)->bool {
+    exists|d:Atom,c:Atom| #[trigger] product_premises(s,d,c) &&
+        match (d,c,out) {
+            (Atom::Universe(ds,dl),Atom::Universe(cs,cl),Atom::Universe(os,ol))=>
+                os==(cs && (!s.sigma || ds)) && ol==(if dl>=cl {dl} else {cl}),
+            _=>false,
+        }
+}
+spec fn product_premises(s:ProductShape,d:Atom,c:Atom)->bool {
+    proves_atom(s.domain,d) && match s.fiber {
+        Fiber::Literal(a)=>proves_atom(a,c),
+        Fiber::Variable(i)=>i==0 && c==s.domain,
+    }
+}
+fn observe_fiber(a:&TermArena,h:H)->(r:Option<Fiber>)
+    requires known(&a.terms,physical(h))
+    ensures r==fiber_of(tree_at(&a.terms,h))
+{
+    if let Some(t)=observe(a,h) {return Some(Fiber::Literal(t));}
+    let row=a.represented_row(unpack(h));
+    proof {root_equation(&a.terms,physical(h));reveal(edges);}
+    match row {Term::Variable(i)=>{
+        assert(associated(&a.terms,edges(row)) =~= seq![]);
+        assert(node(row,seq![])->Node_binders =~= seq![]);
+        Some(Fiber::Variable(*i))
+    },_=>None}
+}
+spec fn supplied(a:&Arena,h:H,p:ProductInput)->bool {
+    product_shape(tree_at(a,h))==Some(p.shape) && known(a,physical(p.domain)) &&
+        known(a,physical(p.codomain)) && atom_of(tree_at(a,p.domain))==Some(p.shape.domain) &&
+        fiber_of(tree_at(a,p.codomain))==Some(p.shape.fiber)
+}
+fn observe_product(a:&TermArena,h:H)->(r:Option<ProductInput>)
+    requires known(&a.terms,physical(h))
+    ensures r matches Some(p) ==> supplied(&a.terms,h,p),
+        r.is_some()==product_shape(tree_at(&a.terms,h)).is_some()
+{
+    let row=a.represented_row(unpack(h));
+    proof {root_equation(&a.terms,physical(h));reveal(edges);}
+    let (d,c,sigma)=match row {Term::Pi{domain,codomain}=>(*domain,*codomain,false),
+        Term::Sigma{domain,codomain}=>(*domain,*codomain,true),_=>return None};
+    let dom=pack(d);let cod=pack(c);
+    proof {
+        assert(edges(row) =~= seq![(d,0u32),(c,1u32)]);
+        assert(known(&a.terms,d));assert(known(&a.terms,c));
+        assert(node(row,associated(&a.terms,edges(row)))->Node_binders =~= seq![0u32,1]);
+    }
+    let domain=observe(a,dom)?;
+    let fiber=observe_fiber(a,cod)?;
+    Some(ProductInput{domain:dom,codomain:cod,shape:ProductShape{domain,fiber,sigma}})
+}
+
+fn verify_product_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+    grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@) &&
+        match *actual {
+            ProofTerm::Mathematical{certificate,..}=>{
+                let witness=structural_read(certificate@).unwrap();
+                let goal=judgment(chosen.arena,chosen.certificate).expected;
+                match (product_shape(witness.term),atom_of(goal)) {
+                    (Some(s),Some(t))=>product_rule(s,t),_=>true,
+                }
+            },_=>false,
+        }
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget)?;
+    Ok(())
+}
