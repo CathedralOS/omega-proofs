@@ -10,6 +10,7 @@ theorem universe_shape (p : Meaning ρ rank h (.univ k l) (.univ j m) r) :
     h = .relevant ∧ k = j ∧ denote ρ l = denote ρ m ∧ denote ρ l < rank := by
   rw [unfold_meaning] at p
   cases p with
+  | sigma _ left _ _ _ _ => exact False.elim (PairTerms.sum_not_sort left.symm)
   | atom _ left _ => exact False.elim (no_sort_empty left)
   | pi left _ _ _ _ => exact False.elim (no_sort_pi left)
   | univ left right bound =>

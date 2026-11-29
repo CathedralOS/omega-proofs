@@ -1,4 +1,4 @@
-import ParallelPreservation
+import PairTerms
 import DependentRules
 
 namespace Omega.Consistency
@@ -13,6 +13,17 @@ abbrev EmptyCode : Value := .var 0
 def Never : Rel := fun _ _ => False
 def Arrow (d : Rel) (c : Value → Rel) : Rel :=
   fun f g => ∀ x y, d x y → c x (.app f x) (.app g y)
+def PairRel (d : Rel) (c : Value → Rel) : Rel := fun x y =>
+  d (PairTerms.field false x) (PairTerms.field false y) ∧
+  c (PairTerms.field false x) (PairTerms.field true x) (PairTerms.field true y)
+
+def sumKind : Kind → Kind → Kind
+  | .strict,.strict => .strict
+  | _,_ => .relevant
+
+theorem sumKind_strict (a b : Kind) : sumKind a b = .strict ↔ a = .strict ∧ b = .strict := by
+  cases a <;> cases b <;> simp [sumKind]
+
 def Codes (types : Value → Value → Rel → Prop) : Rel :=
   fun a b => ∃ r, types a b r
 
@@ -102,6 +113,12 @@ private theorem neutral_not_pi : ¬ NeutralValue (.pi A B) := by
   have eq := rigid a (by intro bad; cases bad)
   cases spine_steps sp b <;> cases eq
 
+private theorem neutral_not_sum : ¬ NeutralValue (PairTerms.sum A B) := by
+  rintro ⟨v,e,sp⟩
+  obtain ⟨q,p,r⟩ := equal_join e
+  obtain ⟨_,_,_,rfl⟩ := PairTerms.sum_reduct p
+  cases spine_steps sp r with | app f => cases f
+
 def World.accepts (w : World) (k : Kind) := if w.openTerms then True else k = .strict
 def World.atom (w : World) (t : Value) := if w.openTerms then NeutralValue t else Equal t EmptyCode
 def World.decoded (w : World) : Rel := if w.openTerms then fun _ _ => True else Never
@@ -117,6 +134,12 @@ theorem World.noSort (w : World) : ¬ w.atom (.univ k l) := by
 
 theorem World.noPi (w : World) : ¬ w.atom (.pi A B) := by
   cases w with | mk flag => cases flag <;> first | exact no_pi_empty | exact neutral_not_pi
+
+theorem World.noSum (w : World) : ¬ w.atom (PairTerms.sum A B) := by
+  cases w with | mk flag =>
+    cases flag with
+    | false => exact fun e => neutral_not_sum ⟨_,e,.symbol⟩
+    | true => exact neutral_not_sum
 
 theorem World.per (w : World) : PER w.decoded := by
   cases w with | mk flag =>
@@ -148,6 +171,12 @@ inductive Layer (ρ : Nat → Nat) (rank : Nat) (below : (i : Nat) → i < rank 
       (∀ x y, d x y → c x = c y) →
       Layer ρ rank below kb t s (Arrow d c)
 
+  | sigma : k = sumKind ka kb → Equal t (PairTerms.sum A B) → Equal s (PairTerms.sum C D) →
+      Layer ρ rank below ka A C d →
+      (∀ x y, d x y → Layer ρ rank below kb (plug x B) (plug y D) (c x)) →
+      (∀ x y, d x y → c x = c y) →
+      Layer ρ rank below k t s (PairRel d c)
+
 def Meaning (ρ : Nat → Nat) (rank : Nat) : Kind → Value → Value → Rel → Prop :=
   Nat.strongRecOn rank fun n lower => Layer ρ n (fun i h k => Codes (lower i h k))
 
@@ -164,6 +193,7 @@ theorem unique {ρ n k a r} {a₁} (p : Meaning ρ n k a a₁ r) {m j b b₁ s}
     rw [unfold_meaning] at q
     cases q with
     | atom => rfl
+    | sigma _ rhs _ _ _ _ => exact False.elim (w.noSum (w.move h (eq.trans rhs)))
     | univ rhs _ _ => exact False.elim (atom_sort h (eq.trans rhs))
     | pi rhs _ _ _ _ => exact False.elim (atom_pi h (eq.trans rhs))
   | univ h _ _ =>
@@ -173,12 +203,14 @@ theorem unique {ρ n k a r} {a₁} (p : Meaning ρ n k a a₁ r) {m j b b₁ s}
     | univ rhs _ _ =>
       obtain ⟨rfl,levels⟩ := univ_injective (h.symm.trans (eq.trans rhs))
       rw [levels ρ]
+    | sigma _ rhs _ _ _ _ => exact False.elim (PairTerms.sum_not_sort (rhs.symm.trans (eq.symm.trans h)))
     | pi rhs _ _ _ _ => exact False.elim (no_sort_pi (h.symm.trans (eq.trans rhs)))
   | pi h _ _ _ _ dom fibers =>
     rw [unfold_meaning] at q
     cases q with
     | atom _ rhs _ => exact False.elim (atom_pi rhs (eq.symm.trans h))
     | univ rhs _ _ => exact False.elim (no_sort_pi (rhs.symm.trans (eq.symm.trans h)))
+    | sigma _ rhs _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (rhs.symm.trans (eq.symm.trans h)))
     | pi rhs _ domain fiber _ =>
       obtain ⟨A,B⟩ := pi_injective (h.symm.trans (eq.trans rhs))
       rw [← unfold_meaning] at domain
@@ -195,12 +227,32 @@ theorem unique {ρ n k a r} {a₁} (p : Meaning ρ n k a a₁ r) {m j b b₁ s}
         rw [fibers x y xy q (B.subst (one x))]
         exact old x y xy
 
+  | sigma _ h _ _ _ _ dom fibers =>
+    rw [unfold_meaning] at q
+    cases q with
+    | atom _ rhs _ => exact False.elim (w.noSum (w.move rhs (eq.symm.trans h)))
+    | univ rhs _ _ => exact False.elim (PairTerms.sum_not_sort (h.symm.trans (eq.trans rhs)))
+    | pi rhs _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (h.symm.trans (eq.trans rhs)))
+    | sigma _ rhs _ domain fiber _ =>
+      obtain ⟨A,B⟩ := PairTerms.sum_injective (h.symm.trans (eq.trans rhs))
+      rw [← unfold_meaning] at domain
+      obtain rfl := dom domain A
+      funext x y
+      apply propext
+      constructor <;> rintro ⟨first,second⟩ <;> refine ⟨first,?_⟩
+      all_goals
+        have q := fiber _ _ first
+        rw [← unfold_meaning] at q
+        have same := fibers _ _ first q (B.subst (one _))
+        first | exact same ▸ second | exact same.symm ▸ second
+
 theorem replace_code (p : Meaning ρ n k a b r) (left : Equal a a') (right : Equal b b') :
     Meaning ρ n k a' b' r := by
   rw [unfold_meaning] at p ⊢
   cases p with
   | atom kind h j => exact .atom kind (w.move h left) (w.move j right)
   | univ h j bound => exact .univ (left.symm.trans h) (right.symm.trans j) bound
+  | sigma k h j d f c => exact .sigma k (left.symm.trans h) (right.symm.trans j) d f c
   | pi h j d f c => exact .pi (left.symm.trans h) (right.symm.trans j) d f c
 
 theorem upward (p : Meaning ρ n k a b r) (bound : n ≤ m) : Meaning ρ m k a b r := by
@@ -208,6 +260,7 @@ theorem upward (p : Meaning ρ n k a b r) (bound : n ≤ m) : Meaning ρ m k a b
   induction p with
   | atom kind h j => exact .atom kind h j
   | univ h j less => exact .univ h j (Nat.lt_of_lt_of_le less bound)
+  | sigma k h j _ _ c ih jh => exact .sigma k h j ih jh c
   | pi h j _ _ c ih jh => exact .pi h j ih jh c
 
 theorem atom_code (allow : w.accepts k) (left : w.atom t) (right : w.atom s) :
@@ -223,6 +276,12 @@ theorem pi_code (ht : Equal t (.pi A B)) (hs : Equal s (.pi C D)) (dom : Meaning
     (agree : ∀ x y, d x y → c x = c y) : Meaning ρ n kb t s (Arrow d c) := by
   rw [unfold_meaning] at dom ⊢
   exact .pi ht hs dom (fun x y h => unfold_meaning ρ n ▸ fiber x y h) agree
+
+theorem sigma_code (kind : k = sumKind ka kb) (ht : Equal t (PairTerms.sum A B)) (hs : Equal s (PairTerms.sum C D))
+    (dom : Meaning ρ n ka A C d) (fiber : ∀ x y, d x y → Meaning ρ n kb (plug x B) (plug y D) (c x))
+    (agree : ∀ x y, d x y → c x = c y) : Meaning ρ n k t s (PairRel d c) := by
+  rw [unfold_meaning] at dom ⊢
+  exact .sigma kind ht hs dom (fun x y h => unfold_meaning ρ n ▸ fiber x y h) agree
 
 structure Laws (ρ : Nat → Nat) (n : Nat) (k : Kind) (a b : Value) (r : Rel) : Prop where
   relation : PER r
@@ -244,6 +303,7 @@ theorem meaning_laws (rank : Nat) :
       cases q with
       | atom _ _ endCode => exact atom_code kind h endCode
       | univ start _ _ => exact False.elim (atom_sort j (e.trans start))
+      | sigma _ start _ _ _ _ => exact False.elim (w.noSum (w.move j (e.trans start)))
       | pi start _ _ _ _ => exact False.elim (atom_pi j (e.trans start))
     | @univ t k l s h j bound =>
       have per : PER (Codes (Meaning ρ (denote ρ l) k)) := by
@@ -259,6 +319,7 @@ theorem meaning_laws (rank : Nat) :
       | univ start endCode _ =>
         obtain ⟨rfl,levels⟩ := univ_injective (j.symm.trans (e.trans start))
         exact sort_code h (endCode.trans (.level (fun η => (levels η).symm))) bound
+      | sigma _ start _ _ _ _ => exact False.elim (PairTerms.sum_not_sort (start.symm.trans (e.symm.trans j)))
       | pi start _ _ _ _ => exact False.elim (no_sort_pi (j.symm.trans (e.trans start)))
     | @pi t A B s C D ka d kb c h j _ _ coherent domain fibers =>
       have dp := domain.relation
@@ -287,11 +348,56 @@ theorem meaning_laws (rank : Nat) :
         cases q with
         | atom _ start _ => exact False.elim (atom_pi start (e.symm.trans j))
         | univ start _ _ => exact False.elim (no_sort_pi (start.symm.trans (e.symm.trans j)))
+        | sigma _ start _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (start.symm.trans (e.symm.trans j)))
         | pi start finish dom' fam' _ =>
           obtain ⟨eqD,eqF⟩ := pi_injective (j.symm.trans (e.trans start))
           rw [← unfold_meaning] at dom'
           obtain rfl := unique domain.reverse dom' eqD
           apply pi_code h finish (domain.comp dom' eqD) _ coherent
+          intro x y xy
+          have formed := fam' y y (dp.right xy)
+          rw [← unfold_meaning] at formed
+          exact (fibers x y xy).comp formed (eqF.subst (one y))
+
+    | sigma kind h j _ _ coherent domain fibers =>
+      have dp := domain.relation
+      refine ⟨?_,?_,?_,?_⟩
+      · constructor
+        · rintro x y ⟨a,b⟩
+          refine ⟨dp.flip a,?_⟩
+          rw [← coherent _ _ a]
+          exact (fibers _ _ a).relation.flip b
+        · rintro x y z ⟨a,b⟩ ⟨e,f⟩
+          refine ⟨dp.chain a e,?_⟩
+          rw [← coherent _ _ a] at f
+          exact (fibers _ _ a).relation.chain b f
+        · rintro x y x' y' ⟨a,b⟩ ex ey
+          have af : Equal (PairTerms.field false x) (PairTerms.field false x') := Declarative.Equal.app ex (.beta .refl (t := PairTerms.selector false))
+          have bf : Equal (PairTerms.field false y) (PairTerms.field false y') := Declarative.Equal.app ey (.beta .refl (t := PairTerms.selector false))
+          have self := dp.respects (dp.left a) (.beta .refl) af
+          refine ⟨dp.respects a af bf,?_⟩
+          rw [← coherent _ _ self]
+          exact (fibers _ _ a).relation.respects b (.app ex (.beta .refl)) (.app ey (.beta .refl))
+      · rintro isStrict x y ⟨a,b⟩ ⟨e,f⟩
+        obtain ⟨left,right⟩ := (sumKind_strict _ _).mp (kind.symm.trans isStrict)
+        have both := domain.strict left a e
+        rw [← coherent _ _ both] at f
+        exact ⟨both,(fibers _ _ both).strict right b f⟩
+      · apply sigma_code kind j h domain.reverse _ coherent
+        intro x y xy
+        rw [coherent x y xy]
+        exact (fibers y x (dp.flip xy)).reverse
+      · intro k' mid last s' q e
+        rw [unfold_meaning] at q
+        cases q with
+        | atom _ start _ => exact False.elim (w.noSum (w.move start (e.symm.trans j)))
+        | univ start _ _ => exact False.elim (PairTerms.sum_not_sort (j.symm.trans (e.trans start)))
+        | pi start _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (j.symm.trans (e.trans start)))
+        | sigma _ start finish dom' fam' _ =>
+          obtain ⟨eqD,eqF⟩ := PairTerms.sum_injective (j.symm.trans (e.trans start))
+          rw [← unfold_meaning] at dom'
+          obtain rfl := unique domain.reverse dom' eqD
+          apply sigma_code kind h finish (domain.comp dom' eqD) _ coherent
           intro x y xy
           have formed := fam' y y (dp.right xy)
           rw [← unfold_meaning] at formed

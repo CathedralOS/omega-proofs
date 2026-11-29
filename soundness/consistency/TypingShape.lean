@@ -11,6 +11,7 @@ variable [w : World]
 inductive Probe (ρ : Nat → Nat) : Value → List Value → Bool → Prop where
   | sort : Equal t (.univ k l) → Probe ρ t [] false
   | atom : w.atom t → Probe ρ t [] true
+  | sum : Equal t (PairTerms.sum A B) → Probe ρ t [] true
   | product : Equal t (.pi A B) → Probe ρ t [] true
   | arg : Equal t (.pi A B) → At ρ A A x x → Probe ρ (plug x B) xs b → Probe ρ t (x::xs) b
 
@@ -18,6 +19,7 @@ private theorem Probe.replace (p : Probe ρ t xs b) (e : Equal t v) : Probe ρ v
   cases p with
   | sort h => exact .sort (e.symm.trans h)
   | atom h => exact .atom (w.move h e)
+  | sum h => exact .sum (e.symm.trans h)
   | product h => exact .product (e.symm.trans h)
   | arg h a tail => exact .arg (e.symm.trans h) a tail
 
@@ -25,12 +27,13 @@ private theorem from_sort (h : Probe ρ (.univ k l) xs b) : xs = [] ∧ b = fals
   cases h with
   | sort => exact ⟨rfl,rfl⟩
   | atom a => exact False.elim (w.noSort a)
+  | sum e => exact False.elim (PairTerms.sum_not_sort e.symm)
   | product e | arg e => exact False.elim (no_sort_pi e)
 
 private theorem from_product (h : Probe ρ (.pi A B) [] b) : b = true := by
   cases h with
   | sort e => exact False.elim (no_sort_pi e.symm)
-  | product => rfl
+  | product | sum => rfl
   | atom a => exact False.elim (w.noPi a)
 
 private theorem from_argument (h : Probe ρ (.pi A B) (x::xs) b) :
@@ -46,7 +49,11 @@ private theorem same_answer (p : Probe ρ t xs i) (q : Probe ρ t xs j) : i = j 
   | atom h =>
     cases q with
     | sort e => exact False.elim (w.noSort (w.move h e))
-    | atom | product => rfl
+    | atom | product | sum => rfl
+  | sum e =>
+    cases q with
+    | sort q => exact False.elim (PairTerms.sum_not_sort (e.symm.trans q))
+    | atom | product | sum => rfl
   | product e => exact (from_product (q.replace e)).symm
   | arg e _ _ ih => exact ih (from_argument (q.replace e)).2
 
@@ -56,23 +63,34 @@ private theorem Probe.semantic (p : Probe ρ L xs b) (code : Meaning ρ n k L R 
     rw [unfold_meaning] at code
     cases code with
     | atom _ h _ => exact False.elim (w.noSort (w.move h e))
+    | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_sort (h.symm.trans e))
     | univ _ h _ => exact .sort h
     | pi h _ _ _ _ => exact False.elim (no_sort_pi (e.symm.trans h))
   | atom h =>
     rw [unfold_meaning] at code
     cases code with
+    | sigma _ left _ _ _ _ => exact False.elim (w.noSum (w.move h left))
     | atom _ _ right => exact .atom right
     | univ left _ _ => exact False.elim (w.noSort (w.move h left))
     | pi left _ _ _ _ => exact False.elim (w.noPi (w.move h left))
+  | sum e =>
+    rw [unfold_meaning] at code
+    cases code with
+    | sigma _ _ right _ _ _ => exact .sum right
+    | atom _ h _ => exact False.elim (w.noSum (w.move h e))
+    | univ h _ _ => exact False.elim (PairTerms.sum_not_sort (e.symm.trans h))
+    | pi h _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (e.symm.trans h))
   | product e =>
     rw [unfold_meaning] at code
     cases code with
+    | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (h.symm.trans e))
     | atom _ h _ => exact False.elim (w.noPi (w.move h e))
     | univ h _ _ => exact False.elim (no_sort_pi (h.symm.trans e))
     | pi _ h _ _ _ => exact .product h
   | @arg t A B x xs b e argument tail ih =>
     rw [unfold_meaning] at code
     cases code with
+    | sigma _ h _ _ _ _ => exact False.elim (PairTerms.sum_not_pi (h.symm.trans e))
     | atom _ h _ => exact False.elim (w.noPi (w.move h e))
     | univ h _ _ => exact False.elim (no_sort_pi (h.symm.trans e))
     | pi left right dom fiber _ =>
@@ -138,6 +156,7 @@ private theorem strict_head (p : Meaning ρ rank .strict T R r) : Probe ρ T [] 
   rw [unfold_meaning] at p
   cases p with
   | atom _ h _ => exact .atom h
+  | sigma _ h _ _ _ _ => exact .sum h
   | pi h _ _ _ _ => exact .product h
 
 theorem strict_disjoint (formed : DependentRules.Formed u Γ) (env : Envs ρ Γ σ σ)

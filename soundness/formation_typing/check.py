@@ -884,11 +884,13 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     from soundness.consistency.check import check as check_consistency
     from soundness.primitive_empty.check import check as check_primitive_empty
+    from soundness.dependent_pairs.check import check as check_dependent_pairs
 
     module_dirs = [Path(d) for d in env["LEAN_PATH"].split(os.pathsep)]
     consistency = out / "consistency"
     check_consistency(lean, consistency, module_dirs)
     check_primitive_empty(lean, compiler, out / "primitive-empty", [consistency, *module_dirs])
+    check_dependent_pairs(lean, compiler, out / "dependent-pairs", [consistency, *module_dirs])
     print(
         "Verified dependent inference, typed conversion, and caller-keyed certificates with ordinary declaration grants. "
         "Targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",

@@ -1,3 +1,4 @@
+import PairExamples
 import SemanticCertificate
 import FunctionCertificate
 import FunctionEta
@@ -892,3 +893,5 @@ end Omega.FormationComparison
 #eval Omega.FormationComparison.StrictEtaDomains.run
 
 #eval Omega.FormationComparison.DualFibers.run
+
+#eval Omega.DependentPairs.Examples.observations

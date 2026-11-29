@@ -12,29 +12,44 @@ def Holds (ρ : Nat → Nat) (σ τ : VEnv n) : Claim n → Prop
 abbrev Under (ρ : Nat → Nat) (σ τ : VEnv n) (A : Tm n) (q : Claim (n+1)) :=
   ∀ {x y}, At ρ (sub σ A) (sub τ A) x y → Holds ρ (push σ x) (push τ y) q
 
-theorem product (dom : Holds ρ σ τ (.typing A (.univ ka i)))
-    (cod : Under ρ σ τ A (.typing B (.univ kb j))) :
-    Holds ρ σ τ (.typing (.pi A B) (.univ kb (.join i j))) := by
+-- Both binders interpret their domain once and their body at each pair
+-- of related arguments. Families at related indices decode identically.
+theorem relatedFamily (dom : At ρ (.univ ka i) (.univ ka i) A C)
+    (cod : ∀ {x y}, At ρ A C x y → At ρ (.univ kb j) (.univ kb j) (plug x B) (plug y D)) :
+    ∃ (d : Rel) (c : Value → Rel), Meaning ρ (denote ρ (.join i j)) ka A C d ∧
+      (∀ x y, d x y → Meaning ρ (denote ρ (.join i j)) kb (plug x B) (plug y D) (c x)) ∧
+      (∀ x y, d x y → c x = c y) := by
   classical
   obtain ⟨d,domain⟩ := at_universe.mp dom
   have per := (meaning_laws _ domain).relation
-  let Bl := sub (upS σ) B
-  let Br := sub (upS τ) B
-  have paired (x y : Value) (h : d x y) : ∃ r, Meaning ρ (denote ρ j) kb (plug x Bl) (plug y Br) r := by
-    have along := at_universe.mp (cod ⟨_,_,_,domain,h⟩)
-    simpa only [Bl,Br,Coherence.instantiate,Codes,push] using along
+  have paired (x y : Value) (h : d x y) : ∃ r, Meaning ρ (denote ρ j) kb (plug x B) (plug y D) r := by
+    exact at_universe.mp (cod ⟨_,_,_,domain,h⟩)
   let c (x : Value) := if h : d x x then Classical.choose (paired x x h) else Never
-  have self (x : Value) (h : d x x) : Meaning ρ (denote ρ j) kb (plug x Bl) (plug x Br) (c x) := by
+  have self (x : Value) (h : d x x) : Meaning ρ (denote ρ j) kb (plug x B) (plug x D) (c x) := by
     simpa only [c,dite_eq_left h] using Classical.choose_spec (paired x x h)
-  have fiber (x y : Value) (h : d x y) : Meaning ρ (denote ρ j) kb (plug x Bl) (plug y Br) (c x) := by
+  have fiber (x y : Value) (h : d x y) : Meaning ρ (denote ρ j) kb (plug x B) (plug y D) (c x) := by
     obtain ⟨r,p⟩ := paired x y h
     rw [unique (self x (per.left h)) p (.beta .refl)]
     exact p
   have agree (x y : Value) (h : d x y) : c x = c y :=
     unique (meaning_laws _ (fiber x y h)).reverse (meaning_laws _ (self y (per.right h))).reverse (.beta .refl)
-  apply at_universe.mpr
-  exact ⟨_, pi_code (.beta .refl) (.beta .refl) (upward domain (Nat.le_max_left _ (denote ρ j)))
-    (fun x y h => upward (fiber x y h) (Nat.le_max_right (denote ρ i) _)) agree⟩
+  exact ⟨d,c,upward domain (Nat.le_max_left _ (denote ρ j)),
+    fun x y h => upward (fiber x y h) (Nat.le_max_right (denote ρ i) _),agree⟩
+
+theorem dependentFamily (dom : Holds ρ σ τ (.typing A (.univ ka i)))
+    (cod : Under ρ σ τ A (.typing B (.univ kb j))) :
+    ∃ (d : Rel) (c : Value → Rel), Meaning ρ (denote ρ (.join i j)) ka (sub σ A) (sub τ A) d ∧
+      (∀ x y, d x y → Meaning ρ (denote ρ (.join i j)) kb (plug x (sub (upS σ) B)) (plug y (sub (upS τ) B)) (c x)) ∧
+      (∀ x y, d x y → c x = c y) := by
+  apply relatedFamily dom
+  intro x y xy
+  simpa only [Holds,sub,push,Coherence.instantiate] using cod xy
+
+theorem product (dom : Holds ρ σ τ (.typing A (.univ ka i)))
+    (cod : Under ρ σ τ A (.typing B (.univ kb j))) :
+    Holds ρ σ τ (.typing (.pi A B) (.univ kb (.join i j))) := by
+  obtain ⟨d,c,domain,fiber,agree⟩ := dependentFamily dom cod
+  exact at_universe.mpr ⟨_,pi_code (.beta .refl) (.beta .refl) domain fiber agree⟩
 
 omit w in
 private theorem applied_lambda (σ : VEnv n) (A : Tm n) (t : Tm (n+1)) (x : Value) :

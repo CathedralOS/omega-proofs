@@ -97,6 +97,12 @@ CASES = (
     "cert-eta-dual-fiber",
     "cert-eta-dual-fiber-reverse",
     "cert-eta-dual-fiber-other",
+    "pair-strict-components",
+    "pair-first-relevant",
+    "pair-second-relevant",
+    "pair-dependent-eta-left",
+    "pair-dependent-eta-right",
+    "dependent-second-projection",
 )
 
 
@@ -116,14 +122,14 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         os.environ,
         LEAN_PATH=os.pathsep.join(
             str(p.resolve())
-            for p in (formation_typing / "consistency", formation_typing, levels, index_typing, substitution)
+            for p in (formation_typing / "dependent-pairs", formation_typing / "consistency", formation_typing, levels, index_typing, substitution)
         ),
     )
     observed = verify.run([lean, "-DwarningAsError=true", HERE / "Cases.lean"], env=env)
     rows = [line.split("\t") for line in observed.splitlines()]
     if tuple(row[0] for row in rows) != CASES or any(
         len(row)
-        != (7 if row[0].startswith(("eta-", "cross-fiber-", "unrelated-")) else 5)
+        != (7 if row[0].startswith(("eta-", "cross-fiber-", "unrelated-", "pair-")) else 5)
         for row in rows
     ):
         raise ValueError(f"Unexpected Lean observations:\n{observed}")
@@ -275,7 +281,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         )
     (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries, twenty-nine closed certificates and forty-nine typed conversion comparisons.",
+        "Lean and Rust agree on eight inference queries, twenty-nine closed certificates and fifty-four typed conversion comparisons.",
         flush=True,
     )
 
