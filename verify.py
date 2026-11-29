@@ -61,6 +61,41 @@ PORTS = (
         ],
     ),
     Port(
+        "List.append_assoc", "ListAppendAssoc", "listAppendAssocType",
+        [
+            NegativeControl(
+                "append::<T>(xs, append::<T>(ys, zs))", "append::<T>(xs, append::<T>(zs, ys))",
+                ("cannot prove ensures contract for `append_assoc` in the case", "::Nil`"),
+            ),
+            NegativeControl("append_assoc::<T>(tail, ys, zs);", "", (
+                "cannot prove ensures contract for `append_assoc` in the case", "::Cons`",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
+        "List.length_append", "ListLengthAppend", "listLengthAppendType",
+        [
+            NegativeControl(
+                "add(length::<T>(xs), length::<T>(ys)))",
+                "Nat::Succ { prev: add(length::<T>(xs), length::<T>(ys)) })",
+                ("cannot prove ensures contract for `length_append` in the case", "::Nil`"),
+            ),
+            NegativeControl("zero_add(length::<T>(ys));", "", (
+                "cannot prove ensures contract for `length_append` in the case", "::Nil`",
+            )),
+            NegativeControl("length_append::<T>(tail, ys);", "", (
+                "cannot prove ensures contract for `length_append` in the case", "::Cons`",
+            )),
+            NegativeControl("succ_add(length::<T>(tail), length::<T>(ys));", "", (
+                "cannot prove ensures contract for `length_append` in the case", "::Cons`",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
         "List.length_append.Bool", "ListLengthAppend", "listLengthAppendBool",
         [
             NegativeControl(

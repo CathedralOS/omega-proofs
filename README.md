@@ -13,6 +13,8 @@ checker itself and records the remaining proof obligations. Run it with
 | --- | --- | --- |
 | [Eq.symm](lean/EqSymm.lean) | [Identity is symmetric for borrowed values of generic type T](proofs/Eq.symm/generic.omg) | Omega checks the generic source. A named citation could not resolve the generic callable type. |
 | [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
+| [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
+| [List.length_append](lean/ListLengthAppend.lean) | [The length of two concatenated lists equals the sum of their lengths for any element type](proofs/List.length_append/law.omg) | Omega checks the induction during compilation |
 | [List.length_append on Bool](lean/ListLengthAppend.lean) | [The length of two concatenated Boolean lists equals the sum of their lengths](proofs/List.length_append.Bool/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
@@ -51,7 +53,16 @@ orders as the same equality. The receiver
 checks its two endpoints and its premise, then asks the kernel to check the
 saved proof against disequality. The kernel rejects it. [Lean equality symmetry](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L372-L373)
 
+**Associativity of concatenation.** Omega proves the law by induction on the
+first list, with all three lists and their element type left arbitrary. The
+empty case follows from the definition of append. The nonempty case uses the
+same law on the tail. Removing that recursive call makes the nonempty case
+fail. Swapping the last two lists on the right makes the empty case fail.
+Lean checks a counterexample to the swap using two distinct Boolean elements.
+[Lean append associativity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L627-L630)
+
 **Length after concatenation.** Both input lists can have any finite length.
+The generic proof also leaves their common element type arbitrary.
 Adding one to the claimed result fails on the empty-list case. Deleting the
 recursive proof call fails on the nonempty case. The port also checks what
 happens when each case loses the arithmetic lemma it needs. [Lean list length proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L622-L625)
