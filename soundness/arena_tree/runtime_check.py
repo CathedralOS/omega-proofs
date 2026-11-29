@@ -582,6 +582,13 @@ def check(lean, compiler, out, modules):
     if status or "sorryAx" in log:
         raise RuntimeError(log)
     check_module(run, "SchedulerCapture", {ns + "SchedulerCapture.of_accepted": usual}, CACHE)
+    check_module(run, "StampedInference", {ns + "StampedInference.read_sound": exact,
+        ns + "StampedInference.read_iff": usual}, CACHE)
+    check_module(run, "ValidateInference", {}, CACHE)
+    check_module(run, "ObservedLeafReturn", {ns + "ObservedLeafReturn.observed": exact,
+        ns + "ObservedLeafReturn.fresh_observed": usual, ns + "ObservedLeafReturn.child": usual}, CACHE)
+    check_module(run, "InferenceAlignmentReplay", {ns + "InferenceAlignmentReplay." + name: exact
+        for name in ("tree_sound", "call", "call_ordered")}, CACHE)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
@@ -614,6 +621,9 @@ def check(lean, compiler, out, modules):
         "NamedCheckLogged.wrong_previous_table": ("propext",),
         "NamedCheckLogged.compared": usual,
         "NamedCheckLogged.measured_carrier_returns": usual,
+        "NamedCheckLogged.observed_literal_heap": exact,
+        "NamedCheckLogged.observed_name_return": exact,
+        "NamedCheckLogged.observed_variable_return": usual,
         "NamedCheckHistory.all_insertions": usual,
         "NamedCheckHistory.physical": usual,
         **{"NamedCheckDriver." + name: usual for name in ("compiled_check", "physical_check", "cache_stamps",
@@ -621,7 +631,11 @@ def check(lean, compiler, out, modules):
         "NamedCheckDriver.public_question": exact,
         "NamedCheckDriver.measured_runs": (),
         "NamedCheckAlignment.driver_forest": usual,
-        **{"NamedCheckAlignment." + name: exact for name in ("direct", "direct_ordered")},
+        **{"NamedCheckAlignment." + name: exact for name in
+           ("measured_input", "measured_callbacks", "altered_split_refused")},
+        **{"NamedCheckAlignment." + name: exact for name in ("direct", "direct_ordered", "parent_ok",
+            "wrong_table", "measured_positions", "reversed_children_refused", "private_carrier_outside_parent",
+            "changed_parent_table_refused")},
         "NamedCheckReturn.replay_of_acceptance": usual,
         "NamedCheckReturn.actual_check": exact,
         "NamedCheckReturn.captured": usual,

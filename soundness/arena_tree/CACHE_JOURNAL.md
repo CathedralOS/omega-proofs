@@ -24,6 +24,8 @@ The successful check of the named lambda starts with 18 rows and returns with 24
 
 The rejected twin produced 19 snapshots. All its observed lookups used the closed cache key. Lean replayed through the false comparison with the expected and actual handles still on the suspended frame. Rust then reported those handles in its type mismatch. The accepted example also fails replay if either comparison returns false and its caller continues. The scheduler proof checks control, bindings and cache updates. Justifying every recursive result still requires evidence for the arena operations that produced it. [Observed driver](../driver_flow/RecordedScheduler.lean) · [Scheduler and physical evidence](../inference_cache/SchedulerCapture.lean)
 
+The parser takes the cache trace and the runtime stamps in order. Each child consumes the interval between a lookup and its matching return. A named lambda check needs two nested lookups to form its requested type. The parser supplies their heap positions, budgets, complete cache tables and returned keys. It rejects an extra trace entry or a change in the child’s reported budget during a cache write. [Proof for the call parser](../inference_cache/StampedInference.lean)
+
 The registered gate writes the observed trace to `observed-scopes.log` beside the original `public.log`. To replay and mutate the saved logs from the proof repository root, run
 
 ```console

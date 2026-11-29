@@ -46,181 +46,142 @@ private abbrev Heap := invocation.toWindow.Index
 private def localRecords := (List.finRange callbacks.length).map measuredRecord
 private abbrev Tree' := InferenceCallTree.Tree ids.length Heap
 private abbrev R := Receipt ids.length Heap
-private abbrev idx : Fin ids.length := ⟨10,by decide⟩
-private abbrev binders (bs : List Key) := (CheckSessionInference.ranks ids bs).getD []
-private def ofRecord (r : CheckTranscript.Record Heap) : R :=
-  ⟨binders r.bindings,r.term,r.initial,r.returned,r.final⟩
-private def top (i : Fin 6) : R := ofRecord (localRecords[i.val]'(show i.val < 6 from i.isLt))
-private abbrev S (n : Fin (log.writes.length+1)) (i : Nat) : InferenceCallTree.State Heap :=
-  (initial.budget, n.succ,tableAt i)
 
--- These are the two nested lookups in stamps 1..6. The first returns the
--- declared type of constant 11. The second allocates the successor of sort 0.
-private abbrev domain : R := ⟨[],key 11,S 18 1,key 1,S 18 4⟩
-private abbrev codomain : R := ⟨[idx],key 1,S 18 4,key 19,S 19 7⟩
+private def stamp (s : NamedCheckHeap.Stamp) : Option (StampedInference.Stamp Heap) := do
+  let mark ← match s.phase,s.returned with
+    | .miss,none => some (.miss (s.scope,s.term))
+    | .hit,some k => some (.hit (s.scope,s.term) k)
+    | .beforeStore,some k => some (.beforeStore (s.scope,s.term) k)
+    | .afterStore,some k => some (.afterStore (s.scope,s.term) k)
+    | _,_ => none
+  if inHeap : s.cursor < log.writes.length+1 then
+    return ⟨mark,s.budget,(⟨s.cursor,inHeap⟩ : Pos).succ⟩
+  else none
+
+private def physicalStamps := (stamps.mapM stamp).get (by decide)
+def measuredTrees : List Tree' := (StampedInference.read ids forest physicalStamps).get (by decide)
+theorem measured_input : StampedInference.Reads ids forest physicalStamps measuredTrees [] :=
+  StampedInference.read_sound (Option.some_get _).symm
+
+-- The children keep their original cache keys and returned types. These
+-- changes alter only a caller's physical receipt or where its stamp is placed.
+theorem altered_split_refused :
+    let changed := physicalStamps.modify 2 (fun s => { s with position := (s.position.1+1,s.position.2) })
+    (StampedInference.read ids forest changed).isNone ∧
+    (StampedInference.read ids forest (physicalStamps.drop 1)).isNone ∧
+    (StampedInference.read ids forest (physicalStamps ++ physicalStamps.take 1)).isNone := by decide
+
+private def family : (t : Tree') → Σ count, Fin count → Tree'
+  | .node _ count cs => ⟨count,cs⟩
+
+private def parentTree := measuredTrees[0]'(by decide)
+private def children : Fin 2 → Tree' := (family parentTree).2
+private abbrev domain := (children 0).root
+private abbrev codomain := (children 1).root
 private def leaf (r : R) : Tree' := .node r 0 Fin.elim0
-private def children (i : Fin 2) : Tree' := leaf (if i.val = 0 then domain else codomain)
-private def parentTree : Tree' := .node (top 0) 2 children
+
+-- The result and both complete states must match the separate callback log.
+theorem measured_callbacks :
+    localRecords.mapM (fun r => do
+      let bs ← CheckSessionInference.ranks ids r.bindings
+      return (bs,r.term,r.initial,r.returned,r.final)) =
+    some (measuredTrees.map fun t => (t.root.bindings,t.root.term,t.root.initial,t.root.returned,t.root.final)) := rfl
+
+#print axioms measured_input
+#print axioms measured_callbacks
+#print axioms altered_split_refused
+
 private abbrev Seen := SessionInference.occurred (RecordedScopes.calls journal)
 private abbrev Fits := InferenceCallTree.Valid rd ids pre invocation.ops.core invocation.ops.cache Seen
-private abbrev Match := Aligned view ds invocation.ops.cache
 
-private theorem domain_ok : Fits (leaf domain) := .node (fun i => i.elim0) (fun _ _ => rfl)
-private theorem codomain_ok : Fits (leaf codomain) := .node (fun i => i.elim0) (fun _ _ => rfl)
+theorem parent_ok : Fits parentTree := by validate_inference
 
-private abbrev binderOps (child : Child ids.length (Heap × Table Key)) :=
-  RecursiveBinder.operations ids rd pre invocation.ops.core.heads (RecursiveInference.allocate invocation.ops.core) child
+-- All measured handles see the same values in these two entry tables.
+-- A forged write at a different scope still changes the complete table.
+private def extraKey : Nat × Key := (1,key 1)
+private def forgedDomain : R := { domain with
+  initial := (domain.initial.1,domain.initial.2.1,put domain.initial.2.2 extraKey (key 1))
+  final := (domain.final.1,domain.final.2.1,
+    put (put domain.initial.2.2 extraKey (key 1)) (0,domain.term) domain.returned) }
 
-private def childResult (f : σ → Option (α × σ)) : EStateM Unit (Option σ) α
-  | none => .error () none
-  | some s => match f s with
-    | some (x,t) => .ok x (some t)
-    | none => .error () none
+theorem wrong_table : (ids.all fun h =>
+      forgedDomain.initial.2.2 (0,h) == domain.initial.2.2 (0,h)) = true ∧
+    ¬ forgedDomain.Matches domain.bindings domain.term domain.initial := by
+  -- Check that this leaf executes on its own, then try to use it under the real parent.
+  have childRuns : Fits (leaf forgedDomain) := by validate_inference
+  fail_if_success
+    have joined : Fits (.node parentTree.root 2
+        (Fin.cases (leaf forgedDomain) (Fin.cases (leaf codomain) Fin.elim0))) := by validate_inference
+  refine ⟨rfl,?_⟩
+  intro ⟨_,_,same⟩
+  have collision := congrArg (fun s : InferenceCallTree.State Heap => s.2.2 extraKey) same
+  change some (key 1) = none at collision
+  contradiction
 
-private theorem child_run {child : Child ids.length (Heap × Table Key)}
-    (called : child hs h s = some (k,t)) :
-    BinderProgram.child (binderOps child) h ⟨hs,some s⟩ = .ok k ⟨hs,some t⟩ := by
-  change BinderProgram.liftWorld (fun xs => childResult (child xs h)) ⟨hs,some s⟩ = _
-  simp [BinderProgram.liftWorld,childResult,called]
+#print axioms parent_ok
+#print axioms wrong_table
 
-private theorem bind_run {first : EStateM ε σ α} {next : α → EStateM ε σ β}
-    (one : first s = .ok x t) (two : next x t = .ok out finish) :
-    (first >>= next) s = .ok out finish := by
-  change (match first s with | .ok value st => next value st | .error e st => .error e st) = _
-  rw [one]
-  exact two
+private def callbacksFor (includeComparison : Bool) :=
+  if includeComparison then localRecords else records
 
-private theorem parent_ok : Fits parentTree := by
-  apply InferenceCallTree.Valid.node
-  · intro i
-    unfold children
-    split <;> first | exact domain_ok | exact codomain_ok
-  · intro child agree
-    have d : domain.Runs child := agree 0
-    have b : codomain.Runs child := agree 1
-    have terms : BinderProgram.pi ids (binderOps child) idx (key 1) ⟨[],some (S 18 0)⟩ =
-        .ok (key 20) ⟨[],some (S 20 7)⟩ := by
-      unfold BinderProgram.pi
-      apply bind_run (child_run d)
-      apply bind_run (first:=BinderProgram.sort (binderOps child) (key 11) (key 1)) (x:=0) (t:=⟨[],some (S 18 4)⟩) rfl
-      apply bind_run (first:=BinderProgram.depth) (x:=0) (t:=⟨[],some (S 18 4)⟩) rfl
-      apply bind_run (first:=BinderProgram.push idx) (x:=()) (t:=⟨[idx],some (S 18 4)⟩) rfl
-      apply bind_run (child_run b)
-      apply bind_run (first:=BinderProgram.sort (binderOps child) (key 1) (key 19)) (x:=1) (t:=⟨[idx],some (S 19 7)⟩) rfl
-      rfl
-    have ran : RecursiveBinder.runAt ids rd pre invocation.ops.core.heads (RecursiveInference.allocate invocation.ops.core)
-          child [] (key 18) (S 18 0) = some (key 20,S 20 7) := by
-      have selected : BinderProgram.run ids rd (binderOps child) (key 18) ⟨[],some (S 18 0)⟩ =
-          some (.ok (key 20) ⟨[],some (S 20 7)⟩) := congrArg some terms
-      unfold RecursiveBinder.runAt
-      rw [selected]
-      rfl
-    have calculated : freshBody rd ids pre invocation.ops.core child [] [] (key 18)
-        (.pi (key 11) (key 1)) (tableAt 0) (initial.budget,(18 : Pos).succ) =
-        some (.ok (key 20),tableAt 7,(initial.budget,(20 : Pos).succ)) := by
-      change (do let (k,budget,heap,tbl) ← RecursiveBinder.runAt ids rd pre invocation.ops.core.heads
-                    (RecursiveInference.allocate invocation.ops.core) child [] (key 18) (S 18 0)
-                 return ((Except.ok k : Except Unit Key),tbl,(budget,heap))) = _
-      rw [ran]
-      rfl
-    have cached : cachedStep rd ids pre invocation.ops.core invocation.ops.cache child [] (key 18) (S 18 0) =
-        some ⟨0,(initial.budget,(20 : Pos).succ),tableAt 9,.stored (key 20)⟩ := by
-      apply (SharedCache.execution (scope:=0) (start:=(initial.budget,(18 : Pos).succ)) rfl).mpr
-      exact .stored rfl rfl calculated
-    change InferenceCallTree.step rd ids pre invocation.ops.core invocation.ops.cache Seen child [] (key 18) (S 18 0) = _
-    unfold InferenceCallTree.step
-    rw [cached]
-    rfl
+private def selected (includeComparison : Bool) :
+    InferenceAlignmentReplay.Selection (callbacksFor includeComparison).length forest :=
+  (InferenceAlignmentReplay.select InferenceAlignmentReplay.recordMatches forest _
+    (fun i => (callbacksFor includeComparison)[i])).get (by cases includeComparison <;> decide)
 
-private abbrev below := descend forest
+private abbrev CallbackLinks (includeComparison : Bool) :=
+  InferenceAlignmentReplay.Links rd view pre ds invocation.ops.core invocation.ops.cache Seen
+    measuredTrees (callbacksFor includeComparison) (selected includeComparison)
 
-private theorem parent_match : Match parentTree forest := by
-  apply Aligned.miss (positions:=fun i => i.val) (whereFound:=fun i => if i.val = 0 then below else rest below)
-  · exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact fun _ _ lt => lt
-  · intro i
-    by_cases zero : i.val = 0
-    · have eq : i = 0 := Fin.ext zero
-      cases eq
-      exact .first
-    · have eq : i = 1 := Fin.ext (by change i.val = 1; omega)
-      cases eq
-      exact .afterMiss .first
-  · intro i
-    unfold children
-    by_cases zero : i.val = 0
-    all_goals simp only [zero,↓reduceIte]
-    all_goals
-      apply Aligned.miss (positions:=Fin.elim0) (whereFound:=Fin.elim0)
-      · exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-      · intro j; exact j.elim0
-      · intro j; exact j.elim0
-      · intro j; exact j.elim0
+-- The profile comes from the independently recorded callbacks. Reduction
+-- checks the complete input and output tables of every selected inference.
+private theorem callback_links (includeComparison : Bool) : CallbackLinks includeComparison := by
+  cases includeComparison <;> repeat' first
+    | exact parent_ok
+    | exact .node (fun i => i.elim0) (fun _ _ => rfl)
+    | rfl
+    | constructor
 
-private def atRecord (i : Fin 6) := localRecords[i.val]'(show i.val < 6 from i.isLt)
 abbrev SupportedCall (r : CheckTranscript.Record Heap) :=
   Call rd view pre ds invocation.ops.core invocation.ops.cache Seen forest r.bindings r.term r.initial r.returned r.final
 
--- Positions count direct calls. Positions two and five are the comparison
--- carriers. Both are genuine sort misses which allocate and populate the cache.
-def evidence (i : Fin 6) : SupportedCall (atRecord i) := by
-  match i with
-  | ⟨0,_⟩ => exact ⟨parentTree,forest,0,.first,parent_match,parent_ok,rfl,rfl,rfl,rfl,rfl⟩
-  | ⟨1,_⟩ =>
-    refine ⟨leaf (top 1),occurrence 1,1,(.afterMiss .first),?_,?_,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .hit ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .node (fun j => j.elim0) (fun _ _ => rfl)
-  | ⟨2,_⟩ =>
-    refine ⟨leaf (top 2),occurrence 2,2,(.afterMiss (.afterHit .first)),?_,?_,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .miss ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩ (fun j => j.elim0)
-        (fun j => j.elim0) (fun j => j.elim0) (fun j => j.elim0) (fun j => j.elim0)
-    · exact .node (fun j => j.elim0) (fun _ _ => rfl)
-  | ⟨3,_⟩ =>
-    refine ⟨leaf (top 3),occurrence 3,3,(.afterMiss (.afterHit (.afterMiss .first))),?_,?_,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .hit ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .node (fun j => j.elim0) (fun _ _ => rfl)
-  | ⟨4,_⟩ =>
-    refine ⟨leaf (top 4),occurrence 4,4,(.afterMiss (.afterHit (.afterMiss (.afterHit .first)))),?_,?_,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .hit ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .node (fun j => j.elim0) (fun _ _ => rfl)
-  | ⟨5,_⟩ =>
-    refine ⟨leaf (top 5),occurrence 5,5,(.afterMiss (.afterHit (.afterMiss (.afterHit (.afterHit .first))))),?_,?_,rfl,rfl,rfl,rfl,rfl⟩
-    · exact .miss ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩ (fun j => j.elim0)
-        (fun j => j.elim0) (fun j => j.elim0) (fun j => j.elim0) (fun j => j.elim0)
-    · exact .node (fun j => j.elim0) (fun _ _ => rfl)
+def direct (i : Fin records.length) : SupportedCall records[i] :=
+  InferenceAlignmentReplay.call (callback_links false) i
 
-  | ⟨n+6,h⟩ => omega
-
-private def directIndex (i : Fin 4) : Fin 6 :=
-  if i.val < 2 then ⟨i.val,by omega⟩ else ⟨i.val+1,by omega⟩
-
-def direct (i : Fin records.length) :
-    SupportedCall (records[i]) := by
-  let j : Fin 4 := ⟨i.val,i.isLt⟩
-  have same : records[i] = atRecord (directIndex j) := by
-    have lt : i.val < 4 := i.isLt
-    obtain h|h|h|h : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 := by omega
-    all_goals obtain ⟨n,hn⟩ := i; dsimp at h; subst n; rfl
-  exact same ▸ evidence (directIndex j)
-
-theorem positions : [ (evidence 0).position,(evidence 1).position,(evidence 3).position,
-    (evidence 4).position] = [0,1,3,4] ∧
-    [(evidence 2).position,(evidence 5).position] = [2,5] := ⟨rfl,rfl⟩
-
-theorem direct_position (i : Fin records.length) :
-    (direct i).position = (directIndex ⟨i.val,i.isLt⟩).val := by
-  have lt : i.val < 4 := i.isLt
-  obtain h|h|h|h : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 := by omega
-  all_goals obtain ⟨n,hn⟩ := i; dsimp at h; subst n; rfl
+def evidence (i : Fin localRecords.length) : SupportedCall localRecords[i] :=
+  InferenceAlignmentReplay.call (callback_links true) i
 
 theorem direct_ordered (i j : Fin records.length) (lt : i.val < j.val) :
-    (direct i).position < (direct j).position := by
-  rw [direct_position,direct_position]
-  unfold directIndex
-  split <;> split <;> simp_all <;> omega
+    (direct i).position < (direct j).position := InferenceAlignmentReplay.call_ordered (callback_links false) lt
 
+theorem measured_positions :
+    (List.finRange records.length).map (selected false).position = [0,1,3,4] ∧
+    (List.finRange localRecords.length).map (selected true).position = [0,1,2,3,4,5] := by decide
+
+theorem reversed_children_refused :
+    (InferenceAlignmentReplay.select (InferenceAlignmentReplay.treeMatches ids) (descend forest)
+      2 (fun i => if i.val = 0 then children 1 else children 0)).isNone = true := by decide
+
+theorem private_carrier_outside_parent :
+    (InferenceAlignmentReplay.select (InferenceAlignmentReplay.sameHandles [] (key 21)) (descend forest)
+      1 (fun _ => key 22)).isNone = true := by decide
+
+theorem changed_parent_table_refused :
+    let r := records[0]'(by decide)
+    let altered := {r with final := (r.final.1,r.final.2.1,fun _ => none)}
+    ¬ InferenceAlignmentReplay.Link rd view pre ds invocation.ops.core invocation.ops.cache Seen
+      altered forest parentTree := by
+  dsimp only
+  intro bad
+  have lookup := congrArg (fun st : InferenceCallTree.State Heap => st.2.2 (0,key 18)) bad.final
+  change some (key 20) = none at lookup
+  contradiction
 
 #print axioms driver_forest
 #print axioms direct
 #print axioms direct_ordered
+#print axioms measured_positions
+#print axioms reversed_children_refused
+#print axioms private_carrier_outside_parent
+#print axioms changed_parent_table_refused
 end Omega.Strengthening.Runtime.Example.NamedCheckAlignment
