@@ -35,6 +35,7 @@ class Port:
     source_directory: str = ""
     mathlib_module: str = ""
     compiled_bool_equation: bool = False
+    source_dependencies: tuple[str, ...] = ()
 
 
 def boolean_parameters(arity):
@@ -153,6 +154,41 @@ PORTS = (
             )),
         ],
         source_directory="Mathlib.mul_left_comm", mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+    ),
+    Port(
+        "mul_right_comm", "MathlibSemigroup", "mulRightComm",
+        [NegativeControl("Ops::mul(Ops::mul($a, $c), $b))", "Ops::mul(Ops::mul($a, $c), $a))", (
+            "cannot prove ensures contract for exit from mul_right_comm at statement", "no available equality",
+        ))],
+        source_directory="Mathlib.mul_left_comm", source_name="permutations.omg", source_dependencies=("law.omg",),
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+    ),
+    Port(
+        "mul_rotate", "MathlibSemigroup", "mulRotate",
+        [NegativeControl("Ops::mul(Ops::mul($b, $c), $a))", "Ops::mul(Ops::mul($b, $c), $c))", (
+            "cannot prove ensures contract for exit from mul_rotate at statement", "no available equality",
+        ))],
+        source_directory="Mathlib.mul_left_comm", source_name="permutations.omg", source_dependencies=("law.omg",),
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        axiom_dependencies=("propext",),
+    ),
+    Port(
+        "mul_rotate'", "MathlibSemigroup", "mulRotateRight",
+        [NegativeControl("Ops::mul($b, Ops::mul($c, $a)))", "Ops::mul($b, Ops::mul($c, $c)))", (
+            "cannot prove ensures contract for exit from mul_rotate_right at statement", "no available equality",
+        ))],
+        source_directory="Mathlib.mul_left_comm", source_name="permutations.omg", source_dependencies=("law.omg",),
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        axiom_dependencies=("propext",),
+    ),
+    Port(
+        "mul_mul_mul_comm'", "MathlibSemigroup", "mulMulMulCommLeft",
+        [NegativeControl("Ops::mul(Ops::mul(Ops::mul($a, $c), $b), $d))", "Ops::mul(Ops::mul(Ops::mul($a, $c), $b), $b))", (
+            "cannot prove ensures contract for exit from mul_mul_mul_comm_left at statement", "no available equality",
+        ))],
+        source_directory="Mathlib.mul_left_comm", source_name="permutations.omg", source_dependencies=("law.omg",),
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        axiom_dependencies=("propext", "Classical.choice", "Quot.sound"),
     ),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
@@ -776,6 +812,8 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
             raise RuntimeError(f"Expected one occurrence of {control.original!r} in {source}.")
         negative = out / f"negative-{index}"
         negative.mkdir()
+        for dependency in port.source_dependencies:
+            shutil.copyfile(source.parent / dependency, negative / dependency)
         twin = negative / source.name
         twin.write_text(text.replace(control.original, control.replacement), encoding="utf-8")
         refusal = compiler("--check", str(twin), expected=(1, 2))
