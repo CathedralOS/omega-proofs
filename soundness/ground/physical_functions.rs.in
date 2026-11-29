@@ -41,7 +41,8 @@ fn read_function_request(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTre
         &&& requested(*actual,source@,parsed_judgment(d),grants@)
         &&& match *actual {
             ProofTerm::Mathematical{certificate,..}=> match physical_statement(certificate@) {
-                Some(w)=>function_request(w,parsed_judgment(d),grants@),
+                Some(w)=>function_request(w,parsed_judgment(d),grants@) &&
+                    grant_walk::sibling_dependencies(w).subset_of(grants@),
                 None=>false,
             },_=>false,
         }

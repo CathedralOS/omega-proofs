@@ -26,6 +26,11 @@ def attach(compiler, receiver):
     codec = replace_once(codec, "proof fn level_prefix(", "#[verifier::rlimit(30)]\nproof fn level_prefix(")
     codec = complete_reader(codec + "\n" + general_fragment(compiler) + "\n}\n")
     code = codec.removesuffix("}\n") + decoder + after
+    sibling_proof = (HERE.parent / "closure/sibling_recursors.rs.in").read_text(encoding="utf8")
+    ordinals = "pub(super) closed spec fn dependencies(j:Judgment)->Set<u32>"
+    code = replace_once(code, ordinals, sibling_proof + "\n" + ordinals)
+    code = replace_once(code, "enum Syntax { Term(Option<Tree>), Decl(u32) }",
+                        "pub(super) enum Syntax { Term(Option<Tree>), Decl(u32) }")
     abstract = """#[verifier::external_body]
 fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u8>,CodecError>)
     ensures r is Ok ==> structural_read((r->Ok_0)@)==Some(judgment(*a,*c))
@@ -93,3 +98,13 @@ def check_projected(verus, out, code):
          "parse_written_certificate(certificate,wanted)", "precondition not satisfied", "read_verified_key"),
     ):
         verify_case(verus, out, name, replace_once(code, before, after), diagnostic, function=function)
+
+    destination = "type_references(j.signature[b as int].ty)"
+    source = "type_references(j.signature[a as int].ty)"
+    guard = f"{destination}.subset_of({source})"
+    for name, weakened in (
+        ("reverse_recursor_references", f"{source}.subset_of({destination})"),
+        ("ignore_recursor_references", "true"),
+    ):
+        verify_case(verus, out, name, replace_once(code, guard, weakened),
+                    "assert(type_references(source).contains(n))", module="grant_walk", function="accounted_edge")
