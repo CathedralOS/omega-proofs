@@ -31,7 +31,8 @@ def template(filename, tags):
     return text
 
 
-def occurrence(src):
+def occurrence_parts(src):
+    exact(src, "fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mutual: u32) -> bool {")
     body = unique(src, r"fn contains_any_inductive\(.*?-> bool \{(.*?)^\}")
     start, seen, condition, extend = unique(
         body,
@@ -44,14 +45,13 @@ def occurrence(src):
         extend = "pending.clear();"
     else:
         raise ValueError(f"Unrecognized child traversal: {extend}")
-    return template(
-        "Occurrence.rs.in",
-        {
-            "START": start,
-            "RANGE": condition.replace("*declaration", "declaration"),
-            "CHILDREN": extend,
-        },
-    )
+    return {"START": start, "RANGE": condition, "CHILDREN": extend}
+
+
+def occurrence(src):
+    parts = occurrence_parts(src)
+    parts["RANGE"] = parts["RANGE"].replace("*declaration", "declaration")
+    return template("Occurrence.rs.in", parts)
 
 
 def fields(src):

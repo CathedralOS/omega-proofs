@@ -29,7 +29,8 @@ pub(super) closed spec fn sibling_steps(s:&TermArena,c:&Certificate,b:&Block)->b
 #[verifier::loop_isolation(false)]
 pub(super) fn check_recursors(s:&mut TermArena,c:&Certificate,b:&Block)->(r:Result<Ghost<Seq<Handle>>,()>)
     requires inputs(old(s),c,b)
-    ensures r matches Ok(gs) ==> admitted(final(s),c,b,&old(s).terms,gs@) && sibling_steps(final(s),c,b)
+    ensures r matches Ok(gs) ==> admitted(final(s),c,b,&old(s).terms,gs@) && sibling_steps(final(s),c,b) &&
+        extends(&old(s).terms,&final(s).terms)
 {
     let ghost start=s.terms;let ghost mut built:Seq<Handle>=seq![];
     let d=b.counts();
