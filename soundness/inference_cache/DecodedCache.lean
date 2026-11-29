@@ -35,7 +35,7 @@ structure Extends (before after : Graph) where
   size : before.size ≤ after.size
   rows : ∀ h : Fin before.size, after.sourceRow (h.castLE size) = before.sourceRow h
 
-private theorem retained_bound (e : Extends g g') (limit : Nat) (h : Fin g.size) :
+theorem retained_bound (e : Extends g g') (limit : Nat) (h : Fin g.size) :
     graphBound g' limit (h.castLE e.size) = graphBound g limit h := by
   rw [graphBound,graphBound,e.rows]
   congr 1
@@ -52,7 +52,7 @@ private theorem retained_read (e : Extends g g') (fuel n : Nat) (h : Fin g.size)
     cases row : g.sourceRow h <;> simp only [readTerm,StoredGraph.get,e.rows,row] <;>
       simp only [show ∀ i, widen (h.castLE e.size) i = (widen h i).castLE e.size from fun _ => rfl, ih]
 
-private theorem read_after (e : Extends g g') (h : Fin g.size)
+theorem read_after (e : Extends g g') (h : Fin g.size)
     (ok : readTerm g g.size n h = some a) : readTerm g' g'.size n (h.castLE e.size) = some a :=
   read_exact.mpr (read_sound ((retained_read e g.size n h).trans ok))
 

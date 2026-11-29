@@ -1,0 +1,52 @@
+"""Join the compiled driver cache history to the decoded ordinary typing judgment."""
+
+import argparse
+from pathlib import Path
+
+from soundness.strengthening.grant_consistency_check import (
+    check_module,
+    module_runner,
+    reject_in_theorem,
+)
+
+
+def check_session_cache(lean, out, module_dirs):
+    run = module_runner(lean, out, module_dirs)
+    namespace = "Omega.Strengthening.CacheScope.Session."
+    names = ("same_key", "every_entry", "inferred_result", "miss_then_hit")
+    axioms = dict.fromkeys(
+        (namespace + name for name in names),
+        ("propext", "Classical.choice", "Quot.sound"),
+    )
+    axioms[namespace + "wrong_open_result"] = ("propext",)
+    source = check_module(
+        run,
+        "SessionCache",
+        axioms,
+        Path(__file__).resolve().parent,
+    )
+    reject_in_theorem(
+        run,
+        source,
+        "IgnoreOpenScope",
+        "a.key = b.key",
+        "a.term = b.term",
+        "miss_then_hit",
+    )
+    reject_in_theorem(
+        run,
+        source,
+        "TrustUnprovedWrites",
+        "writes : Writes g s limit scopes hist",
+        "writes : True",
+        "inferred_result",
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lean", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--modules", type=Path, required=True, nargs="+")
+    args = parser.parse_args()
+    check_session_cache(args.lean, args.out, args.modules)

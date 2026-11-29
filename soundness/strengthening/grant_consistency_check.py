@@ -59,7 +59,7 @@ def reject_in_theorem(run, source, name, before, after, theorem):
         raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
 
 
-def check_proof(lean, out, module_dirs):
+def module_runner(lean, out, module_dirs):
     if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
         raise ValueError(f"Expected Lean commit {LEAN_COMMIT}")
     out = Path(out).resolve()
@@ -75,6 +75,7 @@ def check_proof(lean, out, module_dirs):
             "GrantConsistency",
             "StoredGraph",
             "OrdinarySynthesis",
+            "DecodedCache",
             "Table",
             "Framing",
             "OrdinaryWire",
@@ -94,6 +95,11 @@ def check_proof(lean, out, module_dirs):
         (out / (name + ".log")).write_text(report, encoding="utf8")
         return result.returncode, report
 
+    return run
+
+
+def check_proof(lean, out, module_dirs):
+    run = module_runner(lean, out, module_dirs)
     usual = ("propext", "Classical.choice", "Quot.sound")
     source = check_module(run, "GrantConsistency", dict.fromkeys(THEOREMS, usual))
     for name, before, after, theorem in (
