@@ -1,0 +1,15 @@
+// Membership in the two-element set is exhaustive for every Boolean.
+public machine universe(x: bool)
+ensures (x == false) || (x == true)
+{
+    transition x { false -> {}, true -> {} }
+}
+
+// Membership in the complement of a singleton determines the other Boolean.
+public machine complement(b: bool, x: bool)
+ensures (x != b) == (x == !b)
+{
+    transition (x == !b) { true -> yes(), false -> no() }
+    machine yes() {}
+    machine no() {}
+}

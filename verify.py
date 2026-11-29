@@ -1877,6 +1877,33 @@ def nonzero_natural_cast_ports():
                    axiom_dependencies=axioms, replay=False)
 
 
+def boolean_set_ports():
+    module = "Mathlib.Data.Bool.Set"
+    def scalar(machine, old, new):
+        return NegativeControl("ensures " + old, "ensures " + new,
+                               ("cannot prove ensures contract", machine))
+    def generic(old, new):
+        return NegativeControl(old, new, ("ArgumentTypeMismatch",))
+    for name, wrapper, private_wrapper, source, controls in [
+        ("Bool.univ_eq", "allBooleans", "privateUniverse", "membership.omg", [
+            scalar("universe", "(x == false) || (x == true)", "x == false"),
+            scalar("universe", "(x == false) || (x == true)", "x == true"),
+        ]),
+        ("Bool.compl_singleton", "complement", "privateComplement", "membership.omg", [
+            scalar("complement", "(x != b) == (x == !b)", "(x != b) == (x == b)"),
+            scalar("complement", "(x != b) == (x == !b)", "(x != b) == (x == false)"),
+        ]),
+        ("Bool.range_eq", "image", "privateImage", "image.omg", [
+            generic("at_b: outputs(y, f(b)), left:", "at_b: outputs(y, y), left:"),
+            generic("pair: (outputs(y, f(off)) -> Q)", "pair: (outputs(y, y) -> Q)"),
+        ]),
+    ]:
+        for upstream, theorem in [(name, wrapper), (f"_private.{module}.0.{name}._proof_1_1", private_wrapper)]:
+            yield Port(upstream, "MathlibBooleanSets", "BooleanSets." + theorem, controls,
+                       mathlib_module=module, source_directory="Bool.sets", source_name=source,
+                       axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+
+
 def natural_type_tag_ports():
     module = "Mathlib.Algebra.Group.Nat.TypeTags"
     for name, wrapper, machine, original, false, citation in [
@@ -3078,6 +3105,7 @@ PORTS = (
     integer_associated_port(),
     *natural_equivalence_ports(),
     *nonzero_natural_cast_ports(),
+    *boolean_set_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
