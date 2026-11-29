@@ -85,7 +85,7 @@ def project(typing):
     return re.sub(r"@@(\w+)@@", lambda m: tokens[m[1]], template)
 
 REPORTS = {
-    "PairInterpretation": ("Omega.Consistency.Pairs.", "*formation formation_kind +projections +components +extensional +eta"),
+    "PairInterpretation": ("Omega.Consistency.Pairs.", "*formation formation_kind +strict_fields +projections +components +extensional +eta"),
     "PairSyntax": ("", ""),
     "PairRules": ("Omega.DependentPairs.", "*fundamental *no_closed_witness"),
     "PairEmbedding": ("Omega.DependentPairs.Embedding.", "recover +of_core"),

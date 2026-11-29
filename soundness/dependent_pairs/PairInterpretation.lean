@@ -36,6 +36,15 @@ theorem view (p : Meaning ρ n k (sum A B) (sum C D) r) :
     rw [← unfold_meaning] at atIndex
     exact replace_code atIndex (ba.symm.subst (one x)) (bc.symm.subst (one y))
 
+-- Both projections of a strict sum are strict, including the second
+-- projection after the caller supplies two related first fields.
+theorem strict_fields (p : Meaning ρ n .strict (sum A B) (sum C D) r) :
+    ∃ (d : Rel) (c : Value → Rel), Meaning ρ n .strict A C d ∧
+      ∀ x y, d x y → Meaning ρ n .strict (plug x B) (plug y D) (c x) := by
+  obtain ⟨ka,kb,d,c,k,_,dom,fib,_⟩ := view p
+  obtain ⟨rfl,rfl⟩ := (sumKind_strict ka kb).mp k.symm
+  exact ⟨d,c,dom,fib⟩
+
 theorem projections (p : At ρ (sum A B) (sum C D) x y) :
     At ρ A C (field false x) (field false y) ∧
     At ρ (plug (field false x) B) (plug (field false y) D) (field true x) (field true y) := by
@@ -80,6 +89,7 @@ theorem eta (p : At ρ (sum A B) (sum C D) x y) :
 
 #print axioms formation
 #print axioms formation_kind
+#print axioms strict_fields
 #print axioms projections
 #print axioms components
 #print axioms extensional
