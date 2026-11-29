@@ -189,6 +189,12 @@ private structure Valid (base : List Key) (s : State) (events : List Event) : Pr
 private theorem root_path (e : Edges) : path e 0 = some [] := by
   simpa using path_kept [] e (id:=0) (prefixKeys:=[]) rfl
 
+theorem root_lookup (ordered : OrderedEdges edges) (chain : Chain edges [] active) (xs : List Key) :
+    let r := lookup edges 0 active xs
+    OrderedEdges r.edges ∧ (∃ tail, r.edges = edges ++ tail) ∧
+      path r.edges r.number = some xs ∧ Chain r.edges [] r.active := by
+  simpa [ValidLookup] using looked (hs:=xs) ordered (root_path edges) chain
+
 private theorem Valid.withReturn (ih : Valid base s events)
     (visit : ValidLookup s.edges [] (s.bindings.drop base.length) r) :
     Valid base {s with edges := r.edges,active := r.active} (⟨s.bindings,r.number⟩ :: events) := by

@@ -8,7 +8,7 @@ import tempfile
 import tomllib
 
 import verify
-from soundness.arena_tree import cache_journal
+from soundness.arena_tree import cache_journal, check_journal
 from soundness.ground.declarations import KERNEL
 
 HERE = Path(__file__).resolve().parent
@@ -32,7 +32,7 @@ def instrument(source):
         "let actual = inferred_types.scope(&context);\n"
         "                    InferredTypes::observe_scope(&context, Some((inferred_types, term, actual)));\n"
         "                    actual"))
-    return cache_journal.instrument(result, replace_once)
+    return check_journal.instrument(cache_journal.instrument(result, replace_once), replace_once)
 
 
 def scratch_kernel(compiler, directory):
@@ -70,17 +70,20 @@ def run(compiler, out, baseline):
         (public / "Cargo.toml").write_text(manifest, encoding="utf8")
         for name in (SOURCE, *COMPANIONS):
             source = (HERE / name).read_text(encoding="utf8")
-            (public / name).write_text(cache_journal.mark_client(name, source, replace_once), encoding="utf8")
+            source = cache_journal.mark_client(name, source, replace_once)
+            (public / name).write_text(check_journal.mark_client(name, source, replace_once), encoding="utf8")
         observed = verify.run([
             "mbx", "run", "--offline", "--quiet", "--manifest-path", public / "Cargo.toml",
             "--target-dir", HERE.parents[1] / "receiver/target", "--example", "trees",
         ], cwd=compiler)
     (out / "observed-scopes.log").write_text(observed, encoding="utf8")
-    plain = "\n".join(line for line in observed.splitlines() if not line.startswith(cache_journal.MARK))
+    checks = check_journal.check(observed, baseline)
+    plain = "\n".join(line for line in observed.splitlines()
+                      if not line.startswith((cache_journal.MARK, check_journal.MARK)))
     base, calls = parse(plain, baseline)
     controls(base, calls, baseline)
     journal = cache_journal.check(observed, baseline)
-    return render(base, calls, public_result(baseline)) + "\n" + journal
+    return render(base, calls, public_result(baseline)) + "\n" + journal + "\n" + checks
 
 
 def keys(tokens):

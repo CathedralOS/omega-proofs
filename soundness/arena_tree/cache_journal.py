@@ -138,7 +138,7 @@ def intervals(lines):
     return runs
 
 
-def replay(lines):
+def replay_forest(lines):
     from soundness.arena_tree.scope_observer import keys, snapshot
 
     require(lines and lines[0].split()[:2] == ["observed-scope", "start"], "missing fresh cache")
@@ -204,10 +204,14 @@ def replay(lines):
             pending[-1][1].append(call)
         else:
             finished.append(call)
-    require(
-        not pending and writing is None and scope is None and len(finished) == 1, "unfinished public root"
-    )
-    return base, finished[0], writes
+    require(not pending and writing is None and scope is None, "unfinished public root")
+    return base, finished, writes
+
+
+def replay(lines):
+    base, calls, writes = replay_forest(lines)
+    require(len(calls) == 1, "unfinished public root")
+    return base, calls[0], writes
 
 
 def fixture_rows(lines, name):
@@ -308,8 +312,77 @@ def controls(data):
     require(before.kind == "before", "missing carrier pre-state")
     refused(app, "wrong post-insertion table")
 
+    # Keep every term, result and table intact. Removing the application
+    # from the carrier's live parents flattens the trace. Replacing it with
+    # the earlier domain keeps the height while changing the actual caller.
+    (idx,) = (
+        i
+        for i, line in enumerate(data["application"])
+        if line.startswith(MARK + "miss ") and event(line).carrier
+    )
+    source = data["application"]
+    fields = source[idx].split(" |")
+    parents = fields[2].split()
+    domain = event(next(line for line in source if line.startswith(MARK + "after "))).key
+    require(len(parents) == 2, "expected two active callers at the comparison carrier")
+    other = f"{domain[0]}:{domain[1][0]}:{domain[1][1]}"
+    for changed in (parents[:-1], [parents[0], other]):
+        altered = fields.copy()
+        altered[2] = " " + " ".join(changed)
+        refused(source[:idx] + [" |".join(altered)] + source[idx + 1 :], "wrong pending inference frames")
+
+
+def subtree_heights(call):
+    children = [subtree_heights(child) for child in call.children]
+    return [
+        1 + max((heights[0] for heights in children), default=0),
+        *(h for heights in children for h in heights),
+    ]
+
+
+def lean_key(h):
+    return f"⟨{h[0]},{h[1]}⟩"
+
+
+def lean_list(values):
+    return "[" + ",".join(values) + "]"
+
+
+def observed_events(lines, local_context):
+    """Project the already replayed driver events. Use the actual call to scope()
+    to distinguish an open lookup in scope zero from a closed one."""
+    emitted = []
+    levels = []
+    requests = []
+    opened = False
+    for line in lines[1:]:
+        if line.startswith("observed-scope lookup "):
+            opened = True
+            continue
+        item = event(line)
+        if item.kind == "before":
+            continue
+        if item.kind == "after":
+            emitted.append(f".store {requests.pop()} {lean_key(item.result)}")
+            continue
+        bindings = lean_list(map(lean_key, item.bindings))
+        context = local_context(item.bindings, bindings)
+        scope, subject = item.key
+        request = f"⟨{context},{lean_key(subject)},{str(not opened).lower()},{scope}⟩"
+        opened = False
+        levels.append(len(item.pending) + 1)
+        if item.kind == "miss":
+            requests.append(request)
+            emitted.append(f".miss {bindings} {request}")
+        else:
+            emitted.append(f".hit {bindings} {request} {lean_key(item.result)}")
+    return lean_list(emitted), levels
+
 
 def check(observed, baseline):
+    from soundness.arena_tree.check_journal import without_marks
+
+    observed = without_marks(observed)
     # The ordinary client must emit exactly the same public results with or without hooks.
     def public(text):
         return [s for s in text.splitlines() if not s.startswith((MARK, "observed-scope ", "mbx["))]
@@ -320,39 +393,45 @@ def check(observed, baseline):
     check_calls(runs, baseline)
     controls(data)
 
-    def key(h):
-        return f"⟨{h[0]},{h[1]}⟩"
-
     def write(pair):
         (scope, h), ty = pair
-        return f"(({scope},{key(h)}),{key(ty)})"
+        return f"(({scope},{lean_key(h)}),{lean_key(ty)})"
 
     proof = (HERE / "ObservedCacheWrites.lean.in").read_text(encoding="utf8")
     for name in ("variable", "shared"):
-        entries = ",".join(write(w) for w in runs[name][2])
-        proof = proof.replace(f"@@{name.upper()}_WRITES@@", "[" + entries + "]")
-    # Each binder in this closed lambda's public interval is the same U0.
-    # Emit actual term, scope, value and binding vector for each lookup/store.
-    observed_events = []
-    for line in data["shared"][1:]:
-        item = event(line)
-        if item.kind == "before":
-            continue
-        bindings = "[" + ",".join(map(key, item.bindings)) + "]"
-        ctx = "bodyCtx" if item.bindings else "outerCtx"
-        scope, h = item.key
-        request = f"⟨{ctx},{key(h)},true,{scope}⟩"
-        if item.kind == "miss":
-            observed_events.append(f".miss {bindings} {request}")
-        elif item.kind == "hit":
-            observed_events.append(f".hit {bindings} {request} {key(item.result)}")
-        else:
-            observed_events.append(f".store {request} {key(item.result)}")
-    proof = proof.replace("@@SHARED_EVENTS@@", "[" + ", ".join(observed_events) + "]")
+        proof = proof.replace(f"@@{name.upper()}_WRITES@@", lean_list(map(write, runs[name][2])))
+    typed_events, _ = observed_events(data["shared"], lambda ks, _: "bodyCtx" if ks else "outerCtx")
     hit = runs["shared"][1].children[1]
-    return proof.replace("@@HIT_KEY@@", f"({hit.key[0]},{key(hit.key[1])})").replace(
-        "@@HIT_RESULT@@", key(hit.result)
+    proof = proof.replace("@@SHARED_EVENTS@@", typed_events)
+    proof = proof.replace("@@HIT_KEY@@", f"({hit.key[0]},{lean_key(hit.key[1])})")
+    proof = proof.replace("@@HIT_RESULT@@", lean_key(hit.result))
+
+    depth = (HERE / "InferenceDepthExample.lean.in").read_text(encoding="utf8")
+    for name, (_, root, _) in runs.items():
+        events, levels = observed_events(data[name], lambda _, bindings: bindings)
+        heights = subtree_heights(root)
+        require(
+            len(heights) == len(levels) and max(levels) == heights[0],
+            "tree height disagrees with the recorded pending frames",
+        )
+        for field, value in (
+            ("EVENTS", events),
+            ("LEVELS", lean_list(map(str, levels))),
+            ("HEIGHTS", lean_list(map(str, heights))),
+            ("PEAK", str(max(levels))),
+        ):
+            depth = depth.replace(f"@@{name.upper()}_{field}@@", value)
+    from soundness.arena_tree.scope_observer import snapshot
+
+    base = runs["variable"][0]
+    snapshots = [snapshot(line) for line in data["variable"] if line.startswith("observed-scope lookup ")]
+    calls = (f"⟨{lean_list(map(lean_key, call.stack))},{call.scope}⟩" for call in snapshots)
+    edges = (f"({parent},{lean_key(binding)})" for _, parent, binding in snapshots[-1].edges)
+    depth = depth.replace("@@VARIABLE_BASE@@", lean_list(map(lean_key, base)))
+    depth = depth.replace("@@VARIABLE_CALLS@@", lean_list(calls)).replace(
+        "@@VARIABLE_EDGES@@", lean_list(edges)
     )
+    return proof + "\n" + depth
 
 
 if __name__ == "__main__":
@@ -363,4 +442,4 @@ if __name__ == "__main__":
     cli.add_argument("baseline", type=Path)
     args = cli.parse_args()
     check(args.observed.read_text(encoding="utf8"), args.baseline.read_text(encoding="utf8"))
-    print("Validated three public inference calls, every lookup and write, and three refused controls.")
+    print("Validated three public inference calls, every lookup and write, and five refused controls.")

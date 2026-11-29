@@ -1,3 +1,4 @@
+import CheckTranscript
 import SessionInference
 import RecursiveComparison
 import ScopeHistory

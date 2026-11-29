@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from soundness.inference_cache import transcript_check
 from soundness.arena_tree import scope_observer
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
@@ -527,8 +528,9 @@ def check(lean, compiler, out, modules):
         ("lambda_rank", "completed_at", "finite_iff", "stable")}, CACHE)
     reject_in_theorem(run, bound, "DropLastWitnessLevel",
         "(ids.idxOf w + 1) ctx w goal start", "(ids.idxOf w) ctx w goal start", "finite_iff")
+    check_module(run, "RecordedScopes", {ns + "RecordedScopes." + name: usual for name in ("paths", "evidence")}, CACHE)
     check_module(run, "CheckSessionInference", {ns + "CheckSessionInference." + name: usual for name in
-        ("bindings", "inferred")}, CACHE)
+        ("bindings", "inferred", "inferred_recorded")}, CACHE)
     reachable = ns + "CheckFormedReachable."
     check_module(run, "CheckFormedReachable", {
         reachable + "checked": usual, reachable + "Example.checks_universe": usual,
@@ -542,15 +544,33 @@ def check(lean, compiler, out, modules):
         ("head_preserves", "sort_preserves", "preserved", "checked", "body_checked", "authorized")}, CACHE)
     reject_in_theorem(run, checked, "AuthorizeIgnoringCallerGoal",
         "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
+    transcript_check.check(run)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
     if "lambda certificate: converted the written domain, allocated no Pi during check, refused the wrong body" not in output.splitlines():
         raise RuntimeError(output)
     example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
+    example += "\n" + (HERE / "AlignedInferenceExample.lean.in").read_text(encoding="utf8")
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
         raise RuntimeError(log)
+    transcript_reports = {
+        "InferenceDepthExample.observed_profiles": ("propext",),
+        "InferenceDepthExample.observed_variable_scopes": usual,
+        "RecursiveCacheExample.shared_lookup_valid": exact,
+        "RecursiveCacheExample.shared_measured_depth": exact,
+        "RecursiveCacheExample.shared_alignment": exact,
+        "RecursiveCacheExample.swapped_siblings_refused": usual,
+        "RecursiveCacheExample.changed_input_refused": usual,
+        "CheckJournal.checked_callbacks": ("propext",),
+        "CheckJournal.ordered_positions": ("propext",),
+        "CheckJournal.direct_callbacks": ("propext",),
+    }
+    for name, axioms in transcript_reports.items():
+        expected = f"'{ns}Example.{name}' depends on axioms: [{', '.join(axioms)}]"
+        if expected not in " ".join(log.split()):
+            raise RuntimeError(f"Missing axiom report for {name}:\n{log}")
     shared_check = f"'{ns}Example.CheckSessionExample.shared_check' depends on axioms: [propext, Quot.sound]"
     if shared_check not in " ".join(log.split()):
         raise RuntimeError(f"Missing axiom report for the shared check:\\n{log}")
