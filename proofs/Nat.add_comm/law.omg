@@ -1,0 +1,55 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+// Lean's Nat.add recurses on its second argument.
+machine add(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> (a),
+        Nat::Succ { prev } -> Nat::Succ { prev: add(a, prev) }
+    }
+}
+
+machine zero_add(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Zero, b), b)
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { zero_add(prev); }
+}
+
+machine succ_add(a: Nat, b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Succ { prev: a }, b), Nat::Succ { prev: add(a, b) })
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(a, prev)
+    }
+    machine done() {}
+    machine step(a: Nat, prev: Nat) { succ_add(a, prev); }
+}
+
+public machine add_comm(a: Nat, b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(a, b), add(b, a))
+{
+    transition b {
+        Nat::Zero -> base(a),
+        Nat::Succ { prev } -> step(a, prev)
+    }
+    machine base(a: Nat) { zero_add(a); }
+    machine step(a: Nat, prev: Nat) {
+        succ_add(prev, a);
+        add_comm(a, prev);
+    }
+}

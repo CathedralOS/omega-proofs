@@ -35,6 +35,21 @@ class Port:
 
 PORTS = (
     Port(
+        "Nat.add_comm", "NatAddComm", "natAddComm",
+        [
+            NegativeControl("add(a, b), add(b, a)", "add(a, b), b", (
+                "cannot prove ensures contract for `add_comm` in the case `Nat::Zero`",
+            )),
+            NegativeControl("add_comm(a, prev);", "", (
+                "cannot prove ensures contract for `add_comm` in the case `Nat::Succ`",
+            )),
+            NegativeControl("succ_add(prev, a);", "", (
+                "cannot prove ensures contract for `add_comm` in the case `Nat::Succ`",
+            )),
+        ],
+        replay=False,
+    ),
+    Port(
         "Bool.and_comm", "BoolAndComm", "boolAndComm",
         [
             NegativeControl("(y && x)", "(y || x)", (
