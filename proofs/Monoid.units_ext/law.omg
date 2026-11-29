@@ -1,0 +1,50 @@
+use {omega}/language/core/foundation.omg as proof;
+
+// If two units have the same value, each inverse is an inverse of that value.
+// Associativity and the two unit equations identify those inverses.
+public let inverse_unique<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    mul: A -> A -> A, e: A, equal: A -> A -> |proof|::Strict<v>,
+    symm: (a: A) -> (b: A) -> equal(a, b) -> equal(b, a),
+    trans: (a: A) -> (b: A) -> (c: A) -> equal(a, b) -> equal(b, c) -> equal(a, c),
+    left: (a: A) -> (b: A) -> (c: A) -> equal(b, c) -> equal(mul(a, b), mul(a, c)),
+    right: (a: A) -> (b: A) -> (c: A) -> equal(a, b) -> equal(mul(a, c), mul(b, c)),
+    assoc: (a: A) -> (b: A) -> (c: A) -> equal(mul(mul(a, b), c), mul(a, mul(b, c))),
+    right_one: (a: A) -> equal(mul(a, e), a),
+    left_one: (a: A) -> equal(mul(e, a), a),
+    a: A, b: A, x: A, y: A, same: equal(a, b),
+    left_inv: equal(mul(x, a), e), right_inv: equal(mul(b, y), e)
+): equal(x, y) =
+    trans(x, mul(x, e), y, symm(mul(x, e), x, right_one(x)),
+    trans(mul(x, e), mul(x, mul(b, y)), y,
+          left(x, e, mul(b, y), symm(mul(b, y), e, right_inv)),
+    trans(mul(x, mul(b, y)), mul(mul(x, b), y), y,
+          symm(mul(mul(x, b), y), mul(x, mul(b, y)), assoc(x, b, y)),
+    trans(mul(mul(x, b), y), mul(e, y), y,
+          right(mul(x, b), e, y,
+              trans(mul(x, b), mul(x, a), e, left(x, b, a, symm(a, b, same)), left_inv)),
+          left_one(y)))));
+
+let select_value<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    equal: A -> A -> |proof|::Strict<v>, a: A, b: A, x: A, y: A,
+    values: equal(a, b), inverses: equal(x, y)
+): equal(a, b) = values;
+
+public let value_projection<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    equal: A -> A -> |proof|::Strict<v>, a: A, b: A, x: A, y: A,
+    same: (q: |proof|::Strict<v>) -> (equal(a, b) -> equal(x, y) -> q) -> q
+): equal(a, b) = same(equal(a, b), select_value::<u, v, A>(equal, a, b, x, y));
+
+public let equal_units<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    mul: A -> A -> A, e: A, equal: A -> A -> |proof|::Strict<v>,
+    symm: (a: A) -> (b: A) -> equal(a, b) -> equal(b, a),
+    trans: (a: A) -> (b: A) -> (c: A) -> equal(a, b) -> equal(b, c) -> equal(a, c),
+    left: (a: A) -> (b: A) -> (c: A) -> equal(b, c) -> equal(mul(a, b), mul(a, c)),
+    right: (a: A) -> (b: A) -> (c: A) -> equal(a, b) -> equal(mul(a, c), mul(b, c)),
+    assoc: (a: A) -> (b: A) -> (c: A) -> equal(mul(mul(a, b), c), mul(a, mul(b, c))),
+    right_one: (a: A) -> equal(mul(a, e), a),
+    left_one: (a: A) -> equal(mul(e, a), a),
+    a: A, b: A, x: A, y: A, same: equal(a, b),
+    left_inv: equal(mul(x, a), e), right_inv: equal(mul(b, y), e),
+    q: |proof|::Strict<v>, select: equal(a, b) -> equal(x, y) -> q
+): q = select(same, inverse_unique::<u, v, A>(mul, e, equal, symm, trans, left, right, assoc,
+                                      right_one, left_one, a, b, x, y, same, left_inv, right_inv));
