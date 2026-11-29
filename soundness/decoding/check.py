@@ -400,7 +400,9 @@ def check(verus, compiler, out, base):
     from soundness.decoding.writer_rows import check as check_writer
 
     from soundness.decoding.general_writer import check as check_general_writer
+    from soundness.ordinary_wire.check import check as check_ordinary_wire
 
+    check_ordinary_wire(verus, compiler, out / "ordinary-wire", complete)
     check_writer(verus, compiler, out / "writer", complete)
 
     check_for_written_rows(verus, compiler, out / "read-written", complete)

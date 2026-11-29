@@ -31,7 +31,8 @@ def check_proof(lean, out, module_dirs):
 
     def run(name, text):
         (out / (name + ".lean")).write_text(text, encoding="utf8")
-        artifact = ["-o", "GrantConsistency.olean"] if name == "GrantConsistency" else []
+        compiled = ("GrantConsistency", "StoredGraph", "Table", "Framing", "OrdinaryWire")
+        artifact = ["-o", name + ".olean"] if name in compiled else []
         result = subprocess.run(
             [lean, "-DwarningAsError=true", *artifact, name + ".lean"],
             cwd=out,
@@ -103,12 +104,18 @@ def check_proof(lean, out, module_dirs):
     from soundness.strengthening.stored_graph_check import check_graph
 
     check_graph(run)
+    from soundness.ordinary_wire.check_lean import check_theorems
+
+    check_theorems(run)
+    return run
 
 
 def check(lean, compiler, out, module_dirs):
+    from soundness.ordinary_wire.check_lean import check_examples
     from soundness.receiver.example import run_example
 
-    check_proof(lean, out, module_dirs)
+    run = check_proof(lean, out, module_dirs)
+    check_examples(run, compiler, out)
     report = run_example(compiler, out, "universal_grants")
     (out / "universal_grants.log").write_text(report, encoding="utf8")
     if (
