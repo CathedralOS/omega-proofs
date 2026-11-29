@@ -17,3 +17,5 @@ python -B -m soundness.decoding.check --verus /path/to/verus --compiler /path/to
 ```
 
 The controls return an invalid handle, select row zero for another requested index, publish a dummy term, and replace the expected root with the invalid handle. Each must invalidate its corresponding postcondition.
+
+The writer builds the term table in a separate buffer and inserts it after an 18-byte header. Given a table that already represents its terms, Verus proves its interpretation survives this move for every row format. Reading the header recovers the writer's exact universe parameter count and term count. The proof uses the same little-endian word contract as the existing row writer. It does not yet establish how the writer assigns indices or emits the final declaration list, context and roots. Two controls exchange the count for the universe arity or omit the table. [Table relocation and writer header](relocation.rs.in)

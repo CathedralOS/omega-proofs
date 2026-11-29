@@ -241,6 +241,24 @@ def fragment(compiler):
     return replace_once(code, "@@LEVEL@@", machine) + "\n" + unique
 
 
+def writer_header(compiler):
+    # The framing check in fragment pins the byte writes. Use the independent
+    # row table for every fixed-width child field when its buffer moves.
+    arms = []
+    for name, (_, fields) in row_table(compiler).items():
+        if name == "Variable":
+            arms.append("Term::Variable(_)=>{move_word(b,p,e,c,q,1);},")
+        elif fields:
+            words = " ".join(
+                f"move_word(b,p,e,c,q,{1 + 4 * i});" for i in range(len(fields))
+            )
+            arms.append(f"Term::{name}{{..}}=>{{{words}}},")
+        else:
+            arms.append(f"Term::{name}=>{{}},")
+    template = (HERE / "relocation.rs.in").read_text(encoding="utf8")
+    return replace_once(template, "@@RELOCATE@@", "\n".join(arms))
+
+
 def check(verus, compiler, out, base):
     version = subprocess.check_output([verus, "--version"], text=True)
     if f"Version: {VERUS}" not in [line.strip() for line in version.splitlines()]:
@@ -250,9 +268,29 @@ def check(verus, compiler, out, base):
     code = Path(base).read_text(encoding="utf-8")
     marker = "struct CodecError {}"
     prelude, _ = code.split(marker, 1)
-    model = prelude + marker + "\n" + fragment(compiler) + "\n}\n"
+    model = (
+        prelude
+        + marker
+        + "\n"
+        + fragment(compiler)
+        + "\n"
+        + writer_header(compiler)
+        + "\n}\n"
+    )
     verify_case(verus, out, "decoded_arena", model)
     for name, old, new, function in (
+        (
+            "write_arity_as_table_count",
+            "let count_bytes=count.to_le_bytes();",
+            "let count_bytes=arity.to_le_bytes();",
+            "write_table_header",
+        ),
+        (
+            "omit_encoded_table",
+            "bytes.extend_from_slice(nodes.as_slice());",
+            "bytes.extend_from_slice(&[]);",
+            "write_table_header",
+        ),
         (
             "unrepresented_child",
             "Some(h)=>Ok(*h)",
@@ -303,6 +341,8 @@ def check(verus, compiler, out, base):
             replace_once(model, old, new),
             {
                 "change_universe_parameter": "invariant not satisfied",
+                "omit_encoded_table": "assert(nodes@.subrange(0,nodes.len() as int)",
+                "write_arity_as_table_count": "wire_word(b@,14)==count",
                 "forged_expected": "assert(certificate_bytes(decoded",
             }.get(name, "error: postcondition not satisfied"),
             function=function,
