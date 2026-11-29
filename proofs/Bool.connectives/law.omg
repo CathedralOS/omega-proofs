@@ -110,6 +110,18 @@ public machine or_right_comm(b0: bool, b1: bool, b2: bool)
 ensures (((b0 || b1) || b2) == ((b0 || b2) || b1))
 {}
 
+public machine or_self(b0: bool)
+ensures ((b0 || b0) == b0)
+{}
+
+public machine or_self_left(b0: bool, b1: bool)
+ensures ((b0 || (b0 || b1)) == (b0 || b1))
+{}
+
+public machine or_self_right(b0: bool, b1: bool)
+ensures (((b0 || b1) || b1) == (b0 || b1))
+{}
+
 public machine or_true(b0: bool)
 ensures ((b0 || true) == true)
 {}
