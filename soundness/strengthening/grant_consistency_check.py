@@ -19,8 +19,8 @@ THEOREMS = (
 )
 
 
-def check_module(run, module, reports):
-    source = (HERE / (module + ".lean")).read_text(encoding="utf8")
+def check_module(run, module, reports, directory=HERE):
+    source = (directory / (module + ".lean")).read_text(encoding="utf8")
     status, report = run(module, source)
     if status or "sorryAx" in report:
         raise RuntimeError(report)
@@ -74,6 +74,7 @@ def check_proof(lean, out, module_dirs):
         compiled = (
             "GrantConsistency",
             "StoredGraph",
+            "OrdinarySynthesis",
             "Table",
             "Framing",
             "OrdinaryWire",
@@ -120,6 +121,9 @@ def check_proof(lean, out, module_dirs):
     from soundness.strengthening.stored_graph_check import check_graph
 
     check_graph(run)
+    from soundness.inference_cache.ordinary_check import check_ordinary_cache
+
+    check_ordinary_cache(run)
     from soundness.ordinary_wire.check_lean import check_theorems
 
     check_theorems(run)
@@ -201,6 +205,13 @@ def check(lean, compiler, out, module_dirs):
 
     run = check_proof(lean, out, module_dirs)
     check_examples(run, compiler, out)
+    cache = run_example(compiler, out, "closed_inference_cache")
+    (out / "closed_inference_cache.log").write_text(cache, encoding="utf8")
+    if (
+        "Closed identity reused its dependent type handle; open variable followed each sibling binder."
+        not in cache.splitlines()
+    ):
+        raise RuntimeError(cache)
     report = run_example(compiler, out, "universal_grants")
     (out / "universal_grants.log").write_text(report, encoding="utf8")
     expected = {
