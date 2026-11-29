@@ -13,8 +13,8 @@ from soundness.formation_levels.check import ROOT, source
 from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
-from soundness.recursive_conversion.check import generate as recursive_decision
 from soundness.receiver.example import run_example
+from soundness.recursive_conversion.check import generate as recursive_decision
 from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
@@ -881,6 +881,11 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "ReuseSpentUnit",
         altered + "\n" + replace(trace, "import FormationInfer", ""),
         "infer_trace",
+    )
+    from soundness.consistency.check import check as check_consistency
+
+    check_consistency(
+        lean, out / "consistency", [Path(d) for d in env["LEAN_PATH"].split(os.pathsep)]
     )
     print(
         "Verified dependent inference, typed conversion, and caller-keyed certificates with ordinary declaration grants. "

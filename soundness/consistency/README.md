@@ -17,9 +17,9 @@ Universe separation is also proved in an open context whenever the context admit
 
 ## Verification
 
-After the formation typing stage has compiled its Lean modules, call `soundness.consistency.check.check(lean, out, module_dirs)` with that stage's import directories, including the stage's own output. The standalone command is `python -B -m soundness.consistency.check --lean <pinned-lean> --out <output> --module-path <prerequisite>`, repeating the last argument for each prerequisite directory.
+The formation typing runner now includes the consistency checks. To rerun them against compiled prerequisites, call `soundness.consistency.check.check(lean, out, module_dirs)` with that stage's import directories, including the stage's own output. The standalone command is `python -B -m soundness.consistency.check --lean <pinned-lean> --out <output> --module-path <prerequisite>`, repeating the last argument for each prerequisite directory.
 
-The runner rebuilds the four modules and compares the exact Lean axiom reports. The fundamental theorem, closed consistency and receiver refusal use `propext`, `Classical.choice` and `Quot.sound`. Two deliberate changes fail their named conclusions. One claims that a universe can be classified as strict. The other checks the attached type in place of the caller's request. [Runner](check.py)
+The runner rebuilds the six modules and compares the exact Lean axiom reports. The fundamental theorem, closed consistency and receiver refusal use `propext`, `Classical.choice` and `Quot.sound`. Two deliberate changes fail their named conclusions. One claims that a universe can be classified as strict. The other checks the attached type in place of the caller's request. [Runner](check.py)
 
 ## Function types in the full contextual judgment
 

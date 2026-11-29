@@ -16,56 +16,40 @@ def attach(source):
     code = source
     valid = "ensures final(self).valid(),final(self).bytes==old(self).bytes,"
     parsed = "field_at(old(self).bytes@,old(self).pos as int)"
-    code = in_function(
-        code,
-        "fn octet(&mut self)",
-        "fn word(&mut self)",
-        valid,
-        valid
-        + "\n            r matches Ok(b) ==> final(self).pos==old(self).pos+1 && b==old(self).bytes@[old(self).pos as int],",
+    for start, end, result in (
+        ("fn word(&mut self)", "fn count(&mut self)", "v==n as u32"),
+        ("fn count(&mut self)", "fn level(&mut self)", "v==n as usize"),
+        ("fn index(&mut self,handles:", "fn read_pi", "v==handles@[n as int]"),
+    ):
+        code = in_function(
+            code,
+            start,
+            end,
+            valid,
+            valid
+            + f"\n            r matches Ok(v) ==> {parsed} matches Some(n) ==> {result},",
+        )
+    # The standard library specifies the generic conversion through an opaque
+    # bijection. Rust's const evaluator also establishes its three literal cases.
+    # The projection's mismatch branch cannot occur in the compiled Rust.
+    cases = range(3)
+    patterns = ",".join(
+        f"[{n},0,0,0] if n!={n}" + "=>return Err(CodecError{})" for n in cases
     )
-    code = in_function(
-        code,
-        "fn word(&mut self)",
-        "fn count(&mut self)",
-        valid,
-        valid
-        + f"\n            r matches Ok(v) ==> {parsed} matches Some(n) ==> v==n as u32,",
-    )
-    word = "Ok(u32::from_le_bytes([self.bytes[i],self.bytes[i+1],self.bytes[i+2],self.bytes[i+3]]))"
-    cases = [(f"[{n},0,0,0]", n) for n in range(3)]
-    arms = ",".join(f"{digits}=>{result}" for digits, result in cases)
     code = change(
         code,
-        word,
-        "let a=[self.bytes[i],self.bytes[i+1],self.bytes[i+2],self.bytes[i+3]];\n"
-        + f"        Ok(match a {{ {arms},_=>u32::from_le_bytes(a) }})",
+        "let n=u32::from_le_bytes(octets);",
+        "let n=u32::from_le_bytes(octets);\n"
+        + "        match octets {"
+        + patterns
+        + ",_=>{}}",
     )
-    # Rust's constant evaluator checks each specialization against the exact
-    # primitive used in the production reader. The fourth arm stays generic.
     code += (
         "\nconst _: () = {\n"
         + "\n".join(
-            f"    assert!(u32::from_le_bytes({digits}) == {result});"
-            for digits, result in cases
+            f"    assert!(u32::from_le_bytes([{n},0,0,0])=={n});" for n in cases
         )
         + "\n};\n"
-    )
-    code = in_function(
-        code,
-        "fn count(&mut self)",
-        "fn level(&mut self)",
-        valid,
-        valid
-        + f"\n            r.is_ok() ==> final(self).pos==old(self).pos+4,\n            r matches Ok(v) ==> {parsed} matches Some(n) ==> v==n as usize,",
-    )
-    code = in_function(
-        code,
-        "fn index(&mut self,handles:",
-        "fn read_pi",
-        valid,
-        valid
-        + f"\n            r.is_ok() ==> final(self).pos==old(self).pos+4,\n            r matches Ok(h) ==> {parsed} matches Some(n) ==> h==handles@[n as int],",
     )
     at = "old(self).bytes@[old(self).pos as int]"
     code = in_function(
@@ -129,18 +113,11 @@ def attach(source):
     )
     code = change(
         code,
-        "    let mut input=DecInput{bytes,pos:0};\n    for b in [80u8,83,73,67,79,82,69,0].iter()",
+        "    let mut input=DecInput{bytes,pos:0};",
         """    let ghost b=bytes@;
     let ghost tiny=tiny_read(b).is_some();
     proof {if tiny {tiny_layout(b);}}
-    let mut input=DecInput{bytes,pos:0};
-    let magic=[80u8,83,73,67,79,82,69,0];
-    for k in it:0..8usize""",
-    )
-    code = change(
-        code,
-        "input.bytes==bytes,\n    {\n        if input.octet()?!=*b",
-        "input.bytes==bytes,input.pos==k,\n    {\n        if input.octet()?!=magic[k]",
+    let mut input=DecInput{bytes,pos:0};""",
     )
     code = change(
         code,
@@ -161,9 +138,8 @@ def attach(source):
         )
     code = change(
         code,
-        "    Ok((DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected}},input.bytes.len()-input.pos))",
-        """    let decoded=DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected}};
-    proof {
+        "    Ok((decoded,input.bytes.len()-input.pos))",
+        """    proof {
         if tiny {
             let n=row_count(b);
             assert(parsed_row(&a,handles@,0)==tiny_tree(b[18]));
@@ -179,8 +155,8 @@ def attach(source):
     )
     code = change(
         code,
-        "    ensures r matches Ok(pair) ==> pair.0.arena.terms.valid_metadata()",
-        """    ensures r matches Ok(pair) ==> tiny_read(bytes@).is_some() ==> pair.1==0
+        "        r matches Ok(pair) ==> pair.0.arena.terms.valid_metadata()",
+        """        r matches Ok(pair) ==> tiny_read(bytes@).is_some() ==> pair.1==0
         && tiny_read(bytes@)==Some(value(pair.0)) && tiny_shape(value(pair.0)),
         r matches Ok(pair) ==> pair.0.arena.terms.valid_metadata()""",
     )
@@ -268,10 +244,10 @@ def check_controls(verus, program, out):
             "decode_mathematical_certificate",
         ),
         (
-            "read_one_as_two",
-            "[1,0,0,0]=>1",
-            "[1,0,0,0]=>2",
-            "v==n as u32",
+            "reverse_word_bytes",
+            "let n=u32::from_le_bytes(octets);",
+            "let n=u32::from_le_bytes([octets[3],octets[2],octets[1],octets[0]]);",
+            "v==wire_word",
             "DecInput::word",
         ),
     )

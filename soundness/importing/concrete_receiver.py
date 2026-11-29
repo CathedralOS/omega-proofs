@@ -32,6 +32,17 @@ def canonical_decoder(compiler, code):
     start = code.index(marker)
     end = code.index("{unimplemented!()}", start)
     contract = code[start:end].removeprefix("#[verifier::external_body]\n")
+    body = replace_once(
+        body,
+        "Ok(value)",
+        "proof {physical_read_result(value,bytes@);}" + "\n    Ok(value)",
+    )
+    contract = replace_once(
+        contract,
+        "ensures r is Ok ==>",
+        "ensures r is Ok ==> read_certificate_bytes(r->Ok_0,bytes@,bytes.len() as int) && physical_statement(bytes@)==Some(value(r->Ok_0)),\n"
+        "        r is Ok ==>",
+    )
     return (
         code[:start]
         + decoded_parser(compiler)
@@ -73,6 +84,16 @@ def receiver(compiler):
         body,
         "    check_grants(&decoded, granted_assumptions)",
         "    proof {keep_certificate(&before,&decoded.arena.terms,&decoded.certificate);}\n    check_grants(&decoded, granted_assumptions)",
+    )
+    body = replace_once(
+        body,
+        "uninterp spec fn structural_read(bytes:Seq<u8>)->Option<Judgment>;",
+        "spec fn structural_read(bytes:Seq<u8>)->Option<Judgment> {physical_statement(bytes)}",
+    )
+    body = replace_once(
+        body,
+        "type_identity@ == source && structural_read(certificate@)==Some(j)",
+        "type_identity@ == source && physical_statement(certificate@)==Some(j) && structural_read(certificate@)==Some(j)",
     )
     return (
         (HERE / "concrete_receiver.rs.in").read_text(encoding="utf-8")

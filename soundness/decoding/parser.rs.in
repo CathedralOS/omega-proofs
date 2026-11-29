@@ -2,6 +2,52 @@
 // loops below are the reviewed production prefix-order machine.
 enum DecFrame {Successor,MaximumLeft,MaximumRight(Level)}
 struct DecInput<'a> { bytes:&'a Vec<u8>, pos:usize }
+spec fn wire_word(bytes:Seq<u8>, pos:int)->u32 {
+    vstd::bytes::spec_u32_from_le_bytes(bytes.subrange(pos,pos+4))
+}
+spec fn wire_handle(bytes:Seq<u8>, pos:int, handles:Seq<Handle>, h:Handle)->bool {
+    let index = wire_word(bytes,pos) as int;
+    0<=pos && pos+4<=bytes.len() && index<handles.len() && h==handles[index]
+}
+spec fn level_bytes(v:Level)->Seq<u8> decreases v {
+    match v {
+        Level::Constant(n)=>seq![1u8]+vstd::bytes::spec_u32_to_le_bytes(n),
+        Level::Parameter(n)=>seq![2u8]+vstd::bytes::spec_u32_to_le_bytes(n),
+        Level::Successor(x)=>seq![3u8]+level_bytes(*x),
+        Level::Maximum(x,y)=>seq![4u8]+level_bytes(*x)+level_bytes(*y),
+    }
+}
+spec fn sort_wire(s:Sort)->Seq<u8> {
+    match s {Sort::Type(v)=>seq![1u8]+level_bytes(v), Sort::Strict(v)=>seq![2u8]+level_bytes(v)}
+}
+// Frames, from oldest to newest, record exactly the constructors whose
+// encodings began before the current subtree.
+spec fn open_level_bytes(frames:Seq<DecFrame>)->Seq<u8> decreases frames.len() {
+    if frames.len()==0 {seq![]} else {
+        open_level_bytes(frames.drop_last()) + match frames.last() {
+            DecFrame::Successor=>seq![3u8],
+            DecFrame::MaximumLeft=>seq![4u8],
+            DecFrame::MaximumRight(left)=>seq![4u8]+level_bytes(left),
+        }
+    }
+}
+spec fn level_list_bytes(values:Seq<Level>)->Seq<u8> decreases values.len() {
+    if values.len()==0 {seq![]} else {level_list_bytes(values.drop_last())+level_bytes(values.last())}
+}
+spec fn wire_kind(b:Seq<u8>,p:int)->Option<(DeclarationKind,int)> {
+    if p<0 || p>=b.len() {None} else {
+    match b[p] {
+        0=>Some((DeclarationKind::Ordinary,p+1)),
+        1 if p+17<=b.len()=>Some((DeclarationKind::Inductive{
+            num_mutual:wire_word(b,p+1),mutual_index:wire_word(b,p+5),
+            num_params:wire_word(b,p+9),num_constructors:wire_word(b,p+13)},p+17)),
+        2 if p+9<=b.len()=>Some((DeclarationKind::Constructor{
+            inductive:wire_word(b,p+1),constructor_index:wire_word(b,p+5)},p+9)),
+        3 if p+5<=b.len()=>Some((DeclarationKind::Recursor{inductive:wire_word(b,p+1)},p+5)),
+        _=>None,
+    }}
+}
+@@ROW_PAYLOADS@@
 spec fn decoded_row(t:&Term,handles:Seq<Handle>)->bool {
     !(*t is Dummy) && forall|k:int| 0<=k<edges(t).len() ==> handles.contains(#[trigger] edges(t)[k].0)
 }
@@ -13,22 +59,36 @@ fn decoded_lookup(handles:&[Handle],index:usize)->(r:Result<Handle,CodecError>)
 }
 impl<'a> DecInput<'a> {
     spec fn valid(&self)->bool { self.pos<=self.bytes.len() }
+    spec fn consumed(&self)->Seq<u8> { self.bytes@.take(self.pos as int) }
     fn octet(&mut self)->(r:Result<u8,CodecError>)
         requires old(self).valid(), ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(b) ==> final(self).consumed()==old(self).consumed()+seq![b],
+            r matches Ok(b) ==> final(self).pos==old(self).pos+1 && b==old(self).bytes@[old(self).pos as int],
     {
         if self.pos>=self.bytes.len(){return Err(CodecError{});}
-        let b=self.bytes[self.pos];self.pos+=1;Ok(b)
+        let b=self.bytes[self.pos];self.pos+=1;assert(self.consumed() =~= old(self).consumed()+seq![b]);Ok(b)
     }
     fn word(&mut self)->(r:Result<u32,CodecError>)
         requires old(self).valid(), ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(v) ==> final(self).consumed()==old(self).consumed()+vstd::bytes::spec_u32_to_le_bytes(v),
+            r matches Ok(v) ==> v==wire_word(old(self).bytes@,old(self).pos as int),
             r.is_ok() ==> final(self).pos==old(self).pos+4,
     {
         if self.bytes.len()-self.pos<4{return Err(CodecError{});}
         let i=self.pos;self.pos+=4;
-        Ok(u32::from_le_bytes([self.bytes[i],self.bytes[i+1],self.bytes[i+2],self.bytes[i+3]]))
+        let octets=[self.bytes[i],self.bytes[i+1],self.bytes[i+2],self.bytes[i+3]];
+        assert(octets@ =~= self.bytes@.subrange(i as int,i+4));
+        let n=u32::from_le_bytes(octets);
+        proof {
+            vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+            assert(self.consumed() =~= old(self).consumed()+octets@);
+        }
+        Ok(n)
     }
     fn count(&mut self)->(r:Result<usize,CodecError>)
         requires old(self).valid(), ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(n) ==> final(self).consumed()==old(self).consumed()+vstd::bytes::spec_u32_to_le_bytes(n as u32),
+            r matches Ok(n) ==> n==wire_word(old(self).bytes@,old(self).pos as int) && final(self).pos==old(self).pos+4,
             r matches Ok(n) ==> n<=u32::MAX && n+2<=usize::MAX,
     {
         let count=self.word()? as usize;
@@ -38,25 +98,37 @@ impl<'a> DecInput<'a> {
     #[verifier::exec_allows_no_decreases_clause]
     fn level(&mut self)->(r:Result<Level,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(v) ==> final(self).pos>=old(self).pos && final(self).consumed()==old(self).consumed()+level_bytes(v),
     {
         @@LEVEL@@
     }
     fn sort(&mut self)->(r:Result<Sort,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
-    {match self.octet()? {1=>Ok(Sort::Type(self.level()?)),2=>Ok(Sort::Strict(self.level()?)),_=>Err(CodecError{})}}
+            r matches Ok(v) ==> final(self).pos>=old(self).pos && final(self).consumed()==old(self).consumed()+sort_wire(v),
+    {broadcast use vstd::seq_lib::group_seq_properties; match self.octet()? {1=>Ok(Sort::Type(self.level()?)),2=>Ok(Sort::Strict(self.level()?)),_=>Err(CodecError{})}}
     fn levels(&mut self)->(r:Result<Vec<Level>,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(v) ==> v.len()<=u32::MAX && final(self).pos>=old(self).pos+4 && final(self).consumed()==old(self).consumed()+vstd::bytes::spec_u32_to_le_bytes(v.len() as u32)+level_list_bytes(v@),
     {
+        broadcast use vstd::seq_lib::group_seq_properties;
         let count=self.count()?;
+        let ghost prefix=self.consumed();
         let mut values=Vec::with_capacity(count);
-        for _i in 0..count
-            invariant self.valid(),self.bytes==old(self).bytes,
-        {values.push(self.level()?);}
+        for i in iter:0..count
+            invariant self.valid(),self.bytes==old(self).bytes,self.pos>=old(self).pos+4,
+                values.len()==i, self.consumed()==prefix+level_list_bytes(values@),
+                prefix==old(self).consumed()+vstd::bytes::spec_u32_to_le_bytes(count as u32),
+        {
+            let ghost earlier=values@;
+            values.push(self.level()?);
+            assert(values@.drop_last() =~= earlier);
+        }
         Ok(values)
     }
     fn declaration_kind(&mut self)->(r:Result<DeclarationKind,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
-    {match self.octet()? {
+        r matches Ok(k) ==> final(self).pos>=old(self).pos && wire_kind(old(self).bytes@,old(self).pos as int)==Some((k,final(self).pos as int)),
+    {broadcast use vstd::seq_lib::group_seq_properties; match self.octet()? {
         0=>Ok(DeclarationKind::Ordinary),
         1=>Ok(DeclarationKind::Inductive{num_mutual:self.word()?,mutual_index:self.word()?,
             num_params:self.word()?,num_constructors:self.word()?}),
@@ -65,6 +137,7 @@ impl<'a> DecInput<'a> {
     }}
     fn index(&mut self,handles:&[Handle])->(r:Result<Handle,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(h) ==> final(self).pos==old(self).pos+4 && wire_handle(old(self).bytes@,old(self).pos as int,handles@,h),
             r matches Ok(h) ==> handles@.contains(h),
     {
         let index=self.word()? as usize;
@@ -75,8 +148,10 @@ impl<'a> DecInput<'a> {
     @@READERS@@
     fn node(&mut self,handles:&[Handle])->(r:Result<Term,CodecError>)
         requires old(self).valid(),ensures final(self).valid(),final(self).bytes==old(self).bytes,
+            r matches Ok(t) ==> row_bytes(t,old(self).bytes@,old(self).pos as int,final(self).pos as int,handles@),
             r matches Ok(t) ==> decoded_row(&t,handles@),
     {
+        broadcast use vstd::seq_lib::group_seq_properties;
         proof {reveal(edges);}
         match self.octet()? {
             1=>Ok(Term::Variable(self.word()?)),
@@ -97,14 +172,26 @@ fn decoded_empty()->(r:TermArena)
         implicit_slot_metadata:true,active_count:0,rewrite_revision:0},binding_requirements:Vec::new()}
 }
 
+spec fn row_at(a:&Arena,table:Seq<Handle>,bounds:Seq<int>,bytes:Seq<u8>,j:int)->bool {
+    match read(a,table[j]) {
+        Some(t)=>row_bytes(t,bytes,bounds[j],bounds[j+1],table.take(j)),
+        None=>false,
+    }
+}
+spec fn table_bytes(a:&Arena,table:Seq<Handle>,bounds:Seq<int>,bytes:Seq<u8>,start:int,end:int)->bool {
+    bounds.len()==table.len()+1 && bounds[0]==start && bounds.last()==end &&
+        forall|j:int| 0<=j<table.len() ==> #[trigger] row_at(a,table,bounds,bytes,j)
+}
 spec fn precedes(a:&Arena,table:Seq<Handle>,i:int)->bool {
     let es=edges(&read(a,table[i]).unwrap());
     forall|k:int| #![trigger es[k]] 0<=k<es.len() ==> exists|j:int| 0<=j<i && #[trigger] table[j]==es[k].0
 }
 #[verifier::loop_isolation(false)]
-fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<Handle>),CodecError>)
+fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<Handle>,Ghost<Seq<int>>),CodecError>)
     requires old(input).valid(),node_count<=u32::MAX,node_count+2<=usize::MAX,
     ensures final(input).valid(),final(input).bytes==old(input).bytes,
+        r matches Ok(pair) ==> final(input).pos>=old(input).pos && table_bytes(
+            &pair.0.terms,pair.1@,pair.2@,final(input).bytes@,old(input).pos as int,final(input).pos as int),
         r matches Ok(pair) ==> pair.0.terms.valid_metadata() && all_known(&pair.0.terms) &&
         pair.0.terms.items.len()<=node_count &&
         pair.1.len()==node_count &&
@@ -114,10 +201,13 @@ fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<H
     let mut arena=decoded_empty();
     proof {empty_is_represented(&arena.terms);}
     let mut handles=Vec::with_capacity(node_count);
+    let ghost mut bounds=seq![input.pos as int];
     for i in iter:0..node_count
         invariant input.valid(),input.bytes==old(input).bytes,handles.len()==i,
             arena.terms.valid_metadata(),all_known(&arena.terms),arena.terms.items.len()<=i,arena.terms.active_count<=i,
             arena.terms.rewrite_revision<=i,
+            input.pos>=old(input).pos,
+            table_bytes(&arena.terms,handles@,bounds,input.bytes@,old(input).pos as int,input.pos as int),
             forall|j:int| 0<=j<i ==> #[trigger] precedes(&arena.terms,handles@,j),
             forall|h:Handle| handles@.contains(h) ==> #[trigger] known(&arena.terms,h),
     {
@@ -127,6 +217,8 @@ fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<H
                 assert(handles@.contains(edges(&term)[k].0));
             }
         }
+        let ghost old_bounds=bounds;
+        proof {bounds=bounds.push(input.pos as int);}
         let required=arena.row_bound(&term);
         let flag=arena.row_parameters(&term);
         let ghost pre=arena.terms;
@@ -134,6 +226,18 @@ fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<H
         let h=arena.represented_insert(term,required,flag);
         handles.push(h);
         proof {
+            assert forall|j:int| 0<=j<handles.len() implies #[trigger] row_at(&arena.terms,handles@,bounds,input.bytes@,j) by {
+                if j<i {
+                    let q=old_handles[j];
+                    assert(old_handles.contains(q));assert(known(&pre,q));known_is_live(&pre,q);
+                    assert(read(&arena.terms,q)==read(&pre,q));
+                    assert(handles@.take(j) =~= old_handles.take(j));
+                    assert(row_at(&pre,old_handles,old_bounds,input.bytes@,j));
+                } else {
+                    assert(handles@.take(j) =~= old_handles);
+                    assert(read(&arena.terms,h)==Some(term));
+                }
+            }
             assert forall|j:int| 0<=j<handles.len() implies #[trigger] precedes(&arena.terms,handles@,j) by {
                 let row=read(&arena.terms,handles@[j]).unwrap();
                 if j<i {
@@ -163,12 +267,14 @@ fn decode_rows(input:&mut DecInput,node_count:usize)->(r:Result<(TermArena,Vec<H
             }
         }
     }
-    Ok((arena,handles))
+    assert(table_bytes(&arena.terms,handles@,bounds,input.bytes@,old(input).pos as int,input.pos as int));
+    Ok((arena,handles,Ghost(bounds)))
 }
 
 fn decoded_root(input:&mut DecInput,handles:&[Handle],Ghost(a):Ghost<Arena>)->(r:Result<H,CodecError>)
     requires old(input).valid(),forall|h:Handle| handles@.contains(h) ==> #[trigger] known(&a,h),
     ensures final(input).valid(),final(input).bytes==old(input).bytes,
+        r matches Ok(h) ==> final(input).pos==old(input).pos+4 && wire_handle(old(input).bytes@,old(input).pos as int,handles@,physical(h)),
         r matches Ok(h) ==> syntax_set(&a).contains(h),
 {
     let h=input.index(handles)?;
@@ -177,44 +283,110 @@ fn decoded_root(input:&mut DecInput,handles:&[Handle],Ghost(a):Ghost<Arena>)->(r
     Ok(p)
 }
 
+spec fn declaration_bytes(d:Declaration,b:Seq<u8>,handles:Seq<Handle>,p:int,end:int)->bool {
+    let k=if d.body.is_some() {p+13} else {p+9};
+    &&& p>=0 && k<=end<=b.len()
+    &&& wire_word(b,p)==d.level_arity && wire_handle(b,p+4,handles,physical(d.ty))
+    &&& match d.body {
+        None=>b[p+8]==0,
+        Some(h)=>b[p+8]==1 && wire_handle(b,p+9,handles,physical(h)),
+    }
+    &&& wire_kind(b,k)==Some((d.kind,end))
+}
+spec fn wire_declaration_at(ds:Seq<Declaration>,b:Seq<u8>,hs:Seq<Handle>,ps:Seq<int>,i:int)->bool {
+    declaration_bytes(ds[i],b,hs,ps[i],ps[i+1])
+}
+spec fn wire_context_at(ctx:Seq<H>,b:Seq<u8>,hs:Seq<Handle>,start:int,i:int)->bool {
+    wire_handle(b,start+4*i,hs,physical(ctx[i]))
+}
+spec fn certificate_bytes(d:DecodedCertificate,b:Seq<u8>,end:int,hs:Seq<Handle>,rows:Seq<int>,ds:Seq<int>)->bool {
+    let c=d.certificate;
+    let sig=rows.last();
+    let ctx=ds.last();
+    let term=ctx+4+4*c.context.len();
+    &&& b.take(10)==seq![80u8,83,73,67,79,82,69,0,5,0]
+    &&& 18<=sig<=ctx && end==term+8 && end<=b.len()
+    &&& c.level_arity==wire_word(b,10) && hs.len()==wire_word(b,14)
+    &&& (forall|i:int| 0<=i<hs.len() ==> #[trigger] known(&d.arena.terms,hs[i]))
+    &&& all_known(&d.arena.terms) && table_bytes(&d.arena.terms,hs,rows,b,18,sig)
+    &&& c.signature.len()==wire_word(b,sig) && ds.len()==c.signature.len()+1 && ds[0]==sig+4
+    &&& forall|i:int| 0<=i<c.signature.len() ==> #[trigger] wire_declaration_at(c.signature@,b,hs,ds,i)
+    &&& c.context.len()==wire_word(b,ctx)
+    &&& forall|i:int| 0<=i<c.context.len() ==> #[trigger] wire_context_at(c.context@,b,hs,ctx+4,i)
+    &&& wire_handle(b,term,hs,physical(c.term)) && wire_handle(b,term+4,hs,physical(c.expected))
+}
+spec fn read_certificate_bytes(d:DecodedCertificate,b:Seq<u8>,end:int)->bool {
+    exists|hs:Seq<Handle>,rows:Seq<int>,ds:Seq<int>| #[trigger] certificate_bytes(d,b,end,hs,rows,ds)
+}
 #[verifier::loop_isolation(false)]
 fn parse_certificate(bytes:&Vec<u8>)->(r:Result<(DecodedCertificate,usize),CodecError>)
-    ensures r matches Ok(pair) ==> pair.0.arena.terms.valid_metadata() && all_known(&pair.0.arena.terms) &&
+    ensures r matches Ok(pair) ==> read_certificate_bytes(pair.0,bytes@,bytes.len()-pair.1),
+        r matches Ok(pair) ==> pair.0.arena.terms.valid_metadata() && all_known(&pair.0.arena.terms) &&
         pair.0.arena.terms.items.len()<=u32::MAX && fields_in(&pair.0.certificate,syntax_set(&pair.0.arena.terms)),
 {
     let mut input=DecInput{bytes,pos:0};
-    for b in [80u8,83,73,67,79,82,69,0].iter()
-        invariant input.valid(),input.bytes==bytes,
+    let magic=[80u8,83,73,67,79,82,69,0];
+    for k in it:0..8usize
+        invariant input.valid(),input.bytes==bytes,input.pos==k,
+            bytes@.take(k as int)==magic@.take(k as int),
     {
-        if input.octet()?!=*b{return Err(CodecError{});}
+        if input.octet()?!=magic[k]{return Err(CodecError{});}
+        assert(bytes@.take(k+1) =~= magic@.take(k+1));
     }
     if input.octet()?!=5 || input.octet()?!=0 {return Err(CodecError{});}
+    assert(bytes@.take(10) =~= seq![80u8,83,73,67,79,82,69,0,5,0]);
     let level_arity=input.word()?;
     let node_count=input.count()?;
-    let (arena,handles)=decode_rows(&mut input,node_count)?;
+    let (arena,handles,Ghost(rows))=decode_rows(&mut input,node_count)?;
     let ghost a=arena.terms;
+    let ghost sig=input.pos as int;
+    assert(table_bytes(&a,handles@,rows,bytes@,18,sig));
     let signature_count=input.count()?;
     let mut signature=Vec::with_capacity(signature_count);
+    let ghost mut ds=seq![input.pos as int];
     for i in iter:0..signature_count
         invariant input.valid(),input.bytes==bytes,
+            signature.len()==i,ds.len()==i+1,ds[0]==sig+4,ds.last()==input.pos,
+            input.pos>=sig+4,
+            forall|j:int| 0<=j<i ==> #[trigger] wire_declaration_at(signature@,bytes@,handles@,ds,j),
             forall|j:int| 0<=j<signature.len() ==> {
                 let d:Declaration=#[trigger] signature@[j];
                 syntax_set(&a).contains(d.ty) && (d.body matches Some(h) ==> syntax_set(&a).contains(h))
             },
     {
+        let ghost prev=signature@; let ghost limits=ds; let ghost p=input.pos as int;
         let arity=input.word()?;
         let ty=decoded_root(&mut input,&handles,Ghost(a))?;
         let body=match input.octet()? {0=>None,1=>Some(decoded_root(&mut input,&handles,Ghost(a))?),_=>return Err(CodecError{})};
+        assert(input.pos==p+(if body.is_some() {13int} else {9int}));
         let kind=input.declaration_kind()?;
         signature.push(Declaration{level_arity:arity,ty,body,kind});
+        proof {
+            assert(declaration_bytes(signature@[i as int],bytes@,handles@,p,input.pos as int));
+            ds=ds.push(input.pos as int);
+            assert forall|j:int| 0<=j<=i implies #[trigger] wire_declaration_at(signature@,bytes@,handles@,ds,j) by {
+                if j<i {assert(wire_declaration_at(prev,bytes@,handles@,limits,j));}
+            }
+        }
     }
+    let ghost ctx=input.pos as int;
     let context_count=input.count()?;
     let mut context=Vec::with_capacity(context_count);
     for i in iter:0..context_count
         invariant input.valid(),input.bytes==bytes,
+            context.len()==i,input.pos==ctx+4+4*i,
+            forall|j:int| 0<=j<i ==> #[trigger] wire_context_at(context@,bytes@,handles@,ctx+4,j),
             forall|j:int| 0<=j<context.len() ==> syntax_set(&a).contains(#[trigger] context@[j]),
-    {context.push(decoded_root(&mut input,&handles,Ghost(a))?);}
+    {
+        let ghost prev=context@;
+        context.push(decoded_root(&mut input,&handles,Ghost(a))?);
+        assert forall|j:int| 0<=j<=i implies #[trigger] wire_context_at(context@,bytes@,handles@,ctx+4,j) by {
+            if j<i {assert(wire_context_at(prev,bytes@,handles@,ctx+4,j));}
+        }
+    }
     let term=decoded_root(&mut input,&handles,Ghost(a))?;
     let expected=decoded_root(&mut input,&handles,Ghost(a))?;
-    Ok((DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected}},input.bytes.len()-input.pos))
+    let decoded=DecodedCertificate{arena,certificate:Certificate{signature,level_arity,context,term,expected}};
+    assert(certificate_bytes(decoded,bytes@,input.pos as int,handles@,rows,ds));
+    Ok((decoded,input.bytes.len()-input.pos))
 }
