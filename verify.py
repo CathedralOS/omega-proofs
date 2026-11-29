@@ -478,7 +478,11 @@ def boolean_ports():
                 diagnostic = (f"cannot prove ensures contract for exit from {name} at statement",)
                 controls = [NegativeControl(prefix + "(", prefix + "!(", diagnostic)]
                 if name == "and_xor_distrib_left":
-                    controls.append(NegativeControl("    and_xor_distrib_right(b1, b2, b0);\n", "", diagnostic))
+                    controls.append(NegativeControl(
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) != (b0 && b2)))",
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) || (b0 && b2)))",
+                        diagnostic,
+                    ))
                 if name in ("not_xor_not", "or_eq_true_iff"):
                     axioms = ("propext", "Quot.sound")
                 elif name in propext_only:

@@ -245,8 +245,9 @@ Lean defines Boolean exclusive OR as inequality. The reader checks that
 definition and translates its two operands to Omega’s Boolean `!=`.
 Omega verifies all 16 additional declarations, including associativity and
 both distributive laws for AND over exclusive OR. The left distributive law
-cites the right distributive law with its arguments reordered. Removing
-that citation makes the left law fail. Lean reports `propext` and `Quot.sound`
+cites the right distributive law with its arguments reordered. Replacing
+the exclusive OR on the right with inclusive OR gives a false equality
+when all three inputs are true. Omega rejects that change. Lean reports `propext` and `Quot.sound`
 for `Bool.not_xor_not` and zero axioms for the other 15.
 
 **Boolean conjunction.** Omega sorts and flattens pure conjunctions. The
