@@ -39,7 +39,8 @@ fn import_type(src: &TermArena, id: TermHandle, dst: &mut TermArena) -> TermHand
         .collect::<Vec<_>>();
     dst.insert(node.rebuilt(&children))
 }
-fn replay(port: Port, path: &Path) -> Result<()> {
+fn replay(id: &str, path: &Path) -> Result<()> {
+    let port = Port::parse(id)?;
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path)?)?;
     let module = artifact.semantic_module();
     if module.proofs.theorem_citations.is_empty() {
@@ -52,11 +53,11 @@ fn replay(port: Port, path: &Path) -> Result<()> {
     }
     println!(
         "{}: saved proof accepted with {}; same proof refused for {} (type mismatch)",
-        port.name(),
+        id,
         match port {
-            Port::IntegerLeTrans { ty, .. } => format!(
+            Port::IntegerTransitivity { order, ty } => format!(
                 "{} matched integer-theory assumptions",
-                integer_theory::assumption_count(ty)
+                integer_theory::assumption_count(ty, order)
             ),
             _ => String::from("no axioms"),
         },
@@ -116,8 +117,8 @@ fn replay_citation(
         return Err("the saved theorem has unexpected free hypotheses or level parameters".into());
     }
     match port {
-        Port::IntegerLeTrans { ty, .. } => {
-            integer_theory::verify_order_signature(&mut proof, expectation, ty)?
+        Port::IntegerTransitivity { order, ty } => {
+            integer_theory::verify_order_signature(&mut proof, expectation, ty, order)?
         }
         _ if !certificate_assumption_closure(&proof.arena, &proof.certificate).is_empty() => {
             return Err("the saved theorem has unexpected axioms".into());
@@ -166,11 +167,8 @@ fn replay_citation(
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (port, path) = match args.as_slice() {
-        [path] => (Port::AndComm, path),
-        [id, path] => (
-            Port::parse(id.to_str().ok_or("theorem ID must be UTF-8")?)?,
-            path,
-        ),
+        [path] => ("Bool.and_comm", path),
+        [id, path] => (id.to_str().ok_or("theorem ID must be UTF-8")?, path),
         _ => return Err("usage: omega-proof-receiver [theorem-id] <saved.psi>".into()),
     };
     replay(port, Path::new(path))

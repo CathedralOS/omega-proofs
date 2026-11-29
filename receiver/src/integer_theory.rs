@@ -1,4 +1,5 @@
 use super::{Contract, Result};
+use crate::statements::Order;
 use mathematical_kernel::{
     Budget, Declaration, MathematicalCertificate, Term, TermArena, certificate_assumption_closure,
 };
@@ -7,12 +8,14 @@ use semantic_vocabulary::{IntegerSign, IntegerType};
 use terminal_codec::{DecodedMathematicalCertificate, encode_mathematical_certificate};
 use terminal_psi::{ProofNode, ProofRule};
 
+// All subjects carry non-strict bounds. A strict claim adds the < relation.
 // The signed minimum also uses doubling and negation to build -2^(width-1).
-pub(crate) fn assumption_count(ty: IntegerType) -> usize {
-    match ty.sign() {
+pub(crate) fn assumption_count(ty: IntegerType, order: Order) -> usize {
+    let non_strict = match ty.sign() {
         IntegerSign::Unsigned => 5,
         IntegerSign::Signed => 7,
-    }
+    };
+    non_strict + usize::from(matches!(order, Order::Strict))
 }
 
 // Reconstruct the integer theory for precisely this statement. Checking the
@@ -22,6 +25,7 @@ pub(crate) fn verify_order_signature(
     proof: &mut DecodedMathematicalCertificate,
     contract: &Contract,
     ty: IntegerType,
+    order: Order,
 ) -> Result<()> {
     let [first, second] = contract.premises.as_slice() else {
         return Err("integer transitivity needs two bounds".into());
@@ -32,10 +36,18 @@ pub(crate) fn verify_order_signature(
             conclusion,
         })
     };
+    let left = premise(0, first.clone());
+    let right = premise(1, second.clone());
     let transitivity = ProofNode {
-        rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: premise(0, first.clone()),
-            middle_less_or_equal_right: premise(1, second.clone()),
+        rule: match order {
+            Order::NonStrict => ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: left,
+                middle_less_or_equal_right: right,
+            },
+            Order::Strict => ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: left,
+                middle_to_right: right,
+            },
         },
         conclusion: contract.goal.clone(),
     };
@@ -60,7 +72,7 @@ pub(crate) fn verify_order_signature(
     }
     let expected = certificate_assumption_closure(&reference.arena, &reference.certificate);
     let actual = certificate_assumption_closure(&proof.arena, &proof.certificate);
-    let count = assumption_count(ty);
+    let count = assumption_count(ty, order);
     if actual != expected || expected.len() != count {
         return Err(format!(
             "integer assumption closure mismatch: expected {count} assumptions {expected:?}, received {actual:?}"
