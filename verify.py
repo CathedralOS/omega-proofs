@@ -937,6 +937,66 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def positive_nonzero_ports():
+    module = "Mathlib.Algebra.Order.Monoid.PNat"
+    zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
+    def equal(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def sub(a, b):
+        return f"|difference|::sub({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(suffix, wrapper, controls, axioms=("propext", "Classical.choice", "Quot.sound"), private=False):
+        name = "PNat.equivNonZeroDivisorsNat" + suffix
+        if private:
+            name = f"_private.{module}.0.{name}"
+        return Port(name, "MathlibNonzeroDivisors", "NonzeroDivisors." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="nonzero_divisors.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "positive_naturals.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+
+    product_controls = []
+    for direction, factors in [("left", "to_divisor(k), b"), ("right", "b, to_divisor(k)")]:
+        original = equal(f"zero_test(|nat|::mul({factors}))", "zero_test(b)")
+        product_controls.append(control("zero_product_" + direction, original, original.replace("to_divisor(k)", zero)))
+    yield port("._proof_1", "divisor", product_controls)
+    strict = equal(sub(one, "d"), zero)
+    one_factor = equal(f"zero_test(|nat|::mul(d, {one}))", zero)
+    yield port("._proof_3", "positive", [
+        control("divisor_is_positive", "requires " + one_factor + "\n", "", "a cited law's premise is not established"),
+        control("divisor_is_positive", f"requires {one_factor}\nensures {strict}",
+                f"requires {one_factor}\nensures " + equal(sub(one, "d"), one)),
+    ], ("propext", "Quot.sound"))
+
+    for suffix, wrapper, machine, lhs, rhs, changed in [
+        ("_apply_coe", "castForward", "cast_forward", "to_divisor(k)", "|pnat|::value(k)", "k"),
+        ("._proof_4", "leftInverse", "left_inverse", "to_positive_index(to_divisor(k))", "k", "|pnat|::value(k)"),
+        ("_symm_apply_coe", "castBackward", "cast_backward", "|pnat|::value(to_positive_index(d))", "d", "|pnat|::value(d)"),
+        ("._proof_5", "rightInverse", "right_inverse", "to_divisor(to_positive_index(d))", "d", "|pnat|::value(d)"),
+        ("._proof_6", "mul", "preserve_mul", "to_divisor(product_index(a, b))", "|nat|::mul(to_divisor(a), to_divisor(b))",
+         "|nat|::add(to_divisor(a), to_divisor(b))"),
+    ]:
+        claim = "ensures " + equal(lhs, rhs)
+        controls = [control(machine, claim, "ensures " + equal(lhs, changed))]
+        if wrapper in ("castBackward", "rightInverse"):
+            premise = "requires " + equal("d", "|pnat|::value(w)")
+            reason = "a cited law's premise is not established" if wrapper == "rightInverse" else "no available equality proves"
+            controls.append(control(machine, premise + "\n" + claim, claim, reason))
+        yield port(suffix, wrapper, controls)
+
+    on_indices = equal(sub("a", "b"), zero)
+    on_values = equal(sub("to_divisor(a)", "to_divisor(b)"), zero)
+    nonzero = equal("zero_test(d)", zero)
+    for suffix, wrapper, private, pairs in [
+        ("._proof_7", "le", False, [("preserve_order", on_indices, on_values), ("reflect_order", on_values, on_indices)]),
+        ("._simp_2", "positiveNonzero", True, [("positive_of_nonzero", nonzero, strict), ("nonzero_of_positive", strict, nonzero)]),
+    ]:
+        controls = [control(machine, f"requires {premise}\nensures {result}", f"ensures {result}")
+                    for machine, premise, result in pairs]
+        deps = ("propext",) if private else ("propext", "Classical.choice", "Quot.sound")
+        yield port(suffix, wrapper, controls, deps, private)
+
+
 def positive_coercion_ports():
     module = "Mathlib.Tactic.PNatToNat"
     zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
@@ -2239,6 +2299,7 @@ PORTS = (
     *first_prime_ports(),
     *positive_natural_ports(),
     *positive_coercion_ports(),
+    *positive_nonzero_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),

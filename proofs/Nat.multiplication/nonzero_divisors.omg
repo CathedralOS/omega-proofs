@@ -1,0 +1,130 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use positive_naturals.omg as pnat;
+
+// Positive naturals carry their unique predecessor. Non-zero-divisors carry
+// their natural value, with a nonzero witness when converting back.
+
+machine to_divisor(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|pnat|::value(k)) }
+}
+
+machine to_positive_index(d: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|difference|::pred(d)) }
+}
+
+machine zero_test(d: |nat|::Nat) -> |nat|::Nat
+{
+    transition d {
+        |nat|::Nat::Zero -> (|pnat|::one()),
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Zero
+    }
+}
+
+machine product_index(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::add(|nat|::mul(|pnat|::value(a), b), a)) }
+}
+
+public machine cast_forward(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(to_divisor(k), |pnat|::value(k))
+{}
+
+public machine left_inverse(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(to_positive_index(to_divisor(k)), k)
+{}
+
+public machine cast_backward(d: |nat|::Nat, w: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(d, |pnat|::value(w))
+ensures |proof|::Identity::<|nat|::Nat>(|pnat|::value(to_positive_index(d)), d)
+{
+    |difference|::pred_succ(w);
+}
+
+public machine right_inverse(d: |nat|::Nat, w: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(d, |pnat|::value(w))
+ensures |proof|::Identity::<|nat|::Nat>(to_divisor(to_positive_index(d)), d)
+{
+    cast_backward(d, w);
+}
+
+public machine preserve_mul(a: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(to_divisor(product_index(a, b)), |nat|::mul(to_divisor(a), to_divisor(b)))
+{}
+
+public machine preserve_order(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(to_divisor(a), to_divisor(b)), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(a, b);
+}
+
+public machine reflect_order(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(to_divisor(a), to_divisor(b)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(a, b);
+}
+
+public machine zero_product_left(k: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(zero_test(|nat|::mul(to_divisor(k), b)), zero_test(b))
+{
+    transition b {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+public machine zero_product_right(k: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(zero_test(|nat|::mul(b, to_divisor(k))), zero_test(b))
+{
+    |nat|::mul_comm(to_divisor(k), b);
+    zero_product_left(k, b);
+}
+
+machine positive_iff_nonzero(d: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::one(), d), zero_test(d))
+{
+    transition d {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> nonzero(prev)
+    }
+    machine nonzero(p: |nat|::Nat) {
+        |difference|::succ_sub_succ(|nat|::Nat::Zero, p);
+        |difference|::zero_sub(p);
+    }
+}
+
+public machine positive_of_nonzero(d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(zero_test(d), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::one(), d), |nat|::Nat::Zero)
+{
+    positive_iff_nonzero(d);
+}
+
+public machine nonzero_of_positive(d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::one(), d), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(zero_test(d), |nat|::Nat::Zero)
+{
+    positive_iff_nonzero(d);
+}
+
+machine transport_zero_test(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b),
+        |proof|::Identity::<|nat|::Nat>(zero_test(a), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(zero_test(b), |nat|::Nat::Zero)
+{}
+
+// Membership rules out a zero product with the factor one. This single instance gives strict positivity.
+
+public machine divisor_is_positive(d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(zero_test(|nat|::mul(d, |pnat|::one())), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::one(), d), |nat|::Nat::Zero)
+{
+    |nat|::mul_one(d);
+    transport_zero_test(|nat|::mul(d, |pnat|::one()), d);
+    positive_of_nonzero(d);
+}
