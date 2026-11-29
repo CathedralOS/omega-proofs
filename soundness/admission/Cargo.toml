@@ -1,0 +1,11 @@
+[package]
+name = "omega-admission-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mathematical-kernel = { path = "../../.omega/source-rust/subsystems/compiler/psi/semantics/proofs/mathematical" }
+semantic-vocabulary = { path = "../../.omega/source-rust/subsystems/compiler/foundation/semantic-records" }
+terminal-wire = { path = "../../.omega/source-rust/subsystems/compiler/psi/artifact/wire" }
+terminal-codec = { path = "../../.omega/source-rust/subsystems/compiler/psi/artifact/codec" }

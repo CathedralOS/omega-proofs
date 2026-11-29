@@ -5,6 +5,10 @@ compiler. Each port pairs a valid theorem with a small source change that Omega
 must refuse. For five ports, a separate receiver also checks the proof saved in
 Psi, Omega's portable program format.
 
+The [kernel soundness work](soundness/README.md) checks properties of the
+checker itself and records the remaining proof obligations. Run it with
+`python -B verify_soundness.py`.
+
 | Lean reference | Statement checked in Omega | Saved Psi proof |
 | --- | --- | --- |
 | [Eq.symm](lean/EqSymm.lean) | [Identity is symmetric for borrowed values of generic type T](proofs/Eq.symm/generic.omg) | Omega checks the generic source. A named citation could not resolve the generic callable type. |
