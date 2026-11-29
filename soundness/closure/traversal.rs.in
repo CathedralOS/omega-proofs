@@ -1,0 +1,398 @@
+use vstd::prelude::*;
+
+verus! {
+
+// The entire handle (including its generation) is an uninterpreted identity.
+// The proof only observes term children, declaration numbers and ordinal bounds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TermHandle { arena_index: u32, generation: u32 }
+// These two payloads contain no term handles or declaration ordinals.
+type Sort = ();
+type Level = ();
+@@TERM@@
+@@KIND@@
+@@DECL@@
+
+#[derive(PartialEq, Eq)]
+enum Vertex { Term(TermHandle), Decl(u32) }
+struct Store { arena: Map<TermHandle, Term>, signature: Seq<Declaration> }
+struct State { seen: ISet<Vertex>, pending: ISet<Vertex>, assumptions: ISet<u32> }
+
+// These are graph edges from the kernel's field declarations, independently
+// of the list of fields that the executable walker asks subterms() to visit.
+spec fn field_edges(t: Term) -> ISet<Vertex> {
+    match t { @@FIELD_ARMS@@ }
+}
+spec fn walked_edges(t: Term) -> ISet<Vertex> {
+    match t { @@WALK_ARMS@@ }
+}
+proof fn term_correspondence(t: Term)
+    ensures walked_edges(t) =~= field_edges(t)
+{
+    match t { @@CASES@@ }
+}
+
+spec fn formation_edges(d: Declaration) -> ISet<Vertex> {
+    let ty = ISet::empty().insert(Vertex::Term(d.ty));
+    match d.body { None => ty, Some(b) => ty.insert(Vertex::Term(b)) }
+}
+spec fn traversed_declaration(d: Declaration) -> ISet<Vertex> {
+    @@DECL_EDGES@@
+}
+spec fn opaque_ordinal(d: Declaration) -> bool {
+    match d.kind { DeclarationKind::Ordinary => d.body is None, _ => false }
+}
+impl Declaration {
+    fn is_assumption(&self) -> (r:bool)
+        ensures r == opaque_ordinal(*self)
+    @@IS_ASSUMPTION@@
+}
+spec fn edges(g: Store, v: Vertex) -> ISet<Vertex> {
+    match v {
+        Vertex::Term(h) => field_edges(g.arena[h]),
+        Vertex::Decl(i) => if (i as int) < g.signature.len() {
+            formation_edges(g.signature[i as int])
+        } else { ISet::empty() }
+    }
+}
+spec fn granted(g: Store, i: u32) -> bool {
+    (i as int) < g.signature.len() && opaque_ordinal(g.signature[i as int])
+}
+spec fn valid_vertex(g: Store, v: Vertex) -> bool {
+    match v { Vertex::Term(h) => h.arena_index != 0 && g.arena.dom().contains(h), Vertex::Decl(_) => true }
+}
+spec fn well_formed_graph(g: Store) -> bool {
+    forall|v: Vertex, w: Vertex| valid_vertex(g, v) && #[trigger] edges(g, v).contains(w) ==> valid_vertex(g, w)
+}
+
+// Independent definition: a graph-closed set contains every successor of
+// every member. Roots and graph-closure determine the least such set.
+spec fn closed(g: Store, s: ISet<Vertex>) -> bool {
+    forall|v:Vertex| s.contains(v) ==> #[trigger] edges(g, v).subset_of(s)
+}
+spec fn reachable(g: Store, roots: ISet<Vertex>, v: Vertex) -> bool {
+    forall|sup: ISet<Vertex>| roots.subset_of(sup) && closed(g, sup) ==> #[trigger] sup.contains(v)
+}
+spec fn exact_assumptions(g:Store,s:State) -> bool {
+    forall|i:u32| #[trigger] s.assumptions.contains(i) == (s.seen.contains(Vertex::Decl(i)) && granted(g,i))
+}
+
+spec fn frontier_ok(g:Store, roots:ISet<Vertex>, s:State) -> bool {
+    let covered = s.seen.union(s.pending);
+    roots.subset_of(covered)
+    && (forall|v:Vertex| s.seen.contains(v) ==> #[trigger] edges(g,v).subset_of(covered))
+    && (forall|v:Vertex| #[trigger] covered.contains(v) ==> valid_vertex(g,v) && reachable(g,roots,v))
+    && exact_assumptions(g,s)
+}
+
+proof fn roots_reachable(g:Store, roots:ISet<Vertex>, v:Vertex)
+    requires roots.contains(v)
+    ensures reachable(g,roots,v)
+{}
+proof fn edge_reachable(g:Store, roots:ISet<Vertex>, v:Vertex, w:Vertex)
+    requires reachable(g,roots,v), edges(g,v).contains(w)
+    ensures reachable(g,roots,w)
+{
+    assert forall|sup:ISet<Vertex>| roots.subset_of(sup) && closed(g,sup) implies #[trigger] sup.contains(w) by {
+        assert(sup.contains(v));
+        assert(edges(g,v).subset_of(sup));
+    }
+}
+// A path is a finite sequence beginning at a root, with a graph edge
+// between every adjacent pair. This definition makes no use of the queues.
+spec fn path(g:Store, roots:ISet<Vertex>, p:Seq<Vertex>) -> bool
+    decreases p.len()
+{
+    if p.len()==0 { false } else if p.len()==1 {roots.contains(p[0])} else {
+        path(g,roots,p.drop_last()) && edges(g,p[p.len()-2]).contains(p.last())
+    }
+}
+spec fn by_path(g:Store, roots:ISet<Vertex>, v:Vertex) -> bool {
+    exists|p:Seq<Vertex>| #[trigger] path(g,roots,p) && p.len()>0 && p.last()==v
+}
+proof fn path_reachable(g:Store, roots:ISet<Vertex>, p:Seq<Vertex>)
+    requires path(g,roots,p), p.len()>0
+    ensures reachable(g,roots,p.last())
+    decreases p.len()
+{
+    if p.len()==1 { roots_reachable(g,roots,p.last()); }
+    else {
+        path_reachable(g,roots,p.drop_last());
+        edge_reachable(g,roots,p[p.len()-2],p.last());
+    }
+}
+proof fn reachable_iff_path(g:Store,roots:ISet<Vertex>,v:Vertex)
+    ensures reachable(g,roots,v) == by_path(g,roots,v)
+{
+    let paths=ISet::new(|u:Vertex| by_path(g,roots,u));
+    assert forall|u:Vertex| roots.contains(u) implies #[trigger] paths.contains(u) by {
+        let p=seq![u];
+        assert(path(g,roots,p));
+    }
+    assert forall|u:Vertex| paths.contains(u) implies #[trigger] edges(g,u).subset_of(paths) by {
+        let p=choose|p:Seq<Vertex>| #[trigger] path(g,roots,p) && p.len()>0 && p.last()==u;
+        assert forall|w:Vertex| edges(g,u).contains(w) implies #[trigger] paths.contains(w) by {
+            let longer=p.push(w);
+            assert(longer.drop_last() =~= p);
+            assert(path(g,roots,longer));
+        }
+    }
+    if reachable(g,roots,v) { assert(paths.contains(v)); }
+    if by_path(g,roots,v) {
+        let p=choose|p:Seq<Vertex>| #[trigger] path(g,roots,p) && p.len()>0 && p.last()==v;
+        path_reachable(g,roots,p);
+    }
+}
+
+proof fn initial(g:Store, roots:ISet<Vertex>)
+    requires forall|v:Vertex| #[trigger] roots.contains(v) ==> valid_vertex(g,v)
+    ensures frontier_ok(g,roots, State{seen:ISet::empty(), pending:roots, assumptions:ISet::empty()})
+{
+    assert forall|v:Vertex| #[trigger] roots.contains(v) implies reachable(g,roots,v) by {
+        roots_reachable(g,roots,v);
+    }
+}
+
+// rest denotes the remaining stack *after* pop. A duplicate of v may
+// still be in rest. New sources go into the frontier until their own pop.
+spec fn step(g:Store,s:State,rest:ISet<Vertex>,v:Vertex) -> State {
+    if s.seen.contains(v) {
+        State{seen:s.seen, pending:rest, assumptions:s.assumptions}
+    } else {
+        let seen=s.seen.insert(v);
+        match v {
+            Vertex::Term(h) => State{seen, pending:rest.union(walked_edges(g.arena[h])), assumptions:s.assumptions},
+            Vertex::Decl(index) => if (index as int) < g.signature.len() {
+                let d=g.signature[index as int];
+                State {seen, pending:rest.union(traversed_declaration(d)),
+                    assumptions:if opaque_ordinal(d) {s.assumptions.insert(index)} else {s.assumptions}}
+            } else {
+                State{seen, pending:rest, assumptions:s.assumptions}
+            }
+        }
+    }
+}
+
+// The Rust routine has two visited sets and two stacks. Constant references
+// wait in a local set until the outer loop extends the declaration stack.
+// scheduled holds outstanding collect calls (input roots, or type and body).
+struct Queues {
+    seen_terms:ISet<TermHandle>, visited:ISet<u32>, pending:ISet<TermHandle>, worklist:ISet<u32>,
+    scheduled:ISet<TermHandle>, referenced:ISet<u32>, assumptions:ISet<u32>
+}
+spec fn project(q:Queues) -> State {
+    State {
+        seen:ISet::new(|v:Vertex| match v {
+            Vertex::Term(h) => q.seen_terms.contains(h), Vertex::Decl(i) => q.visited.contains(i)
+        }),
+        pending:ISet::new(|v:Vertex| match v {
+            Vertex::Term(h) => q.pending.contains(h) || q.scheduled.contains(h),
+            Vertex::Decl(i) => q.worklist.contains(i) || q.referenced.contains(i)
+        }),
+        assumptions:q.assumptions
+    }
+}
+spec fn queue_term(g:Store, q:Queues, rest:ISet<TermHandle>, h:TermHandle) -> Queues {
+    let popped = Queues{pending:rest, ..q};
+    if q.seen_terms.contains(h) { popped } else {
+        let seen = Queues{seen_terms:q.seen_terms.insert(h), ..popped};
+        match g.arena[h] {
+            Term::Constant{declaration,..} => Queues{referenced:q.referenced.insert(declaration), ..seen},
+            n => Queues{pending:rest.union(ISet::new(|k:TermHandle| walked_edges(n).contains(Vertex::Term(k)))), ..seen}
+        }
+    }
+}
+spec fn queue_decl(g:Store, q:Queues, rest:ISet<u32>, index:u32) -> Queues {
+    let popped=Queues{worklist:rest,..q};
+    if q.visited.contains(index) { popped } else {
+        let seen=Queues{visited:q.visited.insert(index),..popped};
+        if index as int >= g.signature.len() { seen } else {
+            let d=g.signature[index as int];
+            Queues{scheduled: q.scheduled.union(ISet::new(|h:TermHandle| traversed_declaration(d).contains(Vertex::Term(h)))),
+                assumptions: if opaque_ordinal(d) { q.assumptions.insert(index) } else { q.assumptions },
+                ..seen}
+        }
+    }
+}
+// Each lemma below talks about the two distinct queue locations changed
+// by the source, so ignoring a reference accumulated in out loses coverage.
+proof fn after_term_pop(g:Store, q:Queues, rest:ISet<TermHandle>, h:TermHandle)
+    requires q.pending =~= rest.insert(h), g.arena.dom().contains(h)
+    ensures ({
+        let remaining=project(Queues{pending:rest,..q}).pending;
+        let a=project(queue_term(g,q,rest,h));
+        let b=step(g,project(q),remaining,Vertex::Term(h));
+        &&& project(q).pending =~= remaining.insert(Vertex::Term(h))
+        &&& a.seen =~= b.seen &&& a.pending =~= b.pending &&& a.assumptions =~= b.assumptions
+    })
+{
+    match g.arena[h] { @@QUEUE_CASES@@ }
+}
+proof fn after_decl_pop(g:Store,q:Queues,rest:ISet<u32>,i:u32)
+    requires q.worklist =~= rest.insert(i)
+    ensures ({
+        let remaining=project(Queues{worklist:rest,..q}).pending;
+        let a=project(queue_decl(g,q,rest,i));
+        let b=step(g,project(q),remaining,Vertex::Decl(i));
+        &&& project(q).pending =~= remaining.insert(Vertex::Decl(i))
+        &&& a.seen =~= b.seen &&& a.pending =~= b.pending &&& a.assumptions =~= b.assumptions
+    })
+{
+    if (i as int) < g.signature.len() { match g.signature[i as int].body { None => {}, Some(_) => {} } }
+}
+proof fn start_collect(q:Queues, h:TermHandle, waiting:ISet<TermHandle>)
+    requires q.scheduled =~= waiting.insert(h)
+    ensures project(Queues{scheduled:waiting, pending:q.pending.insert(h), ..q}) == project(q)
+{
+    let changed=Queues{scheduled:waiting,pending:q.pending.insert(h),..q};
+    assert(project(changed).pending =~= project(q).pending);
+}
+proof fn flush_collected_declarations(q:Queues)
+    ensures project(flushed(q)) == project(q)
+{
+    assert(project(flushed(q)).pending =~= project(q).pending);
+}
+spec fn flushed(q:Queues) -> Queues {
+    Queues{referenced:ISet::empty(),worklist:@@FLUSH@@,..q}
+}
+proof fn preserves(g:Store, roots:ISet<Vertex>, s:State, rest:ISet<Vertex>, v:Vertex)
+    requires well_formed_graph(g), frontier_ok(g,roots,s), s.pending =~= rest.insert(v)
+    ensures frontier_ok(g,roots,step(g,s,rest,v))
+{
+    let after=step(g,s,rest,v);
+    let before=s.seen.union(s.pending);
+    let covered=after.seen.union(after.pending);
+    assert(before.contains(v));
+    if s.seen.contains(v) {
+        assert(covered =~= before);
+    } else {
+        match v {
+            Vertex::Term(h) => { term_correspondence(g.arena[h]); }
+            Vertex::Decl(i) => {
+                if (i as int) < g.signature.len() {
+                    let d=g.signature[i as int];
+                    assert(traversed_declaration(d) =~= formation_edges(d)) by { match d.body { None => {}, Some(_) => {} } }
+                }
+            }
+        }
+        assert(after.pending =~= rest.union(edges(g,v)));
+        assert(covered =~= before.union(edges(g,v)));
+        assert forall|x:Vertex| #[trigger] covered.contains(x) implies valid_vertex(g,x) && reachable(g,roots,x) by {
+            if !before.contains(x) { edge_reachable(g,roots,v,x); }
+        }
+        assert forall|x:Vertex| after.seen.contains(x) implies #[trigger] edges(g,x).subset_of(covered) by {
+            if x != v { assert(edges(g,x).subset_of(before)); }
+        }
+        assert(exact_assumptions(g,after));
+    }
+}
+
+proof fn finished(g:Store, roots:ISet<Vertex>, s:State)
+    requires frontier_ok(g,roots,s), s.pending.is_empty()
+    ensures forall|i:u32| #[trigger] s.assumptions.contains(i) == (reachable(g,roots,Vertex::Decl(i)) && granted(g,i))
+{
+    assert(s.seen.union(s.pending) =~= s.seen);
+    assert(closed(g,s.seen));
+    assert forall|i:u32| #[trigger] reachable(g,roots,Vertex::Decl(i)) implies s.seen.contains(Vertex::Decl(i)) by {
+        assert(roots.subset_of(s.seen));
+    }
+}
+
+enum Event {
+    Start(TermHandle, ISet<TermHandle>), TermPop(TermHandle, ISet<TermHandle>),
+    DeclPop(u32, ISet<u32>), Flush,
+}
+spec fn legal(q:Queues,e:Event) -> bool {
+    match e {
+        Event::Start(h,w) => q.scheduled =~= w.insert(h),
+        Event::TermPop(h,r) => q.pending =~= r.insert(h),
+        Event::DeclPop(i,r) => q.worklist =~= r.insert(i),
+        Event::Flush => true,
+    }
+}
+spec fn execute(g:Store,q:Queues,e:Event) -> Queues {
+    match e {
+        Event::Start(h,w) => Queues{scheduled:w,pending:q.pending.insert(h),..q},
+        Event::TermPop(h,r) => queue_term(g,q,r,h),
+        Event::DeclPop(i,r) => queue_decl(g,q,r,i),
+        Event::Flush => flushed(q),
+    }
+}
+proof fn event_preserves(g:Store,roots:ISet<Vertex>,q:Queues,e:Event)
+    requires well_formed_graph(g), frontier_ok(g,roots,project(q)), legal(q,e)
+    ensures frontier_ok(g,roots,project(execute(g,q,e)))
+{
+    match e {
+        Event::Start(h,w) => { start_collect(q,h,w); }
+        Event::Flush => { flush_collected_declarations(q); }
+        Event::TermPop(h,r) => {
+            let v=Vertex::Term(h);
+            let remaining=project(Queues{pending:r,..q}).pending;
+            assert(project(q).seen.union(project(q).pending).contains(v));
+            after_term_pop(g,q,r,h);
+            preserves(g,roots,project(q),remaining,v);
+        }
+        Event::DeclPop(i,r) => {
+            let remaining=project(Queues{worklist:r,..q}).pending;
+            after_decl_pop(g,q,r,i);
+            preserves(g,roots,project(q),remaining,Vertex::Decl(i));
+        }
+    }
+}
+spec fn run(g:Store,q:Queues,events:Seq<Event>) -> Queues
+    decreases events.len()
+{
+    if events.len() == 0 { q } else { run(g,execute(g,q,events[0]),events.drop_first()) }
+}
+spec fn legal_trace(g:Store,q:Queues,events:Seq<Event>) -> bool
+    decreases events.len()
+{
+    events.len() == 0 || (legal(q,events[0]) && legal_trace(g,execute(g,q,events[0]),events.drop_first()))
+}
+proof fn trace_preserves(g:Store,roots:ISet<Vertex>,q:Queues,events:Seq<Event>)
+    requires well_formed_graph(g), frontier_ok(g,roots,project(q)), legal_trace(g,q,events)
+    ensures frontier_ok(g,roots,project(run(g,q,events)))
+    decreases events.len()
+{
+    if events.len() > 0 {
+        event_preserves(g,roots,q,events[0]);
+        trace_preserves(g,roots,execute(g,q,events[0]),events.drop_first());
+    }
+}
+spec fn root_terms(context:Seq<TermHandle>, term:TermHandle, expected:TermHandle) -> ISet<TermHandle> {
+    let from_context=ISet::new(|h| context.contains(h));
+    @@ROOT_SET@@
+}
+spec fn fresh(roots:ISet<TermHandle>) -> Queues {
+    Queues{seen_terms:ISet::empty(), visited:ISet::empty(), pending:ISet::empty(), worklist:ISet::empty(),
+           scheduled:roots, referenced:ISet::empty(), assumptions:ISet::empty()}
+}
+spec fn expected_roots(ctx:Seq<TermHandle>,term:TermHandle,expected:TermHandle) -> ISet<Vertex> {
+    ISet::new(|v:Vertex| match v {
+        Vertex::Term(h) => ctx.contains(h) || h == term || h == expected,
+        Vertex::Decl(_) => false,
+    })
+}
+proof fn certificate_trace(g:Store,ctx:Seq<TermHandle>,term:TermHandle,expected:TermHandle,events:Seq<Event>)
+    requires well_formed_graph(g),
+        forall|v:Vertex| #[trigger] expected_roots(ctx,term,expected).contains(v) ==> valid_vertex(g,v),
+        legal_trace(g,fresh(root_terms(ctx,term,expected)),events),
+        project(run(g,fresh(root_terms(ctx,term,expected)),events)).pending.is_empty(),
+    ensures forall|i:u32| #[trigger] run(g,fresh(root_terms(ctx,term,expected)),events).assumptions.contains(i) ==
+        (by_path(g,expected_roots(ctx,term,expected),Vertex::Decl(i)) && granted(g,i))
+{
+    let roots=expected_roots(ctx,term,expected);
+    let start=fresh(root_terms(ctx,term,expected));
+    assert(project(start).pending =~= roots);
+    assert(project(start).seen =~= ISet::empty());
+    initial(g,roots);
+    assert(project(start) == State{seen:ISet::empty(),pending:roots,assumptions:ISet::empty()});
+    trace_preserves(g,roots,start,events);
+    let result=run(g,start,events);
+    finished(g,roots,project(result));
+    assert forall|i:u32| #[trigger] result.assumptions.contains(i) == (by_path(g,roots,Vertex::Decl(i)) && granted(g,i)) by {
+        reachable_iff_path(g,roots,Vertex::Decl(i));
+        assert(project(result).assumptions.contains(i) == (reachable(g,roots,Vertex::Decl(i)) && granted(g,i)));
+    }
+}
+}
