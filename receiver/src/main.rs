@@ -1,3 +1,4 @@
+mod integer_theory;
 mod statements;
 
 use statements::{Contract, Port};
@@ -5,7 +6,7 @@ use std::error::Error;
 use std::path::Path;
 
 use mathematical_kernel::{
-    Budget, CoreError, MathematicalCertificate, Term, TermArena, TermHandle,
+    Budget, CoreError, MathematicalCertificate, TermArena, TermHandle,
     certificate_assumption_closure, verify_mathematical_certificate,
 };
 use proof_admission::{BoundedImplicationType, denote_bounded_implication_type};
@@ -28,23 +29,16 @@ fn expected_type(contract: &Contract, statement: &Proposition) -> Result<Bounded
     )
     .map_err(|e| format!("cannot form the independent receiver goal: {e:?}").into())
 }
-// The input here is a small, locally constructed, closed type. In particular
-// its constants must not refer to declarations in the sender's signature.
-fn import_closed_type(src: &TermArena, id: TermHandle, dst: &mut TermArena) -> Result<TermHandle> {
+// Only the small, independently constructed wrong goal is copied. If it
+// references a declaration, the caller has verified its signature prefix.
+fn import_type(src: &TermArena, id: TermHandle, dst: &mut TermArena) -> TermHandle {
     let node = src.get(id);
-    if matches!(node, Term::Constant { .. }) {
-        return Err(
-            "the receiver's independently constructed type unexpectedly depends on a declaration"
-                .into(),
-        );
-    }
     let children = node
         .children()
-        .map(|id| import_closed_type(src, id, dst))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(dst.insert(node.rebuilt(&children)))
+        .map(|id| import_type(src, id, dst))
+        .collect::<Vec<_>>();
+    dst.insert(node.rebuilt(&children))
 }
-
 fn replay(port: Port, path: &Path) -> Result<()> {
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path)?)?;
     let module = artifact.semantic_module();
@@ -57,8 +51,12 @@ fn replay(port: Port, path: &Path) -> Result<()> {
         replay_citation(module, citation, port, &expectation)?;
     }
     println!(
-        "{}: saved proof accepted with no axioms; same proof refused for {} (type mismatch)",
+        "{}: saved proof accepted with {}; same proof refused for {} (type mismatch)",
         port.name(),
+        match port {
+            Port::UInt64LeTrans => "five matched integer-theory assumptions",
+            _ => "no axioms",
+        },
         port.negative()
     );
     Ok(())
@@ -111,11 +109,15 @@ fn replay_citation(
         return Err("the named theorem has no saved proof term".into());
     };
     let mut proof = decode_mathematical_certificate(bytes)?;
-    if !proof.certificate.context.is_empty()
-        || proof.certificate.level_arity != 0
-        || !certificate_assumption_closure(&proof.arena, &proof.certificate).is_empty()
-    {
-        return Err("the saved theorem has unexpected free hypotheses or axioms".into());
+    if !proof.certificate.context.is_empty() || proof.certificate.level_arity != 0 {
+        return Err("the saved theorem has unexpected free hypotheses or level parameters".into());
+    }
+    match port {
+        Port::UInt64LeTrans => integer_theory::verify_order_signature(&mut proof, expectation)?,
+        _ if !certificate_assumption_closure(&proof.arena, &proof.certificate).is_empty() => {
+            return Err("the saved theorem has unexpected axioms".into());
+        }
+        _ => {}
     }
     let expected = expected_type(expectation, required)?;
     let receiver_key = theorem_implication_key(
@@ -133,11 +135,19 @@ fn replay_citation(
     verify_mathematical_certificate(&mut proof.arena, &proof.certificate, &mut Budget::default())
         .map_err(|e| format!("saved theorem failed kernel checking: {e:?}"))?;
 
-    let changed = expected_type(expectation, &expectation.false_goal)?;
-    if !changed.signature.is_empty() {
-        return Err("the independent false goal has unexpected declarations".into());
+    let mut changed = expected_type(expectation, &expectation.false_goal)?;
+    let changed_prefix = proof
+        .certificate
+        .signature
+        .get(..changed.signature.len())
+        .ok_or("the saved proof lacks the declarations of the independent false goal")?;
+    if !changed_prefix.is_empty()
+        && integer_theory::signature_bytes(&mut changed.arena, &changed.signature)?
+            != integer_theory::signature_bytes(&mut proof.arena, changed_prefix)?
+    {
+        return Err("the independent false goal uses a different signature prefix".into());
     }
-    proof.certificate.expected = import_closed_type(&changed.arena, changed.ty, &mut proof.arena)?;
+    proof.certificate.expected = import_type(&changed.arena, changed.ty, &mut proof.arena);
     match verify_mathematical_certificate(
         &mut proof.arena,
         &proof.certificate,

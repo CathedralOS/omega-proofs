@@ -2,11 +2,12 @@
 
 This repository checks ports of upstream Lean theorems with a pinned Omega
 compiler. Each port pairs a valid theorem with a small source change that Omega
-must refuse. For three ports, a separate receiver also checks the proof saved in
+must refuse. For four ports, a separate receiver also checks the proof saved in
 Psi, Omega's portable program format.
 
 | Lean reference | Statement checked in Omega | Saved Psi proof |
 | --- | --- | --- |
+| [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
 | [Bool.and_comm](lean/BoolAndComm.lean) | [Swapping two Boolean operands preserves AND](proofs/Bool.and_comm/law.omg) | Replayed |
 | [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
@@ -31,6 +32,14 @@ and applicable Psi files and replay logs under a fresh `.out/verification-*/`
 directory. Each theorem's negative test runs on a separate copy of its source.
 
 ## What the tests distinguish
+
+**Integer order.** Removing either premise, reversing the conclusion or
+changing it to a strict inequality makes Omega refuse the theorem. The
+receiver reconstructs the expected transitivity rule and integer theory,
+checks which assumptions the saved proof uses, and asks the kernel to check
+that same proof at the reversed conclusion. The kernel rejects it. Omega
+uses five integer-theory assumptions. Lean reports `propext` for its
+upstream theorem. [Lean unsigned integer order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87)
 
 **Addition of natural numbers.** The Omega port defines zero, successor and
 addition on unbounded natural numbers. It follows Lean's induction on the

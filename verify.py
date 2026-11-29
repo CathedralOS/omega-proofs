@@ -35,6 +35,24 @@ class Port:
 
 PORTS = (
     Port(
+        "UInt64.le_trans", "UInt64LeTrans", "uint64LeTrans",
+        [
+            NegativeControl("ensures x <= z", "ensures x < z", (
+                "cannot prove ensures contract for exit from le_trans", "x < z.",
+            )),
+            NegativeControl("ensures x <= z", "ensures z <= x", (
+                "cannot prove ensures contract for exit from le_trans", "z <= x.",
+            )),
+            NegativeControl("requires x <= y", "", (
+                "cannot prove ensures contract for exit from le_trans", "x <= z.",
+            )),
+            NegativeControl("requires y <= z", "", (
+                "cannot prove ensures contract for exit from le_trans", "x <= z.",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+    ),
+    Port(
         "Nat.add_comm", "NatAddComm", "natAddComm",
         [
             NegativeControl("add(a, b), add(b, a)", "add(a, b), b", (

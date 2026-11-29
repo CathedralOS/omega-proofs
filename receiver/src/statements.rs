@@ -1,4 +1,4 @@
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType, ValueId};
 use terminal_codec::contract_forms::{RepeatedClauses, clauses, conjunction, equal};
 
 use crate::Result;
@@ -8,6 +8,7 @@ pub(crate) enum Port {
     AndComm,
     AndAssoc,
     EqTrans,
+    UInt64LeTrans,
 }
 
 pub(crate) struct Contract {
@@ -23,6 +24,7 @@ impl Port {
             "Bool.and_comm" => Ok(Self::AndComm),
             "Bool.and_assoc" => Ok(Self::AndAssoc),
             "Eq.trans.Bool" => Ok(Self::EqTrans),
+            "UInt64.le_trans" => Ok(Self::UInt64LeTrans),
             _ => Err(format!("unknown theorem {id:?}").into()),
         }
     }
@@ -32,6 +34,7 @@ impl Port {
             Self::AndComm => "Bool.and_comm",
             Self::AndAssoc => "Bool.and_assoc",
             Self::EqTrans => "Eq.trans.Bool",
+            Self::UInt64LeTrans => "UInt64.le_trans",
         }
     }
 
@@ -39,22 +42,41 @@ impl Port {
         match self {
             Self::AndComm | Self::AndAssoc => "the OR goal",
             Self::EqTrans => "the disequality goal",
+            Self::UInt64LeTrans => "the reversed-order goal",
         }
     }
 
     pub(crate) fn contract(self) -> Result<Contract> {
         let arity = match self {
             Self::AndComm => 2,
-            Self::AndAssoc | Self::EqTrans => 3,
+            Self::AndAssoc | Self::EqTrans | Self::UInt64LeTrans => 3,
+        };
+        let ty = match self {
+            Self::UInt64LeTrans => {
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+            }
+            _ => ScalarType::Boolean,
         };
         let subjects: Vec<_> = (1..=arity)
-            .map(|i| (ValueId::new(i).unwrap(), ScalarType::Boolean))
+            .map(|i| (ValueId::new(i).unwrap(), ty))
             .collect();
         let values: Vec<_> = subjects
             .iter()
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         let (premises, goal, false_goal) = match self {
+            Self::UInt64LeTrans => {
+                let [x, y, z] = values.as_slice() else {
+                    unreachable!()
+                };
+                let le =
+                    |a: &ScalarTerm, b: &ScalarTerm| Proposition::LessOrEqual(a.clone(), b.clone());
+                (
+                    clauses(vec![le(x, y), le(y, z)], RepeatedClauses::Refuse)?,
+                    le(x, z),
+                    le(z, x),
+                )
+            }
             Self::EqTrans => {
                 let [x, y, z] = values.as_slice() else {
                     unreachable!()
@@ -117,6 +139,16 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         match self {
+            Self::UInt64LeTrans => {
+                let [x, y, z] = vals.as_slice() else {
+                    return false;
+                };
+                let le = |p: &Proposition, x: &ScalarTerm, y: &ScalarTerm| matches!(p, Proposition::LessOrEqual(a,b) if a == x && b == y);
+                premises.len() == 2
+                    && premises.iter().any(|p| le(p, x, y))
+                    && premises.iter().any(|p| le(p, y, z))
+                    && le(goal, x, z)
+            }
             Self::EqTrans => {
                 let [x, y, z] = vals.as_slice() else {
                     return false;

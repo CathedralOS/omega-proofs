@@ -1,0 +1,4 @@
+public machine le_trans(x: u64, y: u64, z: u64)
+requires x <= y
+requires y <= z
+ensures x <= z {}
