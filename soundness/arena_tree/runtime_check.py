@@ -124,6 +124,27 @@ def fixture(output):
     )
 
 
+def check_iteration_bound(run):
+    ns = "Omega.Strengthening.Runtime.HeadMachine."
+    usual = ("propext", "Classical.choice", "Quot.sound")
+    bound = check_module(
+        run, "RuntimeHeadBound",
+        {
+            ns + "finite_returned": ("propext",),
+            **{ns + name: usual for name in (
+                "application_rank", "row_rank", "step_decreases", "evaluate_stable",
+                "evaluate_finishes", "normalize_finite_iff",
+            )},
+        },
+        CACHE,
+    )
+    reject_in_theorem(
+        run, bound, "OmitFinalHeadIteration",
+        "remainingWork ids q budget < fuel", "remainingWork ids q budget ≤ fuel",
+        "evaluate_stable",
+    )
+
+
 def check(lean, compiler, out, modules):
     run = module_runner(lean, out, modules)
     ns = "Omega.Strengthening.Runtime."
@@ -298,6 +319,7 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(
         run, machine, "ReturnNormalizerInput", "Returned read ds h head", "Returned read ds h h", "returned",
     )
+    check_iteration_bound(run)
     receiver = check_module(
         run, "RuntimeReceiver", {ns + "authorized_ordinary_writes": usual}, CACHE
     )
