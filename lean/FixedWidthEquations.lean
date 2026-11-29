@@ -56,8 +56,12 @@ private partial def expression (e carrier : Expr) (variables : Array Expr) (scal
 example (p q : Prop) [Decidable p] [Decidable q] : (¬p → ¬q) ↔ (q → p) := by
   by_cases hp : p <;> by_cases hq : q <;> simp [hp, hq]
 
-private def comparison (e carrier : Expr) (xs : Array Expr) (scalar : String) :
+private partial def comparison (e carrier : Expr) (xs : Array Expr) (scalar : String) :
     OptionT Term.TermElabM String := do
+  if e.isAppOfArity ``And 2 then
+    let a ← comparison e.getAppArgs[0]! carrier xs scalar
+    let b ← comparison e.getAppArgs[1]! carrier xs scalar
+    return s!"({a} && {b})"
   let op ← if e.isAppOfArity ``Eq 3 then pure "==" else if e.isAppOfArity ``Ne 3 then pure "!=" else failure
   guard (e.getAppArgs[0]! == carrier)
   return s!"({← expression e.getAppArgs[1]! carrier xs scalar} {op} {← expression e.getAppArgs[2]! carrier xs scalar})"
@@ -78,10 +82,12 @@ run_cmd do
           pure (← expression body.getAppArgs[1]! carrier xs scalar, ← expression body.getAppArgs[2]! carrier xs scalar)
         else if body.isAppOfArity ``Iff 2 then do
           pure (← comparison body.getAppArgs[0]! carrier xs scalar, ← comparison body.getAppArgs[1]! carrier xs scalar)
+        else if body.isAppOfArity ``Ne 3 then do
+          pure (← comparison body carrier xs scalar, "")
         else failure
       let axioms ← Lean.collectAxioms n
       return Json.mkObj [("name", toJson n.toString), ("scalar", toJson scalar),
-        ("form", toJson (if body.isAppOfArity ``Iff 2 then "equivalence" else "equation")),
+        ("form", toJson (if body.isAppOfArity ``Iff 2 then "equivalence" else if body.isAppOfArity ``Ne 3 then "disequality" else "equation")),
         ("arity", toJson xs.size), ("left", toJson left), ("right", toJson right),
         ("axioms", toJson (axioms.map Name.toString))]
     if let some row := row then liftIO <| IO.println row.compress

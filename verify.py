@@ -2191,6 +2191,22 @@ def fixed_width_bitwise_ports():
     ))
 
 
+def fixed_width_bitwise_extrema_ports():
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar in ((f"Int{width}", f"i{width}"), (f"UInt{width}", f"u{width}")):
+            for theorem, form, axioms in (
+                ("and_eq_neg_one_iff", "equivalence", ("propext", "Classical.choice", "Quot.sound")),
+                ("or_eq_zero_iff", "equivalence", ("propext", "Quot.sound")),
+                ("not_ne_self", "disequality", ("propext", "Classical.choice", "Quot.sound")),
+                ("ne_not_self", "disequality", ("propext", "Classical.choice", "Quot.sound")),
+                ("zero_ne_one", "disequality", ("propext",)),
+            ):
+                yield Port(f"{carrier}.{theorem}", "FixedWidthEquations", theorem, [], replay=False,
+                           source_directory="FixedWidth.bitwise", source_name=f"{scalar}_extrema.omg",
+                           source_dependencies=(f"{scalar}.omg",), axiom_dependencies=axioms,
+                           compiled_integer_form=form)
+
+
 def fixed_width_equation_ports(directory, common, signed, unsigned):
     for width in INTEGER_WIDTHS:
         for carrier, scalar, extra in ((f"Int{width}", f"i{width}", signed),
@@ -2229,6 +2245,14 @@ def check_integer_statement(port, report, source):
         raise RuntimeError(f"Lean statement has unexpected form for {port.name}")
     if port.compiled_integer_form == "equivalence":
         return check_cancellation_directions(port, row, source)
+    if port.compiled_integer_form == "disequality":
+        parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
+        prefix = f"public machine {port.lean_theorem}({parameters})\nensures "
+        header = prefix + row["left"]
+        if source.count(header + "\n{") != 1:
+            raise RuntimeError(f"Omega disequality differs from Lean for {port.name}")
+        return [NegativeControl(header, prefix + "!" + row["left"],
+                                (f"cannot prove ensures contract for exit from {port.lean_theorem}",))]
     if port.source_name != f"{scalar}.omg":
         raise RuntimeError(f"Omega carrier differs from Lean for {port.name}")
     parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
@@ -3013,6 +3037,7 @@ PORTS = (
     *fixed_width_bound_ports(),
     *fixed_width_ring_ports(),
     *fixed_width_bitwise_ports(),
+    *fixed_width_bitwise_extrema_ports(),
     *fixed_width_cancellation_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
