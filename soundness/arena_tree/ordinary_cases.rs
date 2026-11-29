@@ -515,7 +515,83 @@ fn open_comparison_case() {
 
 mod pi_comparison;
 
+// Reusing the same literal across a binder needs one successor allocation.
+// A second live handle with the same literal needs its own inference entry.
+fn cached_leaf_case() {
+    let mut arena = TermArena::new();
+    let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let same_sort = arena.insert(arena.get(u));
+    let mut infer_lambda = |domain, body, context: &Context, allocations| {
+        let term = arena.insert(Term::Lambda { domain, body });
+        let before = arena.len();
+        let returned = infer_type(&mut arena, context, term, &mut Budget::default()).unwrap();
+        assert_eq!(arena.len() - before, allocations);
+        let Term::Pi {
+            domain: actual,
+            codomain,
+        } = arena.get(returned)
+        else {
+            panic!("expected a function type")
+        };
+        assert_eq!(actual, domain);
+        (term, returned, codomain)
+    };
+    let (shared, inferred, successor) = infer_lambda(u, u, &Context::empty(), 2);
+    let (distinct, second, separate) = infer_lambda(u, same_sort, &Context::empty(), 3);
+    assert_ne!(successor, separate);
+    assert!(arena.structurally_equal(successor, separate));
+    let named_body = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: vec![],
+    });
+    let alias = arena.insert(Term::Constant {
+        declaration: 1,
+        levels: vec![],
+    });
+    let declarations = [
+        Declaration::assumption(0, u),
+        Declaration::definition(0, u, named_body),
+    ];
+    let signature = check_signature(&mut arena, &declarations, &mut Budget::default()).unwrap();
+    let context = Context::empty().with_signature(signature);
+    let named = arena.insert(Term::Lambda {
+        domain: alias,
+        body: alias,
+    });
+    let before = arena.len();
+    let ty = infer_type(&mut arena, &context, named, &mut Budget::default()).unwrap();
+    assert_eq!(arena.len() - before, 1);
+    assert!(
+        matches!(arena.get(ty),Term::Pi { domain, codomain } if domain == alias && codomain == u)
+    );
+    let error = mathematical_kernel::check_type(
+        &mut arena,
+        &context,
+        alias,
+        named_body,
+        &mut Budget::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { expected, .. } if expected == named_body));
+    println!("physical case leafcache");
+    let mut seen = Vec::new();
+    for root in [shared, inferred, distinct, second, named, ty, named_body] {
+        emit(&arena, root, &mut seen);
+    }
+    emit_declarations(&declarations);
+    println!(
+        "physical roots {} {} {} {} {} {}",
+        key(u),
+        key(same_sort),
+        key(successor),
+        key(separate),
+        key(alias),
+        key(named_body)
+    );
+}
+
 fn main() {
+    cached_leaf_case();
     variable_writer_case();
     pi_comparison::run();
     open_comparison_case();

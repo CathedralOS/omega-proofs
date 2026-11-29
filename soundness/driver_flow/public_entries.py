@@ -172,6 +172,8 @@ def check(run, compiler, directory, mir):
             **{
                 ns + name: usual
                 for name in (
+                    "leaf_return",
+                    "leaf_miss_then_hit",
                     "inferred_type",
                     "body_checked",
                     "public_inference",
@@ -181,6 +183,14 @@ def check(run, compiler, directory, mir):
             },
         },
         directory,
+    )
+    reject_in_theorem(
+        run,
+        proof,
+        "ReturnHitSubject",
+        "⟨.inferred out,[],table⟩ []",
+        "⟨.inferred b.term,[],table⟩ []",
+        "leaf_miss_then_hit",
     )
     reject_in_theorem(
         run,

@@ -94,6 +94,16 @@ private theorem map_length {f : α → Option β} {xs : List α} {ys : List β} 
     obtain ⟨_,_,_,tail,rfl⟩ := mapped
     simp [ih tail]
 
+theorem projected_entry {i : Nat} {e : DeclarationEntry} (packed : projectDeclarations v actual = some ds) (hit : actual[i]? = some e) :
+    ∃ r : DeclRow (Fin ids.length), ds[i]? = some r ∧ ids[r.type.val] = e.type := by
+  obtain ⟨mapped,_⟩ := projected_declarations packed
+  have slot := row_at _ mapped i
+  have inRange : i < ds.length := by
+    rw [← map_length mapped]
+    exact List.getElem?_eq_some_iff.mp hit |>.choose
+  rw [hit,List.getElem?_eq_getElem inRange] at slot
+  exact ⟨ds[i],List.getElem?_eq_getElem inRange,(numberDecl_fields slot).2.2.1⟩
+
 theorem signature_readback (ok : reindex read ids = some v) (actual : List DeclarationEntry)
     (numbered : projectDeclarations v actual = some ds) (i : Nat) (d : Decl) :
     signature (v.graph ds) i = some d ↔
