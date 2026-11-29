@@ -1,0 +1,9 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+
+let map_some_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(
+        |opt|::map::<A, B>(f, |opt|::some::<A>(a)), |opt|::some::<B>(f(a)));
+
+public machine map_some<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures map_some_statement::<A, B>(a) {}

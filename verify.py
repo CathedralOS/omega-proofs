@@ -166,6 +166,27 @@ PORTS = (
         ],
     ),
     Port(
+        "Option.map_none", "OptionMap", "optionMapNone",
+        [NegativeControl(
+            "(f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(\n"
+            "        |opt|::map::<A, B>(f, |opt|::none::<A>()), |opt|::none::<B>());",
+            "(x: |opt|::Option<A>) -> (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(\n"
+            "        |opt|::map::<A, B>(f, x), |opt|::none::<B>());",
+            ("cannot prove ensures contract for `map_none`", "no available equality proves the stated Identity"),
+        )],
+        source_directory="Option.map_equations", source_name="map_none.omg",
+        source_dependencies=("definitions.omg",), replay=False,
+    ),
+    Port(
+        "Option.map_some", "OptionMap", "optionMapSome",
+        [NegativeControl(
+            "|opt|::some::<B>(f(a)));", "|opt|::none::<B>());",
+            ("cannot prove ensures contract for `map_some`", "no available equality proves the stated Identity"),
+        )],
+        source_directory="Option.map_equations", source_name="map_some.omg",
+        source_dependencies=("definitions.omg",), replay=False,
+    ),
+    Port(
         "Option.map_map", "OptionMap", "optionMapMap",
         [
             NegativeControl(

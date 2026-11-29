@@ -1,0 +1,9 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+
+let map_none_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> |proof|::Identity::<|opt|::Option<B>>(
+        |opt|::map::<A, B>(f, |opt|::none::<A>()), |opt|::none::<B>());
+
+public machine map_none<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>()
+ensures map_none_statement::<A, B>() {}
