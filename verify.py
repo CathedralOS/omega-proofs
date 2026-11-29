@@ -1153,6 +1153,51 @@ def fixed_width_comparison_ports():
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
 
 
+def fixed_width_bound_ports():
+    # The Lean file checks each signed minimum and maximum against its decimal literal.
+    for width in INTEGER_WIDTHS:
+        low = -(1 << (width - 1))
+        high = (1 << (width - 1)) - 1
+        carrier = f"Int{width}"
+        minimum, maximum = f"{carrier}.minValue", f"{carrier}.maxValue"
+        signed = (
+            ("minValue_le", f"{minimum} ≤ a", f"{low} <= a", (f"{low} < a",)),
+            ("le_maxValue", f"a ≤ {maximum}", f"a <= {high}", (f"a < {high}",)),
+            ("not_lt_minValue", f"¬a < {minimum}", f"!(a < {low})", (f"!(a <= {low})",)),
+            ("not_maxValue_lt", f"¬{maximum} < a", f"!({high} < a)", (f"!({high} <= a)",)),
+            ("le_minValue_iff", f"a ≤ {minimum} ↔ a = {minimum}",
+             f"(a <= {low}) == (a == {low})",
+             (f"(a < {low}) == (a == {low})", f"(a <= {low}) == (a != {low})")),
+            ("maxValue_le_iff", f"{maximum} ≤ a ↔ a = {maximum}",
+             f"({high} <= a) == (a == {high})",
+             (f"({high} < a) == (a == {high})", f"({high} <= a) == (a != {high})")),
+        )
+        unsigned = (
+            ("zero_le", "0 ≤ a", "0 <= a", ("0 < a",)),
+            ("not_lt_zero", "¬a < 0", "!(a < 0)", ("!(a <= 0)",)),
+            ("lt_one_iff", "a < 1 ↔ a = 0", "(a < 1) == (a == 0)",
+             ("(a <= 1) == (a == 0)", "(a < 1) == (a != 0)")),
+            ("le_zero_iff", "a ≤ 0 ↔ a = 0", "(a <= 0) == (a == 0)",
+             ("(a < 0) == (a == 0)", "(a <= 0) == (a != 0)")),
+            ("pos_iff_ne_zero", "0 < a ↔ a ≠ 0", "(0 < a) == (a != 0)",
+             ("(0 <= a) == (a != 0)", "(0 < a) == (a == 0)")),
+        )
+        for owner, scalar, laws in ((carrier, f"i{width}", signed), (f"UInt{width}", f"u{width}", unsigned)):
+            for name, proposition, conclusion, false_conclusions in laws:
+                binder = f"(a : {owner})" if name in ("le_maxValue", "minValue_le") else f"{{a : {owner}}}"
+                header = f"public machine {name}(a: {scalar})\nensures "
+                diagnostic = (f"cannot prove ensures contract for exit from {name}",)
+                controls = [NegativeControl(header + conclusion, header + wrong, diagnostic)
+                            for wrong in false_conclusions]
+                axioms = ("propext", "Classical.choice", "Quot.sound") if owner == carrier else ("propext",)
+                if name == "lt_one_iff":
+                    axioms = ("propext", "Quot.sound")
+                declaration = f"{owner}.{name}"
+                yield Port(declaration, "FixedWidthBounds", declaration, controls, source_name=f"{scalar}.omg",
+                           source_directory="FixedWidth.bounds", lean_type=f"∀ {binder}, {proposition}",
+                           axiom_dependencies=axioms, replay=False)
+
+
 def integer_order_ports(theorem, relation, suffix):
     conclusion = f"ensures x {relation} z"
     reversed_goal = f"ensures z {relation} x"
@@ -1821,6 +1866,7 @@ PORTS = (
         "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
     *fixed_width_comparison_ports(),
+    *fixed_width_bound_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(

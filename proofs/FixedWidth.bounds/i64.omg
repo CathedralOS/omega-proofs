@@ -1,0 +1,27 @@
+public machine minValue_le(a: i64)
+ensures -9223372036854775808 <= a
+{}
+
+public machine le_maxValue(a: i64)
+ensures a <= 9223372036854775807
+{}
+
+public machine not_lt_minValue(a: i64)
+ensures !(a < -9223372036854775808)
+{}
+
+public machine not_maxValue_lt(a: i64)
+ensures !(9223372036854775807 < a)
+{}
+
+public machine le_minValue_iff(a: i64)
+ensures (a <= -9223372036854775808) == (a == -9223372036854775808)
+{
+    transition { a == -9223372036854775808 -> {}, _ -> {} }
+}
+
+public machine maxValue_le_iff(a: i64)
+ensures (9223372036854775807 <= a) == (a == 9223372036854775807)
+{
+    transition { a == 9223372036854775807 -> {}, _ -> {} }
+}

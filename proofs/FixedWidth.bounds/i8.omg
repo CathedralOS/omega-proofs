@@ -1,0 +1,27 @@
+public machine minValue_le(a: i8)
+ensures -128 <= a
+{}
+
+public machine le_maxValue(a: i8)
+ensures a <= 127
+{}
+
+public machine not_lt_minValue(a: i8)
+ensures !(a < -128)
+{}
+
+public machine not_maxValue_lt(a: i8)
+ensures !(127 < a)
+{}
+
+public machine le_minValue_iff(a: i8)
+ensures (a <= -128) == (a == -128)
+{
+    transition { a == -128 -> {}, _ -> {} }
+}
+
+public machine maxValue_le_iff(a: i8)
+ensures (127 <= a) == (a == 127)
+{
+    transition { a == 127 -> {}, _ -> {} }
+}
