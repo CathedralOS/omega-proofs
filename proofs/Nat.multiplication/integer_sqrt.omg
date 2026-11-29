@@ -1,0 +1,243 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+
+machine next(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::Nat::Succ { prev: n }) }
+}
+
+machine one() -> |nat|::Nat
+{
+    transition { _ -> (next(|nat|::Nat::Zero)) }
+}
+
+machine choose(tag: |nat|::Nat, at_zero: |nat|::Nat, at_succ: |nat|::Nat) -> |nat|::Nat
+{
+    transition tag {
+        |nat|::Nat::Zero -> (at_zero),
+        |nat|::Nat::Succ { prev } -> (at_succ)
+    }
+}
+
+machine twice(k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::add(k, k)) }
+}
+
+machine tick(field: |nat|::Nat, root: |nat|::Nat, gap: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (choose(field, choose(gap, next(root), root), choose(gap, twice(next(root)), |difference|::pred(gap)))) }
+}
+
+// Field zero is the floor square root. Field one counts the remaining steps before the next square.
+
+machine state(n: |nat|::Nat, field: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (tick(field, state(prev, |nat|::Nat::Zero), state(prev, one())))
+    }
+}
+
+machine root(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (state(n, |nat|::Nat::Zero)) }
+}
+
+machine gap(n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (state(n, one())) }
+}
+
+machine square(k: |nat|::Nat) -> |nat|::Nat
+terminates by k
+{
+    transition k {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (|nat|::add(square(prev), next(twice(prev))))
+    }
+}
+
+machine step_before_square(n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(root(n), k),
+        |proof|::Identity::<|nat|::Nat>(gap(n), next(g))
+ensures |proof|::Identity::<|nat|::Nat>(root(next(n)), k),
+        |proof|::Identity::<|nat|::Nat>(gap(next(n)), g)
+{}
+
+machine step_at_square(n: |nat|::Nat, k: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(root(n), k),
+        |proof|::Identity::<|nat|::Nat>(gap(n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(root(next(n)), next(k)),
+        |proof|::Identity::<|nat|::Nat>(gap(next(n)), twice(next(k)))
+{}
+
+machine stay_in_square(n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat, t: |nat|::Nat)
+terminates by t
+requires |proof|::Identity::<|nat|::Nat>(root(n), k),
+        |proof|::Identity::<|nat|::Nat>(gap(n), |nat|::add(g, t))
+ensures |proof|::Identity::<|nat|::Nat>(root(|nat|::add(n, t)), k),
+        |proof|::Identity::<|nat|::Nat>(gap(|nat|::add(n, t)), g)
+{
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(n, k, g, prev)
+    }
+    machine step(n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat, t: |nat|::Nat) {
+        step_before_square(n, k, |nat|::add(g, t));
+        stay_in_square(next(n), k, g, t);
+        |nat|::succ_add(n, t);
+    }
+}
+
+machine root_or_gap(n: |nat|::Nat, field: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(state(n, field), choose(field, root(n), gap(n)))
+{
+    transition n {
+        |nat|::Nat::Zero -> at_zero(field),
+        |nat|::Nat::Succ { prev } -> at_succ(prev, field)
+    }
+    machine at_zero(field: |nat|::Nat) {
+    transition field {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine at_succ(p: |nat|::Nat, field: |nat|::Nat) {
+    transition field {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+machine cross_square(n: |nat|::Nat, k: |nat|::Nat, g: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(root(n), k),
+        |proof|::Identity::<|nat|::Nat>(gap(n), g)
+ensures |proof|::Identity::<|nat|::Nat>(root(|nat|::add(n, next(g))), next(k)),
+        |proof|::Identity::<|nat|::Nat>(gap(|nat|::add(n, next(g))), twice(next(k)))
+{
+    |nat|::zero_add(g);
+    stay_in_square(n, k, |nat|::Nat::Zero, g);
+    step_at_square(|nat|::add(n, g), k);
+}
+
+machine square_state(k: |nat|::Nat, field: |nat|::Nat)
+terminates by k
+ensures |proof|::Identity::<|nat|::Nat>(state(square(k), field), choose(field, k, twice(k)))
+{
+    transition k {
+        |nat|::Nat::Zero -> at_zero(field),
+        |nat|::Nat::Succ { prev } -> step(prev, field)
+    }
+    machine at_zero(field: |nat|::Nat) {
+    transition field {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine step(k: |nat|::Nat, field: |nat|::Nat) {
+        square_state(k, |nat|::Nat::Zero);
+        square_state(k, one());
+        cross_square(square(k), k, twice(k));
+        root_or_gap(square(next(k)), field);
+    }
+}
+
+machine square_product_step(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(next(k), next(k)), |nat|::add(|nat|::mul(k, k), next(twice(k))))
+{
+    |nat|::succ_mul(k, k);
+    |nat|::add_assoc(|nat|::mul(k, k), k, k);
+}
+
+machine square_is_product(k: |nat|::Nat)
+terminates by k
+ensures |proof|::Identity::<|nat|::Nat>(square(k), |nat|::mul(k, k))
+{
+    transition k {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine step(k: |nat|::Nat) {
+        square_is_product(k);
+        square_product_step(k);
+    }
+}
+
+// A signed magnitude uses tag zero for a nonnegative integer. Both signs of zero are allowed.
+
+machine pos(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (choose(s, n, |nat|::Nat::Zero)) }
+}
+
+machine neg(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (choose(s, |nat|::Nat::Zero, n)) }
+}
+
+machine isqrt(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (root(pos(s, n))) }
+}
+
+machine square_value(s: |nat|::Nat, k: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::mul(k, k)) }
+}
+
+machine root_of_product(k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(root(|nat|::mul(k, k)), k)
+{
+    square_state(k, |nat|::Nat::Zero);
+    square_is_product(k);
+}
+
+public machine sqrt_square(s: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(isqrt(|nat|::Nat::Zero, square_value(s, k)), k)
+{
+    root_of_product(k);
+}
+
+public machine definition(s: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(isqrt(s, n), root(pos(s, n)))
+{}
+
+public machine nonnegative(s: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(neg(|nat|::Nat::Zero, isqrt(s, n)), |nat|::Nat::Zero)
+{}
+
+public machine nat_cast(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(isqrt(|nat|::Nat::Zero, n), root(n))
+{}
+
+machine root_at_equal(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(root(a), root(b))
+{}
+
+machine same_square(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, a), |nat|::mul(b, b))
+{}
+
+public machine canonical_root(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, k: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(square_value(t, k), pos(s, n)),
+        |proof|::Identity::<|nat|::Nat>(neg(s, n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(isqrt(s, n), isqrt(s, n)), pos(s, n)),
+        |proof|::Identity::<|nat|::Nat>(neg(s, n), |nat|::Nat::Zero)
+{
+    root_at_equal(pos(s, n), square_value(t, k));
+    root_of_product(k);
+    same_square(isqrt(s, n), k);
+}
+
+public machine square_witness(s: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::mul(isqrt(s, n), isqrt(s, n)), pos(s, n)),
+        |proof|::Identity::<|nat|::Nat>(neg(s, n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(square_value(|nat|::Nat::Zero, isqrt(s, n)), pos(s, n)),
+        |proof|::Identity::<|nat|::Nat>(neg(s, n), |nat|::Nat::Zero)
+{}

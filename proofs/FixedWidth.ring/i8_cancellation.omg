@@ -1,0 +1,184 @@
+use i8.omg as ring;
+
+machine subtract_both(a: i8, b: i8, c: i8)
+requires a == b
+ensures (a -% c) == (b -% c)
+{}
+
+machine add_to_both(a: i8, b: i8, c: i8)
+requires a == b
+ensures (a +% c) == (b +% c)
+{}
+
+machine subtract_both_from(a: i8, b: i8, c: i8)
+requires a == b
+ensures (c -% a) == (c -% b)
+{}
+
+machine subtract_first_addend(x: i8, z: i8)
+ensures ((z +% x) -% z) == x
+{}
+
+machine subtract_from_twice(x: i8, z: i8)
+ensures (z -% (z -% x)) == x
+{}
+
+public machine add_eq_left_forward(x0: i8, x1: i8)
+requires ((x0 +% x1) == x0)
+ensures (x1 == 0i8)
+{
+    subtract_both(x0 +% x1, x0, x0);
+    subtract_first_addend(x1, x0);
+    |ring|::sub_self(x0);
+}
+
+public machine add_eq_left_backward(x0: i8, x1: i8)
+requires (x1 == 0i8)
+ensures ((x0 +% x1) == x0)
+{}
+
+public machine add_eq_right_forward(x0: i8, x1: i8)
+requires ((x0 +% x1) == x1)
+ensures (x0 == 0i8)
+{
+    subtract_both(x0 +% x1, x1, x1);
+    |ring|::add_sub_cancel(x0, x1);
+    |ring|::sub_self(x1);
+}
+
+public machine add_eq_right_backward(x0: i8, x1: i8)
+requires (x0 == 0i8)
+ensures ((x0 +% x1) == x1)
+{}
+
+public machine add_left_inj_forward(x0: i8, x1: i8, x2: i8)
+requires ((x0 +% x2) == (x1 +% x2))
+ensures (x0 == x1)
+{
+    subtract_both(x0 +% x2, x1 +% x2, x2);
+    |ring|::add_sub_cancel(x0, x2);
+    |ring|::add_sub_cancel(x1, x2);
+}
+
+public machine add_left_inj_backward(x0: i8, x1: i8, x2: i8)
+requires (x0 == x1)
+ensures ((x0 +% x2) == (x1 +% x2))
+{}
+
+public machine add_right_inj_forward(x0: i8, x1: i8, x2: i8)
+requires ((x2 +% x0) == (x2 +% x1))
+ensures (x0 == x1)
+{
+    subtract_both(x2 +% x0, x2 +% x1, x2);
+    subtract_first_addend(x0, x2);
+    subtract_first_addend(x1, x2);
+}
+
+public machine add_right_inj_backward(x0: i8, x1: i8, x2: i8)
+requires (x0 == x1)
+ensures ((x2 +% x0) == (x2 +% x1))
+{}
+
+public machine eq_sub_iff_add_eq_forward(x0: i8, x1: i8, x2: i8)
+requires (x0 == (x2 -% x1))
+ensures ((x0 +% x1) == x2)
+{}
+
+public machine eq_sub_iff_add_eq_backward(x0: i8, x1: i8, x2: i8)
+requires ((x0 +% x1) == x2)
+ensures (x0 == (x2 -% x1))
+{}
+
+public machine left_eq_add_forward(x0: i8, x1: i8)
+requires (x0 == (x0 +% x1))
+ensures (x1 == 0i8)
+{
+    subtract_both(x0 +% x1, x0, x0);
+    subtract_first_addend(x1, x0);
+    |ring|::sub_self(x0);
+}
+
+public machine left_eq_add_backward(x0: i8, x1: i8)
+requires (x1 == 0i8)
+ensures (x0 == (x0 +% x1))
+{}
+
+public machine neg_inj_forward(x0: i8, x1: i8)
+requires ((0i8 -% x0) == (0i8 -% x1))
+ensures (x0 == x1)
+{
+    sub_right_inj_forward(x0, x1, 0i8);
+}
+
+public machine neg_inj_backward(x0: i8, x1: i8)
+requires (x0 == x1)
+ensures ((0i8 -% x0) == (0i8 -% x1))
+{}
+
+public machine neg_ne_zero_forward(x0: i8)
+requires ((0i8 -% x0) != 0i8)
+ensures (x0 != 0i8)
+{
+    transition { x0 == 0i8 -> {}, _ -> {} }
+}
+
+public machine neg_ne_zero_backward_contrapositive(x0: i8)
+requires ((0i8 -% x0) == 0i8)
+ensures (x0 == 0i8)
+{
+    subtract_both_from(0i8 -% x0, 0i8, 0i8);
+    subtract_from_twice(x0, 0i8);
+    |ring|::sub_self(0i8);
+}
+
+public machine right_eq_add_forward(x0: i8, x1: i8)
+requires (x1 == (x0 +% x1))
+ensures (x0 == 0i8)
+{
+    subtract_both(x0 +% x1, x1, x1);
+    |ring|::add_sub_cancel(x0, x1);
+    |ring|::sub_self(x1);
+}
+
+public machine right_eq_add_backward(x0: i8, x1: i8)
+requires (x0 == 0i8)
+ensures (x1 == (x0 +% x1))
+{}
+
+public machine sub_eq_iff_eq_add_forward(x0: i8, x1: i8, x2: i8)
+requires ((x0 -% x1) == x2)
+ensures (x0 == (x2 +% x1))
+{}
+
+public machine sub_eq_iff_eq_add_backward(x0: i8, x1: i8, x2: i8)
+requires (x0 == (x2 +% x1))
+ensures ((x0 -% x1) == x2)
+{}
+
+public machine sub_left_inj_forward(x0: i8, x1: i8, x2: i8)
+requires ((x0 -% x2) == (x1 -% x2))
+ensures (x0 == x1)
+{
+    add_to_both(x0 -% x2, x1 -% x2, x2);
+    |ring|::sub_add_cancel(x0, x2);
+    |ring|::sub_add_cancel(x1, x2);
+}
+
+public machine sub_left_inj_backward(x0: i8, x1: i8, x2: i8)
+requires (x0 == x1)
+ensures ((x0 -% x2) == (x1 -% x2))
+{}
+
+public machine sub_right_inj_forward(x0: i8, x1: i8, x2: i8)
+requires ((x2 -% x0) == (x2 -% x1))
+ensures (x0 == x1)
+{
+    subtract_both_from(x2 -% x0, x2 -% x1, x2);
+    subtract_from_twice(x0, x2);
+    subtract_from_twice(x1, x2);
+}
+
+public machine sub_right_inj_backward(x0: i8, x1: i8, x2: i8)
+requires (x0 == x1)
+ensures ((x2 -% x0) == (x2 -% x1))
+{}

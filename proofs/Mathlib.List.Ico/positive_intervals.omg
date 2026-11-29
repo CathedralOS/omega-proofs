@@ -1,0 +1,326 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as list;
+
+machine next(n: |list|::Nat) -> |list|::Nat
+{
+    transition { _ -> (|list|::Nat::Succ { prev: n }) }
+}
+
+machine one() -> |list|::Nat
+{
+    transition { _ -> (next(|list|::Nat::Zero)) }
+}
+
+machine choose_zero(k: |list|::Nat, z: |list|::Nat, s: |list|::Nat) -> |list|::Nat
+{
+    transition k { |list|::Nat::Zero -> (z), |list|::Nat::Succ { prev } -> (s) }
+}
+
+machine minimum(a: |list|::Nat, b: |list|::Nat) -> |list|::Nat
+terminates by a
+{
+    transition a { |list|::Nat::Zero -> (|list|::Nat::Zero), |list|::Nat::Succ { prev } -> (choose_zero(b, |list|::Nat::Zero, next(minimum(prev, |list|::pred(b))))) }
+}
+
+machine maximum(a: |list|::Nat, b: |list|::Nat) -> |list|::Nat
+terminates by a
+{
+    transition a { |list|::Nat::Zero -> (b), |list|::Nat::Succ { prev } -> (choose_zero(b, next(prev), next(maximum(prev, |list|::pred(b))))) }
+}
+
+machine distance(a: |list|::Nat, b: |list|::Nat) -> |list|::Nat
+{
+    transition { _ -> (|list|::plus(|list|::sub(a, b), |list|::sub(b, a))) }
+}
+
+machine zero_sub(n: |list|::Nat)
+terminates by n
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(|list|::Nat::Zero, n), |list|::Nat::Zero)
+{
+    transition n { |list|::Nat::Zero -> {}, |list|::Nat::Succ { prev } -> step(prev) }
+    machine step(k: |list|::Nat) { zero_sub(k); }
+}
+
+machine pred_sub(a: |list|::Nat, b: |list|::Nat)
+terminates by b
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(|list|::pred(a), b), |list|::pred(|list|::sub(a, b)))
+{
+    transition b { |list|::Nat::Zero -> {}, |list|::Nat::Succ { prev } -> step(a, prev) }
+    machine step(a: |list|::Nat, k: |list|::Nat) { pred_sub(|list|::pred(a), k); }
+}
+
+machine unordered_length(a: |list|::Nat, b: |list|::Nat)
+terminates by a
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(next(maximum(a, b)), minimum(a, b)), next(distance(a, b)))
+{
+    transition a { |list|::Nat::Zero -> at_zero(b), |list|::Nat::Succ { prev } -> nonzero(prev, b) }
+    machine at_zero(b: |list|::Nat) { zero_sub(b); }
+    machine nonzero(p: |list|::Nat, b: |list|::Nat) {
+    transition b { |list|::Nat::Zero -> at_zero(p), |list|::Nat::Succ { prev } -> both(p, prev) }
+        machine at_zero(p: |list|::Nat) { zero_sub(next(p)); |list|::plus_zero(next(p)); }
+        machine both(p: |list|::Nat, q: |list|::Nat) { unordered_length(p, q); }
+    }
+}
+
+machine increment(a: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::plus(a, one()), next(a))
+{
+    |list|::plus_succ(a, |list|::Nat::Zero);
+    |list|::plus_zero(a);
+}
+
+machine embed_interval(lo: |list|::Nat, hi: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(|list|::ico(lo, hi), one(), |list|::Nat::Zero), |list|::ico(next(lo), next(hi)))
+{
+    |list|::ico_map_add(lo, hi, one());
+    increment(lo);
+    increment(hi);
+}
+
+machine restrict_interval(lo: |list|::Nat, hi: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(|list|::ico(next(lo), next(hi)), |list|::Nat::Zero, one()), |list|::ico(lo, hi))
+{
+    |list|::ico_map_sub(next(lo), next(hi), one(), lo);
+}
+
+machine member(lo: |list|::Nat, hi: |list|::Nat, x: |list|::Nat) -> |list|::Nat
+{
+    transition { _ -> (|list|::plus(|list|::sub(lo, x), |list|::sub(next(x), hi))) }
+}
+
+machine chain(a: |list|::Nat, b: |list|::Nat, c: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(a, b),
+        |proof|::Identity::<|list|::Nat>(b, c)
+ensures |proof|::Identity::<|list|::Nat>(a, c)
+{}
+
+machine subtract_equal(u: |list|::Nat, v: |list|::Nat, k: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(u, v)
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(u, k), |list|::sub(v, k))
+{}
+
+machine right_of_zero(a: |list|::Nat, b: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::plus(a, b), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(b, |list|::Nat::Zero)
+{
+    |list|::sub_offset(a, b);
+    zero_sub(a);
+    subtract_equal(|list|::plus(a, b), |list|::Nat::Zero, a);
+    chain(b, |list|::sub(|list|::plus(a, b), a), |list|::sub(|list|::Nat::Zero, a));
+    chain(b, |list|::sub(|list|::Nat::Zero, a), |list|::Nat::Zero);
+}
+
+machine reverse_zero(a: |list|::Nat, b: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::plus(a, b), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(|list|::plus(b, a), |list|::Nat::Zero)
+{
+    |list|::plus_comm(a, b);
+}
+
+machine parts_of_zero(a: |list|::Nat, b: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::plus(a, b), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(a, |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(b, |list|::Nat::Zero)
+{
+    right_of_zero(a, b);
+    reverse_zero(a, b);
+    right_of_zero(b, a);
+}
+
+machine icc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(a, next(b))) }
+}
+
+machine natural_icc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(a), next(next(b)))) }
+}
+
+public machine map_icc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(icc(a, b), one(), |list|::Nat::Zero), natural_icc(a, b))
+{
+    embed_interval(a, next(b));
+}
+
+public machine subtype_icc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(natural_icc(a, b), |list|::Nat::Zero, one()), icc(a, b))
+{
+    restrict_interval(a, next(b));
+}
+
+public machine card_icc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::length(icc(a, b)), |list|::sub(next(next(b)), next(a)))
+{
+    |list|::ico_length(a, next(b));
+}
+
+public machine bounds_icc(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(member(a, next(b), x), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(a, x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), next(b)), |list|::Nat::Zero)
+{
+    parts_of_zero(|list|::sub(a, x), |list|::sub(next(x), next(b)));
+}
+
+public machine member_icc(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::sub(a, x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), next(b)), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(member(a, next(b), x), |list|::Nat::Zero)
+{}
+
+machine ico(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(a, b)) }
+}
+
+machine natural_ico(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(a), next(b))) }
+}
+
+public machine map_ico(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(ico(a, b), one(), |list|::Nat::Zero), natural_ico(a, b))
+{
+    embed_interval(a, b);
+}
+
+public machine subtype_ico(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(natural_ico(a, b), |list|::Nat::Zero, one()), ico(a, b))
+{
+    restrict_interval(a, b);
+}
+
+public machine card_ico(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::length(ico(a, b)), |list|::sub(next(b), next(a)))
+{
+    |list|::ico_length(a, b);
+}
+
+public machine bounds_ico(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(member(a, b, x), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(a, x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), b), |list|::Nat::Zero)
+{
+    parts_of_zero(|list|::sub(a, x), |list|::sub(next(x), b));
+}
+
+public machine member_ico(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::sub(a, x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), b), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(member(a, b, x), |list|::Nat::Zero)
+{}
+
+machine ioc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(a), next(b))) }
+}
+
+machine natural_ioc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(next(a)), next(next(b)))) }
+}
+
+public machine map_ioc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(ioc(a, b), one(), |list|::Nat::Zero), natural_ioc(a, b))
+{
+    embed_interval(next(a), next(b));
+}
+
+public machine subtype_ioc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(natural_ioc(a, b), |list|::Nat::Zero, one()), ioc(a, b))
+{
+    restrict_interval(next(a), next(b));
+}
+
+public machine card_ioc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::length(ioc(a, b)), |list|::sub(next(b), next(a)))
+{
+    |list|::ico_length(next(a), next(b));
+}
+
+public machine bounds_ioc(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(member(next(a), next(b), x), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(next(a), x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), next(b)), |list|::Nat::Zero)
+{
+    parts_of_zero(|list|::sub(next(a), x), |list|::sub(next(x), next(b)));
+}
+
+public machine member_ioc(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::sub(next(a), x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), next(b)), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(member(next(a), next(b), x), |list|::Nat::Zero)
+{}
+
+machine ioo(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(a), b)) }
+}
+
+machine natural_ioo(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(next(a)), next(b))) }
+}
+
+public machine map_ioo(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(ioo(a, b), one(), |list|::Nat::Zero), natural_ioo(a, b))
+{
+    embed_interval(next(a), b);
+}
+
+public machine subtype_ioo(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(natural_ioo(a, b), |list|::Nat::Zero, one()), ioo(a, b))
+{
+    restrict_interval(next(a), b);
+}
+
+public machine card_ioo(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::length(ioo(a, b)), |list|::sub(|list|::sub(next(b), next(a)), one()))
+{
+    |list|::ico_length(next(a), b);
+    pred_sub(b, a);
+}
+
+public machine bounds_ioo(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(member(next(a), b, x), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(|list|::sub(next(a), x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), b), |list|::Nat::Zero)
+{
+    parts_of_zero(|list|::sub(next(a), x), |list|::sub(next(x), b));
+}
+
+public machine member_ioo(a: |list|::Nat, b: |list|::Nat, x: |list|::Nat)
+requires |proof|::Identity::<|list|::Nat>(|list|::sub(next(a), x), |list|::Nat::Zero),
+        |proof|::Identity::<|list|::Nat>(|list|::sub(next(x), b), |list|::Nat::Zero)
+ensures |proof|::Identity::<|list|::Nat>(member(next(a), b, x), |list|::Nat::Zero)
+{}
+
+machine iucc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(minimum(a, b), next(maximum(a, b)))) }
+}
+
+machine natural_iucc(a: |list|::Nat, b: |list|::Nat) -> |list|::NatList
+{
+    transition { _ -> (|list|::ico(next(minimum(a, b)), next(next(maximum(a, b))))) }
+}
+
+public machine map_iucc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(iucc(a, b), one(), |list|::Nat::Zero), natural_iucc(a, b))
+{
+    embed_interval(minimum(a, b), next(maximum(a, b)));
+}
+
+public machine subtype_iucc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::NatList>(|list|::shift(natural_iucc(a, b), |list|::Nat::Zero, one()), iucc(a, b))
+{
+    restrict_interval(minimum(a, b), next(maximum(a, b)));
+}
+
+public machine card_iucc(a: |list|::Nat, b: |list|::Nat)
+ensures |proof|::Identity::<|list|::Nat>(|list|::length(iucc(a, b)), next(distance(next(a), next(b))))
+{
+    |list|::ico_length(minimum(a, b), next(maximum(a, b)));
+    unordered_length(a, b);
+}

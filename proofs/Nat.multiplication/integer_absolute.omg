@@ -1,0 +1,41 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use distance.omg as metric;
+
+// The pair (p, n) denotes the integer p - n, using ordinary signed subtraction.
+machine nat_abs(p: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (|metric|::dist(p, n)) }
+}
+
+// Mathlib bundles natAbs itself as the function of its monoid-with-zero homomorphism.
+machine nat_abs_hom(p: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (nat_abs(p, n)) }
+}
+
+// Equal differences can have different representatives. Their images must agree.
+machine same_representative(p: |nat|::Nat, n: |nat|::Nat, q: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(p, m), |nat|::add(q, n))
+ensures |proof|::Identity::<|nat|::Nat>(nat_abs_hom(p, n), nat_abs_hom(q, m))
+{
+    |nat|::add_comm(q, n);
+    |metric|::dist_eq_intro(p, m, n, q);
+}
+
+public machine hom_apply(p: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(nat_abs_hom(p, n), nat_abs(p, n))
+{}
+
+public machine absolute_of_ge(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(b, a), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(nat_abs(a, b), |difference|::sub(a, b))
+{
+    |metric|::dist_eq_sub_of_le_right(a, b);
+}
+
+public machine absolute_of_le(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(nat_abs(a, b), |difference|::sub(b, a))
+{
+    |metric|::dist_eq_sub_of_le(a, b);
+}

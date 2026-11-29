@@ -1,0 +1,139 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+// Zero denotes the positive sign, and each successor the negative sign. Both sign
+// representations at magnitude zero describe the same integer through its two parts.
+
+machine sign(s: |nat|::Nat) -> |nat|::Nat
+{
+    transition s {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero }
+    }
+}
+
+machine flip(s: |nat|::Nat) -> |nat|::Nat
+{
+    transition s {
+        |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Zero
+    }
+}
+
+machine positive(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition s {
+        |nat|::Nat::Zero -> (n),
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Zero
+    }
+}
+
+machine negative(s: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat
+{
+    transition s {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (n)
+    }
+}
+
+// The sign of a unit selects multiplication by +1 or -1.
+
+machine act(u: |nat|::Nat, s: |nat|::Nat) -> |nat|::Nat
+{
+    transition u {
+        |nat|::Nat::Zero -> (sign(s)),
+        |nat|::Nat::Succ { prev } -> (flip(s))
+    }
+}
+
+machine unit_between(s: |nat|::Nat, t: |nat|::Nat) -> |nat|::Nat
+{
+    transition s {
+        |nat|::Nat::Zero -> (sign(t)),
+        |nat|::Nat::Succ { prev } -> (flip(t))
+    }
+}
+
+machine chosen_sign(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(act(unit_between(s, t), s), sign(t))
+{
+    transition s {
+        |nat|::Nat::Zero -> from_positive(t),
+        |nat|::Nat::Succ { prev } -> from_negative(t, prev)
+    }
+    machine from_positive(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine from_negative(t: |nat|::Nat, p: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+machine normalized_parts(t: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(positive(sign(t), n), positive(t, n)),
+        |proof|::Identity::<|nat|::Nat>(negative(sign(t), n), negative(t, n))
+{
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine recover_magnitude(s: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(positive(s, n), negative(s, n)), n)
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> from_negative(n)
+    }
+    machine from_negative(n: |nat|::Nat) {
+        |nat|::zero_add(n);
+    }
+}
+
+machine equal_sums(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, c),
+        |proof|::Identity::<|nat|::Nat>(b, d)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a, b), |nat|::add(c, d))
+{}
+
+machine chain(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b),
+        |proof|::Identity::<|nat|::Nat>(b, c)
+ensures |proof|::Identity::<|nat|::Nat>(a, c)
+{}
+
+public machine associate_of_equal_magnitudes(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(positive(act(unit_between(s, t), s), a), positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(negative(act(unit_between(s, t), s), a), negative(t, b))
+{
+    chosen_sign(s, t);
+    normalized_parts(t, a);
+}
+
+machine magnitude_from_parts(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(positive(s, a), positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(negative(s, a), negative(t, b))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    recover_magnitude(s, a);
+    recover_magnitude(t, b);
+    equal_sums(positive(s, a), negative(s, a), positive(t, b), negative(t, b));
+    chain(a, |nat|::add(positive(s, a), negative(s, a)), |nat|::add(positive(t, b), negative(t, b)));
+    chain(a, |nat|::add(positive(t, b), negative(t, b)), b);
+}
+
+public machine equal_magnitudes_of_associate(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat, u: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(positive(act(u, s), a), positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(negative(act(u, s), a), negative(t, b))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    magnitude_from_parts(act(u, s), a, t, b);
+}

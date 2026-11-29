@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 import re
 import shutil
@@ -40,6 +41,7 @@ class Port:
     lean_type: str = ""
     run_source: bool = False
     inventory_module: str = ""
+    compiled_integer_form: str = ""
 
 
 def product_ports():
@@ -333,6 +335,88 @@ def sum_observer_ports():
                        source_dependencies=("observations.omg", "operations.omg"), replay=False)
 
 
+def sum_eliminator_ports():
+    def control(machine, carrier, left, right, binder, wrong, case=None):
+        goal = f"|proof|::Identity::<{carrier}>(\n        {left},\n        {right});"
+        changed = f"(other: {binder}) -> |proof|::Identity::<{carrier}>(\n        {left},\n        {wrong});"
+        failure = f"cannot prove ensures contract for `{machine}`"
+        if case:
+            failure += f" in the case `{case}`"
+        return NegativeControl(goal, changed, (failure, "no available equality proves the stated Identity"))
+
+    def observed(machine, left, right):
+        return control(machine + "_proof", "Y", f"observe({left})", f"observe({right})", "R -> Y", f"other({right})")
+
+    def port(name, wrapper, controls):
+        return Port(f"Sum.{name}", "SumEliminators", f"SumEliminators.{wrapper}", controls,
+                    source_directory="Sum", source_name="eliminators.omg", source_dependencies=("operations.omg",),
+                    replay=False)
+
+    for ctor, wrapper, argument, domain, function in [
+        ("inl", "atLeft", "a", "A", "f"), ("inr", "atRight", "b", "B", "g"),
+    ]:
+        name = f"elim_{ctor}"
+        arguments = f"::<A, B, R>(f, g, |sum|::{ctor}::<A, B>({argument}))"
+        right = f"{function}({argument})"
+        yield port(name, wrapper, [
+            control(name, "R", "elim" + arguments, right, domain + " -> R", f"other({argument})"),
+            observed(name, "elim_proof" + arguments, right),
+        ])
+
+    mapped = "::<C, D, R>(h, i, |sum|::map::<A, B, C, D>(f, g, s))"
+    compositions = "::<A, B, R>({fn}::<A, C, R>(h, f), {fn}::<B, D, R>(i, g), s)"
+    right = "elim" + compositions.format(fn="|sum|::compose")
+    yield port("elim_map", "afterMap", [
+        control("elim_map", "R", "elim" + mapped, right, "C -> R", right.replace("(h, f)", "(other, f)"), "Inl"),
+        control("elim_map", "R", "elim" + mapped, right, "D -> R", right.replace("(i, g)", "(other, g)"), "Inr"),
+        observed("elim_map", "elim_proof" + mapped, "elim_proof" + compositions.format(fn="compose_proof")),
+    ])
+
+
+def sum_map_observation_ports():
+    for side, other, parameter, result, function, present, wrapper in [
+        ("left", "right", "A", "C", "f", "Inl", "Left"),
+        ("right", "left", "B", "D", "g", "Inr", "Right"),
+    ]:
+        for kind in ("is", "get"):
+            name = f"{kind}_{side}_map"
+            observation = f"|obs|::{kind}_{side}::<A, B>(s)"
+            if kind == "is":
+                upstream = f"Sum.is{wrapper}_map"
+                lean = f"{side}Map"
+                expected = observation
+                wrong = f"|obs|::is_{other}::<A, B>(s)"
+                case = "Inl"
+            else:
+                upstream = f"Sum.get{wrapper}?_map"
+                lean = f"get{wrapper}Map"
+                expected = f"map_optional::<{parameter}, {result}>({function}, {observation})"
+                wrong = f"|obs|::none::<{result}>()"
+                case = present
+            refusal = (f"cannot prove ensures contract for `{name}` in the case `{case}`",
+                       "no available equality proves the stated Identity")
+            controls = [NegativeControl(f"        {expected});", f"        {wrong});", refusal)]
+            if kind == "get":
+                # Both functions have the same type and can return different payloads.
+                functions = "(f: A -> C) -> (g: B -> D) -> "
+                statement = (functions + f"|proof|::Identity::<|opt|::Optional<{result}>>(\n"
+                             + f"        |obs|::get_{side}::<C, D>(|sum|::map::<A, B, C, D>(f, g, s)),\n"
+                             + f"        {expected});")
+                changed = f"(other: {parameter} -> {result}) -> " + statement.replace(
+                    f">({function}, {observation})", f">(other, {observation})")
+                controls.append(NegativeControl(statement, changed, refusal))
+            controls.extend(missing_sum_cases(name, "A, B, C, D"))
+            yield Port(upstream, "SumObservers", f"SumObservers.{lean}", controls, source_directory="Sum",
+                       source_name="map_observations.omg", source_dependencies=("operations.omg", "observations.omg"),
+                       replay=False)
+
+    # Applying either inverse declaration to a sum unfolds to its double-swap equation.
+    double_swap = next(port for port in sum_ports() if port.name == "Sum.swap_swap")
+    for name, wrapper in [("swap_leftInverse", "leftInverse"), ("swap_rightInverse", "rightInverse")]:
+        yield replace(double_swap, name=f"Sum.{name}", lean_file="MathlibSumSwap",
+                      lean_theorem=f"MathlibSumSwap.{wrapper}", mathlib_module="Mathlib.Data.Sum.Basic")
+
+
 def sum_getter_ports():
     for side, opposite, output, other, level, other_level in [
         ("left", "right", "A", "B", "u", "v"), ("right", "left", "B", "A", "v", "u"),
@@ -434,7 +518,11 @@ def boolean_ports():
                 diagnostic = (f"cannot prove ensures contract for exit from {name} at statement",)
                 controls = [NegativeControl(prefix + "(", prefix + "!(", diagnostic)]
                 if name == "and_xor_distrib_left":
-                    controls.append(NegativeControl("    and_xor_distrib_right(b1, b2, b0);\n", "", diagnostic))
+                    controls.append(NegativeControl(
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) != (b0 && b2)))",
+                        "ensures ((b0 && (b1 != b2)) == ((b0 && b1) || (b0 && b2)))",
+                        diagnostic,
+                    ))
                 if name in ("not_xor_not", "or_eq_true_iff"):
                     axioms = ("propext", "Quot.sound")
                 elif name in propext_only:
@@ -458,14 +546,27 @@ def boolean_ports():
                        source_name="implications.omg", compiled_boolean_form=form, replay=False)
 
 
+@lru_cache(maxsize=2)
+def compiled_statements(report):
+    by_name = {}
+    for line in report.splitlines():
+        row = json.loads(line)
+        name = row["name"]
+        if name in by_name:
+            raise RuntimeError(f"Duplicate compiled Lean statement for {name}")
+        by_name[name] = row
+    return by_name
+
+
+def compiled_statement(port, report):
+    row = compiled_statements(report).get(port.name)
+    if row is None or tuple(row["axioms"]) != port.axiom_dependencies:
+        raise RuntimeError(f"Missing Lean statement or unexpected axioms for {port.name}: {row}")
+    return row
+
+
 def check_boolean_statement(port, report, source):
-    rows = [json.loads(line) for line in report.splitlines()]
-    matches = [row for row in rows if row["name"] == port.name]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected one compiled Lean statement for {port.name}")
-    row = matches[0]
-    if tuple(row["axioms"]) != port.axiom_dependencies:
-        raise RuntimeError(f"Lean assumptions differ for {port.name}: {row}")
+    row = compiled_statement(port, report)
     parameters = boolean_parameters(row["arity"])
     left, right = row["left"], row["right"]
     if port.compiled_boolean_form == "equation":
@@ -554,6 +655,36 @@ def list_map_ports():
     yield equation("map_id", "        xs);", "        nil::<A>());", ("propext", "Quot.sound"), case="Cons", arguments="u, A")
     yield equation("map_map", "        map::<A, C>(compose::<A, B, C>(g, f), xs));",
                    "        nil::<C>());", ("propext",), case="Cons", arguments="u, v, w, A, B, C")
+
+
+def list_map_consumer_ports():
+    mapped = "|list|::map::<A, B>(f, xs)"
+    for name, machine, wrapper, expected, wrong, case, axioms in [
+        ("map_singleton", "map_singleton", "mapSingleton", "singleton::<B>(f(a))", "|list|::nil::<B>()", None, ()),
+        ("head?_map", "head_map", "headMap", "map_optional::<A, B>(f, head_optional::<A>(xs))",
+         "|opt|::Optional::None", "Cons", ()),
+        ("map_tail?", "map_tail_optional", "mapTailOptional", f"tail_optional::<B>({mapped})",
+         "|opt|::Optional::None", "Cons", ()),
+        ("map_tail", "map_tail", "mapTail", f"tail::<B>({mapped})", mapped, "Cons", ("propext",)),
+        ("map_concat", "map_concat", "mapConcat", f"concat::<B>({mapped}, f(a))", mapped, "Nil", ("propext",)),
+    ]:
+        refusal = f"cannot prove ensures contract for `{machine}`"
+        wrong_result = refusal if not case else f"{refusal} in the case `{case}`"
+        controls = [NegativeControl(f"        {expected});", f"        {wrong});",
+                                    (wrong_result, "no available equality proves the stated Identity"))]
+        if case:
+            start = f"ensures {machine}_statement::<A, B>(xs)\n{{\n    transition xs {{\n"
+            empty = "        |list|::List::Nil -> {},\n"
+            controls.append(NegativeControl(start + empty, start, ("match over `List` does not cover `List::Nil`",)))
+        if machine == "map_concat":
+            citation = "map_concat::<u, v, A, B>(tail);"
+            controls.extend((
+                NegativeControl(citation, "", (f"{refusal} in the case `Cons`",)),
+                NegativeControl(citation, citation.replace("(tail)", "(xs)"), ("not a field of the dispatched case",)),
+            ))
+        yield Port(f"List.{name}", "ListMap", f"ListMap.{wrapper}", controls, source_directory="List.map",
+                   source_name="consumers.omg", source_dependencies=("law.omg",), axiom_dependencies=axioms,
+                   replay=False)
 
 
 def list_flatten_ports():
@@ -775,6 +906,422 @@ def natural_add_cancellation_ports():
             refusal(reverse_name, reverse, f"ensures {sums}"),
             refusal(reverse_name, reverse, f"requires {values}\nensures {equal(summed_a, succ(summed_b))}"),
         ], ("propext",))
+
+
+def natural_equivalence_ports():
+    zero, one = "|nat|::Nat::Zero", "one()"
+    twice = "|nat|::mul(two(), n)"
+    def succ(value):
+        return f"|nat|::Nat::Succ {{ prev: {value} }}"
+    def wrong(machine, left, right, changed):
+        equation = f"|proof|::Identity::<|nat|::Nat>({left}, {right})"
+        return NegativeControl(equation, f"|proof|::Identity::<|nat|::Nat>({left}, {changed})",
+                               (f"cannot prove ensures contract for `{machine}`", "no available equality proves"))
+    def port(name, wrapper, controls):
+        return Port("Equiv." + name, "MathlibNaturalEquivalences", "NaturalEquivalences." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="natural_equivalences.omg",
+                    source_dependencies=("law.omg",), mathlib_module="Mathlib.Logic.Equiv.Nat",
+                    axiom_dependencies=("propext", "Quot.sound"), replay=False)
+
+    pair, summed = "boolProdNatEquivNat", "natSumNatEquivNat"
+    pair_forward, sum_forward, recovered = [], [], []
+    for case, tag, opposite, value, changed in [
+        ("even", zero, one, twice, succ(twice)), ("odd", one, zero, succ(twice), twice),
+    ]:
+        encoded = f"encode({tag}, n)"
+        pair_forward.append(wrong(f"encode_{case}", encoded, value, changed))
+        sum_forward.append(wrong(f"encode_sum_{case}", f"encode_sum({tag}, n)", value, changed))
+        recovered.extend([wrong(f"decode_{case}", f"parity({encoded})", tag, opposite),
+                          wrong(f"decode_{case}", f"half({encoded})", "n", succ("n"))])
+    yield port(pair + "_apply", "pairApply", pair_forward)
+    yield port(summed + "_apply", "sumApply", sum_forward)
+    yield port(pair + "._proof_1", "pairLeft", recovered)
+    yield port(pair + "._proof_3", "pairLeftCurried", recovered)
+    yield port(pair + "._proof_4", "pairRight", [
+        wrong("round_trip", "encode(parity(n), half(n))", "n", succ("n")),
+        NegativeControl("next_encoding(parity(prev), half(prev)); ", "",
+                        ("cannot prove ensures contract for `round_trip`", "no available equality proves")),
+    ])
+    for name, wrapper, prefix in [(pair, "pairSymm", "pair"), (summed, "sumSymm", "sum")]:
+        tag = wrong(prefix + "_coordinates", f"{prefix}_tag(n)", "parity(n)", "toggle(parity(n))")
+        if prefix == "sum":
+            # The tag lemma and the registered conjunction share one equation.
+            tag = replace(tag, original=tag.original + ",", replacement=tag.replacement + ",")
+        payload = wrong(prefix + "_coordinates", f"{prefix}_payload(n)", "half(n)", succ("half(n)"))
+        yield port(name + "_symm_apply", wrapper, [tag, payload])
+
+
+def integer_associated_port():
+    def equal(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def changed(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+
+    forward, reverse = "associate_of_equal_magnitudes", "equal_magnitudes_of_associate"
+    magnitudes = equal("a", "b")
+    controls = [changed(forward, f"requires {magnitudes}\n", "")]
+    parts = [equal(f"{part}(act(u, s), a)", f"{part}(t, b)") for part in ("positive", "negative")]
+    for part in ("positive", "negative"):
+        witness = equal(f"{part}(act(unit_between(s, t), s), a)", f"{part}(t, b)")
+        controls.append(changed(forward, witness, witness.replace("unit_between(s, t)", "|nat|::Nat::Zero")))
+    requires = "requires " + ",\n        ".join(parts)
+    for part in parts:
+        controls.append(changed(reverse, requires, "requires " + part, "a cited law's premise is not established"))
+    controls.append(changed(reverse, "ensures " + magnitudes + "\n{\n    magnitude_from_parts",
+                            "ensures " + equal("a", "|nat|::Nat::Succ { prev: b }") + "\n{\n    magnitude_from_parts"))
+    return Port("Int.natAbs_eq_iff_associated", "MathlibIntAssociated", "IntAssociated.magnitudeIff", controls,
+                source_directory="Nat.multiplication", source_name="integer_associated.omg",
+                source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.Int.Associated",
+                axiom_dependencies=("propext", "Classical.choice"), replay=False)
+
+
+def integer_square_order_ports():
+    ty, zero = "|nat|::Nat", "|nat|::Nat::Zero"
+    def eq(a, b):
+        return f"|proof|::Identity::<{ty}>({a}, {b})"
+    def square(a):
+        return f"|nat|::mul({a}, {a})"
+    def add(a, b):
+        return f"|nat|::add({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls):
+        return Port("Int." + name, "MathlibIntegerSquareOrder", "IntegerSquareOrder." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="square_order.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "integer_sqrt.omg"),
+                    mathlib_module="Mathlib.Data.Int.Order.Lemmas",
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+    def premise(machine, required, conclusion, reason):
+        return control(machine, f"requires {required}\nensures {conclusion}", f"ensures {conclusion}", reason)
+    missing = "a cited law's premise is not established"
+    equality, squared = eq("a", "b"), eq(square("a"), square("b"))
+    equals = [premise("equal_squares", equality, squared, "no available equality proves"),
+              premise("equal_roots", squared, equality, missing)]
+    yield port("natAbs_eq_iff_mul_self_eq", "eqIff", equals)
+
+    reflected = eq("b", add("a", f"root_gain({square('a')}, d)"))
+    forward = eq(square(add("a", "d")), add(square("a"), "square_gain(a, d)"))
+    ordered = [control("squares_preserve_order", forward, eq(square(add("a", "d")), square("a"))),
+               premise("squares_reflect_order", eq(square("b"), add(square("a"), "d")), reflected, missing)]
+    yield port("natAbs_le_iff_mul_self_le", "leIff", ordered)
+    yield port("natAbs_lt_iff_mul_self_lt", "ltIff", ordered + equals)
+
+    fi = "floor_input(k, r)"
+    nonnegative = eq(f"|sqrt|::neg(s, {fi})", zero)
+    inside_square = eq("|sqrt|::twice(k)", add("g", "r"))
+    absolute_bound = eq(f"|sqrt|::isqrt(s, {fi})", add("a", "d"))
+    for operation, theorem, wrapper, power in [
+        ("square", "abs_le_sqrt", "absSqrt", square("a")),
+        ("power", "abs_le_sqrt_iff_sq_le", "absSqrtPow", "|nat|::pow(a, |sqrt|::next(|sqrt|::one()))"),
+    ]:
+        machine = operation + "_bound_of_root"
+        bounds = [nonnegative, inside_square, absolute_bound]
+        claim = "ensures " + eq(f"|sqrt|::pos(s, {fi})", add(power, add("square_gain(a, d)", "r")))
+        full = "requires " + ",\n        ".join(bounds) + "\n" + claim
+        controls = [control(machine, full, "requires " + ",\n        ".join(bounds[:i] + bounds[i+1:]) + "\n" + claim,
+                            missing) for i in range(len(bounds))]
+        backwards = "root_bound_of_" + operation
+        positive_square = eq("|sqrt|::pos(s, n)", add(power, "d"))
+        sign = eq("|sqrt|::neg(s, n)", zero)
+        controls.append(control(backwards, f"requires {sign},\n        {positive_square}\n",
+                                f"requires {sign}\n", missing))
+        yield port(theorem, wrapper, controls)
+
+
+def integer_sqrt_ports():
+    zero = "|nat|::Nat::Zero"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def eq(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def port(name, wrapper, controls, axioms=()):
+        return Port("Int." + name, "MathlibIntegerSqrt", "IntegerSqrt." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="integer_sqrt.omg",
+                    source_dependencies=("law.omg", "subtraction.omg"), mathlib_module="Mathlib.Data.Int.Sqrt",
+                    axiom_dependencies=axioms, replay=False)
+    algebra = ("propext", "Classical.choice", "Quot.sound")
+    result = eq("isqrt(s, n)", "root(pos(s, n))")
+    yield port("sqrt.eq_1", "definition", [
+        control("definition", result, eq("isqrt(s, n)", "root(n)")),
+    ])
+    result = eq(f"isqrt({zero}, square_value(s, k))", "k")
+    yield port("sqrt_eq", "square", [
+        control("sqrt_square", result, eq(f"isqrt({zero}, square_value(s, k))", "next(k)")),
+        control("sqrt_square", "    root_of_product(k);\n}", "}"),
+    ], algebra)
+    signed = f"neg({zero}, isqrt(s, n))"
+    yield port("sqrt_nonneg", "nonnegative", [
+        control("nonnegative", eq(signed, zero), eq("neg(one(), isqrt(s, n))", zero)),
+    ])
+    for name, wrapper in [("sqrt_natCast", "natCast"), ("sqrt_ofNat", "ofNat")]:
+        actual = f"isqrt({zero}, n)"
+        yield port(name, wrapper, [control("nat_cast", eq(actual, "root(n)"), eq(actual, "next(root(n))"))])
+
+    positive, negative = "pos(s, n)", eq("neg(s, n)", zero)
+    witness, canonical = eq("square_value(t, k)", positive), eq("|nat|::mul(isqrt(s, n), isqrt(s, n))", positive)
+    forward, reverse = f"requires {witness},\n        {negative}", f"requires {canonical},\n        {negative}"
+    yield port("exists_mul_self", "existsSquare", [
+        control("canonical_root", forward, "requires " + negative, "a cited law's premise is not established"),
+        control("canonical_root", forward, "requires " + witness),
+        control("square_witness", reverse, "requires " + negative),
+        control("square_witness", reverse, "requires " + canonical),
+        control("square_witness", eq("square_value(" + zero + ", isqrt(s, n))", positive),
+                eq("square_value(" + zero + ", next(isqrt(s, n)))", positive)),
+    ], algebra)
+
+
+def positive_interval_ports():
+    natural, sequence = "|list|::Nat", "|list|::NatList"
+    zero = natural + "::Zero"
+    def sub(a, b):
+        return f"|list|::sub({a}, {b})"
+    def equal(a, b, ty=natural):
+        return f"|proof|::Identity::<{ty}>({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls):
+        return Port("PNat." + name, "MathlibPositiveIntervals", "PositiveIntervals." + wrapper, controls,
+                    source_directory="Mathlib.List.Ico", source_name="positive_intervals.omg",
+                    source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.PNat.Interval",
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+
+    for index, (shape, machine, lo, hi, card) in enumerate([
+        ("Icc", "icc", "a", "next(b)", sub("next(next(b))", "next(a)")),
+        ("Ico", "ico", "a", "b", sub("next(b)", "next(a)")),
+        ("Ioc", "ioc", "next(a)", "next(b)", sub("next(b)", "next(a)")),
+        ("Ioo", "ioo", "next(a)", "b", sub(sub("next(b)", "next(a)"), "one()")),
+        ("uIcc", "iucc", "minimum(a, b)", "next(maximum(a, b))", "next(distance(next(a), next(b)))"),
+    ]):
+        indices, values = f"{machine}(a, b)", f"natural_{machine}(a, b)"
+        up = equal(f"|list|::shift({indices}, one(), {zero})", values, sequence)
+        down = equal(f"|list|::shift({values}, {zero}, one())", indices, sequence)
+        yield port(f"map_subtype_embedding_{shape}", shape + "Map", [
+            control("map_" + machine, up, up.replace("one()", zero)),
+        ])
+        yield port(f"{shape}_eq_finset_subtype", shape + "Subtype", [
+            control("subtype_" + machine, down, down.replace("one()", zero)),
+        ])
+        cardinality = equal(f"|list|::length({indices})", card)
+        counts = [control("card_" + machine, cardinality, equal(f"|list|::length({indices})", f"next({card})"))]
+        yield port("card_" + shape, shape + "Card", counts)
+        yield port("card_fintype_" + shape, shape + "Fintype", counts)
+        if shape != "uIcc":
+            lower, upper = equal(sub(lo, "x"), zero), equal(sub("next(x)", hi), zero)
+            member = equal(f"member({lo}, {hi}, x)", zero)
+            premise = f"requires {lower},\n        {upper}\nensures {member}"
+            controls = [
+                control("bounds_" + machine, f"requires {member}\n", "", "a cited law's premise is not established"),
+                control("member_" + machine, premise, f"requires {lower}\nensures {member}"),
+                control("member_" + machine, premise, f"requires {upper}\nensures {member}"),
+            ]
+            yield port(f"instLocallyFiniteOrder._proof_{9+index}", shape + "Mem", controls)
+
+
+def positive_nonzero_ports():
+    module = "Mathlib.Algebra.Order.Monoid.PNat"
+    zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
+    def equal(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def sub(a, b):
+        return f"|difference|::sub({a}, {b})"
+    def control(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(suffix, wrapper, controls, axioms=("propext", "Classical.choice", "Quot.sound"), private=False):
+        name = "PNat.equivNonZeroDivisorsNat" + suffix
+        if private:
+            name = f"_private.{module}.0.{name}"
+        return Port(name, "MathlibNonzeroDivisors", "NonzeroDivisors." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="nonzero_divisors.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "positive_naturals.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+
+    product_controls = []
+    for direction, factors in [("left", "to_divisor(k), b"), ("right", "b, to_divisor(k)")]:
+        original = equal(f"zero_test(|nat|::mul({factors}))", "zero_test(b)")
+        product_controls.append(control("zero_product_" + direction, original, original.replace("to_divisor(k)", zero)))
+    yield port("._proof_1", "divisor", product_controls)
+    strict = equal(sub(one, "d"), zero)
+    one_factor = equal(f"zero_test(|nat|::mul(d, {one}))", zero)
+    yield port("._proof_3", "positive", [
+        control("divisor_is_positive", "requires " + one_factor + "\n", "", "a cited law's premise is not established"),
+        control("divisor_is_positive", f"requires {one_factor}\nensures {strict}",
+                f"requires {one_factor}\nensures " + equal(sub(one, "d"), one)),
+    ], ("propext", "Quot.sound"))
+
+    for suffix, wrapper, machine, lhs, rhs, changed in [
+        ("_apply_coe", "castForward", "cast_forward", "to_divisor(k)", "|pnat|::value(k)", "k"),
+        ("._proof_4", "leftInverse", "left_inverse", "to_positive_index(to_divisor(k))", "k", "|pnat|::value(k)"),
+        ("_symm_apply_coe", "castBackward", "cast_backward", "|pnat|::value(to_positive_index(d))", "d", "|pnat|::value(d)"),
+        ("._proof_5", "rightInverse", "right_inverse", "to_divisor(to_positive_index(d))", "d", "|pnat|::value(d)"),
+        ("._proof_6", "mul", "preserve_mul", "to_divisor(product_index(a, b))", "|nat|::mul(to_divisor(a), to_divisor(b))",
+         "|nat|::add(to_divisor(a), to_divisor(b))"),
+    ]:
+        claim = "ensures " + equal(lhs, rhs)
+        controls = [control(machine, claim, "ensures " + equal(lhs, changed))]
+        if wrapper in ("castBackward", "rightInverse"):
+            premise = "requires " + equal("d", "|pnat|::value(w)")
+            reason = "a cited law's premise is not established" if wrapper == "rightInverse" else "no available equality proves"
+            controls.append(control(machine, premise + "\n" + claim, claim, reason))
+        yield port(suffix, wrapper, controls)
+
+    on_indices = equal(sub("a", "b"), zero)
+    on_values = equal(sub("to_divisor(a)", "to_divisor(b)"), zero)
+    nonzero = equal("zero_test(d)", zero)
+    for suffix, wrapper, private, pairs in [
+        ("._proof_7", "le", False, [("preserve_order", on_indices, on_values), ("reflect_order", on_values, on_indices)]),
+        ("._simp_2", "positiveNonzero", True, [("positive_of_nonzero", nonzero, strict), ("nonzero_of_positive", strict, nonzero)]),
+    ]:
+        controls = [control(machine, f"requires {premise}\nensures {result}", f"ensures {result}")
+                    for machine, premise, result in pairs]
+        deps = ("propext",) if private else ("propext", "Classical.choice", "Quot.sound")
+        yield port(suffix, wrapper, controls, deps, private)
+
+
+def positive_coercion_ports():
+    module = "Mathlib.Tactic.PNatToNat"
+    zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
+    def value(n):
+        return f"|pnat|::value({n})"
+    def sub(a, b):
+        return f"|difference|::sub({a}, {b})"
+    def eq(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def control(machine, old, new):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`",
+                                          "no available equality proves"))
+    def port(name, wrapper, controls, private=False, arithmetic=False):
+        upstream = f"{module}.{name}"
+        if private:
+            upstream = f"_private.{module}.0.{upstream}"
+        return Port(upstream, "MathlibPositiveCoercions", "PositiveCoercions." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="positive_coercions.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "positive_naturals.omg"), mathlib_module=module,
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound") if arithmetic else ("propext",),
+                    replay=False)
+
+    for rel, name in [("eq", "coe_inj"), ("le", "coe_le_coe"), ("lt", "coe_lt_coe")]:
+        a, b = value("a") if rel == "lt" else "a", "b"
+        index, cast = (a, b), (value(a), value(b))
+        if rel != "eq":
+            index, cast = (sub(*index), zero), (sub(*cast), zero)
+        controls = []
+        for suffix, premise, conclusion in [("cast", index, cast), ("of_cast", cast, index)]:
+            machine = f"{rel}_{suffix}"
+            requirement = "requires " + eq(*premise) + "\n"
+            result = "ensures " + eq(*conclusion)
+            controls.append(control(machine, requirement + result, result))
+            controls.append(control(machine, result, "ensures " + eq(conclusion[0], value(conclusion[1]))))
+        yield port(name, rel + "Iff", controls)
+        yield port(name + "._simp_1", rel + "Prop", controls)
+        if rel == "lt":
+            yield port("sub_coe._simp_1_1", "privateLt", controls, private=True)
+
+    difference = sub(value("a"), value("b"))
+    result = "ensures " + eq(f"clamp({difference})", value(sub(sub(value("a"), one), value("b"))))
+    yield port("sub_coe", "subCast", [
+        control("sub_cast", result, "ensures " + eq(f"clamp({difference})", difference)),
+        control("sub_cast", f"    pred_difference({value('a')}, {value('b')});", ""),
+    ], arithmetic=True)
+    adjusted = value(sub(sub("a", one), "b"))
+    for suffix, wrapper, machine, condition, left in [
+        ("2", "whenLt", "sub_when_lt", value("w"), sub("a", "b")),
+        ("3", "whenNotLt", "sub_when_not_lt", zero, one),
+    ]:
+        required = "requires " + eq(sub("a", "b"), condition) + "\n"
+        conclusion = "ensures " + eq(left, adjusted)
+        yield port("sub_coe._proof_1_" + suffix, wrapper, [
+            control(machine, required + conclusion, conclusion),
+            control(machine, conclusion, "ensures " + eq(left, value(adjusted))),
+        ], private=True, arithmetic=True)
+
+
+def positive_natural_ports():
+    zero = "|nat|::Nat::Zero"
+    def control(machine, old, new):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`",
+                                          "no available equality proves"))
+    def port(name, wrapper, controls):
+        equiv = name.startswith("Equiv.")
+        return Port(name, "MathlibPositiveNaturals", "PositiveNaturals." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="positive_naturals.omg",
+                    source_dependencies=("law.omg", "subtraction.omg"),
+                    mathlib_module="Mathlib.Data.PNat.Equiv" if equiv else "Mathlib.Order.SuccPred.PNat",
+                    axiom_dependencies=("Quot.sound",) if equiv else ("propext",), replay=False)
+
+    for name, wrapper, machine, before, after in [
+        ("Equiv.pnatEquivNat_apply", "forward", "forward_is_pred", "forward(k), |difference|::pred(value(k))",
+         "forward(k), value(k)"),
+        ("Equiv.pnatEquivNat_symm_apply", "backward", "backward_is_succ",
+         "backward(n), |nat|::Nat::Succ { prev: n }", "backward(n), n"),
+        ("PNat.succ_eq_add_one", "succAddOne", "succ_eq_add_one", "order_succ(k), plus_one(k)", "order_succ(k), value(k)"),
+        ("PNat.instSuccAddOrder._proof_1", "succReflexive", "successor_reflexive", "order_succ(k), order_succ(k)",
+         "order_succ(k), value(k)"),
+        ("PNat.instSuccOrder._proof_1", "oneNonzero", "one_is_nonzero", f"sub(one(), |nat|::add({zero}, one()))",
+         f"sub(one(), |nat|::add({zero}, {zero}))"),
+        ("PNat.instNoMaxOrder", "noMax", "no_maximum", "value(k) }, value(larger_index(k))",
+         "value(k) }, value(k)"),
+    ]:
+        yield port(name, wrapper, [control(machine, before, after)])
+
+    controls = []
+    for source, target in [("succ_le", "plus_one_le"), ("plus_one_le", "succ_le")]:
+        machine = f"{source}_implies_{target}"
+        claim = f"{target}(a, b), {zero}"
+        controls.extend([control(machine, f"requires |proof|::Identity::<|nat|::Nat>({source}(a, b), {zero})\n", ""),
+                         control(machine, f"ensures |proof|::Identity::<|nat|::Nat>({claim})",
+                                 f"ensures |proof|::Identity::<|nat|::Nat>({target}(b, a), {zero})")])
+    yield port("PNat.instSuccOrder._proof_2", "compareSelf", controls)
+
+
+def first_prime_ports():
+    words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"]
+    def numeral(i):
+        return words[i] + "()" if i else "|nat|::Nat::Zero"
+    for rank, (prime, composite) in enumerate([(2, 1), (3, 4), (5, 4), (7, 6), (11, 10)]):
+        number, index = numeral(prime), numeral(rank)
+        statement = (f"is_prime({number}), one()),\n"
+                     f"        |proof|::Identity::<|nat|::Nat>(prime_count({number}), {index})")
+        refused = (f"cannot prove ensures contract for `rank_{words[rank]}`", "no available equality proves")
+        yield Port(f"Nat.nth_prime_{words[rank]}_eq_{words[prime]}", "MathlibFirstPrimes",
+                   f"FirstPrimes.rank{words[rank].title()}", [
+                       NegativeControl(statement, statement.replace(number, numeral(composite)), refused),
+                       NegativeControl(statement, statement.removesuffix(index + ")") + numeral(rank+1) + ")", refused),
+                   ], source_directory="Nat.multiplication", source_name="prime_ranks.omg",
+                   source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.Nat.Prime.Nth",
+                   axiom_dependencies=("propext", "Classical.choice", "Quot.sound"), replay=False)
+
+
+def integer_nat_abs_ports():
+    module = "Mathlib.Data.Int.NatAbs"
+    zero = "|nat|::Nat::Zero"
+    def missing(machine, old, new="", reason="no available equality proves the stated Identity"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls, axioms):
+        return Port(name, "MathlibIntNatAbs", "IntNatAbs." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="integer_absolute.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "distance.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+
+    original = "nat_abs_hom(p, n), nat_abs(p, n)"
+    yield port("Int.natAbsHom_apply", "homApply", [
+        missing("hom_apply", original, "nat_abs_hom(p, n), |difference|::sub(p, n)"),
+        missing("hom_apply", original, "nat_abs_hom(p, n), |difference|::sub(n, p)"),
+        missing("same_representative", "requires |proof|::Identity::<|nat|::Nat>(|nat|::add(p, m), |nat|::add(q, n))\n",
+                reason="a cited law's premise is not established"),
+    ], ("propext",))
+
+    for relation, wrapper, small, large in [("ge", "Ge", "b", "a"), ("le", "Le", "a", "b")]:
+        machine = f"absolute_of_{relation}"
+        premise = f"requires |proof|::Identity::<|nat|::Nat>(|difference|::sub({small}, {large}), {zero})\n"
+        result = f"nat_abs(a, b), |difference|::sub({large}, {small})"
+        controls = [
+            missing(machine, result, f"nat_abs(a, b), |difference|::sub({small}, {large})"),
+            missing(machine, premise, reason="a cited law's premise is not established"),
+        ]
+        name = f"Int.natAbs_natCast_sub_natCast_of_{relation}"
+        axioms = ("propext", "Classical.choice", "Quot.sound")
+        yield port(name, "of" + wrapper, controls, axioms)
+        yield port(f"_private.{module}.0.{name}._proof_1_1", "private" + wrapper, controls, axioms)
 
 
 def natural_unit_ports():
@@ -1153,6 +1700,120 @@ def fixed_width_comparison_ports():
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
 
 
+def fixed_width_order_equivalences():
+    # Each false conclusion tests an endpoint or direction of the equivalence.
+    shapes = (
+        ("lt_iff_le_and_ne", "(x < y) == (x <= y && x != y)",
+         "(x <= y) == (x <= y && x != y)", "(x < y) == (x <= y && x == y)",
+         "x < y ↔ x ≤ y ∧ x ≠ y"),
+        ("le_iff_lt_or_eq", "(x <= y) == (x < y || x == y)",
+         "(x < y) == (x < y || x == y)", "(x <= y) == (y < x || x == y)",
+         "x ≤ y ↔ x < y ∨ x = y"),
+        ("le_antisymm_iff", "(x == y) == (x <= y && y <= x)",
+         "(x != y) == (x <= y && y <= x)", "(x == y) == (x <= y && x <= y)",
+         "x = y ↔ x ≤ y ∧ y ≤ x"),
+    )
+    for prefix, primitive in (("UInt", "u"), ("Int", "i")):
+        for width in INTEGER_WIDTHS:
+            carrier, scalar = f"{prefix}{width}", f"{primitive}{width}"
+            for name, goal, false_left, false_right, statement in shapes:
+                declaration = f"{carrier}.{name}"
+                header = f"public machine {name}(x: {scalar}, y: {scalar})\nensures "
+                diagnostic = (f"cannot prove ensures contract for exit from {name}",)
+                controls = [NegativeControl(header + goal, header + wrong, diagnostic)
+                            for wrong in (false_left, false_right)]
+                if prefix == "UInt":
+                    axioms = () if name == "le_antisymm_iff" else ("propext",)
+                elif name == "le_iff_lt_or_eq":
+                    axioms = ("propext", "Classical.choice", "Quot.sound")
+                else:
+                    axioms = ("propext", "Quot.sound")
+                yield Port(declaration, "FixedWidthOrder", declaration, controls,
+                           source_directory="FixedWidth.order", source_name=f"{scalar}.omg",
+                           axiom_dependencies=axioms, lean_type=f"∀ {{x y : {carrier}}}, {statement}",
+                           replay=False)
+
+
+def fixed_width_ring_ports():
+    # The signed and unsigned declarations can use different axioms for the same law.
+    common = (
+        (("propext",), "add_assoc add_comm add_mul add_sub_cancel add_zero mul_add mul_assoc "
+         "mul_one mul_succ mul_two mul_zero one_mul sub_add_cancel sub_eq_add_neg sub_self "
+         "sub_zero succ_mul two_mul zero_add zero_mul"),
+        (("propext", "Quot.sound"), "add_neg_eq_sub mul_neg mul_sub neg_add neg_eq_neg_one_mul "
+         "neg_mul neg_mul_comm neg_mul_neg neg_neg neg_sub sub_mul sub_neg"),
+        (("propext", "Classical.choice", "Quot.sound"), "add_left_neg add_right_neg"),
+        ((), "neg_zero"),
+    )
+    signed = (((), "mul_comm zero_sub"), (("propext", "Quot.sound"), "sub_sub"))
+    unsigned = ((("propext",), "mul_comm zero_sub"), ((), "neg_one_eq"),
+                (("propext", "Quot.sound"), "sub_eq_add_mul"))
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar, extra in ((f"Int{width}", f"i{width}", signed),
+                                      (f"UInt{width}", f"u{width}", unsigned)):
+            for axioms, names in (*common, *extra):
+                for name in names.split():
+                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
+                               source_directory="FixedWidth.ring", source_name=f"{scalar}.omg",
+                               axiom_dependencies=axioms, compiled_integer_form="equation")
+
+
+def fixed_width_cancellation_ports():
+    laws = (
+        (("propext",), "add_eq_left add_eq_right add_left_inj add_right_inj eq_sub_iff_add_eq "
+         "left_eq_add right_eq_add sub_eq_iff_eq_add sub_left_inj"),
+        (("propext", "Quot.sound"), "neg_inj neg_ne_zero sub_right_inj"),
+    )
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar in ((f"Int{width}", f"i{width}"), (f"UInt{width}", f"u{width}")):
+            for axioms, names in laws:
+                for name in names.split():
+                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
+                               source_directory="FixedWidth.ring", source_name=f"{scalar}_cancellation.omg",
+                               source_dependencies=(f"{scalar}.omg",), axiom_dependencies=axioms,
+                               compiled_integer_form="equivalence")
+
+
+def check_ring_statement(port, report, source):
+    row = compiled_statement(port, report)
+    scalar = row["scalar"]
+    if row["form"] != port.compiled_integer_form:
+        raise RuntimeError(f"Lean statement has unexpected form for {port.name}")
+    if port.compiled_integer_form == "equivalence":
+        return check_cancellation_directions(port, row, source)
+    if port.source_name != f"{scalar}.omg":
+        raise RuntimeError(f"Omega carrier differs from Lean for {port.name}")
+    parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
+    prefix = f"public machine {port.lean_theorem}({parameters})\nensures {row['left']} == "
+    header = prefix + row["right"]
+    if source.count(header + "\n{}") != 1:
+        raise RuntimeError(f"Omega modular equation differs from Lean for {port.name}")
+    return [NegativeControl(header, prefix + f"({row['right']} +% 1{scalar})",
+                            (f"cannot prove ensures contract for exit from {port.lean_theorem} at statement",))]
+
+
+def check_cancellation_directions(port, row, source):
+    scalar = row["scalar"]
+    parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
+    left, right = row["left"], row["right"]
+    reverse = ("backward", right, left)
+    if port.lean_theorem == "neg_ne_zero":
+        # Lean checks the contrapositive bridge for these decidable equalities.
+        if left.count(" != ") != 1 or right.count(" != ") != 1:
+            raise RuntimeError(f"Expected two disequalities for {port.name}")
+        reverse = ("backward_contrapositive", left.replace(" != ", " == "), right.replace(" != ", " == "))
+    controls = []
+    for direction, premise, conclusion in (("forward", left, right), reverse):
+        name = f"{port.lean_theorem}_{direction}"
+        prefix = f"public machine {name}({parameters})\nrequires {premise}\nensures "
+        header = prefix + conclusion
+        if source.count(header + "\n{") != 1:
+            raise RuntimeError(f"Omega {direction} implication differs from Lean for {port.name}")
+        controls.append(NegativeControl(header, prefix + f"!{conclusion}",
+                                        (f"cannot prove ensures contract for exit from {name} at statement",)))
+    return controls
+
+
 def fixed_width_bound_ports():
     # The Lean file checks each signed minimum and maximum against its decimal literal.
     for width in INTEGER_WIDTHS:
@@ -1255,10 +1916,28 @@ PORTS = (
     *mathlib_option_eliminator_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *sum_map_observation_ports(),
+    *sum_eliminator_ports(),
     *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
     *product_projection_ports(),
+    Port("Std.IsPreorder.le_refl", "StdPreorder", "StdPreorder.reflexivity", [
+        NegativeControl("a: A\n): r(a, a) = order", "a: A, b: A\n): r(a, b) = order",
+                        ("`project_refl` is not well formed", "TypeMismatch")),
+        NegativeControl("): r(a, a) = reflexive(a);", "): r(a, a) = a;",
+                        ("`use_refl` is not well formed", "TypeMismatch")),
+    ], source_directory="Std.IsPreorder", source_name="le_refl.omg",
+         source_dependencies=("operations.omg",), replay=False),
+    Port("Std.IsPreorder.le_trans", "StdPreorder", "StdPreorder.transitivity", [
+        NegativeControl("): r(a, c) = order", "): r(c, a) = order",
+                        ("`project_trans` is not well formed", "TypeMismatch")),
+        NegativeControl("transitive(a, b, c, ab, bc);", "transitive(a, b, c, ab, ab);",
+                        ("`use_trans` is not well formed", "ArgumentTypeMismatch")),
+        NegativeControl("bc: r(b, c)\n): r(a, c) = order", "bc: r(c, b)\n): r(a, c) = order",
+                        ("`project_trans` is not well formed", "ArgumentTypeMismatch")),
+    ], source_directory="Std.IsPreorder", source_name="le_trans.omg",
+         source_dependencies=("operations.omg",), replay=False),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
@@ -1447,6 +2126,7 @@ PORTS = (
     *list_slice_ports(),
     *list_flatten_ports(),
     *list_map_ports(),
+    *list_map_consumer_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [
@@ -1796,6 +2476,16 @@ PORTS = (
     *private_distance_ports(),
     *superfactorial_ports(),
     *natural_unit_ports(),
+    *integer_nat_abs_ports(),
+    *first_prime_ports(),
+    *positive_natural_ports(),
+    *positive_coercion_ports(),
+    *positive_nonzero_ports(),
+    *positive_interval_ports(),
+    *integer_sqrt_ports(),
+    *integer_square_order_ports(),
+    integer_associated_port(),
+    *natural_equivalence_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
@@ -1866,7 +2556,10 @@ PORTS = (
         "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
     *fixed_width_comparison_ports(),
+    *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
+    *fixed_width_ring_ports(),
+    *fixed_width_cancellation_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(
@@ -2354,6 +3047,8 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     controls = port.controls
     if port.compiled_boolean_form:
         controls = check_boolean_statement(port, lean_report, text)
+    elif port.compiled_integer_form:
+        controls = check_ring_statement(port, lean_report, text)
     else:
         dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
                         if port.axiom_dependencies else "does not depend on any axioms")
