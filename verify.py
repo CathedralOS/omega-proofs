@@ -50,13 +50,24 @@ def boolean_equation_ports():
         (2, "and_self_left and_self_right or_comm or_self_left or_self_right"),
         (3, "and_left_comm and_right_comm or_assoc or_left_comm or_right_comm"),
     )
-    for arity, names in names_by_arity:
-        for name in names.split():
-            prefix = f"public machine {name}({boolean_parameters(arity)})\nensures "
-            yield Port(f"Bool.{name}", "BoolConnectives", name, [
-                NegativeControl(prefix + "(", prefix + "!(",
-                                (f"cannot prove ensures contract for exit from {name} at statement",)),
-            ], source_directory="Bool.connectives", replay=False, compiled_bool_equation=True)
+    xor_by_arity = (
+        (1, "false_xor not_xor_self true_xor xor_false xor_not_self xor_self xor_true"),
+        (2, "not_xor not_xor_not xor_comm xor_not"),
+        (3, "and_xor_distrib_left and_xor_distrib_right xor_assoc xor_left_comm xor_right_comm"),
+    )
+    for source, groups in (("law.omg", names_by_arity), ("xor.omg", xor_by_arity)):
+        for arity, names in groups:
+            for name in names.split():
+                prefix = f"public machine {name}({boolean_parameters(arity)})\nensures "
+                diagnostic = (f"cannot prove ensures contract for exit from {name} at statement",)
+                controls = [NegativeControl(prefix + "(", prefix + "!(", diagnostic)]
+                if name == "and_xor_distrib_left":
+                    controls.append(NegativeControl("    and_xor_distrib_right(b1, b2, b0);\n", "", diagnostic))
+                yield Port(
+                    f"Bool.{name}", "BoolConnectives", name, controls, source_directory="Bool.connectives",
+                    source_name=source, compiled_bool_equation=True, replay=False,
+                    axiom_dependencies=("propext", "Quot.sound") if name == "not_xor_not" else (),
+                )
 
 
 def check_boolean_equation(port, report, source):
