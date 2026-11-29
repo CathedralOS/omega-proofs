@@ -31,8 +31,9 @@ def check_proof(lean, out, module_dirs):
 
     def run(name, text):
         (out / (name + ".lean")).write_text(text, encoding="utf8")
+        artifact = ["-o", "GrantConsistency.olean"] if name == "GrantConsistency" else []
         result = subprocess.run(
-            [lean, "-DwarningAsError=true", name + ".lean"],
+            [lean, "-DwarningAsError=true", *artifact, name + ".lean"],
             cwd=out,
             env=env,
             capture_output=True,
@@ -98,6 +99,10 @@ def check_proof(lean, out, module_dirs):
         status, report = run(name, "".join(lines))
         if not status or not any(f".lean:{i}:" in report for i in range(start, end)):
             raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
+
+    from soundness.strengthening.stored_graph_check import check_graph
+
+    check_graph(run)
 
 
 def check(lean, compiler, out, module_dirs):
