@@ -1,0 +1,445 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use units.omg as natural;
+use subtraction.omg as difference;
+use integer_associated.omg as signed;
+use integer_sqrt.omg as sqrt;
+use unit_classification.omg as classify;
+
+public machine magnitudes_of_product(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat, p: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(p, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(p, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one())
+{
+    |signed|::recover_magnitude(|signed|::act(s, t), |nat|::mul(a, b));
+    |signed|::recover_magnitude(p, |natural|::one());
+    |signed|::equal_sums(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(p, |natural|::one()), |signed|::negative(p, |natural|::one()));
+    |signed|::chain(|nat|::mul(a, b), |nat|::add(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|signed|::act(s, t), |nat|::mul(a, b))), |nat|::add(|signed|::positive(p, |natural|::one()), |signed|::negative(p, |natural|::one())));
+    |signed|::chain(|nat|::mul(a, b), |nat|::add(|signed|::positive(p, |natural|::one()), |signed|::negative(p, |natural|::one())), |natural|::one());
+    |nat|::mul_comm(a, b);
+    |signed|::chain(|nat|::mul(b, a), |nat|::mul(a, b), |natural|::one());
+    |natural|::factor_of_one(a, b);
+    |natural|::factor_of_one(b, a);
+}
+
+machine neg_of_one(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, |natural|::one()), |signed|::sign(s))
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine mul_at_one(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, b), |natural|::one())
+{}
+
+machine negative_equal(s: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, a), |signed|::negative(s, b))
+{}
+
+machine normalized_product_sign(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::sign(|signed|::act(s, t)), |signed|::act(s, t))
+{
+    transition s {
+        |nat|::Nat::Zero -> positive(t),
+        |nat|::Nat::Succ { prev } -> negative(t)
+    }
+    machine positive(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine negative(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+public machine same_sign_of_product(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat, p: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(p, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(p, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::act(s, t), |signed|::sign(p))
+{
+    magnitudes_of_product(s, a, t, b, p);
+    mul_at_one(a, b);
+    negative_equal(|signed|::act(s, t), |nat|::mul(a, b), |natural|::one());
+    neg_of_one(|signed|::act(s, t));
+    neg_of_one(p);
+    normalized_product_sign(s, t);
+    |signed|::chain(|signed|::act(s, t), |signed|::sign(|signed|::act(s, t)), |signed|::negative(|signed|::act(s, t), |natural|::one()));
+    |signed|::chain(|signed|::act(s, t), |signed|::negative(|signed|::act(s, t), |natural|::one()), |signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)));
+    |signed|::chain(|signed|::act(s, t), |signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(p, |natural|::one()));
+    |signed|::chain(|signed|::act(s, t), |signed|::negative(p, |natural|::one()), |signed|::sign(p));
+}
+
+public machine opposite_or_equal(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |sqrt|::choose(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s)))
+{
+    transition s {
+        |nat|::Nat::Zero -> positive(t),
+        |nat|::Nat::Succ { prev } -> negative(t)
+    }
+    machine positive(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine negative(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+machine choose_zero(f: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(f, |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::choose(f, a, b), a)
+{}
+
+machine choose_one(f: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(f, |natural|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|sqrt|::choose(f, a, b), b)
+{}
+
+public machine positive_product(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |signed|::sign(s))
+{
+    magnitudes_of_product(s, a, t, b, |nat|::Nat::Zero);
+    same_sign_of_product(s, a, t, b, |nat|::Nat::Zero);
+    opposite_or_equal(s, t);
+    choose_zero(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s));
+    |signed|::chain(|signed|::sign(t), |sqrt|::choose(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s)), |signed|::sign(s));
+}
+
+public machine negative_product(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(|natural|::one(), |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|natural|::one(), |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |signed|::flip(s))
+{
+    magnitudes_of_product(s, a, t, b, |natural|::one());
+    same_sign_of_product(s, a, t, b, |natural|::one());
+    opposite_or_equal(s, t);
+    choose_one(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s));
+    |signed|::chain(|signed|::sign(t), |sqrt|::choose(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s)), |signed|::flip(s));
+}
+
+machine sign_inverse(s: |nat|::Nat, t: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::act(s, t), |signed|::act(s, |signed|::sign(t)))
+{
+    transition s {
+        |nat|::Nat::Zero -> positive(t),
+        |nat|::Nat::Succ { prev } -> negative(t)
+    }
+    machine positive(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine negative(t: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+}
+
+machine same_act(s: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(t, u)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::act(s, t), |signed|::act(s, u))
+{}
+
+public machine pair_polarities(s: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::act(s, |signed|::sign(s)), |nat|::Nat::Zero),
+        |proof|::Identity::<|nat|::Nat>(|signed|::act(s, |signed|::flip(s)), |natural|::one())
+{
+    transition s {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine product_parts(s: |nat|::Nat, a: |nat|::Nat, b: |nat|::Nat, p: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(s, p),
+        |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, |nat|::mul(a, b)), |signed|::positive(p, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, |nat|::mul(a, b)), |signed|::negative(p, |natural|::one()))
+{}
+
+public machine multiply_same(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |signed|::sign(s))
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+{
+    pair_polarities(s);
+    sign_inverse(s, t);
+    same_act(s, |signed|::sign(t), |signed|::sign(s));
+    |signed|::chain(|signed|::act(s, t), |signed|::act(s, |signed|::sign(t)), |signed|::act(s, |signed|::sign(s)));
+    |signed|::chain(|signed|::act(s, t), |signed|::act(s, |signed|::sign(s)), |nat|::Nat::Zero);
+    product_parts(|signed|::act(s, t), a, b, |nat|::Nat::Zero);
+}
+
+public machine multiply_opposites(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |signed|::flip(s))
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(|natural|::one(), |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|natural|::one(), |natural|::one()))
+{
+    pair_polarities(s);
+    sign_inverse(s, t);
+    same_act(s, |signed|::sign(t), |signed|::flip(s));
+    |signed|::chain(|signed|::act(s, t), |signed|::act(s, |signed|::sign(t)), |signed|::act(s, |signed|::flip(s)));
+    |signed|::chain(|signed|::act(s, t), |signed|::act(s, |signed|::flip(s)), |natural|::one());
+    product_parts(|signed|::act(s, t), a, b, |natural|::one());
+}
+
+public machine absolute_forward(s: |nat|::Nat, n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, m)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, n), |signed|::positive(|signed|::sign(s), m)),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, n), |signed|::negative(|signed|::sign(s), m))
+{
+    |signed|::normalized_parts(s, m);
+}
+
+public machine absolute_reverse(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, n), |signed|::positive(t, m)),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, n), |signed|::negative(t, m))
+ensures |proof|::Identity::<|nat|::Nat>(n, m)
+{
+    |signed|::recover_magnitude(s, n);
+    |signed|::recover_magnitude(t, m);
+    |signed|::equal_sums(|signed|::positive(s, n), |signed|::negative(s, n), |signed|::positive(t, m), |signed|::negative(t, m));
+    |signed|::chain(n, |nat|::add(|signed|::positive(s, n), |signed|::negative(s, n)), |nat|::add(|signed|::positive(t, m), |signed|::negative(t, m)));
+    |signed|::chain(n, |nat|::add(|signed|::positive(t, m), |signed|::negative(t, m)), m);
+}
+
+public machine one_magnitude_is_unit(s: |nat|::Nat, n: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, |natural|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, s), |nat|::mul(n, n)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, s), |nat|::mul(n, n)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+{
+    multiply_same(s, n, s, n);
+}
+
+public machine unit_square(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, s), |nat|::mul(n, n)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, s), |nat|::mul(n, n)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+{
+    |classify|::unit_magnitude(s, n, t, m);
+    one_magnitude_is_unit(s, n);
+}
+
+public machine natural_unit_from_integer(n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(|nat|::Nat::Zero, t), |nat|::mul(n, m)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(|nat|::Nat::Zero, t), |nat|::mul(n, m)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(n, |natural|::one()), |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|nat|::mul(|natural|::one(), n), |natural|::one())
+{
+    |classify|::unit_magnitude(|nat|::Nat::Zero, n, t, m);
+    |natural|::one_has_inverse(n);
+}
+
+public machine integer_unit_from_natural(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::mul(n, m), |natural|::one())
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(|nat|::Nat::Zero, |nat|::Nat::Zero), |nat|::mul(n, |natural|::one())), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(|nat|::Nat::Zero, |nat|::Nat::Zero), |nat|::mul(n, |natural|::one())), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+{
+    |natural|::factor_of_one(n, m);
+    multiply_same(|nat|::Nat::Zero, n, |nat|::Nat::Zero, |natural|::one());
+}
+
+machine negative_count(s: |nat|::Nat, t: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|nat|::add(|signed|::sign(s), |signed|::sign(t))) }
+}
+
+machine same_pair(s: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|sqrt|::choose(|signed|::flip(|signed|::act(s, u)), |nat|::Nat::Zero, |signed|::flip(|signed|::act(t, v)))) }
+}
+
+machine pair_in_either_order(s: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|sqrt|::choose(same_pair(s, t, u, v), same_pair(s, t, v, u), |natural|::one())) }
+}
+
+machine equal_counts(s: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) -> |nat|::Nat
+{
+    transition { _ -> (|signed|::flip(|nat|::add(|difference|::sub(negative_count(s, t), negative_count(u, v)), |difference|::sub(negative_count(u, v), negative_count(s, t))))) }
+}
+
+public machine equal_unit_sums(s: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(equal_counts(s, t, u, v), pair_in_either_order(s, t, u, v))
+{
+    transition s {
+        |nat|::Nat::Zero -> case_zero(t, u, v),
+        |nat|::Nat::Succ { prev } -> case_negative(prev, t, u, v)
+    }
+    machine case_zero(t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> case_pzero(u, v),
+        |nat|::Nat::Succ { prev } -> case_pnegative(prev, u, v)
+    }
+    machine case_pzero(u: |nat|::Nat, v: |nat|::Nat) {
+    transition u {
+        |nat|::Nat::Zero -> case_ppzero(v),
+        |nat|::Nat::Succ { prev } -> case_ppnegative(prev, v)
+    }
+    machine case_ppzero(v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine case_ppnegative(p2: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    }
+    machine case_pnegative(p1: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) {
+    transition u {
+        |nat|::Nat::Zero -> case_pnzero(p1, v),
+        |nat|::Nat::Succ { prev } -> case_pnnegative(p1, prev, v)
+    }
+    machine case_pnzero(p1: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine case_pnnegative(p1: |nat|::Nat, p2: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    }
+    }
+    machine case_negative(p0: |nat|::Nat, t: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) {
+    transition t {
+        |nat|::Nat::Zero -> case_nzero(p0, u, v),
+        |nat|::Nat::Succ { prev } -> case_nnegative(p0, prev, u, v)
+    }
+    machine case_nzero(p0: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) {
+    transition u {
+        |nat|::Nat::Zero -> case_npzero(p0, v),
+        |nat|::Nat::Succ { prev } -> case_npnegative(p0, prev, v)
+    }
+    machine case_npzero(p0: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine case_npnegative(p0: |nat|::Nat, p2: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    }
+    machine case_nnegative(p0: |nat|::Nat, p1: |nat|::Nat, u: |nat|::Nat, v: |nat|::Nat) {
+    transition u {
+        |nat|::Nat::Zero -> case_nnzero(p0, p1, v),
+        |nat|::Nat::Succ { prev } -> case_nnnegative(p0, p1, prev, v)
+    }
+    machine case_nnzero(p0: |nat|::Nat, p1: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    machine case_nnnegative(p0: |nat|::Nat, p1: |nat|::Nat, p2: |nat|::Nat, v: |nat|::Nat) {
+    transition v {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+    }
+    }
+    }
+}
+
+public machine unit_coordinates(s: |nat|::Nat, n: |nat|::Nat, t: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(n, m)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(n, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, n), |signed|::positive(|signed|::sign(s), |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, n), |signed|::negative(|signed|::sign(s), |natural|::one()))
+{
+    |classify|::unit_magnitude(s, n, t, m);
+    |classify|::unit_classification(s, n, t, m);
+}
+
+public machine compare_units(s: |nat|::Nat, a: |nat|::Nat, w: |nat|::Nat, c: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat, v: |nat|::Nat, d: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, w), |nat|::mul(a, c)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, w), |nat|::mul(a, c)), |signed|::negative(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(t, v), |nat|::mul(b, d)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(t, v), |nat|::mul(b, d)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(a, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(b, |natural|::one()),
+        |proof|::Identity::<|nat|::Nat>(|signed|::act(s, t), |signed|::flip(|signed|::act(s, |signed|::flip(t)))),
+        |proof|::Identity::<|nat|::Nat>(|signed|::sign(t), |sqrt|::choose(|signed|::act(s, t), |signed|::sign(s), |signed|::flip(s)))
+{
+    unit_coordinates(s, a, w, c);
+    unit_coordinates(t, b, v, d);
+    |classify|::opposite_unit(s, t);
+    opposite_or_equal(s, t);
+}
+
+machine equal_signed_parts(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::sign(s), |signed|::sign(t)),
+        |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, a), |signed|::positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, a), |signed|::negative(t, b))
+{
+    |signed|::normalized_parts(s, a);
+    |signed|::normalized_parts(t, b);
+    common_parts(|signed|::sign(s), a, |signed|::sign(t), b);
+    |signed|::chain(|signed|::positive(s, a), |signed|::positive(|signed|::sign(s), a), |signed|::positive(|signed|::sign(t), b));
+    |signed|::chain(|signed|::positive(s, a), |signed|::positive(|signed|::sign(t), b), |signed|::positive(t, b));
+    |signed|::chain(|signed|::negative(s, a), |signed|::negative(|signed|::sign(s), a), |signed|::negative(|signed|::sign(t), b));
+    |signed|::chain(|signed|::negative(s, a), |signed|::negative(|signed|::sign(t), b), |signed|::negative(t, b));
+}
+
+machine common_parts(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(s, t),
+        |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, a), |signed|::positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, a), |signed|::negative(t, b))
+{}
+
+public machine equal_integer_factors(s: |nat|::Nat, a: |nat|::Nat, t: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|signed|::positive(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::positive(|nat|::Nat::Zero, |natural|::one())),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(|signed|::act(s, t), |nat|::mul(a, b)), |signed|::negative(|nat|::Nat::Zero, |natural|::one()))
+ensures |proof|::Identity::<|nat|::Nat>(|signed|::positive(s, a), |signed|::positive(t, b)),
+        |proof|::Identity::<|nat|::Nat>(|signed|::negative(s, a), |signed|::negative(t, b))
+{
+    positive_product(s, a, t, b);
+    |signed|::chain(a, |natural|::one(), b);
+    equal_signed_parts(s, a, t, b);
+}

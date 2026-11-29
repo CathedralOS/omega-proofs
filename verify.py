@@ -1331,6 +1331,88 @@ def integer_square_order_ports():
         yield port(theorem, wrapper, controls)
 
 
+def integer_unit_product_ports():
+    module = "Mathlib.Algebra.Group.Int.Units"
+    nat, zero, one = "|nat|::Nat", "|nat|::Nat::Zero", "|natural|::one()"
+    def eq(a, b):
+        return f"|proof|::Identity::<{nat}>({a}, {b})"
+    def act(s, t):
+        return f"|signed|::act({s}, {t})"
+    def part(f, s, a):
+        return f"|signed|::{f}({s}, {a})"
+    def product(s, a, t, b, p):
+        return [eq(part(f, act(s, t), f"|nat|::mul({a}, {b})"), part(f, p, one))
+                for f in ("positive", "negative")]
+    def omit(machine, names, assumptions, index, reason="a cited law's premise"):
+        args = ", ".join(f"{a}: {nat}" for a in names.split())
+        prefix = f"public machine {machine}({args})\n"
+        before = prefix + "requires " + ",\n        ".join(assumptions) + "\n"
+        kept = assumptions[:index] + assumptions[index+1:]
+        after = prefix + ("requires " + ",\n        ".join(kept) + "\n" if kept else "")
+        return NegativeControl(before, after, (f"cannot prove ensures contract for `{machine}`", reason))
+    def wrong(machine, actual, expected, changed):
+        return NegativeControl(eq(actual, expected), eq(actual, changed),
+                               (f"cannot prove ensures contract for `{machine}`", "no available equality proves"))
+
+    tag = "|signed|::sign(s)"
+    flipped = "|signed|::flip(s)"
+    positive = product("s", "a", "t", "b", zero)
+    negative = product("s", "a", "t", "b", one)
+    inverse = product("s", "n", "t", "m", zero)
+    classify = omit("unit_coordinates", "s n t m", inverse, 0)
+    self_inverse = omit("one_magnitude_is_unit", "s n", [eq("n", one)], 0)
+    positive_factors = omit("positive_product", "s a t b", positive, 0)
+    negative_factors = omit("negative_product", "s a t b", negative, 1)
+    same = [eq("a", one), eq("b", one), eq("|signed|::sign(t)", tag)]
+    opposite = same[:2] + [eq("|signed|::sign(t)", flipped)]
+    multiply_same = [omit("multiply_same", "s a t b", same, i) for i in (0, 2)]
+    multiply_opposite = [omit("multiply_opposites", "s a t b", opposite, i) for i in (0, 2)]
+    sign_contract = ("public machine opposite_or_equal(s: |nat|::Nat, t: |nat|::Nat)\nensures "
+                     + eq("|signed|::sign(t)", f"|sqrt|::choose({act('s', 't')}, {tag}, {flipped})"))
+    force_same_sign = NegativeControl(sign_contract, sign_contract.split("\n")[0] + "\nensures "
+                                      + eq("|signed|::sign(t)", tag),
+                                      ("cannot prove ensures contract for `opposite_or_equal`", "no available equality proves"))
+    compare = [classify, force_same_sign]
+    sum_result = "pair_in_either_order(s, t, u, v)"
+    sum_checks = [wrong("equal_unit_sums", "equal_counts(s, t, u, v)", sum_result, fixed_order)
+                  for fixed_order in ["same_pair(s, t, u, v)", "same_pair(s, t, v, u)"]]
+    abs_inputs = [eq(part(f, "s", "n"), part(f, "t", "m")) for f in ("positive", "negative")]
+    absolute = [omit("absolute_reverse", "s n t m", abs_inputs, i) for i in (0, 1)]
+    absolute.append(omit("absolute_forward", "s n m", [eq("n", "m")], 0, "no available equality proves"))
+    natural = [omit("natural_unit_from_integer", "n t m", product(zero, "n", "t", "m", zero), 0),
+               omit("integer_unit_from_natural", "n m", [eq("|nat|::mul(n, m)", one)], 0)]
+    def port(name, wrapper, checks, axioms, private=False):
+        upstream = ("_private." + module + ".0." if private else "") + "Int." + name
+        return Port(upstream, "MathlibIntegerUnitProducts", "IntegerUnitProducts." + wrapper, checks,
+                    source_directory="Nat.multiplication", source_name="unit_product.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "add_cancel.omg", "units.omg",
+                                         "integer_associated.omg", "integer_sqrt.omg", "unit_classification.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+    yield port("IsUnit.natAbs_eq", "IsUnit_natAbs_eq", [classify], ('propext', 'Classical.choice'))
+    yield port("eq_of_mul_eq_one", "eq_of_mul_eq_one", [omit("equal_integer_factors", "s a t b", positive, 0)], ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("eq_one_or_neg_one_of_mul_eq_neg_one", "eq_one_or_neg_one_of_mul_eq_neg_one", [negative_factors], ('propext', 'Classical.choice'))
+    yield port("eq_one_or_neg_one_of_mul_eq_neg_one'", "eq_one_or_neg_one_of_mul_eq_neg_oneBoth", [negative_factors], ('propext', 'Classical.choice'))
+    yield port("eq_one_or_neg_one_of_mul_eq_one", "eq_one_or_neg_one_of_mul_eq_one", [positive_factors], ('propext', 'Classical.choice'))
+    yield port("eq_one_or_neg_one_of_mul_eq_one'", "unitFactors", [positive_factors], ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("isUnit_add_isUnit_eq_isUnit_add_isUnit", "unitSums", [classify] + sum_checks, ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("isUnit_eq_one_or", "isUnit_eq_one_or", [classify], ('propext', 'Classical.choice'))
+    yield port("isUnit_eq_or_eq_neg", "isUnit_eq_or_eq_neg", compare, ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("isUnit_iff", "isUnit_iff", [classify, self_inverse], ('propext', 'Classical.choice'))
+    yield port("isUnit_iff_natAbs_eq", "isUnit_iff_natAbs_eq", [classify, self_inverse], ('propext', 'Classical.choice'))
+    yield port("isUnit_mul_self", "isUnit_mul_self", [omit("unit_square", "s n t m", inverse, 0)], ('propext', 'Classical.choice'))
+    yield port("isUnit_ne_iff_eq_neg", "isUnit_ne_iff_eq_neg", compare, ('propext', 'Classical.choice'))
+    yield port("mul_eq_neg_one_iff_eq_one_or_neg_one", "mul_eq_neg_one_iff_eq_one_or_neg_one", [negative_factors] + multiply_opposite, ('propext', 'Classical.choice'))
+    yield port("mul_eq_one_iff_eq_one_or_neg_one", "unitProductIff", [positive_factors] + multiply_same, ('propext', 'Classical.choice', 'Quot.sound'))
+    yield port("natAbs_of_isUnit", "natAbs_of_isUnit", [classify], ('propext', 'Classical.choice'))
+    yield port("ofNat_isUnit", "ofNat_isUnit", natural, ('propext', 'Classical.choice'))
+    yield port("ofNat_isUnit._simp_1", "ofNat_isUnit_simp_1", natural, ('propext', 'Classical.choice'))
+    yield port("units_natAbs", "units_natAbs", [classify], ('propext',))
+    yield port("isUnit_add_isUnit_eq_isUnit_add_isUnit._proof_1_1", "classifiedSums", sum_checks, ('propext', 'Classical.choice', 'Quot.sound'), private=True)
+    yield port("isUnit_iff_natAbs_eq._simp_1_1", "isUnit_iff_natAbs_eq_simp_1_1", absolute, ('propext',), private=True)
+    yield port("isUnit_iff_natAbs_eq._simp_1_2", "isUnit_iff_natAbs_eq_simp_1_2", [classify, self_inverse], ('propext', 'Classical.choice'), private=True)
+    yield port("ofNat_isUnit._simp_1_1", "ofNat_isUnit_simp_1_1", [classify, self_inverse], ('propext', 'Classical.choice'), private=True)
+
+
 def integer_unit_classification_ports():
     module = "Mathlib.Algebra.Ring.Int.Units"
     zero, one = "|nat|::Nat::Zero", "|natural|::one()"
@@ -2961,6 +3043,7 @@ PORTS = (
     *positive_coercion_ports(),
     *positive_nonzero_ports(),
     *positive_interval_ports(),
+    *integer_unit_product_ports(),
     *integer_unit_classification_ports(),
     *integer_ordered_unit_ports(),
     *integer_sqrt_ports(),
