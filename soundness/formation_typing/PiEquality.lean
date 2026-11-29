@@ -168,7 +168,7 @@ theorem Steps.equal (h : Steps a b) : Equal a b := by
   | refl => exact .beta .refl
   | cons p _ ih => exact p.equal.trans ih
 
-private theorem pi_descendants {A : Tm n} {B : Tm (n+1)} (s : Steps t u) :
+theorem pi_descendants {A : Tm n} {B : Tm (n+1)} (s : Steps t u) :
     t = .pi A B → ∃ C D, u = .pi C D ∧ Steps A C ∧ Steps B D := by
   induction s generalizing A B with
   | refl => intro h; exact ⟨_,_,h,.refl,.refl⟩
@@ -188,7 +188,7 @@ theorem pi_injective {A C : Tm n} {B D : Tm (n+1)}
   cases eq
   exact ⟨ax.equal.trans cx.equal.symm,by'.equal.trans dy.equal.symm⟩
 
-private theorem univ_descendants {t u : Tm n} (steps : Steps t u) :
+theorem univ_descendants {t u : Tm n} (steps : Steps t u) :
     t = .univ k l → ∃ l', u = .univ k l' ∧ ∀ ρ, denote ρ l = denote ρ l' := by
   induction steps generalizing k l with
   | refl => intro eq; exact ⟨_,eq,fun _ => rfl⟩
@@ -199,6 +199,24 @@ private theorem univ_descendants {t u : Tm n} (steps : Steps t u) :
     | univ levels =>
       obtain ⟨l',eq,tail⟩ := ih rfl
       exact ⟨l',eq,fun ρ => (levels ρ).trans (tail ρ)⟩
+
+theorem lambda_not_product {A R : Tm n} {b S : Tm (n+1)} : ¬ Equal (.lam A b) (.pi R S) := by
+  intro e
+  obtain ⟨_,l,p⟩ := equal_join e
+  have lam {t q : Tm n} (steps : Steps t q) : ∀ X c, t = .lam X c → ∃ Y d, q = .lam Y d := by
+    induction steps with
+    | refl => exact fun X c h => ⟨X,c,h⟩
+    | cons step _ ih => rintro X c rfl; cases step with | lam _ _ => exact ih _ _ rfl
+  obtain ⟨_,_,rfl⟩ := lam l _ _ rfl
+  obtain ⟨_,_,h,_⟩ := pi_descendants p rfl
+  cases h
+
+theorem universe_not_product {A : Tm n} {B : Tm (n+1)} : ¬ Equal (.univ k l) (.pi A B) := by
+  intro e
+  obtain ⟨_,u,p⟩ := equal_join e
+  obtain ⟨_,rfl,_⟩ := univ_descendants u rfl
+  obtain ⟨_,_,h,_⟩ := pi_descendants p rfl
+  cases h
 
 theorem univ_injective (e : Equal (Tm.univ (n := n) k l) (.univ k' l')) :
     k = k' ∧ ∀ ρ, denote ρ l = denote ρ l' := by

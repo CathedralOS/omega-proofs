@@ -1,0 +1,132 @@
+import EmptySubstitution
+
+namespace Omega.PrimitiveEmpty.Dispatch
+open Omega.Dependent Omega.FormationTyping.Contextual
+open Omega.PrimitiveEmpty
+
+-- The decoder has already resolved each child index against earlier rows.
+def decodeRow (tag : Nat) (children : List (Source n)) : Option (Source n) :=
+  match tag, children with
+  | @@EMPTY_TAG@@, [] => some .empty
+  | @@ELIM_TAG@@, [first,second] => some (.elim @@WIRE_TARGET@@ @@WIRE_SCRUT@@)
+  | _, _ => none
+
+-- Handles, fuel, and the contents of the arena at each handle are separate.
+-- Each callback stands for the child operation invoked by the extracted arm.
+structure Ops (H : Type) where
+  empty : H
+  sortHandle : Kind → Level → H
+  infer : H → Nat → Option (H × Nat)
+  sort : H → H → Nat → Option ((Kind × Level) × Nat)
+  check : H → H → Nat → Option Nat
+  compare : H → H → H → Nat → Option (Bool × Nat)
+
+def leaf (op : Ops H) : H := op.sortHandle .@@EMPTY_KIND@@ (.lit @@EMPTY_LEVEL@@)
+
+def infer (op : Ops H) (ty scrutinee : H) (fuel : Nat) : Option (H × Nat) := do
+  let savedType := @@SAVED_TARGET@@
+  let savedScrutinee := @@SAVED_SCRUT@@
+  let (inferred, afterInfer) ← op.infer @@FIRST@@ fuel
+  let (_, afterSort) ← op.sort @@SORTED@@ inferred afterInfer
+  let remaining ← op.check @@CHECKED@@ @@EXPECTED@@ afterSort
+  return (@@RETURNED@@, remaining)
+
+def compare (op : Ops H) (lt ls rt rs : H) (fuel : Nat) : Option (Bool × Nat) := do
+  let (inferred, afterInfer) ← op.infer @@TYPE_LEFT@@ fuel
+  let ((k,l), afterSort) ← op.sort @@TYPE_LEFT@@ inferred afterInfer
+  let (same, afterTypes) ← op.compare @@TYPE_LEFT@@ @@TYPE_RIGHT@@ (op.sortHandle k l) afterSort
+  if !same then return (false,afterTypes)
+  op.compare @@SCRUT_LEFT@@ @@SCRUT_RIGHT@@ @@COMPARE_AT@@ afterTypes
+
+theorem infer_trace (ok : infer op ty e fuel = some (result,left)) :
+    result = ty ∧ ∃ actual b k l c, op.infer ty fuel = some (actual,b) ∧
+      op.sort ty actual b = some ((k,l),c) ∧ op.check e op.empty c = some left := by
+  cases first : op.infer ty fuel with
+  | none => simp [infer,first] at ok
+  | some out =>
+    obtain ⟨actual,b⟩ := out
+    cases sort : op.sort ty actual b with
+    | none => simp [infer, first, sort] at ok
+    | some out =>
+      obtain ⟨⟨k,l⟩,c⟩ := out
+      cases checked : op.check e op.empty c with
+      | none => simp [infer, first, sort, checked] at ok
+      | some d =>
+        obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (by simpa [infer,first,sort,checked] using ok : some (ty,d) = some (result,left)))
+        exact ⟨rfl,_,_,_,_,_,rfl,sort,checked⟩
+
+theorem compare_trace (ok : compare op lt ls rt rs fuel = some (true,left)) :
+    ∃ actual b k l c d, op.infer lt fuel = some (actual,b) ∧
+      op.sort lt actual b = some ((k,l),c) ∧ op.compare lt rt (op.sortHandle k l) c = some (true,d) ∧
+      op.compare ls rs op.empty d = some (true,left) := by
+  cases first : op.infer lt fuel with
+  | none => simp [compare,first] at ok
+  | some out =>
+    obtain ⟨actual,b⟩ := out
+    cases sort : op.sort lt actual b with
+    | none => simp [compare,first,sort] at ok
+    | some out =>
+      obtain ⟨⟨k,l⟩,c⟩ := out
+      cases targets : op.compare lt rt (op.sortHandle k l) c with
+      | none => simp [compare,first,sort,targets] at ok
+      | some out =>
+        obtain ⟨same,d⟩ := out
+        cases same with
+        | false => simp [compare,first,sort,targets] at ok
+        | true =>
+          exact ⟨_,_,_,_,_,_,rfl,sort,targets,by simpa [compare,first,sort,targets] using ok⟩
+
+structure ChildTyping (op : Ops H) (den : H → Tm n) (u : Nat) (s : Symbols n) (Γ : Ctx n) : Prop where
+  empty : den op.empty = Omega.PrimitiveEmpty.empty s
+  sortHandle : ∀ k l, den (op.sortHandle k l) = .univ k l
+  sorted : ∀ {t fuel actual b k l c}, op.infer t fuel = some (actual,b) →
+    op.sort t actual b = some ((k,l),c) → Rules u s Γ (.typing (den t) (.univ k l))
+  checked : ∀ {t T fuel left}, op.check t T fuel = some left → Rules u s Γ (.typing (den t) (den T))
+
+theorem leaf_typed (env : ChildTyping op den u s Γ) :
+    Rules u s Γ (.typing (den op.empty) (den (leaf op))) := by
+  rw [env.empty, leaf, env.sortHandle]
+  exact .primitive
+
+theorem infer_typed (env : ChildTyping op den u s Γ) (ok : infer op ty e fuel = some (result,left)) :
+    result = ty ∧ Rules u s Γ (.typing (eliminate s (den ty) (den e)) (den result)) := by
+  obtain ⟨rfl,_,_,_,_,_,first,sort,checked⟩ := infer_trace ok
+  exact ⟨rfl,.elim (env.sorted first sort) (env.empty ▸ env.checked checked)⟩
+
+theorem decoded_inference (rows : H → Source n) (l : Layout n m)
+    (env : ChildTyping op (fun h => lower l (rows h)) u l.symbols Γ)
+    (ok : infer op ty e fuel = some (result,left)) :
+    decodeRow (n := n) 21 [] = some .empty ∧
+    ∃ witness, decodeRow 22 [rows ty,rows e] = some witness ∧ result = ty ∧
+      Rules u l.symbols Γ (.typing (lower l witness) (lower l (rows result))) := by
+  exact ⟨rfl,.elim (rows ty) (rows e),rfl,infer_typed env ok⟩
+
+theorem closed_elimination_refused (env : ChildTyping op den u closedSymbols closedContext) :
+    infer op ty e fuel = none := by
+  cases ok : infer op ty e fuel with
+  | none => rfl
+  | some out =>
+    obtain ⟨_,_,_,_,_,_,_,_,checked⟩ := infer_trace (result := out.1) (left := out.2) ok
+    exact False.elim (no_witness _ (env.empty ▸ env.checked checked))
+
+-- Conversion normally starts with typed operands. In particular, Rust's
+-- strict shortcut is sound on these scrutinees because each has type Empty.
+theorem compare_typed (env : ChildTyping op den u s Γ)
+    (leftTyped : Rules u s Γ (.typing (den ls) (empty s)))
+    (rightTyped : Rules u s Γ (.typing (den rs) (empty s)))
+    (targetConversion : ∀ {k l c d}, Rules u s Γ (.typing (den lt) (.univ k l)) →
+      op.compare lt rt (op.sortHandle k l) c = some (true,d) →
+      Rules u s Γ (.conversion (den lt) (den rt) (.univ k l)))
+    (ok : compare op lt ls rt rs fuel = some (true,left)) :
+    Rules u s Γ (.conversion (eliminate s (den lt) (den ls)) (eliminate s (den rt) (den rs)) (den lt)) := by
+  obtain ⟨_,_,_,_,_,_,first,sorted,targets,_⟩ := compare_trace ok
+  exact .elimEq (targetConversion (env.sorted first sorted) targets) (.strict .primitive leftTyped rightTyped)
+
+#print axioms infer_trace
+#print axioms compare_trace
+#print axioms leaf_typed
+#print axioms infer_typed
+#print axioms decoded_inference
+#print axioms closed_elimination_refused
+#print axioms compare_typed
+end Omega.PrimitiveEmpty.Dispatch

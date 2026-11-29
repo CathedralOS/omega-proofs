@@ -1,6 +1,6 @@
 """Specialize the canonical certificate encoder at two concrete one-byte roots."""
-from pathlib import Path
 import re
+from pathlib import Path
 
 from soundness.application.check import change, one
 from soundness.key_framing.source import audit, reviewed_sources
@@ -19,11 +19,13 @@ def attach(source, compiler):
     specialized = (HERE / "tiny_writer.rs.in").read_text(encoding="utf8")
     for name, tag in (("Two", "TWO"), ("TwoZero", "ZERO"), ("TwoOne", "ONE"), ("Empty", "EMPTY")):
         specialized = change(specialized, "@@" + tag + "@@", tags[name])
-    code = change(source, "uninterp spec fn structural_read(bytes:Seq<u8>)->Option<Judgment>;",
-                  """uninterp spec fn other_wire_read(bytes:Seq<u8>)->Option<Judgment>;
-spec fn structural_read(bytes:Seq<u8>)->Option<Judgment> {
-    match tiny_read(bytes) {Some(j)=>Some(j),None=>other_wire_read(bytes)}
-}""")
+    code = change(
+        source,
+        "spec fn structural_read(bytes:Seq<u8>)->Option<Judgment> {physical_statement(bytes)}",
+        """spec fn structural_read(bytes:Seq<u8>)->Option<Judgment> {
+    match tiny_read(bytes) {Some(j)=>Some(j),None=>physical_statement(bytes)}
+}""",
+    )
     before = """#[verifier::external_body]
 fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u8>,CodecError>)
     ensures r is Ok ==> structural_read((r->Ok_0)@)==Some(judgment(*a,*c))

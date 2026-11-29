@@ -146,6 +146,55 @@ def mathlib_option_eliminator_ports():
     ])
 
 
+def option_fallback_ports():
+    none = "|opt|::none::<A>()"
+    some = "|opt|::some::<A>(a)"
+
+    def port(name, right, alternatives, *, observe=False, axioms=()):
+        def end_of_law(result):
+            value = f"observe({result})" if observe else result
+            return f"\n        {value});\n\npublic machine {name}<"
+
+        controls = []
+        for wrong, case in alternatives:
+            refusal = f"cannot prove ensures contract for `{name}`"
+            if case:
+                refusal += f" in the case `{case}`"
+            controls.append(NegativeControl(end_of_law(right), end_of_law(wrong),
+                                            (refusal, "no available equality proves the stated Identity")))
+        return Port(f"Option.{name}", "OptionFallback", f"OptionFallback.{name}", controls,
+                    source_directory="Option.map_equations", source_name="fallback.omg",
+                    source_dependencies=("definitions.omg", "bind_operations.omg"),
+                    axiom_dependencies=axioms, replay=False)
+
+    yield port("some_or", some, [("y", None)])
+    yield port("none_or", "y", [(none, None)])
+    yield port("or_some", "|opt|::some::<A>(get_default::<A>(x, a))",
+               [(some, "Some"), ("x", "None")], observe=True)
+    yield port("or_none", "x", [(none, "Some")])
+    yield port("or_self", "x", [(none, "Some")])
+    yield port("or_assoc", "fallback::<A>(x, fallback::<A>(y, z))",
+               [("fallback::<A>(x, fallback::<A>(z, y))", "None"),
+                ("fallback::<A>(y, z)", "Some")], observe=True)
+    mapped_x = "|opt|::map::<A, B>(f, x)"
+    mapped_y = "|opt|::map::<A, B>(f, y)"
+    yield port("map_or", f"fallback::<B>({mapped_x}, {mapped_y})", [(mapped_x, "None"), (mapped_y, "Some")])
+
+    # The equation for None has only one payload, so quantify over a function
+    # that can change it to obtain a well-typed false conclusion.
+    equation = f"|proof|::Identity::<A>(\n        get_default::<A>({none}, a),\n        a);"
+    yield replace(port("getD_none", "a", []), controls=[NegativeControl(
+        equation, "(change: A -> A) -> " + equation.replace("\n        a);", "\n        change(a));"),
+        ("cannot prove ensures contract for `getD_none`", "no available equality proves the stated Identity"))])
+    yield port("getD_some", "a", [("b", None)])
+    yield port("getD_or", "get_default::<A>(x, get_default::<A>(y, a))",
+               [("get_default::<A>(y, a)", "Some"), ("get_default::<A>(x, a)", "None")],
+               observe=True, axioms=("propext",))
+    yield port("getD_map", "f(get_default::<A>(x, a))", [("f(a)", "Some")])
+    yield port("getD_join", f"get_default::<A>(get_default::<|opt|::Option<A>>(x, {some}), a)",
+               [("a", "Some")], observe=True, axioms=("propext",))
+
+
 def option_consumer_ports():
     def equation(name, group, original, replacement, *, case=None, axioms=()):
         diagnostic = f"cannot prove ensures contract for `{name}`"
@@ -1943,6 +1992,7 @@ PORTS = (
         ],
     ),
     *option_consumer_ports(),
+    *option_fallback_ports(),
     *mathlib_option_eliminator_ports(),
     *sum_ports(),
     *sum_getter_ports(),

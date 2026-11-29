@@ -1,0 +1,17 @@
+# Primitive Empty and its eliminator
+
+Lean proves that no closed term in the dependent function calculus extended with `Empty` and `EmptyElim` inhabits `Empty`. The two new syntax constructors can occur under any number of binders. A local hypothesis of type `Empty` permits elimination into a type of either universe kind, including a second elimination that consumes the result of the first. [Primitive typing rules and consistency](PrimitiveEmpty.lean)
+
+The interpretation assigns `Empty` the empty partial equivalence relation at `Strict(0)`. Every context extension retains that interpretation for the primitive symbol. The proof proceeds by induction on the extended judgment. In the elimination case, a valid environment and the scrutinee derivation would produce a member of the empty relation. All sixteen earlier typing and conversion rules embed into the extended judgment. Two reserved names represent the primitives during the proof. A decoder proves an exact round trip from every source term, and a separate theorem proves that the representation commutes with substitution and beta contraction under binders. [Syntax representation](EmptySyntax.lean) · [Substitution](EmptySubstitution.lean)
+
+## Rust connection
+
+The checker reads the pinned Rust term decoder and typing continuations. For wire tag 21 the leaf returns a handle for `Strict(0)`. For tag 22 the decoder reads target and scrutinee in that order. Inference visits the target, requires its inferred type to reduce to a sort, checks the scrutinee against `Empty`, and returns the original target handle. Successful comparison of two eliminator heads compares the two targets first, then compares their scrutinees at `Empty`, carrying the remaining budget between calls. [Extraction](check.py) · [Lean trace and typing](EmptyDispatch.lean.in)
+
+The inference theorem assumes the component operations give correct local judgments for target sort inference and scrutinee checking and that the supplied handles represent the stated terms. The comparison theorem uses a certified comparison of the targets and independent typings for both scrutinees. Those typings justify proof irrelevance at `Empty`. The wire theorem starts after the decoder has read each complete child reference. The Lean stages cover the selected continuations. Arena allocation, general child inference/conversion, evaluator execution and other Rust term constructors remain outside this consistency proof.
+
+## Reproduce
+
+Run `soundness.primitive_empty.check.check(lean, compiler, out, module_dirs)` after the consistency check. Supply the consistency output first and then the same prerequisite directories used for that check. The standalone command is `python -B -m soundness.primitive_empty.check --lean <pinned-lean> --compiler <pinned-omega> --out <output> --module-path <prerequisite>`, repeating the last argument in import order.
+
+Four mutations to the Rust input fail their named Lean theorem. They check the target in place of the scrutinee, return the scrutinee handle, reverse the two scrutinees during head comparison, or reverse the wire fields. Lean reports `propext`, `Classical.choice` and `Quot.sound` for closed consistency. The pinned Rust tests can also be run directly in the compiler checkout with `mbx test -p mathematical-kernel --lib empty_elimination`. They exercise failed sort inference, failed scrutinee checking, the claimed result type, and conversion of stuck eliminators.

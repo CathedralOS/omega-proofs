@@ -1,0 +1,135 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let fallback<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>, y: |opt|::Option<A>): |opt|::Option<A> =
+    match x {
+        |opt|::Option::None -> y,
+        |opt|::Option::Some { value } -> |opt|::some::<A>(value)
+    };
+
+let get_default<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>, a: A): A =
+    match x {
+        |opt|::Option::None -> a,
+        |opt|::Option::Some { value } -> value
+    };
+
+let some_or_statement<u: |proof|::Level, A: |proof|::Type<u>>(a: A, y: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        fallback::<A>(|opt|::some::<A>(a), y),
+        |opt|::some::<A>(a));
+
+public machine some_or<u: |proof|::Level, A: |proof|::Type<u>>(a [erased]: A, y [erased]: |opt|::Option<A>)
+ensures some_or_statement::<A>(a, y) {}
+
+let none_or_statement<u: |proof|::Level, A: |proof|::Type<u>>(y: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        fallback::<A>(|opt|::none::<A>(), y),
+        y);
+
+public machine none_or<u: |proof|::Level, A: |proof|::Type<u>>(y [erased]: |opt|::Option<A>)
+ensures none_or_statement::<A>(y) {}
+
+let or_some_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    (a: A) -> (observe: |opt|::Option<A> -> |opt|::Option<A>) -> |proof|::Identity::<|opt|::Option<A>>(
+        observe(fallback::<A>(x, |opt|::some::<A>(a))),
+        observe(|opt|::some::<A>(get_default::<A>(x, a))));
+
+public machine or_some<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures or_some_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let or_none_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        fallback::<A>(x, |opt|::none::<A>()),
+        x);
+
+public machine or_none<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures or_none_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let or_self_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    |proof|::Identity::<|opt|::Option<A>>(
+        fallback::<A>(x, x),
+        x);
+
+public machine or_self<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures or_self_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let or_assoc_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    (y: |opt|::Option<A>) -> (z: |opt|::Option<A>) -> (observe: |opt|::Option<A> -> |opt|::Option<A>) -> |proof|::Identity::<|opt|::Option<A>>(
+        observe(fallback::<A>(fallback::<A>(x, y), z)),
+        observe(fallback::<A>(x, fallback::<A>(y, z))));
+
+public machine or_assoc<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures or_assoc_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let map_or_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> (y: |opt|::Option<A>) -> |proof|::Identity::<|opt|::Option<B>>(
+        |opt|::map::<A, B>(f, fallback::<A>(x, y)),
+        fallback::<B>(|opt|::map::<A, B>(f, x), |opt|::map::<A, B>(f, y)));
+
+public machine map_or<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures map_or_statement::<A, B>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let getD_none_statement<u: |proof|::Level, A: |proof|::Type<u>>(a: A): |proof|::Type<u> =
+    |proof|::Identity::<A>(
+        get_default::<A>(|opt|::none::<A>(), a),
+        a);
+
+public machine getD_none<u: |proof|::Level, A: |proof|::Type<u>>(a [erased]: A)
+ensures getD_none_statement::<A>(a) {}
+
+let getD_some_statement<u: |proof|::Level, A: |proof|::Type<u>>(a: A, b: A): |proof|::Type<u> =
+    |proof|::Identity::<A>(
+        get_default::<A>(|opt|::some::<A>(a), b),
+        a);
+
+public machine getD_some<u: |proof|::Level, A: |proof|::Type<u>>(a [erased]: A, b [erased]: A)
+ensures getD_some_statement::<A>(a, b) {}
+
+let getD_or_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<A>): |proof|::Type<u> =
+    (y: |opt|::Option<A>) -> (a: A) -> (observe: A -> A) -> |proof|::Identity::<A>(
+        observe(get_default::<A>(fallback::<A>(x, y), a)),
+        observe(get_default::<A>(x, get_default::<A>(y, a))));
+
+public machine getD_or<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<A>)
+ensures getD_or_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let getD_map_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<A>): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> (a: A) -> |proof|::Identity::<B>(
+        get_default::<B>(|opt|::map::<A, B>(f, x), f(a)),
+        f(get_default::<A>(x, a)));
+
+public machine getD_map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures getD_map_statement::<A, B>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let getD_join_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: |opt|::Option<|opt|::Option<A>>): |proof|::Type<u> =
+    (a: A) -> (observe: A -> A) -> |proof|::Identity::<A>(
+        observe(get_default::<A>(|ops|::join::<A>(x), a)),
+        observe(get_default::<A>(get_default::<|opt|::Option<A>>(x, |opt|::some::<A>(a)), a)));
+
+public machine getD_join<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: |opt|::Option<|opt|::Option<A>>)
+ensures getD_join_statement::<A>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}

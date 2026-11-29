@@ -13,8 +13,8 @@ from soundness.formation_levels.check import ROOT, source
 from soundness.inference_cache.check import certificate_driver, checked_body
 from soundness.iota.check import source as inductive_source
 from soundness.key_table.check import PSICORE
-from soundness.recursive_conversion.check import generate as recursive_decision
 from soundness.receiver.example import run_example
+from soundness.recursive_conversion.check import generate as recursive_decision
 from verify import LEAN_COMMIT
 
 HERE = Path(__file__).resolve().parent
@@ -448,7 +448,15 @@ REPORTS = {
         "DependentRules.",
         "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
     ),
+    "ProductSelector": (
+        "ProductSelector.",
+        "+cannot_inspect_products +no_domain_selector +no_constant_codomain_selector example_products_formed",
+    ),
     "ContextualReduction": ("ContextualReduction.", "+reduce_step +reduce_head"),
+    "ProductSeparation": (
+        "ProductSeparation.",
+        "+presents_product +typed_family_preserves *components_or_crossing +ordinary_strict_disjoint +ordinary_function_disjoint *invert_of_type_shape",
+    ),
     "UniverseSeparation": (
         "UniverseSeparation.",
         "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
@@ -725,6 +733,16 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    separation = (HERE / "ProductSeparation.lean").read_text(encoding="utf8")
+    run(
+        "RequireFunctionAndArgumentChanges",
+        replace(
+            separation,
+            "(¬ (Declarative.Equal f g ∧ Declarative.Equal a b))",
+            "(¬ (Declarative.Equal f g ∨ Declarative.Equal a b))",
+        ),
+        "ProductSeparation.components_or_crossing",
+    )
     run(
         "SwapEtaOperandsUnderFreshBinder",
         replace(generated["ContextualTrace"], "st child b a", "st child a b"),
@@ -864,6 +882,13 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         altered + "\n" + replace(trace, "import FormationInfer", ""),
         "infer_trace",
     )
+    from soundness.consistency.check import check as check_consistency
+    from soundness.primitive_empty.check import check as check_primitive_empty
+
+    module_dirs = [Path(d) for d in env["LEAN_PATH"].split(os.pathsep)]
+    consistency = out / "consistency"
+    check_consistency(lean, consistency, module_dirs)
+    check_primitive_empty(lean, compiler, out / "primitive-empty", [consistency, *module_dirs])
     print(
         "Verified dependent inference, typed conversion, and caller-keyed certificates with ordinary declaration grants. "
         "Targeted changes failed their named proofs. Ten certificate entry changes failed the source checks.",

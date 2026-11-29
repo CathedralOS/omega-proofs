@@ -10,7 +10,7 @@ Verus checks the production carrier projection, byte comparison, in-place kernel
 
 The controls retain the supplied witness in the carrier, drop the type guarantee from the writer, remove the caller’s association between bytes and statement, or compare only the signature. The Lean and Verus checks reject these changes at the affected proof obligations.
 
-The concrete receiver also instantiates the independently selected key theorem with finite trees in the mutable Omega arena. Its decoder and codec hypotheses are stated alongside the theorem. [Concrete receiver](../importing/README.md)
+The concrete receiver also instantiates the independently selected key theorem with finite trees in the mutable Omega arena. For arbitrary receipt bytes the concrete parser now proves that its returned judgment is the unique structural meaning of those bytes. The remaining general codec obligation is on the writer, including the key generated from the caller’s independently supplied certificate. [Concrete receiver](../importing/README.md)
 
 An ordinary definition with an atomic declared type can use a prior monomorphic declaration as its body. The formation loop checks the body against exactly the preceding declarations. If an accepted direct witness has type `Empty`, following those references finds a specific bodyless `Empty` assumption. Verus proves that the receiver reaches that ordinal and that the caller granted it. A compiled twelve-definition chain distinguishes that assumption from another assumption of the same type and from the last definition itself. A forward reference fails in its own declaration. [Formation and grant proofs](../ground/definition_bodies.py) · [Compiled chain](../../receiver/examples/defined_empty.rs)
 
