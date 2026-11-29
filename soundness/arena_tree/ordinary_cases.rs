@@ -82,6 +82,34 @@ fn declaration_case() {
     println!("physical grants {}", ordinals.join(" "));
     let mut seen = Vec::new();
     let prefix = check_signature(&mut arena, &rows[..2], &mut Budget::default()).unwrap();
+    let successor = infer_type(&mut arena, &Context::empty(), sort, &mut Budget::new(0)).unwrap();
+    assert!(matches!(
+        arena.get(successor),
+        Term::Sort(Sort::Type(Level::Constant(1)))
+    ));
+    let free = arena.insert(Term::Variable(0));
+    let maximum = arena.insert(Term::Sort(Sort::Type(Level::Constant(u32::MAX))));
+    for (term, expected) in [
+        (
+            free,
+            CoreError::UnboundVariable {
+                index: 0,
+                context_depth: 0,
+            },
+        ),
+        (maximum, CoreError::LevelOverflow),
+    ] {
+        assert_eq!(
+            infer_type(&mut arena, &Context::empty(), term, &mut Budget::new(0)),
+            Err(expected)
+        );
+    }
+    println!(
+        "physical leaves {} {} {}",
+        key(successor),
+        key(free),
+        key(maximum)
+    );
     let reused =
         mathematical_kernel::extend_signature(&mut arena, &prefix, &[], &mut Budget::new(0))
             .unwrap();
@@ -128,6 +156,9 @@ fn declaration_case() {
         value,
         alias,
         goal,
+        successor,
+        free,
+        maximum,
         alias_type_result,
         alias_body_result,
     ] {
@@ -149,6 +180,10 @@ fn declaration_case() {
     }
     let mut wrong = rows;
     wrong[2].body = Some(ty);
+    let failed =
+        check_signature_with_attribution(&mut arena, &wrong, &mut Budget::default()).unwrap_err();
+    assert_eq!(failed.declaration, 2);
+    assert!(matches!(failed.error, CoreError::TypeMismatch { expected, .. } if expected == ty));
     let changed = MathematicalCertificate::with_signature(wrong, vec![], alias, goal);
     assert!(verify_mathematical_certificate(&mut arena, &changed, &mut Budget::default()).is_err());
 }

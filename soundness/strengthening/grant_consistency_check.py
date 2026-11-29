@@ -92,6 +92,8 @@ def module_runner(lean, out, module_dirs):
             "RuntimeSignatureLoop",
             "RuntimeCheck",
             "RuntimeHeadCheck",
+            "SignatureEntries",
+            "SignatureInvocations",
             "RuntimeHeadMachine",
             "RuntimeHeadBound",
             "SortProgram",
