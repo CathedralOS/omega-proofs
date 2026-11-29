@@ -1,0 +1,154 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+machine one() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } }
+machine two() -> |nat|::Nat { transition { _ -> |nat|::Nat::Succ { prev: one() } } }
+machine four() -> |nat|::Nat { transition { _ -> (|nat|::add(two(), two())) } }
+
+machine factorial(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n { |nat|::Nat::Zero -> one(), |nat|::Nat::Succ { prev } -> (|nat|::mul(|nat|::Nat::Succ { prev: prev }, factorial(prev))) }
+}
+
+machine super_factorial(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n { |nat|::Nat::Zero -> one(), |nat|::Nat::Succ { prev } -> (|nat|::mul(factorial(|nat|::Nat::Succ { prev: prev }), super_factorial(prev))) }
+}
+
+public machine factorial_zero()
+ensures |proof|::Identity::<|nat|::Nat>(factorial(|nat|::Nat::Zero), one())
+{}
+
+public machine factorial_successor(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(factorial(|nat|::Nat::Succ { prev: n }), |nat|::mul(|nat|::Nat::Succ { prev: n }, factorial(n)))
+{}
+
+public machine super_factorial_zero()
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(|nat|::Nat::Zero), one())
+{}
+
+public machine super_factorial_successor(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(|nat|::Nat::Succ { prev: n }), |nat|::mul(factorial(|nat|::Nat::Succ { prev: n }), super_factorial(n)))
+{}
+
+public machine super_factorial_one()
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(one()), one())
+{}
+
+public machine super_factorial_two()
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(two()), two())
+{}
+
+// Multiply the factorials at stride*i + offset, for i from zero up to count.
+machine range_product(count: |nat|::Nat, stride: |nat|::Nat, offset: |nat|::Nat) -> |nat|::Nat
+terminates by count
+{
+    transition count {
+        |nat|::Nat::Zero -> one(),
+        |nat|::Nat::Succ { prev } -> (|nat|::mul(range_product(prev, stride, offset), factorial(|nat|::add(|nat|::mul(stride, prev), offset))))
+    }
+}
+
+// The last element of the inclusive interval from 1 to n is n itself.
+machine interval_product(n: |nat|::Nat) -> |nat|::Nat
+terminates by n
+{
+    transition n { |nat|::Nat::Zero -> one(), |nat|::Nat::Succ { prev } -> (|nat|::mul(interval_product(prev), factorial(|nat|::Nat::Succ { prev: prev }))) }
+}
+
+public machine prod_icc_factorial(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(interval_product(n), super_factorial(n))
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) {
+        prod_icc_factorial(prev);
+        |nat|::mul_comm(super_factorial(prev), factorial(|nat|::Nat::Succ { prev: prev }));
+    }
+}
+
+public machine prod_range_factorial_succ(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(range_product(n, one(), one()), super_factorial(n))
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) {
+        |nat|::one_mul(prev);
+        prod_range_factorial_succ(prev);
+        |nat|::mul_comm(super_factorial(prev), factorial(|nat|::Nat::Succ { prev: prev }));
+    }
+}
+
+public machine prod_range_succ_factorial(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(range_product(|nat|::Nat::Succ { prev: n }, one(), |nat|::Nat::Zero), super_factorial(n))
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) {
+        |nat|::one_mul(|nat|::Nat::Succ { prev: prev });
+        prod_range_succ_factorial(prev);
+        |nat|::mul_comm(super_factorial(prev), factorial(|nat|::Nat::Succ { prev: prev }));
+    }
+}
+
+machine odd_product(n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (range_product(n, two(), one())) }
+}
+
+machine even_result(n: |nat|::Nat) -> |nat|::Nat {
+    transition { _ -> (|nat|::mul(|nat|::mul(|nat|::pow(odd_product(n), two()), |nat|::pow(two(), n)), factorial(n))) }
+}
+
+// Multiplying two three-factor products pairs up their corresponding factors.
+machine combine_three(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat, d: |nat|::Nat, e: |nat|::Nat, f: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(|nat|::mul(a, b), c), |nat|::mul(|nat|::mul(d, e), f)), |nat|::mul(|nat|::mul(|nat|::mul(a, d), |nat|::mul(b, e)), |nat|::mul(c, f)))
+{
+    |nat|::mul_mul_mul_comm(|nat|::mul(a, b), c, |nat|::mul(d, e), f);
+    |nat|::mul_mul_mul_comm(a, b, d, e);
+}
+
+// Two new factorials contribute the common odd factorial twice.
+machine next_pair(a: |nat|::Nat, b: |nat|::Nat, t: |nat|::Nat, x: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(|nat|::mul(a, b), t), |nat|::mul(t, x)), |nat|::mul(x, |nat|::mul(|nat|::mul(|nat|::pow(t, two()), a), b)))
+{
+    |nat|::mul_assoc(|nat|::mul(|nat|::mul(a, b), t), t, x);
+    |nat|::mul_assoc(|nat|::mul(a, b), t, t);
+    |nat|::mul_comm(|nat|::mul(a, b), |nat|::mul(t, t));
+    |nat|::mul_assoc(|nat|::mul(t, t), a, b);
+    |nat|::pow_two(t);
+    |nat|::mul_comm(|nat|::mul(|nat|::mul(|nat|::pow(t, two()), a), b), x);
+}
+
+machine even_step(n: |nat|::Nat, odd: |nat|::Nat, product: |nat|::Nat, power: |nat|::Nat, fac: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::mul(|nat|::mul(|nat|::mul(two(), |nat|::Nat::Succ { prev: n }), odd), |nat|::mul(odd, |nat|::mul(|nat|::mul(|nat|::pow(product, two()), power), fac))),
+    |nat|::mul(|nat|::mul(|nat|::pow(|nat|::mul(product, odd), two()), |nat|::mul(power, two())), |nat|::mul(|nat|::Nat::Succ { prev: n }, fac)))
+{
+    next_pair(two(), |nat|::Nat::Succ { prev: n }, odd, |nat|::mul(|nat|::mul(|nat|::pow(product, two()), power), fac));
+    combine_three(|nat|::pow(product, two()), power, fac, |nat|::pow(odd, two()), two(), |nat|::Nat::Succ { prev: n });
+    |nat|::mul_pow(product, odd, two());
+    |nat|::mul_comm(fac, |nat|::Nat::Succ { prev: n });
+}
+
+public machine super_factorial_two_mul(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(|nat|::mul(two(), n)), even_result(n))
+{
+    transition n { |nat|::Nat::Zero -> {}, |nat|::Nat::Succ { prev } -> step(prev) }
+    machine step(prev: |nat|::Nat) {
+        super_factorial_two_mul(prev);
+        even_step(prev, factorial(|nat|::add(|nat|::mul(two(), prev), one())), odd_product(prev), |nat|::pow(two(), prev), factorial(prev));
+    }
+}
+
+public machine super_factorial_four_mul(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(super_factorial(|nat|::mul(four(), n)),
+    |nat|::mul(|nat|::pow(|nat|::mul(odd_product(|nat|::mul(two(), n)), |nat|::pow(two(), n)), two()), factorial(|nat|::mul(two(), n))))
+{
+    |nat|::mul_assoc(two(), two(), n);
+    super_factorial_two_mul(|nat|::mul(two(), n));
+    |nat|::pow_mul_prime(two(), two(), n);
+    |nat|::mul_pow(odd_product(|nat|::mul(two(), n)), |nat|::pow(two(), n), two());
+}

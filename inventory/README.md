@@ -113,7 +113,11 @@ The private wrappers check the exact kernel constant they cite.
 The report maps the
 known specialized wrapper names to their upstream theorem, then requires one
 exact declaration-name match in the supplied inventories. An absent or
-ambiguous match fails the command. Additional inventory paths can be passed
+ambiguous match fails the command. Lean can emit the same generated equation
+in several compiled modules. A port can specify the exact `inventory_module`
+where its wrapper takes the equation. For example, the two `Nat.factorial`
+equations are counted once each using the SuperFactorial module that emits
+them. A missing or duplicate match within that module still fails. Additional inventory paths can be passed
 when the registry includes external libraries. Rerun `verify.py` for test
 evidence. Review each statement’s universe, element type and assumptions before
 claiming equivalence.

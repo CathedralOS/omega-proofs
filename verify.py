@@ -39,6 +39,7 @@ class Port:
     source_dependencies: tuple[str, ...] = ()
     lean_type: str = ""
     run_source: bool = False
+    inventory_module: str = ""
 
 
 def product_ports():
@@ -692,6 +693,59 @@ def natural_add_cancellation_ports():
             refusal(reverse_name, reverse, f"ensures {sums}"),
             refusal(reverse_name, reverse, f"requires {values}\nensures {equal(summed_a, succ(summed_b))}"),
         ], ("propext",))
+
+
+def superfactorial_ports():
+    zero, one, two = "|nat|::Nat::Zero", "one()", "two()"
+    succ = "|nat|::Nat::Succ { prev: n }"
+    def equation(left, right):
+        return f"ensures |proof|::Identity::<|nat|::Nat>({left}, {right})"
+    def port(upstream, wrapper, machine, changes, axioms=()):
+        why = (f"cannot prove ensures contract for `{machine}`", "no available equality proves the stated Identity")
+        return Port(f"Nat.{upstream}", "MathlibSuperFactorial", f"SuperFactorial.{wrapper}",
+                    [NegativeControl(old, new, why) for old, new in changes], source_name="superfactorial.omg",
+                    source_directory="Nat.multiplication", source_dependencies=("law.omg",),
+                    mathlib_module="Mathlib.Data.Nat.Factorial.SuperFactorial",
+                    inventory_module="Mathlib.Data.Nat.Factorial.SuperFactorial", axiom_dependencies=axioms, replay=False)
+
+    for upstream, wrapper, machine, left, right in [
+        ("factorial.eq_1", "factorialZeroEquation", "factorial_zero", f"factorial({zero})", one),
+        ("factorial.eq_2", "factorialSuccEquation", "factorial_successor", f"factorial({succ})", f"|nat|::mul({succ}, factorial(n))"),
+        ("superFactorial.eq_1", "zeroEquation", "super_factorial_zero", f"super_factorial({zero})", one),
+        ("superFactorial.eq_2", "succEquation", "super_factorial_successor", f"super_factorial({succ})",
+         f"|nat|::mul(factorial({succ}), super_factorial(n))"),
+        ("superFactorial_zero", "atZero", "super_factorial_zero", f"super_factorial({zero})", one),
+        ("superFactorial_succ", "atSucc", "super_factorial_successor", f"super_factorial({succ})",
+         f"|nat|::mul(factorial({succ}), super_factorial(n))"),
+        ("superFactorial_one", "atOne", "super_factorial_one", f"super_factorial({one})", one),
+        ("superFactorial_two", "atTwo", "super_factorial_two", f"super_factorial({two})", two),
+    ]:
+        yield port(upstream, wrapper, machine, [(equation(left, right), equation(left, zero))])
+
+    for upstream, wrapper, machine, left, wrong in [
+        ("prod_Icc_factorial", "prodIcc", "prod_icc_factorial", "interval_product(n)", f"interval_product({succ})"),
+        ("prod_range_factorial_succ", "prodRangeFactorialSucc", "prod_range_factorial_succ",
+         f"range_product(n, {one}, {one})", f"range_product(n, {one}, {zero})"),
+        ("prod_range_succ_factorial", "prodRangeSuccFactorial", "prod_range_succ_factorial",
+         f"range_product({succ}, {one}, {zero})", f"range_product(n, {one}, {zero})"),
+    ]:
+        yield port(upstream, wrapper, machine, [
+            (equation(left, "super_factorial(n)"), equation(wrong, "super_factorial(n)")),
+            (f"{machine}(prev);", ""),
+        ], ("propext", "Classical.choice", "Quot.sound"))
+
+    machine = "super_factorial_two_mul"
+    actual = equation("super_factorial(|nat|::mul(two(), n))", "even_result(n)")
+    yield port("superFactorial_two_mul", "atTwoMul", machine, [
+        (actual, equation("super_factorial(n)", "even_result(n)")),
+        ("|nat|::pow(odd_product(n), two())", "odd_product(n)"),
+        ("super_factorial_two_mul(prev);", ""),
+    ], ("propext", "Classical.choice", "Quot.sound"))
+    yield port("superFactorial_four_mul", "atFourMul", "super_factorial_four_mul", [
+        ("super_factorial(|nat|::mul(four(), n))", "super_factorial(|nat|::mul(two(), n))"),
+        ("|nat|::mul(odd_product(|nat|::mul(two(), n)), |nat|::pow(two(), n))", "odd_product(|nat|::mul(two(), n))"),
+        ("super_factorial_two_mul(|nat|::mul(two(), n));", ""),
+    ], ("propext", "Classical.choice", "Quot.sound"))
 
 
 def private_distance_ports():
@@ -1559,6 +1613,7 @@ PORTS = (
     *natural_distance_bound_ports(),
     *natural_distance_scale_ports(),
     *private_distance_ports(),
+    *superfactorial_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),
