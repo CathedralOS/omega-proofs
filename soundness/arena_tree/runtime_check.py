@@ -4,8 +4,7 @@ import argparse
 from pathlib import Path
 
 from soundness.arena_tree.check import run_public
-from soundness.driver_flow import application_map
-from soundness.driver_flow import signature_check
+from soundness.driver_flow import application_map, signature_check
 from soundness.strengthening.grant_consistency_check import (
     check_module,
     module_runner,
@@ -18,6 +17,7 @@ CASES = {
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
+    "rootcheck": ("ROOT_INFERRED", "ROOT_GOAL", "ROOT_OTHER"),
     "dangling": ("DANGLING",),
     "names": ("ALIAS", "GOAL"),
 }
@@ -274,6 +274,33 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(
         run, receiver, "ForgetRequestedRoot", "heapRoots [] q.term ids[e.val]",
         "heapRoots [] q.term q.term", "authorized_ordinary_writes",
+    )
+    root = check_module(
+        run,
+        "RuntimeCheck",
+        {
+            ns + "Root.equalRows_read": usual,
+            **dict.fromkeys(
+                (
+                    ns + "Root." + name
+                    for name in (
+                        "physical_children",
+                        "checked_structural",
+                        "authorized_structural",
+                    )
+                ),
+                usual,
+            ),
+        },
+        CACHE,
+    )
+    reject_in_theorem(
+        run,
+        root,
+        "ReadGoalAsInferred",
+        "Reads read q.left t := by",
+        "Reads read q.carrier t := by",
+        "equalRows_read",
     )
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs",))
     status, log = run("RuntimeExample", fixture(output))

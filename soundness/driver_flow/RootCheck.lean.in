@@ -1,0 +1,377 @@
+import CompiledHandles
+
+namespace Omega.DriverFlow.RootCheck
+open Handles
+open Omega.DriverFlow.Compiled (program)
+
+structure Query (H : Type) where
+  left : H
+  right : H
+  carrier : H
+
+inductive Field | actual | expected | carrier deriving DecidableEq
+def Field.read (f : Field) (q : Query H) : H :=
+  match f with | .actual => q.left | .expected => q.right | .carrier => q.carrier
+
+-- The constructor fields and Boolean switch are read from the compiled functions.
+def submitted (actual expected carrier : H) : Query H :=
+  let q := Query.mk actual expected carrier
+  ⟨Field.read .@LEFT@ q,Field.read .@RIGHT@ q,Field.read .@CARRIER@ q⟩
+def accepts (equal : Bool) := if equal then @TRUE@ else @FALSE@
+private theorem correct_query (a g t : H) : submitted a g t = ⟨a,g,t⟩ := rfl
+private theorem accepted_iff (b : Bool) : accepts b = true ↔ b = true := by cases b <;> decide
+
+inductive Call (H : Type)
+  | infer (h : H)
+  | compare (query : Query H)
+
+def Call.Value : Call H → Type
+  | .infer _ => H
+  | .compare _ => Bool
+
+inductive Script (H : Type)
+  | accept
+  | refuse
+  | issue (op : Call H) (resume : op.Value → Script H)
+
+structure Host (B C H : Type) where
+  context : List B → C
+  cacheKey : List B → H → Bool × Nat
+  -- The two fallible host operations are inferred_sort on the returned goal type
+  -- followed by inserting that sort into the arena. Their handle is the carrier.
+  sharedSort : List B → H → H → Option H
+  observed : List B → Query H → Bool → Prop
+
+def Host.request (p : Host B C H) (ctx : List B) (h : H) : Request C H :=
+  let (closed,scope) := p.cacheKey ctx h
+  ⟨p.context ctx,h,closed,scope⟩
+
+def Call.start (p : Host B C H) (ctx : List B) : Call H → Handles.Point C H
+  | .infer h => .infer (p.request ctx h)
+  | .compare _ => .run "Convert" .converted
+
+def Call.finish {C : Type} : (op : Call H) → op.Value → Handles.Point C H
+  | .infer _, h => .inferred h
+  | .compare _, b => .converted b
+
+def Call.observed (p : Host B C H) (ctx : List B) : (op : Call H) → op.Value → Prop
+  | .infer _, _ => True
+  | .compare query, b => p.observed ctx query b
+
+-- A script describes the outer continuation. Each tick below performs one
+-- compiled child step, at any nesting depth, with its saved frames intact.
+inductive Control (B C H : Type)
+  | ready (code : Script H) (ctx : List B) (table : Table H)
+  | busy (op : Call H) (cont : op.Value → Script H)
+      (scope : List B × List (DriverScope.Slot B)) (state : Handles.State C H)
+
+inductive Exec [DecidableEq H] (p : Host B C H) : Control B C H → Table H → List (Write C H) → Prop
+  | done : Exec p (.ready .accept ctx m) m []
+  | issue : Exec p (.busy op cont (ctx,[]) ⟨op.start p ctx,[],m⟩) final hist →
+      Exec p (.ready (.issue op cont) ctx m) final hist
+  | tick : Handles.Step Compiled.operands program a b wrote →
+      DriverScope.Step DriverScope.Compiled.program scope nextScope →
+      Exec p (.busy op cont nextScope b) final rest →
+      Exec p (.busy op cont scope a) final (rest ++ wrote)
+  | deliver {op : Call H} {cont : op.Value → Script H} (x : op.Value) : op.observed p ctx x → Exec p (.ready (cont x) ctx m) final hist →
+      Exec p (.busy op cont (ctx,[]) ⟨op.finish x,[],m⟩) final hist
+
+-- Cutting the flat sequence at a delivery recovers the complete child run.
+-- The child may push further calls, write cache entries or restore binders.
+private theorem cut [DecidableEq H] {p : Host B C H} {atState : Control B C H}
+    (exec : Exec p atState final hist) :
+    ∀ (op : Call H) (cont : op.Value → Script H) scope (st : Handles.State C H),
+      atState = .busy op cont scope st →
+      ∀ (initial : Handles.State C H) h0 (root : List B),
+        Handles.Run Compiled.operands program initial st h0 →
+        DriverScope.Run DriverScope.Compiled.program (root,[]) scope →
+        ∃ x m wrote rest, Handles.Run Compiled.operands program initial ⟨op.finish x,[],m⟩ wrote ∧
+          op.observed p root x ∧ Exec p (.ready (cont x) root m) final rest ∧ hist ++ h0 = rest ++ wrote := by
+  induction exec with
+  | done | issue => intros; contradiction
+  | tick step sc _ ih =>
+    intro op cont scope st eq
+    cases eq
+    intro initial h0 root prev scopes
+    obtain ⟨x,m,w,r,child,seen,tail,history⟩ := ih _ _ _ _ rfl initial _ root (.next prev step) (.next scopes sc)
+    exact ⟨x,m,w,r,child,seen,tail,by simpa [List.append_assoc] using history⟩
+  | deliver x seen tail _ =>
+    intro op cont scope st eq
+    cases eq
+    intro initial h0 root prev scopes
+    have restored := DriverScope.Compiled.returned_bindings scopes
+    subst root
+    exact ⟨x,_,_,_,prev,seen,tail,rfl⟩
+
+theorem split_call [DecidableEq H] {p : Host B C H} (op : Call H) (cont : op.Value → Script H)
+    (exec : Exec p (.ready (.issue op cont) root initial) final hist) :
+    ∃ x m wrote rest, Handles.Run Compiled.operands program ⟨op.start p root,[],initial⟩ ⟨op.finish x,[],m⟩ wrote ∧
+      op.observed p root x ∧ Exec p (.ready (cont x) root m) final rest ∧ hist = rest ++ wrote := by
+  cases exec with
+  | issue child => simpa using cut child _ _ _ _ rfl _ [] _ .start .start
+
+-- Only the CheckFormed arm that infers its witness has this protocol.
+def ordinary (p : Host B C H) (ctx : List B) (w goal : H) : Script H :=
+  .issue (.infer goal) fun goalType =>
+    match p.sharedSort ctx goal goalType with
+    | none => .refuse
+    | some carrier => .issue (.infer w) fun actual =>
+      .issue (.compare (submitted actual goal carrier)) fun equal =>
+        if accepts equal then .accept else .refuse
+
+structure Completed [DecidableEq H] (p : Host B C H) (ctx : List B) (w goal : H)
+    (initial final : Table H) (hist : List (Write C H)) where
+  goalType : H
+  actual : H
+  carrier : H
+  afterGoal : Table H
+  afterWitness : Table H
+  goalWrites : List (Write C H)
+  witnessWrites : List (Write C H)
+  compareWrites : List (Write C H)
+  goalRun : Handles.Run Compiled.operands program ⟨.infer (p.request ctx goal),[],initial⟩
+    ⟨.inferred goalType,[],afterGoal⟩ goalWrites
+  formed : p.sharedSort ctx goal goalType = some carrier
+  witnessRun : Handles.Run Compiled.operands program ⟨.infer (p.request ctx w),[],afterGoal⟩
+    ⟨.inferred actual,[],afterWitness⟩ witnessWrites
+  query : submitted actual goal carrier = ⟨actual,goal,carrier⟩
+  compareRun : Handles.Run Compiled.operands program
+    ⟨(Call.compare (submitted actual goal carrier)).start p ctx,[],afterWitness⟩
+    ⟨.converted true,[],final⟩ compareWrites
+  compared : p.observed ctx ⟨actual,goal,carrier⟩ true
+  history : hist = compareWrites ++ witnessWrites ++ goalWrites
+
+theorem successful [DecidableEq H] {p : Host B C H}
+    (exec : Exec p (.ready (ordinary p ctx w goal) ctx initial) final hist) :
+    Nonempty (Completed p ctx w goal initial final hist) := by
+  obtain ⟨g,m1,gw,r1,gr,_,first,all⟩ := split_call _ _ exec
+  cases sort : p.sharedSort ctx goal g with
+  | none => simp [sort] at first; cases first
+  | some carrier =>
+    simp only [sort] at first
+    obtain ⟨a,m2,aw,r2,ar,_,second,tail⟩ := split_call _ _ first
+    obtain ⟨b,m3,cw,r3,cr,obs,third,last⟩ := split_call _ _ second
+    change Exec p (.ready (if accepts b then .accept else .refuse) ctx m3) final r3 at third
+    split at third
+    · rename_i accepted
+      have positive := (accepted_iff b).mp accepted
+      subst b
+      cases third
+      exact ⟨⟨g,a,carrier,m1,m2,gw,aw,cw,gr,sort,ar,correct_query _ _ _,cr,obs,by simp_all⟩⟩
+    · cases third
+
+private def under (s : Handles.State C H) (caller : List (Handles.Slot C H)) : Handles.State C H :=
+  {s with stack := s.stack ++ caller}
+
+private theorem under_step [DecidableEq H] {s t : Handles.State C H}
+    (h : Handles.Step p prog s t writes) (tail : List (Handles.Slot C H)) :
+    Handles.Step p prog (under s tail) (under t tail) writes := by
+  cases h with
+  | hit r mem src fs found => exact .hit r mem src fs found
+  | miss r mem src fs found dst =>
+    simpa [under,push,List.append_assoc] using Handles.Step.miss (p := p) (tail := _ ++ tail) r mem src fs found dst
+  | fresh r mem src other dst =>
+    simpa [under,push,List.append_assoc] using Handles.Step.fresh (p := p) (tail := _ ++ tail) r mem src other dst
+  | parent r mem src other head dst =>
+    simpa [under,push,List.append_assoc] using Handles.Step.parent (p := p) (tail := _ ++ tail) r mem src other head dst
+  | record r mem src => exact .record r mem src
+
+private theorem under_run [DecidableEq H] {s t : Handles.State C H}
+    (h : Handles.Run p prog s t writes) (caller : List (Handles.Slot C H)) :
+    Handles.Run p prog (under s caller) (under t caller) writes := by
+  induction h with
+  | start => exact .start
+  | next _ st ih => exact .next ih (under_step st caller)
+
+private theorem join [DecidableEq H] {a b c : Handles.State C H}
+    (h : Handles.Run p prog a b before) (t : Handles.Run p prog b c later) :
+    Handles.Run p prog a c (later ++ before) := by
+  induction t with
+  | start => simpa using h
+  | next _ step ih => simpa [List.append_assoc] using Handles.Run.next ih step
+
+private def expectedFrame : Frame := ⟨"CheckExpected",some .inferred,.checked⟩
+private def actualFrame : Frame := ⟨"CheckActual",some .inferred,.checked⟩
+private def comparisonFrame : Frame := ⟨"Compared.Check",some .converted,.checked⟩
+private def scopeFrame : Frame := ⟨"CheckScope",some .checked,.checked⟩
+private def dispatch (name : String) (fs : List Frame) (target : DriverFlow.Point) : Rule :=
+  ⟨.op name .checked,fs,target⟩
+private def resume (f : Frame) (fs : List Frame) (target : DriverFlow.Point) : Rule :=
+  ⟨.frame f,fs,target⟩
+
+-- Remove a protected root frame from one actual scheduler step. A pop at
+-- that frame is the only case in which the child cannot continue alone.
+private theorem strip_step [DecidableEq H] (f : Frame) (s : Handles.State C H)
+    {t : Handles.State C H} (h : Handles.Step p prog (under s [.pending f]) t writes) :
+    (∃ s', t = under s' [.pending f] ∧ Handles.Step p prog s s' writes) ∨
+    (s.stack = [] ∧ ∃ k, s.point.erase = .delivered k) := by
+  rcases s with ⟨pt,stack,m⟩
+  cases stack with
+  | nil =>
+    cases h with
+    | hit r hr src fs lk => exact .inl ⟨_,rfl,.hit r hr src fs lk⟩
+    | miss r hr src fs lk dst =>
+      refine .inl ⟨_,?_,.miss r hr src fs lk dst⟩
+      simp [under,push]
+    | fresh r hr src nm dst =>
+      refine .inl ⟨_,?_,.fresh r hr src nm dst⟩
+      simp [under,push]
+    | parent _ _ _ _ delivered _ => exact .inr ⟨rfl,_,delivered⟩
+  | cons top rest =>
+    cases h with
+    | hit r hr src fs lk => exact .inl ⟨_,rfl,.hit r hr src fs lk⟩
+    | miss r hr src fs lk dst =>
+      refine .inl ⟨_,?_,.miss r hr src fs lk dst⟩ <;> simp [under,push,List.append_assoc]
+    | fresh r hr src nm dst =>
+      refine .inl ⟨_,?_,.fresh r hr src nm dst⟩ <;> simp [under,push,List.append_assoc]
+    | parent r hr src nm delivered dst =>
+      refine .inl ⟨_,?_,.parent r hr src nm delivered dst⟩ <;> simp [under,push,List.append_assoc]
+    | record r hr src => exact .inl ⟨_,rfl,.record r hr src⟩
+
+private def goalEntry (r : Rule) : Bool :=
+  r.source != .op "Check" .checked || r == dispatch "Check" [expectedFrame] (.run "Infer" .inferred)
+private theorem entry_table : program.all goalEntry = true := by decide
+
+private def HasGoal [DecidableEq H] (C : Type) (initial : Table H) : Prop :=
+  ∃ q : Request C H, ∃ k m hw, Handles.Run Compiled.operands program ⟨.infer q,[],initial⟩ ⟨.inferred k,[],m⟩ hw
+
+private theorem entered_goal [DecidableEq H] {last : Handles.State C H}
+    (r : Handles.Run Compiled.operands program ⟨.run "Check" .checked,[],initial⟩ last hist) :
+    last = ⟨.run "Check" .checked,[],initial⟩ ∨
+    last = ⟨.run "Infer" .inferred,[.pending expectedFrame],initial⟩ ∨
+    (∃ q : Request C H, ∃ s hs, last = under s [.pending expectedFrame] ∧
+      Handles.Run Compiled.operands program ⟨.infer q,[],initial⟩ s hs) ∨ HasGoal C initial := by
+  induction r with
+  | start => exact .inl rfl
+  | next _ st ih =>
+    rcases ih with same | stuck | ⟨q,s,hs,same,child⟩ | done
+    · subst_vars
+      cases st with
+      | fresh row mem src _ dst =>
+        have good := List.all_eq_true.mp entry_table row mem
+        have eq : row = dispatch "Check" [expectedFrame] (.run "Infer" .inferred) := by
+          simpa [goalEntry,src] using good
+        subst row
+        rename_i newPoint notInfer
+        cases newPoint <;> simp [Handles.Point.erase,dispatch] at dst
+        · exact .inr (.inr (.inl ⟨_,_,[],rfl,.start⟩))
+        · obtain ⟨rfl,rfl⟩ := dst
+          exact .inr (.inl rfl)
+    · subst_vars
+      cases st <;> contradiction
+    · subst_vars
+      rcases strip_step expectedFrame s st with ⟨s',eq,step⟩ | ⟨empty,k,ready⟩
+      · exact .inr (.inr (.inl ⟨q,s',_,eq,.next child step⟩))
+      · rcases s with ⟨pt,stack,m⟩
+        change stack = [] at empty
+        subst stack
+        have erased := Compiled.control_flow child
+        change pt.erase = .delivered k at ready
+        change DriverFlow.Run program (.run "Infer" .inferred,[]) (pt.erase,[]) at erased
+        rw [ready] at erased
+        have kEq : k = .inferred := Omega.DriverFlow.Compiled.returned erased
+        subst k
+        cases pt <;> simp_all [Handles.Point.erase]
+        exact .inr (.inr (.inr ⟨_,_,_,_,child⟩))
+    · exact .inr (.inr (.inr done))
+
+-- Even the uninstrumented handle scheduler, which erases the Check operands,
+-- must complete an inference child before any successful check can exit.
+theorem raw_root_inference [DecidableEq H] {initial final : Table H}
+    (r : Handles.Run Compiled.operands program (⟨.run "Check" .checked,[],initial⟩ : Handles.State C H)
+       ⟨.checked,[],final⟩ hist) : ∃ q : Request C H, ∃ k m hw,
+    Handles.Run Compiled.operands program ⟨.infer q,[],initial⟩ ⟨.inferred k,[],m⟩ hw := by
+  rcases entered_goal r with bad | bad | ⟨_,s,_,bad,_⟩ | done
+  · cases bad
+  · cases bad
+  · have empty := congrArg Handles.State.stack bad
+    simp [under] at empty
+  · exact done
+
+-- Reattach the real saved frames, including the scope below CheckActual, to
+-- every child step. This yields one unsplit run of the full compiled scheduler.
+theorem compiled_root_run [DecidableEq H] {p : Host B C H}
+    (exec : Exec p (.ready (ordinary p ctx w goal) ctx initial) final hist) :
+    Handles.Run Compiled.operands program (⟨.run "Check" .checked,[],initial⟩ : Handles.State C H)
+      ⟨.checked,[],final⟩ hist := by
+  obtain ⟨d⟩ := successful exec
+  let R := Handles.Run Compiled.operands program (⟨.run "Check" .checked,[],initial⟩ : Handles.State C H)
+  have a : R ⟨.infer (p.request ctx goal),[.pending expectedFrame],initial⟩ [] :=
+    .next .start (.fresh (dispatch "Check" [expectedFrame] (.run "Infer" .inferred)) (by decide) rfl (by decide) rfl)
+  have b := join a (under_run d.goalRun [.pending expectedFrame])
+  have c : R ⟨.run "CheckFormed" .checked,[],d.afterGoal⟩ d.goalWrites := by
+    simpa [R,under,resume,push] using Handles.Run.next b (Handles.Step.parent (resume expectedFrame [] (.run "CheckFormed" .checked))
+      (by decide) rfl (by decide) (k := .inferred) rfl (newPoint := .run "CheckFormed" .checked) rfl)
+  have e : R ⟨.infer (p.request ctx w),[.pending actualFrame,.pending scopeFrame],d.afterGoal⟩ d.goalWrites :=
+    .next c (.fresh (dispatch "CheckFormed" [scopeFrame,actualFrame] (.run "Infer" .inferred)) (by decide) rfl (by decide) rfl)
+  have f := join e (under_run d.witnessRun [.pending actualFrame,.pending scopeFrame])
+  have g : R ⟨.run "Convert" .converted,[.pending comparisonFrame,.pending scopeFrame],d.afterWitness⟩
+      (d.witnessWrites ++ d.goalWrites) :=
+    by
+      have step : Handles.Step Compiled.operands program
+          (⟨.inferred d.actual,[.pending actualFrame,.pending scopeFrame],d.afterWitness⟩ : Handles.State C H)
+          ⟨.run "Convert" .converted,[.pending comparisonFrame,.pending scopeFrame],d.afterWitness⟩ [] :=
+        .parent (resume actualFrame [comparisonFrame] (.run "Convert" .converted)) (by decide) rfl (by decide) (k := .inferred) rfl rfl
+      exact Handles.Run.next (added := []) f step
+  have h := join g (under_run d.compareRun [.pending comparisonFrame,.pending scopeFrame])
+  have j : R ⟨.checked,[.pending scopeFrame],final⟩ (d.compareWrites ++ (d.witnessWrites ++ d.goalWrites)) :=
+    by
+      have step : Handles.Step Compiled.operands program
+          (⟨.converted true,[.pending comparisonFrame,.pending scopeFrame],final⟩ : Handles.State C H)
+          ⟨.checked,[.pending scopeFrame],final⟩ [] :=
+        .parent (resume comparisonFrame [] (.delivered .checked)) (by decide) rfl (by decide) (k := .converted) rfl rfl
+      exact Handles.Run.next (added := []) h step
+  rw [d.history,List.append_assoc]
+  exact .next (added := []) j (.parent (program := program) (resume scopeFrame [] (.delivered .checked)) (by decide) rfl (by decide) (k := .checked) rfl rfl)
+
+private theorem cached_step [DecidableEq H] (q : Request C H) (hit : m q.key = some x)
+    (tail : List (Handles.Slot C H)) : Handles.Step Compiled.operands program ⟨.infer q,tail,m⟩ ⟨.inferred x,tail,m⟩ [] :=
+  .hit ⟨.op "Infer" .inferred,[],.delivered .inferred⟩ (by decide) rfl rfl hit
+
+private theorem cached_scope (ctx : List B) (tail : List (DriverScope.Slot B)) :
+    DriverScope.Step DriverScope.Compiled.program (ctx,tail) (ctx,tail) :=
+  .run ⟨none,false,[]⟩ (by decide) rfl rfl .done
+
+private theorem infer_hit [DecidableEq H] {p : Host B C H} {cont : H → Script H}
+    (hit : m (p.request ctx h).key = some x) (rest : Exec p (.ready (cont x) ctx m) m []) :
+    Exec p (.ready (.issue (.infer h) cont) ctx m) m [] :=
+  .issue (.tick (cached_step _ hit []) (cached_scope _ _) (.deliver (op := .infer h) x trivial rest))
+
+-- The actual Convert dispatcher infers the submitted carrier before invoking
+-- the comparison callback. A completed, no-write callback restores its scope.
+theorem cached_success [DecidableEq H] (p : Host B C H) (ctx : List B) (w goal g a carrier carrierType : H)
+    (m : Table H) (goalHit : m (p.request ctx goal).key = some g)
+    (witnessHit : m (p.request ctx w).key = some a) (carrierHit : m (p.request ctx carrier).key = some carrierType)
+    (formed : p.sharedSort ctx goal g = some carrier) (matched : p.observed ctx ⟨a,goal,carrier⟩ true) :
+    Exec p (.ready (ordinary p ctx w goal) ctx m) m [] := by
+  apply infer_hit goalHit
+  simp only [formed]
+  apply infer_hit witnessHit
+  apply Exec.issue
+  let cb : Frame := ⟨"Conversion",none,.converted⟩
+  let scope : Frame := ⟨"ConversionScope",some .converted,.converted⟩
+  let q := p.request ctx carrier
+  have enter : Handles.Step Compiled.operands program (⟨.run "Convert" .converted,[],m⟩ : Handles.State C H)
+      ⟨.infer q,[.pending cb,.pending scope],m⟩ [] :=
+    .fresh ⟨.op "Convert" .converted,[scope,cb],.run "Infer" .inferred⟩ (by decide) rfl (by decide) rfl
+  have save : DriverScope.Step DriverScope.Compiled.program (ctx,[]) (ctx,[.guarded,.saved ctx]) :=
+    .run ⟨none,false,[.push .saved,.push .guarded]⟩ (by decide) rfl rfl (.save (.guarded .done))
+  have finish : Handles.Step Compiled.operands program (⟨.inferred carrierType,[.pending cb,.pending scope],m⟩ : Handles.State C H)
+      ⟨.converted true,[.pending scope],m⟩ [] :=
+    .parent (resume cb [] (.delivered .converted)) (by decide) rfl (by decide) (k := .inferred) rfl rfl
+  have after : DriverScope.Step DriverScope.Compiled.program (ctx,[.guarded,.saved ctx]) (ctx,[.saved ctx]) :=
+    .guarded ⟨some .guarded,false,[.write []]⟩ (by decide) rfl rfl (.write .done .done)
+  have unwind : Handles.Step Compiled.operands program (⟨.converted true,[.pending scope],m⟩ : Handles.State C H)
+      ⟨.converted true,[],m⟩ [] :=
+    .parent (resume scope [] (.delivered .converted)) (by decide) rfl (by decide) (k := .converted) rfl rfl
+  have restore : DriverScope.Step DriverScope.Compiled.program (ctx,[.saved ctx]) (ctx,[]) :=
+    .restore ⟨some .saved,false,[]⟩ (by decide) rfl rfl (by simpa using DriverScope.Effects.done (ctx := ctx) (stack := []))
+  exact .tick enter save (.tick (cached_step q carrierHit _) (cached_scope _ _)
+    (.tick finish after (.tick unwind restore (.deliver (op := .compare (submitted a goal carrier)) (cont := fun b => if accepts b then .accept else .refuse) true matched .done))))
+
+#print axioms raw_root_inference
+#print axioms cached_success
+#print axioms compiled_root_run
+#print axioms split_call
+#print axioms successful
+end Omega.DriverFlow.RootCheck

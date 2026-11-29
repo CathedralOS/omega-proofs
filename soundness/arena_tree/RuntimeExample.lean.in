@@ -1,5 +1,6 @@
 import RuntimeGrantPaths
 import RuntimePrefix
+import RuntimeCheck
 namespace Omega.Strengthening.Runtime.Example
 open ArenaGrants StoredGraph
 set_option maxRecDepth 16000
@@ -12,6 +13,13 @@ private def readRoot (rows : Rows) (h : Key) (n : Nat) : Option Tree :=
     (handle ids.length (ids.idxOf h)).bind fun i => (readTerm (v.graph []) ids.length n i).map erase
 
 @@ROWS@@
+
+private def compareRoots (a b : Key) : Option Bool := do
+  let v ← reindex (fun key => rootcheck.lookup key) (rootcheck.map Prod.fst)
+  return Root.equalRows v [] ⟨a,b,b⟩
+
+example : compareRoots @@ROOT_INFERRED@@ @@ROOT_GOAL@@ = some true := by decide
+example : compareRoots @@ROOT_INFERRED@@ @@ROOT_OTHER@@ = some false := by decide
 
 private def identity : Tree := .lam (.univ 0) (.lam (.var 0) (.var 0))
 private def identityType : Tree := .pi (.univ 0) (.pi (.var 0) (.var 1))
