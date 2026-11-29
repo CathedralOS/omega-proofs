@@ -821,6 +821,39 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def integer_nat_abs_ports():
+    module = "Mathlib.Data.Int.NatAbs"
+    zero = "|nat|::Nat::Zero"
+    def missing(machine, old, new="", reason="no available equality proves the stated Identity"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+    def port(name, wrapper, controls, axioms):
+        return Port(name, "MathlibIntNatAbs", "IntNatAbs." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="integer_absolute.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "distance.omg"),
+                    mathlib_module=module, axiom_dependencies=axioms, replay=False)
+
+    original = "nat_abs_hom(p, n), nat_abs(p, n)"
+    yield port("Int.natAbsHom_apply", "homApply", [
+        missing("hom_apply", original, "nat_abs_hom(p, n), |difference|::sub(p, n)"),
+        missing("hom_apply", original, "nat_abs_hom(p, n), |difference|::sub(n, p)"),
+        missing("same_representative", "requires |proof|::Identity::<|nat|::Nat>(|nat|::add(p, m), |nat|::add(q, n))\n",
+                reason="a cited law's premise is not established"),
+    ], ("propext",))
+
+    for relation, wrapper, small, large in [("ge", "Ge", "b", "a"), ("le", "Le", "a", "b")]:
+        machine = f"absolute_of_{relation}"
+        premise = f"requires |proof|::Identity::<|nat|::Nat>(|difference|::sub({small}, {large}), {zero})\n"
+        result = f"nat_abs(a, b), |difference|::sub({large}, {small})"
+        controls = [
+            missing(machine, result, f"nat_abs(a, b), |difference|::sub({small}, {large})"),
+            missing(machine, premise, reason="a cited law's premise is not established"),
+        ]
+        name = f"Int.natAbs_natCast_sub_natCast_of_{relation}"
+        axioms = ("propext", "Classical.choice", "Quot.sound")
+        yield port(name, "of" + wrapper, controls, axioms)
+        yield port(f"_private.{module}.0.{name}._proof_1_1", "private" + wrapper, controls, axioms)
+
+
 def natural_unit_ports():
     zero, one = "|nat|::Nat::Zero", "one()"
     def equal(x, y):
@@ -1841,6 +1874,7 @@ PORTS = (
     *private_distance_ports(),
     *superfactorial_ports(),
     *natural_unit_ports(),
+    *integer_nat_abs_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
