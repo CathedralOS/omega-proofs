@@ -1,0 +1,170 @@
+import Regularity
+import ParamAgreement
+
+namespace Omega.FormationLambda
+open Omega.Dependent Omega.IndexTyping
+open Omega.IndexTyping.Context (Sorted)
+open Omega.FormationTyping (regularity inferred_lambda)
+
+/-- Arena handles are represented by their scoped terms. A binding records the
+    scope at its insertion, so truncating the executable list retains the exact
+    earlier domains, including dependent domains at different binder depths. -/
+structure Binding where
+  depth : Nat
+  domain : Tm depth
+
+def bindings : Ctx n → List Binding
+  | .empty => []
+  | .ext Γ A => bindings Γ ++ [⟨_,A⟩]
+
+structure Done (n : Nat) where
+  inferred : Tm n
+  locals : List Binding
+  left : Nat
+
+abbrev Child := {n : Nat} → Ctx n → List Binding → Tm n → Nat → Option (Done n)
+
+-- One invocation of each saved continuation, with the same operand roles and
+-- statement order as the selected Rust arms. Body steps can themselves run
+-- nested lambdas before returning their restored state.
+def run (child : Child) (Γ : Ctx n) (annotation : Tm n) (body : Tm (n+1)) (fuel : Nat) :
+    Option (Done n) := do
+  let domainResult ← child Γ (bindings Γ) @@QUERY_DOMAIN@@ fuel
+  let (.univ _ _,afterSort) ← Head.run domainResult.left @@NORMALIZE@@ [] | none
+  let savedDepth := @@PREFIX@@
+  let extended := Γ.ext @@PUSH@@
+  let localState := domainResult.locals ++ [Binding.mk n @@PUSH_STATE@@]
+  let bodyResult ← child extended localState @@QUERY_BODY@@ afterSort
+  let restored := bodyResult.locals.take @@TRUNCATE@@
+  return ⟨.pi @@RETURN_DOMAIN@@ @@RETURN_BODY@@,restored,bodyResult.left⟩
+
+/-- Every successful return has two actual child decisions, the intervening
+    beta-to-sort check and the same saved prefix on restoration. -/
+theorem decisions {child : Child} {Γ : Ctx n} {A : Tm n} {b : Tm (n+1)}
+    (ok : run child Γ A b fuel = some result) :
+    ∃ (domain : Done n) (k : Kind) (l : Level) (after : Nat) (body : Done (n+1)),
+      child Γ (bindings Γ) A fuel = some domain ∧
+      Head.run domain.left domain.inferred [] = some (.univ k l,after) ∧
+      child (.ext Γ A) (domain.locals++[Binding.mk n A]) b after = some body ∧
+      result.inferred = .pi A body.inferred ∧ result.left = body.left ∧
+      result.locals = body.locals.take domain.locals.length := by
+  unfold run at ok
+  cases d : child Γ (bindings Γ) A fuel with
+  | none => simp [d] at ok
+  | some domain =>
+    cases guard : Head.run domain.left domain.inferred [] with
+    | none => simp [d,guard] at ok
+    | some wh =>
+      obtain ⟨h,after⟩ := wh
+      cases h with
+      | univ k l =>
+        cases next : child (.ext Γ A) (domain.locals++[Binding.mk n A]) b after with
+        | none => simp [d,guard,next] at ok
+        | some body =>
+          simp [d,guard,next] at ok
+          cases ok
+          exact ⟨domain,k,l,after,body,rfl,guard,next,rfl,rfl,rfl⟩
+      | var | pi | lam | app => simp [d,guard] at ok
+
+def Sound (u : Nat) (child : Child) : Prop :=
+  ∀ {n} (Γ : Ctx n) (t : Tm n) fuel (r : Done n), WellFormed u Γ →
+    child Γ (bindings Γ) t fuel = some r → HasType u Γ t r.inferred ∧ r.locals=bindings Γ
+
+/-- General head exposure gives compatible beta equivalence for the inferred
+    type of the annotation. This observation is independent of child typing. -/
+theorem observed_domain {child : Child} {Γ : Ctx n}
+    (ok : run child Γ A b fuel = some result) :
+    ∃ d k l, child Γ (bindings Γ) A fuel = some d ∧
+      ParamAgreement.Beta d.inferred (.univ k l) := by
+  obtain ⟨d,k,l,_,_,hd,norm,_⟩ := decisions ok
+  exact ⟨d,k,l,hd,ParamAgreement.run_compatible norm⟩
+
+/-- Once the annotation is sorted, regularity supplies formation of the
+    inferred codomain from the child's actual typing of the body. -/
+theorem lambda_of_sorted_domain {child : Child} (children : Sound u child) {Γ : Ctx n}
+    (formed : WellFormed u Γ) (ok : run child Γ A b fuel = some result)
+    (sorted : Sorted u Γ A) :
+    HasType u Γ (.lam A b) result.inferred ∧ result.locals=bindings Γ := by
+  obtain ⟨d,_,_,_,body,hd,_,hb,ht,_,hs⟩ := decisions ok
+  obtain ⟨_,restored⟩ := children _ _ _ _ formed hd
+  obtain ⟨k,l,domain⟩ := sorted
+  rw [restored] at hb
+  obtain ⟨bodyType,bodyState⟩ := children _ _ _ _ (.ext formed domain) hb
+  rw [ht,hs,bodyState,restored]
+  simpa only [bindings,List.take_left] using
+    And.intro (inferred_lambda formed ⟨k,l,domain⟩ bodyType) (rfl : bindings Γ=bindings Γ)
+
+/-- A typed cast to the observed universe supplies the sorted annotation
+    in the original calculus, whose conversion rules admit typed root beta. -/
+theorem lambda_typed {child : Child} (children : Sound u child) {Γ : Ctx n}
+    (formed : WellFormed u Γ) (ok : run child Γ A b fuel = some result)
+    (sortCast : ∀ d k l remaining, child Γ (bindings Γ) A fuel = some d →
+      Head.run d.left d.inferred [] = some (.univ k l,remaining) → Cast u Γ d.inferred (.univ k l)) :
+    HasType u Γ (.lam A b) result.inferred ∧ result.locals=bindings Γ := by
+  obtain ⟨d,k,l,_,_,hd,norm,_⟩ := decisions ok
+  obtain ⟨ha,_⟩ := children _ _ _ _ formed hd
+  exact lambda_of_sorted_domain children formed ok ⟨k,l,(sortCast _ _ _ _ hd norm).apply ha⟩
+
+/-- A literal inferred universe needs only the child’s typing judgment. -/
+theorem literal_sort_cast {d : Done n} (literal : d.inferred = .univ k l)
+    (observed : Head.run d.left d.inferred [] = some (.univ k' l',left)) :
+    Cast u Γ d.inferred (.univ k' l') := by
+  rw [literal] at observed ⊢
+  simp [Head.run,Head.focus,Head.contract] at observed
+  obtain ⟨⟨rfl,rfl⟩,_⟩ := observed
+  exact .refl
+
+-- A typed root beta whose contractum is literally a universe gives the same
+-- sort observed by the head evaluator. No conversion under application or a
+-- binder is needed in this case.
+private theorem observed_terminal (path : Head.Reductions steps t (.univ k l))
+    (first : Preservation.WhStep t (.univ j q)) : j=k ∧ q=l := by
+  cases path with
+  | done => cases first
+  | step step rest =>
+    cases Preservation.wh_deterministic first step
+    cases rest with
+    | done => exact ⟨rfl,rfl⟩
+    | step more _ => cases more
+
+theorem root_sort_cast (dom : HasType u Γ D (.univ kd i)) (family : HasType u (.ext Γ D) B (.univ kc j))
+    (arg : HasType u Γ a D) (contractum : plug a B = .univ k l)
+    (observed : Head.run fuel (.app (.lam D B) a) [] = some (.univ k' l',left)) :
+    Cast u Γ (.app (.lam D B) a) (.univ k' l') := by
+  have step : Preservation.WhStep (.app (.lam D B) a) (.univ k l) := contractum ▸ .beta
+  obtain ⟨rfl,rfl⟩ := observed_terminal (Head.budget_and_steps _ _ _ observed).2 step
+  exact contractum ▸ Cast.down dom family arg
+
+namespace Example
+private abbrev U : Tm n := .univ .relevant (.lit 0)
+private def atom : Child := fun Γ state t fuel =>
+  match t with
+  | .var i => some ⟨Γ.get i,state,fuel⟩
+  | .univ _ (.lit 0) => some ⟨.univ .relevant (.next (.lit 0)),state,fuel⟩
+  | _ => none
+
+private def child : Child := fun {n} Γ state t fuel =>
+  match t with
+  | .lam A b => if state.length = n then run atom Γ A b fuel else none
+  | _ => atom Γ state t fuel
+
+theorem nested : run child .empty U (.lam (.var 0) (.var 0)) 7 =
+    some ⟨.pi U (.pi (.var 0) (.var 1)),[],7⟩ := by rfl
+
+theorem nested_typed :
+    HasType 0 .empty (.lam U (.lam (.var 0) (.var 0))) (.pi U (.pi (.var 0) (.var 1))) := by
+  have outer : HasType 0 .empty U (.univ .relevant (.next (.lit 0))) := .sort trivial
+  have inner : HasType 0 (.ext .empty U) (.var 0) U := .var 0
+  exact inferred_lambda .empty ⟨_,_,outer⟩
+    (inferred_lambda (.ext .empty outer) ⟨_,_,inner⟩ (.var 0))
+
+end Example
+#print axioms decisions
+#print axioms observed_domain
+#print axioms lambda_of_sorted_domain
+#print axioms lambda_typed
+#print axioms root_sort_cast
+#print axioms literal_sort_cast
+#print axioms Example.nested
+#print axioms Example.nested_typed
+end Omega.FormationLambda

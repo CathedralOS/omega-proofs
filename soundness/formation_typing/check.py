@@ -1,0 +1,485 @@
+"""Verify dependent function inference and closed certificates against caller keys."""
+
+import argparse
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from soundness.closure.check_rust import exact, read_sources, unique
+from soundness.conversion.check import replace
+from soundness.formation_levels.check import ROOT, source
+from soundness.iota.check import source as inductive_source
+from soundness.key_table.check import PSICORE
+from verify import LEAN_COMMIT
+
+HERE = Path(__file__).resolve().parent
+
+
+def project(typing):
+    exact(
+        typing,
+        "let inferred = infer_type(arena, context, term, budget)?; inferred_sort(arena, context, term, inferred, budget)",
+    )
+    exact(
+        typing,
+        "let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;",
+    )
+    read_sort = unique(
+        typing,
+        r"fn inferred_sort\(.*?match arena.get\((\w+)\) \{\s*Term::Sort\(sort\) => Ok\(sort\),",
+    )
+    exact(
+        typing,
+        """Term::Pi { domain, codomain } => { pending.push(Pending::FormationDomain {
+          formation: Formation::Pi, domain, codomain, }); current = Operation::Infer(domain); continue; }""",
+    )
+    exact(
+        typing,
+        """let domain_sort = inferred_sort(arena, &context, domain, inferred, budget)?;
+          let prefix = context.bindings.len(); context.bindings.push(domain);
+          pending.push(Pending::FormationCodomain { formation, codomain, domain_sort, prefix, });
+          current = Operation::Infer(codomain); break;""",
+    )
+    exact(
+        typing,
+        """let codomain_sort = inferred_sort(arena, &context, codomain, inferred, budget)?;
+          context.bindings.truncate(prefix);""",
+    )
+    left, right = unique(
+        typing, r"let level = (\w+).level\(\).maximum\((\w+).level\(\)\);"
+    )
+    kind = unique(
+        typing,
+        r"Formation::Pi => match (\w+) \{\s*Sort::Strict\(_\) => Sort::Strict\(level\),\s*Sort::Type\(_\) => Sort::Type\(level\),",
+    )
+    exact(
+        typing,
+        "inferred = arena.insert(Term::Sort(sort)); } Pending::Layer { layer, domain } =>",
+    )
+    exact(typing, "Term::Variable(index) => context .lookup(arena, index)")
+    exact(
+        typing,
+        """check_level(context.level_arity(), &sort.level())?;
+          let level = sort.level().successor().ok_or(CoreError::LevelOverflow)?;
+          Ok(arena.insert(Term::Sort(Sort::Type(level))))""",
+    )
+    exact(
+        typing,
+        """Term::Lambda { domain, body } => {
+        pending.push(Pending::LambdaDomain { domain, body }); current = Operation::Infer(domain); continue; }""",
+    )
+    exact(
+        typing,
+        """Pending::LambdaDomain { domain, body } => {
+        inferred_sort(arena, &context, domain, inferred, budget)?; let prefix = context.bindings.len();
+        context.bindings.push(domain); pending.push(Pending::LambdaBody { domain, prefix });
+        current = Operation::Infer(body); break; }""",
+    )
+    body_type = unique(
+        typing,
+        r"Pending::LambdaBody \{ domain, prefix \} => \{\s*context.bindings.truncate\(prefix\);\s*inferred = arena.insert\(Term::Pi \{\s*domain,\s*codomain: (\w+),",
+    )
+    level = {"domain_sort": "d", "codomain_sort": "c"}
+    tags = {
+        "BODY_TYPE": {"inferred": "bodyType", "body": "b"}[body_type],
+        "KIND": {"domain_sort": "_kd", "codomain_sort": "kc"}[kind],
+        "SORT_NODE": {"head": "_head", "inferred": "ty"}[read_sort],
+        "LHS": level[left],
+        "RHS": level[right],
+    }
+    generated = (HERE / "FormationInfer.lean.in").read_text(encoding="utf8")
+    for label, operand in tags.items():
+        generated = replace(generated, "@@" + label + "@@", operand)
+    return generated
+
+
+def application(typing):
+    exact(
+        typing,
+        """Term::Apply { function, argument } => {
+        pending.push(Pending::ApplyFunction { function, argument }); current = Operation::Infer(function); continue; }""",
+    )
+    exact(
+        typing,
+        """Pending::ApplyFunction { function, argument } => {
+        let head = weak_head_normalize(arena, context.signature(), inferred, budget,)?;
+        let Term::Pi { domain, codomain } = arena.get(head) else""",
+    )
+    exact(
+        typing,
+        """pending.push(Pending::ApplyArgument { domain, codomain, argument, });
+        current = Operation::Infer(argument); break;""",
+    )
+    exact(
+        typing,
+        """Pending::ApplyArgument { domain, codomain, argument, } => {
+        pending.push(Pending::ApplyDomain { domain, codomain, argument, argument_type: inferred, });
+        current = Operation::Infer(domain); break; }""",
+    )
+    before, actual, expected = unique(
+        typing,
+        r"Pending::ApplyDomain \{\s*domain,\s*codomain,\s*argument,\s*argument_type,\s*\} => \{(.*?)let query =\s*comparison::Query::ordinary\((\w+), (\w+), shared_type\);",
+    )
+    exact(
+        before,
+        "let domain_sort = inferred_sort(arena, &context, domain, inferred, budget)?; let shared_type = arena.insert(Term::Sort(domain_sort));",
+    )
+    checked, result = unique(
+        typing,
+        r"Compared::Argument \{\s*domain,\s*codomain,\s*argument,\s*argument_type,\s*\} => \{(.*?)value =\s*JudgmentValue::Inferred\((substitute\(arena, codomain, argument\)|argument)\);",
+    )
+    exact(
+        checked,
+        "if !equal { return Err(CoreError::ArgumentTypeMismatch { expected: domain, actual: argument_type, }); }",
+    )
+    code = (HERE / "Ordinary.lean.in").read_text(encoding="utf8")
+    names = {"domain": "A", "argument_type": "typeOfArg"}
+    return replace(
+        replace(
+            replace(code, "@@ACTUAL@@", names[actual]), "@@EXPECTED@@", names[expected]
+        ),
+        "@@RETURN@@",
+        "plug a B" if result.startswith("substitute(") else "a",
+    )
+
+
+def certificate(typing, receiver):
+    entry = receiver.split("pub fn verify_mathematical_certificate(", 1)[1].split(
+        "pub fn certificate_assumption_closure", 1
+    )[0]
+    exact(
+        entry,
+        """let certificate = batch::share_certificate_in_place(arena, certificate)?;
+        let signature = check_signature(arena, &certificate.signature, budget)?;
+        let mut context = Context::with_level_arity(certificate.level_arity).with_signature(signature);
+        for &binding in &certificate.context { infer_sort(arena, &context, binding, budget)?; context = context.extend(binding); }
+        check_type(arena, &context, certificate.term, certificate.expected, budget,)""",
+    )
+    exact(typing, "judgments::check(arena, context, term, expected, budget)")
+    exact(
+        typing,
+        """Operation::Check { term, expected } => {
+        pending.push(Pending::CheckExpected { term, expected }); current = Operation::Infer(expected); continue; }""",
+    )
+    exact(
+        typing,
+        """Pending::CheckExpected { term, expected } => {
+        let sort = inferred_sort(arena, &context, expected, inferred, budget)?;
+        current = Operation::CheckFormed { term, expected, sort: Some(sort), }; break; }""",
+    )
+    exact(
+        typing,
+        """if let Term::Lambda { domain, body } = arena.get(term) {
+        let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
+        if let Term::Pi { domain: expected_domain, codomain, } = arena.get(head) {
+        pending.push(Pending::CheckLambdaDomain { domain, body, expected_domain, codomain, });
+        current = Operation::Infer(expected_domain); continue; } }""",
+    )
+    exact(
+        typing,
+        """let domain_sort = inferred_sort(arena, &context, expected_domain, inferred, budget,)?;
+        let shared_domain = arena.insert(Term::Sort(domain_sort));
+        pending.push(Pending::CheckLambdaAnnotation { domain, body, expected_domain, codomain, shared_domain, });""",
+    )
+    condition = unique(
+        typing,
+        r"if (arena\.structurally_equal\(domain, expected_domain\)|true) \{\s*value = JudgmentValue::Checked;\s*continue;\s*\}\s*current = Operation::Check \{\s*term: domain,\s*expected: shared_domain,",
+    )
+    exact(
+        typing,
+        """value.require_checked(); let query = comparison::Query::ordinary(domain, expected_domain, shared_domain);
+        pending.push(Pending::Compared(Compared::Annotation { domain, body, expected_domain, codomain, }));
+        current = Operation::Convert(query);""",
+    )
+    exact(
+        typing,
+        """if !equal { return Err(CoreError::TypeMismatch { expected: expected_domain, actual: domain, }); }
+        context.bindings.push(domain); current = Operation::Check { term: body, expected: codomain, };""",
+    )
+    exact(
+        typing,
+        """let shared_type = arena.insert(Term::Sort(expected_sort));
+        pending.push(Pending::CheckActual { expected, shared_type, }); current = Operation::Infer(term);""",
+    )
+    exact(
+        typing,
+        """let query = comparison::Query::ordinary(inferred, expected, shared_type);
+        pending.push(Pending::Compared(Compared::Check { expected, actual: inferred, }));
+        current = Operation::Convert(query);""",
+    )
+    exact(
+        typing,
+        """Compared::Check { expected, actual } => {
+        if !equal { return Err(CoreError::TypeMismatch { expected, actual }); }
+        value = JudgmentValue::Checked; continue; }""",
+    )
+    exact(
+        typing,
+        """Some(Pending::CheckScope { prefix }) => { value.require_checked();
+        context.bindings.truncate(prefix); value = JudgmentValue::Checked; }""",
+    )
+    model = (HERE / "FunctionCertificate.lean.in").read_text(encoding="utf8")
+    return replace(
+        model, "@@SAME_ANNOTATION@@", "true" if condition == "true" else "sameTerm A D"
+    )
+
+
+# Dependencies are checked for each theorem, including examples and controls.
+# '+' adds Quot.sound, '*' adds Classical.choice and Quot.sound.
+REPORTS = {
+    "LevelScope": (
+        "",
+        "scoped_typing scope_of_formed_context scoped_sub +head_scoped scoped_ext",
+    ),
+    "Regularity": (
+        "",
+        "+Example.polymorphic_identity +Example.malformed_lookup +lookup_sorted +regularity +inferred_lambda",
+    ),
+    "Declarative": ("Declarative.", "+substitute +from_original"),
+    "DeclarativeRegularity": (
+        "Declarative.",
+        "Derives.scope Formed.scope +of_original +Formed.lookup pi_parts +regularity +lambda_of_inferred",
+    ),
+    "FormationInfer": (
+        "",
+        "+successful_sort scope_check +sort_correct +infer_correct +infer_sort_correct",
+    ),
+    "FormationTrace": ("", "sort_observation infer_trace"),
+    "PiEquality": (
+        "PiEquality.",
+        "+Parallel.substitute +diamond +confluence +equal_join +pi_injective +univ_injective +different_domain_kinds",
+    ),
+    "SubjectReduction": (
+        "Declarative.",
+        "+wh_preserves +steps_preserve +head_preserves",
+    ),
+    "Ordinary": ("Ordinary.", "+application_typed +engine_sound"),
+    "ConversionDecision": (
+        "ConversionDecision.",
+        "+Trace.equal +Trace.remaining_le decision_trace +decision_sound +ordinary_engine_sound Example.shared_fuel Example.congruence_and_limits",
+    ),
+    "EngineExample": (
+        "EngineExample.",
+        "+formed_context +application_checked spent_budget wrong_domain dependent_domain",
+    ),
+    "ConstructorSort": (
+        "",
+        "asSort_literal variable_leaf telescope_sort +admitted_cursor",
+    ),
+    "SpineInference": (
+        "SpineInference.",
+        "*term_equal *spine_sound *other_sound Example.signature_formed *Example.dependent_argument *Example.telescope_sort *Example.wrong_operand_refused",
+    ),
+    "ConstructorExample": (
+        "Example.",
+        "*typed_hidden_annotation *application_leaf signature_formed *constructor_selected *wrong_witness_refused hidden_context_formed *shared_sort_budget",
+    ),
+    "FunctionCertificate": (
+        "Certificate.",
+        "*Example.identity_received *Example.changed_request_refused *Example.unformed_annotation_refused *check_sound *exact_closed_request",
+    ),
+    "CertificateKeys": (
+        "CertificateKeys.",
+        "tree_injective *roots_read *write_closed *read_closed *checked_packet_at_requested_key *Example.identity_packet *Example.changed_key_refused Example.scoped_nodes",
+    ),
+}
+
+
+def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
+    if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
+        raise ValueError("Unexpected Lean version")
+    _, typing = source(compiler)
+    inductive = inductive_source(compiler)
+    exact(inductive, "infer_sort(arena, &ctx, ctor_decl.ty, budget)?;")
+    wire_blob = "28f37f812b8ffa50423f5a3af51187543a498b80"
+    for args in (
+        ["rev-parse", "HEAD:" + PSICORE.as_posix()],
+        ["hash-object", "--path", PSICORE, PSICORE],
+    ):
+        if (
+            subprocess.check_output(["git", "-C", compiler, *args], text=True).strip()
+            != wire_blob
+        ):
+            raise ValueError("Review the term rows used in closed certificates")
+    wire = (compiler / PSICORE).read_text(encoding="utf8")
+    for operation in (
+        "Term::Variable(index) => { node.u8(1); node.u32(index); }",
+        "1 => Term::Variable(reader.u32()?), 2 => Term::Sort(decode_sort(reader)?),",
+        "Term::Sort(sort) => { node.u8(2); encode_sort(node, sort)?; }",
+        "3 => Pi { domain, codomain }, 4 => Lambda { domain, body }, 5 => Apply { function, argument },",
+        "1 => Sort::Type(decode_level(reader)?), 2 => Sort::Strict(decode_level(reader)?),",
+    ):
+        exact(wire, operation)
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(
+        os.environ,
+        LEAN_PATH=os.pathsep.join(
+            str(p.resolve())
+            for p in (out, substitution, index_typing, levels, key_modules)
+        ),
+    )
+    # Selection imports the earlier recursor modules through Declared.
+    # Use the imported artifacts of this same verification directory.
+    for directory in (
+        "telescope",
+        "iota-formation",
+        "iota",
+        "iota-hypothesis",
+        "iota-family-type",
+    ):
+        env["LEAN_PATH"] += os.pathsep + str(
+            (index_typing.parent / directory).resolve()
+        )
+
+    prefix = "Omega.FormationTyping."
+
+    def run(name, code, expected_failure=None):
+        (out / (name + ".lean")).write_text(code, encoding="utf8")
+        result = subprocess.run(
+            [lean, "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"],
+            cwd=out,
+            env=env,
+            capture_output=True,
+            encoding="utf8",
+            check=False,
+        )
+        report = result.stdout + result.stderr
+        (out / (name + ".log")).write_text(report, encoding="utf8")
+        if expected_failure:
+            if not result.returncode or not re.search(
+                rf"'{re.escape(prefix + expected_failure)}' depends on axioms: \[[^\]]*\bsorryAx\b",
+                report,
+            ):
+                raise ValueError(
+                    f"Expected {name} to fail at {expected_failure}:\n{report}"
+                )
+            return
+        namespace, decls = REPORTS[name]
+        expected = []
+        for decl in decls.split():
+            ax = (
+                "propext, Classical.choice, Quot.sound"
+                if decl.startswith("*")
+                else "propext, Quot.sound"
+                if decl.startswith("+")
+                else "propext"
+            )
+            expected.append(
+                f"'{prefix + namespace + decl.lstrip('+*')}' depends on axioms: [{ax}]"
+            )
+        if result.returncode or " ".join(report.split()) != " ".join(expected):
+            raise ValueError(f"Unexpected proof report for {name}:\n{report}")
+
+    receiver = read_sources(compiler)["certificate.rs"]
+    generated = {
+        "FormationInfer": project(typing),
+        "Ordinary": application(typing),
+        "FunctionCertificate": certificate(typing, receiver),
+    }
+    for name in REPORTS:
+        run(
+            name,
+            generated[name]
+            if name in generated
+            else (HERE / (name + ".lean")).read_text(encoding="utf8"),
+        )
+    for name, old, new, failed in (
+        (
+            "DomainRelevance",
+            "Formation::Pi => match codomain_sort",
+            "Formation::Pi => match domain_sort",
+            "infer_correct",
+        ),
+        (
+            "OmitDomainUniverse",
+            "domain_sort.level().maximum(codomain_sort.level())",
+            "codomain_sort.level().maximum(codomain_sort.level())",
+            "infer_correct",
+        ),
+    ):
+        run(name, project(replace(typing, old, new)), failed)
+    start = typing.index("Compared::Argument {", typing.index("if !equal"))
+    stop = typing.index("Compared::Annotation {", start)
+    bad_apply = (
+        typing[:start]
+        + replace(
+            typing[start:stop],
+            "JudgmentValue::Inferred(substitute(arena, codomain, argument));",
+            "JudgmentValue::Inferred(argument);",
+        )
+        + typing[stop:]
+    )
+    run("ReturnArgumentAsType", application(bad_apply), "Ordinary.application_typed")
+    bad_annotation = replace(
+        typing, "if arena.structurally_equal(domain, expected_domain)", "if true"
+    )
+    run(
+        "SkipAnnotationCheck",
+        certificate(bad_annotation, receiver),
+        "Certificate.Example.unformed_annotation_refused",
+    )
+    run(
+        "IgnoreRequestedTheorem",
+        replace(
+            generated["FunctionCertificate"],
+            "if sameTerm request attached then",
+            "if sameTerm attached attached then",
+        ),
+        "Certificate.Example.changed_request_refused",
+    )
+    keys = (HERE / "CertificateKeys.lean").read_text(encoding="utf8")
+    run(
+        "IgnoreCallerBytes",
+        replace(
+            keys, "if suppliedKey ≠ callerKey then", "if suppliedKey ≠ suppliedKey then"
+        ),
+        "CertificateKeys.checked_packet_at_requested_key",
+    )
+    equality = (HERE / "PiEquality.lean").read_text(encoding="utf8")
+    run(
+        "DemandIdenticalPiDomains",
+        replace(equality, ": Equal A C ∧ Equal B D := by", ": A = C ∧ Equal B D := by"),
+        "PiEquality.pi_injective",
+    )
+    # Replace shared fuel with the original input in the executable model.
+    # Check the independent trace of a success, including the second child's input.
+    trace = (HERE / "FormationTrace.lean").read_text(encoding="utf8")
+    altered = replace(
+        project(typing),
+        "let (kc,c,left) ← asSort (infer ops u (.ext Γ A) B afterDomain)",
+        "let (kc,c,left) ← asSort (infer ops u (.ext Γ A) B fuel)",
+    ).replace("(_kd,d,afterDomain) ←", "(_kd,d,_afterDomain) ←")
+    run(
+        "ReuseSpentUnit",
+        altered + "\n" + replace(trace, "import FormationInfer", ""),
+        "infer_trace",
+    )
+    print(
+        "Verified dependent inference and closed certificate soundness through the caller's key. Eight targeted changes failed their named proofs.",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--lean", default=os.environ.get("LEAN", "lean"))
+    p.add_argument("--compiler", type=Path, default=ROOT / ".omega")
+    p.add_argument("--out", type=Path, default=ROOT / ".out/formation-typing")
+    for flag, directory in (
+        ("substitution", "term-substitution"),
+        ("index-typing", "index-typing"),
+        ("levels", "formation-levels"),
+        ("key-modules", "binder-conversion"),
+    ):
+        p.add_argument("--" + flag, type=Path, default=ROOT / ".out" / directory)
+    a = p.parse_args()
+    check(
+        a.lean,
+        a.compiler,
+        a.out,
+        a.substitution,
+        a.index_typing,
+        a.levels,
+        a.key_modules,
+    )

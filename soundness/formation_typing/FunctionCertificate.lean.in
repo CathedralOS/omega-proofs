@@ -1,0 +1,145 @@
+import ConversionDecision
+import SpineInference
+
+namespace Omega.FormationTyping.Certificate
+open Omega.Dependent Omega.IndexTyping Omega.FormationTyping.Declarative Omega.FormationTyping.Ordinary
+open Omega.FormationTyping.ConversionDecision (decision decision_trace ordinary_engine_sound)
+open Omega.FormationTyping.SpineInference (sameTerm term_equal)
+
+abbrev Check := {n : Nat} → Ctx n → Tm n → Tm n → Nat → Option Nat
+
+def fallback (u steps depth : Nat) (Γ : Ctx n) (t expected : Tm n)
+    (k : Kind) (l : Level) (fuel : Nat) : Option Nat := do
+  let (actual,left) ← engine u (decision steps) depth Γ t fuel
+  (decision steps).run Γ actual expected (.univ k l) left
+
+def annotation (rec : Check) (Γ : Ctx n) (A D : Tm n) (shared : Tm n) (left : Nat) : Option Nat :=
+  if @@SAME_ANNOTATION@@ then some left else rec Γ A shared left
+
+def lambdaCheck (u steps depth : Nat) (rec : Check) (Γ : Ctx n)
+    (A : Tm n) (b : Tm (n+1)) (D : Tm n) (C : Tm (n+1)) (fuel : Nat) : Option Nat := do
+  let (kd,dl,left) ← asSort (engine u (decision steps) depth Γ D fuel)
+  let afterAnnotation ← annotation @rec Γ A D (.univ kd dl) left
+  let afterCompare ← (decision steps).run Γ A D (.univ kd dl) afterAnnotation
+  rec (.ext Γ A) b C afterCompare
+
+def checkType (u steps depth : Nat) : Nat → Check
+  | 0 => fun _ _ _ _ => none
+  | rounds+1 => fun Γ t expected fuel => do
+    let (k,l,left) ← asSort (engine u (decision steps) depth Γ expected fuel)
+    match t with
+    | .lam A b =>
+      let (h,more) ← Head.run left expected []
+      match h with
+      | .pi D C => lambdaCheck u steps depth (@checkType u steps depth rounds) Γ A b D C more
+      | _ => fallback u steps depth Γ (.lam A b) expected k l more
+    | t => fallback u steps depth Γ t expected k l left
+
+def Sound (u : Nat) (f : Check) := ∀ {n} (Γ : Ctx n) (t T : Tm n) fuel left,
+  Formed u Γ → f Γ t T fuel = some left → Derives u Γ t T ∧ Sorted u Γ T
+
+private theorem fallback_sound (formed : Formed u Γ) (expectedOK : Derives u Γ expected (.univ k l))
+    (ok : fallback u steps depth Γ t expected k l fuel = some last) : Derives u Γ t expected := by
+  cases h : engine u (decision steps) depth Γ t fuel with
+  | none => simp [fallback,h] at ok
+  | some p =>
+    obtain ⟨T,left⟩ := p
+    have compare : (decision steps).run Γ T expected (.univ k l) left = some last := by
+      simpa [fallback,h] using ok
+    have typed := (ordinary_engine_sound steps u depth Γ t fuel formed h).1
+    exact .convert typed (decision_trace compare).equal expectedOK
+
+private theorem annotation_sound {rec : Check} (ih : Sound u @rec) (formed : Formed u Γ)
+    (domain : Derives u Γ D (.univ k l)) (ok : annotation @rec Γ A D (.univ k l) fuel = some left) :
+    Derives u Γ A (.univ k l) := by
+  cases cmp : sameTerm A D with
+  | true => exact (term_equal A D).mp cmp ▸ domain
+  | false => exact (ih _ _ _ _ _ formed (by simpa [annotation,cmp] using ok)).1
+
+private theorem lambda_sound {rec : Check} (ih : Sound u @rec) (formed : Formed u Γ)
+    (expectedOK : Derives u Γ T (.univ k l)) (norm : Head.run original T [] = some (.pi D C,fuel))
+    (ok : lambdaCheck u steps depth @rec Γ A b D C fuel = some last) : Derives u Γ (.lam A b) T := by
+  cases d : asSort (engine u (decision steps) depth Γ D fuel) with
+  | none => simp [lambdaCheck,d] at ok
+  | some p =>
+    obtain ⟨kd,dl,left⟩ := p
+    cases ann : annotation @rec Γ A D (.univ kd dl) left with
+    | none => simp [lambdaCheck,d,ann] at ok
+    | some next =>
+      cases cmp : (decision steps).run Γ A D (.univ kd dl) next with
+      | none => simp [lambdaCheck,d,ann,cmp] at ok
+      | some more =>
+        have body : rec (.ext Γ A) b C more = some last := by simpa [lambdaCheck,d,ann,cmp] using ok
+        have domain := (sort_correct (ordinary_engine_sound steps u depth _ _ _ formed) d).1
+        have a := annotation_sound ih formed domain ann
+        obtain ⟨typed,_,_,cod⟩ := ih _ _ _ _ _ (.ext formed a) body
+        have eq : Equal (.pi A C) (.pi D C) := .pi (decision_trace cmp).equal (.beta .refl)
+        exact .convert (.lam a cod typed) (eq.trans (.beta (ParamAgreement.run_compatible norm).symm)) expectedOK
+
+theorem check_sound (u steps depth rounds : Nat) : Sound u (@checkType u steps depth rounds) := by
+  induction rounds with
+  | zero => intro _ _ _ _ _ _ _ h; contradiction
+  | succ r ih =>
+    intro n Γ t T fuel last formed ok
+    cases e : asSort (engine u (decision steps) depth Γ T fuel) with
+    | none => simp [checkType,e] at ok
+    | some p =>
+      obtain ⟨k,l,left⟩ := p
+      have expectedOK := (sort_correct (ordinary_engine_sound steps u depth _ _ _ formed) e).1
+      refine ⟨?_,_,_,expectedOK⟩
+      cases t with
+      | var | univ | pi | app =>
+        exact fallback_sound formed expectedOK (by simpa [checkType,e] using ok)
+      | lam A b =>
+        cases h : Head.run left T [] with
+        | none => simp [checkType,e,h] at ok
+        | some p =>
+          obtain ⟨head,more⟩ := p
+          cases head with
+          | pi D C => exact lambda_sound ih formed expectedOK h (by simpa [checkType,e,h] using ok)
+          | var | univ | lam | app => exact fallback_sound formed expectedOK (by simpa [checkType,e,h] using ok)
+
+-- The caller gives its request separately. With no declarations or local
+-- bindings, the syntax of a closed witness contains no free assumption.
+def receive (steps depth rounds : Nat) (request attached witness : Tm 0) (fuel : Nat) : Option Nat :=
+  if sameTerm request attached then checkType 0 steps depth rounds .empty witness attached fuel else none
+
+theorem exact_closed_request (ok : receive steps depth rounds request attached witness fuel = some last) :
+    request = attached ∧ Derives 0 .empty witness request ∧ Sorted 0 .empty request := by
+  cases eq : sameTerm request attached with
+  | false => simp [receive,eq] at ok
+  | true =>
+    have same := (term_equal _ _).mp eq
+    subst attached
+    exact ⟨rfl,check_sound 0 _ _ _ _ _ _ _ _ .empty (by simpa [receive,eq] using ok)⟩
+
+namespace Example
+private abbrev U : Tm n := .univ .relevant (.lit 0)
+private abbrev V : Tm n := .univ .relevant (.lit 1)
+private abbrev request : Tm 0 := .pi V (.pi (.var 0) (.var 1))
+private abbrev identity : Tm 0 := .lam V (.lam (.var 0) (.var 0))
+private abbrev retarget : Tm 0 := .pi V (.pi (.var 0) V)
+
+theorem identity_received :
+    receive 12 12 8 request request identity 0 = some 0 ∧ Derives 0 .empty identity request :=
+  ⟨rfl,(exact_closed_request (steps := 12) (depth := 12) (rounds := 8) (request := request)
+    (attached := request) (witness := identity) (fuel := 0) (last := 0) rfl).2.1⟩
+
+theorem changed_request_refused :
+    receive 12 12 8 retarget request identity 0 = none ∧
+    receive 12 12 8 retarget retarget identity 0 = none := ⟨rfl,rfl⟩
+
+-- The lambda annotation reduces to U but only after an ill-typed operand
+-- would have been discarded. Checking the annotation first rejects it.
+private abbrev badAnnotation : Tm 0 := .app (.lam U U) U
+theorem unformed_annotation_refused :
+    receive 12 12 8 (.pi U U) (.pi U U) (.lam badAnnotation (.var 0)) 12 = none := rfl
+
+end Example
+
+#print axioms Example.identity_received
+#print axioms Example.changed_request_refused
+#print axioms Example.unformed_annotation_refused
+#print axioms check_sound
+#print axioms exact_closed_request
+end Omega.FormationTyping.Certificate

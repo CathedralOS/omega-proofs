@@ -1,0 +1,104 @@
+use vstd::prelude::*;
+use std::convert::Infallible;
+
+verus! {
+@@UNIVERSES@@
+@@SORT@@
+@@CLONE@@
+
+spec fn level(s:&Sort)->Level {match s {Sort::Type(l)|Sort::Strict(l)=>*l}}
+impl Sort {
+    fn level(&self)->(l:Level) ensures l==level(self) { @@LEVEL@@ }
+}
+type H=u64;
+type Sig=u64;
+enum Term { Pi{domain:H,codomain:H}, Sigma{domain:H,codomain:H}, Sort(Sort), Other }
+enum CoreError {NotASort{term:H,actual_type:H}, Child, Budget}
+struct Arena {}
+struct Budget {}
+struct Context {sg:Sig, ar:u32, bindings:Vec<H>}
+impl Context {fn signature(&self)->(v:Sig) ensures v==self.sg {self.sg}}
+uninterp spec fn form(h:H)->Term;
+uninterp spec fn normal(sg:Sig,h:H)->H;
+uninterp spec fn convertible(sg:Sig,a:H,b:H)->bool;
+uninterp spec fn typed(sg:Sig,ar:u32,scope:Seq<H>,t:H,ty:H)->bool;
+impl Arena {
+    #[verifier::external_body]
+    fn get(&self,h:H)->(t:Term) ensures t==form(h) {unimplemented!()}
+    #[verifier::external_body]
+    fn insert(&mut self,t:Term)->(h:H) ensures form(h)==t {unimplemented!()}
+}
+#[verifier::external_body]
+fn weak_head_normalize(_:&mut Arena,sg:Sig,t:H,_:&mut Budget)->(r:Result<H,CoreError>)
+    ensures r is Ok ==> r->Ok_0==normal(sg,t) && convertible(sg,t,r->Ok_0)
+{unimplemented!()}
+fn inferred_sort(arena:&mut Arena,context:&Context,term:H,inferred:H,budget:&mut Budget)->(r:Result<Sort,CoreError>)
+    ensures r is Ok ==> form(normal(context.sg,inferred))==Term::Sort(r->Ok_0) &&
+        convertible(context.sg,inferred,normal(context.sg,inferred))
+@@INFERRED_SORT@@
+
+@@FORMATION@@
+enum Operation {Infer(H)}
+enum Pending {
+    @@FRAME_FIELDS@@
+    Other,
+}
+#[verifier::external_body]
+fn child(_:&mut Arena,ctx:&mut Context,pending:&mut Vec<Pending>,current:Operation,_:&mut Budget)->(r:Result<H,CoreError>)
+    ensures r is Ok ==> final(ctx).sg==old(ctx).sg && final(ctx).ar==old(ctx).ar &&
+        final(ctx).bindings@==old(ctx).bindings@ && final(pending)@==old(pending)@ &&
+        typed(old(ctx).sg,old(ctx).ar,old(ctx).bindings@,current->Infer_0,r->Ok_0)
+{unimplemented!()}
+
+spec fn is_formation(t:Term)->bool { t is Pi || t is Sigma }
+spec fn domain(t:Term)->H {match t {Term::Pi{domain,..}|Term::Sigma{domain,..}=>domain,_=>arbitrary()}}
+spec fn codomain(t:Term)->H {match t {Term::Pi{codomain,..}|Term::Sigma{codomain,..}=>codomain,_=>arbitrary()}}
+spec fn has_sort(sg:Sig,ar:u32,scope:Seq<H>,term:H,s:Sort)->bool {
+    exists|ty:H| #[trigger] typed(sg,ar,scope,term,ty) &&
+        convertible(sg,ty,normal(sg,ty)) && form(normal(sg,ty))==Term::Sort(s)
+}
+spec fn correct_result(t:Term,d:Sort,c:Sort,output:Term)->bool {
+    match output {
+        Term::Sort(s)=> {
+            &&& (s is Strict)==((c is Strict) && ((t is Pi) || (d is Strict)))
+            &&& forall|p:spec_fn(u32)->nat| #[trigger] denotation(&level(&s),p)==
+                nat_max(denotation(&level(&d),p),denotation(&level(&c),p))
+        },_=>false}
+}
+struct Observed {inferred:H, domain_sort:Ghost<Sort>, codomain_sort:Ghost<Sort>}
+
+// One scheduling step followed by the two resumes. A successful child
+// returns the judgment for the scheduled subject and restores its caller's stacks.
+#[verifier::rlimit(20)]
+fn formation(arena:&mut Arena,context:&mut Context,pending:&mut Vec<Pending>,term:H,budget:&mut Budget)
+    ->(r:Result<Observed,CoreError>)
+    requires is_formation(form(term))
+    ensures r is Ok ==> {
+        let d=r->Ok_0.domain_sort@; let c=r->Ok_0.codomain_sort@; let t=form(term);
+        &&& final(context).bindings@==old(context).bindings@ && final(context).sg==old(context).sg && final(context).ar==old(context).ar
+        &&& final(pending)@==old(pending)@
+        &&& has_sort(old(context).sg,old(context).ar,old(context).bindings@,domain(t),d)
+        &&& has_sort(old(context).sg,old(context).ar,old(context).bindings@.push(domain(t)),codomain(t),c)
+        &&& correct_result(t,d,c,form(r->Ok_0.inferred))
+    }
+{
+    let current;
+    match arena.get(term) {
+        @@PI_DISPATCH@@
+        @@SIGMA_DISPATCH@@
+        _=>unreachable!(),
+    }
+    let mut inferred=child(arena,context,pending,current,budget)?;
+    let Some(Pending::FormationDomain{formation,domain,codomain})=pending.pop() else {unreachable!()};
+    let current;
+    @@DOMAIN@@
+    assert(has_sort(context.sg,context.ar,old(context).bindings@,domain,first));
+    inferred=child(arena,context,pending,current,budget)?;
+    let Some(Pending::FormationCodomain{formation,codomain,domain_sort,prefix})=pending.pop() else {unreachable!()};
+    @@READ_CODOMAIN@@
+    let ghost second=codomain_sort;
+    assert(has_sort(context.sg,context.ar,old(context).bindings@.push(domain),codomain,second));
+    @@FINISH@@
+    Ok(Observed{inferred,domain_sort:Ghost(first),codomain_sort:Ghost(second)})
+}
+}

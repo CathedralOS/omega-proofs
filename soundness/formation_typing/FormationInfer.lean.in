@@ -1,0 +1,144 @@
+import DeclarativeRegularity
+
+namespace Omega.FormationTyping
+open Omega.Dependent Omega.IndexTyping Omega.FormationLevels
+
+abbrev Judgment := Declarative.Derives
+
+def inScope (u : Nat) : Level → Bool
+  | .lit _ => true
+  | .param i => decide (i < u)
+  | .next l => inScope u l
+  | .join a b => inScope u a && inScope u b
+
+theorem scope_check (l : Level) : inScope u l = true ↔ l.Scoped u := by
+  induction l with
+  | lit | param => simp [inScope,Level.Scoped]
+  | next _ ih => exact ih
+  | join _ _ ih jh => simp [inScope,Level.Scoped,ih,jh]
+
+abbrev Result (n : Nat) := Option (Tm n × Nat)
+abbrev SortResult := Option (Kind × Level × Nat)
+
+-- The incoming pair contains the inferred type and the fuel left after
+-- inferring it. Rust normalizes this type in the current signature.
+def asSort (result : Result n) : SortResult := do
+  let (ty,budget) ← result
+  let (_head,left) ← Head.run budget ty []
+  let .univ k l := @@SORT_NODE@@ | none
+  return (k,l,left)
+
+structure Other where
+  infer : {n : Nat} → Ctx n → Tm n → Nat → Result n
+
+def infer (ops : Other) (u : Nat) (Γ : Ctx n) (t : Tm n) (fuel : Nat) : Result n :=
+  match t with
+  | .var i => some (Γ.get i,fuel)
+  | .univ _ l => do
+    if !inScope u l then none else
+      let s ← successor l
+      return (.univ .relevant s,fuel)
+  | .pi A B => do
+    let (_kd,d,afterDomain) ← asSort (infer ops u Γ A fuel)
+    let (kc,c,left) ← asSort (infer ops u (.ext Γ A) B afterDomain)
+    return (.univ @@KIND@@ (maximum @@LHS@@ @@RHS@@),left)
+  | .lam A b => do
+    let (_,_,afterDomain) ← asSort (infer ops u Γ A fuel)
+    let (bodyType,left) ← infer ops u (.ext Γ A) b afterDomain
+    return (.pi A @@BODY_TYPE@@,left)
+  | .app _ _ => ops.infer Γ t fuel
+
+def Correct (u : Nat) (Γ : Ctx n) (t : Tm n) (r : Result n) : Prop :=
+  ∀ {T left}, r = some (T,left) → Judgment u Γ t T ∧ Scoped u t ∧ Scoped u T
+
+def Other.Sound (u : Nat) (ops : Other) : Prop :=
+  ∀ {n} (Γ : Ctx n) (t : Tm n) fuel, Declarative.Formed u Γ →
+    (match t with | .app _ _ => True | _ => False) → Correct u Γ t (ops.infer Γ t fuel)
+
+theorem sort_correct (correct : Correct u Γ t result) (ok : asSort result = some (k,l,left)) :
+    Judgment u Γ t (.univ k l) ∧ Scoped u t ∧ l.Scoped u := by
+  cases h : result with
+  | none => simp [asSort,h] at ok
+  | some p =>
+    obtain ⟨T,budget⟩ := p
+    obtain ⟨typed,ts,scope⟩ := correct h
+    cases norm : Head.run budget T [] with
+    | none => simp [asSort,h,norm] at ok
+    | some p =>
+      obtain ⟨v,more⟩ := p
+      cases v with
+      | univ kind lev =>
+        simp [asSort,h,norm] at ok
+        obtain ⟨rfl,rfl,rfl⟩ := ok
+        have valid := head_scoped norm scope
+        exact ⟨.convert typed (.beta (ParamAgreement.run_compatible norm)) (.sort valid),ts,valid⟩
+      | var | pi | lam | app => simp [asSort,h,norm] at ok
+
+theorem infer_correct (ops : Other) (sound : ops.Sound u) (t : Tm n)
+    (Γ : Ctx n) (formed : Declarative.Formed u Γ) (fuel : Nat) : Correct u Γ t (infer ops u Γ t fuel) := by
+  induction t generalizing fuel with
+  | var i =>
+    intro T left ok
+    cases ok
+    exact ⟨.var i,trivial,formed.scope i⟩
+  | univ k l =>
+    intro T left ok
+    cases h : inScope u l with
+    | false => simp [infer,h] at ok
+    | true =>
+      have validLevel := (scope_check l).mp h
+      cases su : successor l with
+      | none => simp [infer,h,su] at ok
+      | some s =>
+        simp [infer,h,su] at ok
+        obtain ⟨rfl,rfl⟩ := ok
+        have ss := successor_scoped validLevel su
+        exact ⟨.convert (.sort validLevel) (.level (fun ρ => (successor_denote ρ su).symm)) (.sort ss),validLevel,ss⟩
+  | app => exact sound Γ _ fuel formed trivial
+  | lam A b dom body =>
+    intro T left ok
+    cases a : asSort (infer ops u Γ A fuel) with
+    | none => simp [infer,a] at ok
+    | some p =>
+      obtain ⟨kd,d,afterDomain⟩ := p
+      obtain ⟨dty,ds,_⟩ := sort_correct (dom _ formed _) a
+      cases checked : infer ops u (.ext Γ A) b afterDomain with
+      | none => simp [infer,a,checked] at ok
+      | some p =>
+        obtain ⟨B,last⟩ := p
+        simp [infer,a,checked] at ok
+        obtain ⟨rfl,rfl⟩ := ok
+        obtain ⟨bt,bs,cs⟩ := body _ (.ext formed dty) _ checked
+        exact ⟨Declarative.lambda_of_inferred formed dty bt,⟨ds,bs⟩,ds,cs⟩
+  | pi A B dom cod =>
+    intro T left ok
+    cases a : asSort (infer ops u Γ A fuel) with
+    | none => simp [infer,a] at ok
+    | some p =>
+      obtain ⟨kd,d,afterDomain⟩ := p
+      obtain ⟨dty,ds,dl⟩ := sort_correct (dom _ formed _) a
+      cases b : asSort (infer ops u (.ext Γ A) B afterDomain) with
+      | none => simp [infer,a,b] at ok
+      | some p =>
+        obtain ⟨kc,c,rest⟩ := p
+        obtain ⟨cty,cs,cl⟩ := sort_correct (cod _ (.ext formed dty) _) b
+        simp [infer,a,b] at ok
+        obtain ⟨rfl,rfl⟩ := ok
+        have sc := maximum_scoped dl cl
+        exact ⟨.convert (.pi dty cty) (.level (fun ρ => (maximum_denote ρ _ _).symm)) (.sort sc),⟨ds,cs⟩,sc⟩
+
+theorem infer_sort_correct (sound : ops.Sound u) (Γ : Ctx n) (formed : Declarative.Formed u Γ)
+    (ok : asSort (infer ops u Γ t fuel) = some (k,l,left)) : Judgment u Γ t (.univ k l) :=
+  (sort_correct (infer_correct ops sound t Γ formed fuel) ok).1
+
+theorem successful_sort (formed : WellFormed u Γ) (callbacks : ops.Sound u)
+    (success : asSort (infer ops u Γ t fuel) = some (k,l,left)) :
+    Declarative.Derives u Γ t (.univ k l) :=
+  infer_sort_correct callbacks Γ (Declarative.of_original formed) success
+
+#print axioms successful_sort
+#print axioms scope_check
+#print axioms sort_correct
+#print axioms infer_correct
+#print axioms infer_sort_correct
+end Omega.FormationTyping

@@ -1,0 +1,238 @@
+use mathematical_kernel::{
+    Budget, Context, CoreError, Level, MathematicalCertificate, Sort, Term, TermArena, TermHandle,
+    infer_sort, infer_type, verify_mathematical_certificate, weak_head_normalize,
+};
+use semantic_vocabulary::ProofTerm;
+use std::{collections::BTreeSet, env, fs, str::SplitWhitespace};
+use terminal_wire::{
+    MathematicalProofActualError as ReceiptError, decode_mathematical_certificate,
+    encode_mathematical_certificate, mathematical_carrier_key, verify_mathematical_proof_actual,
+};
+
+struct Tokens<'a>(SplitWhitespace<'a>);
+
+impl<'a> Tokens<'a> {
+    fn take(&mut self) -> &'a str {
+        self.0.next().expect("incomplete Lean row")
+    }
+
+    fn number(&mut self) -> u32 {
+        self.take().parse().expect("unsigned 32-bit payload")
+    }
+
+    fn level(&mut self) -> Level {
+        match self.take() {
+            "l" => Level::Constant(self.number()),
+            "p" => Level::Parameter(self.number()),
+            "s" => Level::Successor(Box::new(self.level())),
+            "m" => Level::Maximum(Box::new(self.level()), Box::new(self.level())),
+            tag => panic!("unknown level {tag}"),
+        }
+    }
+
+    fn term(&mut self, arena: &mut TermArena, depth: u32) -> TermHandle {
+        let node = match self.take() {
+            "v" => {
+                let index = self.number();
+                assert!(
+                    index < depth,
+                    "out-of-scope term variable {index} at {depth}"
+                );
+                Term::Variable(index)
+            }
+            "T" => Term::Sort(Sort::Type(self.level())),
+            "S" => Term::Sort(Sort::Strict(self.level())),
+            "P" => Term::Pi {
+                domain: self.term(arena, depth),
+                codomain: self.term(arena, depth + 1),
+            },
+            "L" => Term::Lambda {
+                domain: self.term(arena, depth),
+                body: self.term(arena, depth + 1),
+            },
+            "A" => Term::Apply {
+                function: self.term(arena, depth),
+                argument: self.term(arena, depth),
+            },
+            tag => panic!("unknown term {tag}"),
+        };
+        arena.insert(node)
+    }
+
+    fn finish(&mut self) {
+        assert_eq!(self.0.next(), None, "unconsumed operands");
+    }
+}
+
+fn import(text: &str, arena: &mut TermArena, depth: u32) -> TermHandle {
+    let mut tokens = Tokens(text.split_whitespace());
+    let term = tokens.term(arena, depth);
+    tokens.finish();
+    term
+}
+
+fn show_level(l: &Level) -> String {
+    match l {
+        Level::Constant(i) => format!("l {i}"),
+        Level::Parameter(i) => format!("p {i}"),
+        Level::Successor(l) => format!("s {}", show_level(l)),
+        Level::Maximum(l, r) => format!("m {} {}", show_level(l), show_level(r)),
+    }
+}
+
+fn show(arena: &TermArena, t: TermHandle) -> String {
+    let child = |h| show(arena, h);
+    match arena.get(t) {
+        Term::Sort(Sort::Type(l)) => format!("T {}", show_level(&l)),
+        Term::Sort(Sort::Strict(l)) => format!("S {}", show_level(&l)),
+        Term::Variable(i) => format!("v {i}"),
+        Term::Pi { domain, codomain } => format!("P {} {}", child(domain), child(codomain)),
+        Term::Lambda { domain, body } => format!("L {} {}", child(domain), child(body)),
+        Term::Apply { function, argument } => {
+            format!("A {} {}", child(function), child(argument))
+        }
+        other => panic!("term outside common fragment: {other:?}"),
+    }
+}
+
+fn compare([name, arity, context, subject, expected]: [&str; 5]) {
+    let arity = arity.parse::<u32>().unwrap();
+    let mut arena = TermArena::new();
+    let mut ctx = Context::with_level_arity(arity);
+    let mut depth = 0;
+    for text in context.split('|').filter(|text| !text.is_empty()) {
+        let domain = import(text, &mut arena, depth);
+        assert_eq!(show(&arena, domain), text);
+        infer_sort(&mut arena, &ctx, domain, &mut Budget::default()).expect("sorted prefix");
+        ctx = ctx.extend(domain);
+        depth += 1;
+    }
+    let term = import(subject, &mut arena, depth);
+    assert_eq!(show(&arena, term), subject);
+    let actual = match infer_type(&mut arena, &ctx, term, &mut Budget::default()) {
+        Ok(ty) => format!("ok {}", show(&arena, ty)),
+        Err(CoreError::ArgumentTypeMismatch { expected, actual }) => format!(
+            "argument {} {}",
+            show(&arena, expected),
+            show(&arena, actual)
+        ),
+        Err(CoreError::NotAFunction {
+            function,
+            actual_type,
+        }) => {
+            let Term::Apply {
+                function: original, ..
+            } = arena.get(term)
+            else {
+                panic!("not application")
+            };
+            assert!(arena.structurally_equal(function, original));
+            format!("nonfunction {}", show(&arena, actual_type))
+        }
+        Err(CoreError::UnboundLevelParameter {
+            index,
+            arity: reported,
+        }) => {
+            assert_eq!(reported, arity);
+            format!("level {index}")
+        }
+        other => panic!("{name}: unexpected {other:?}"),
+    };
+    assert_eq!(actual, expected, "{name}: Lean result differs from Rust");
+    println!("{name}\t{actual}");
+}
+
+fn compare_certificate([name, request, attached, witness, expected]: [&str; 5]) {
+    let mut caller = TermArena::new();
+    let goal = import(request, &mut caller, 0);
+    assert_eq!(show(&caller, goal), request);
+    let wanted = MathematicalCertificate::with_signature(vec![], vec![], goal, goal);
+    let key = mathematical_carrier_key(&caller, &wanted).unwrap();
+
+    let mut source = TermArena::new();
+    let term = import(witness, &mut source, 0);
+    let ty = import(attached, &mut source, 0);
+    assert_eq!(show(&source, term), witness);
+    assert_eq!(show(&source, ty), attached);
+    if matches!(name, "cert-bad-annotation" | "cert-valid-annotation") {
+        let Term::Lambda { domain: ann, .. } = source.get(term) else {
+            panic!("expected lambda")
+        };
+        let Term::Pi { domain, .. } = source.get(ty) else {
+            panic!("expected Pi")
+        };
+        let reduced = weak_head_normalize(
+            &mut source,
+            Context::empty().signature(),
+            ann,
+            &mut Budget::default(),
+        )
+        .unwrap();
+        assert!(source.structurally_equal(reduced, domain));
+    }
+    let cert = MathematicalCertificate::with_signature(vec![], vec![], term, ty);
+    let payload = ProofTerm::Mathematical {
+        type_identity: "FormationComparison".into(),
+        certificate: encode_mathematical_certificate(&source, &cert).unwrap(),
+    };
+    let verdict = verify_mathematical_proof_actual(
+        &payload,
+        "FormationComparison",
+        &key,
+        &BTreeSet::new(),
+        &mut Budget::default(),
+    );
+    let actual = match verdict {
+        Ok(()) => "accepted".to_string(),
+        Err(ReceiptError::KernelCarrierMismatch) => "carrier".to_string(),
+        Err(ReceiptError::Kernel(error)) => {
+            // The receiver owns its temporary decoded arena. Replaying the same
+            // bytes in the public kernel gives us the error operands in their own arena.
+            let ProofTerm::Mathematical { certificate, .. } = &payload else {
+                unreachable!()
+            };
+            let mut decoded = decode_mathematical_certificate(certificate).unwrap();
+            let inner = verify_mathematical_certificate(
+                &mut decoded.arena,
+                &decoded.certificate,
+                &mut Budget::default(),
+            )
+            .unwrap_err();
+            let (class, wanted, got) = match (error, inner) {
+                (CoreError::TypeMismatch { .. }, CoreError::TypeMismatch { expected, actual }) => {
+                    ("type", expected, actual)
+                }
+                (
+                    CoreError::ArgumentTypeMismatch { .. },
+                    CoreError::ArgumentTypeMismatch { expected, actual },
+                ) => ("argument", expected, actual),
+                pair => panic!("{name}: unexpected receiver and replay diagnostics {pair:?}"),
+            };
+            format!(
+                "{class} {} {}",
+                show(&decoded.arena, wanted),
+                show(&decoded.arena, got)
+            )
+        }
+        other => panic!("{name}: unexpected receipt {other:?}"),
+    };
+    assert_eq!(actual, expected, "{name}: closed certificate differs");
+    println!("{name}\t{actual}");
+}
+
+fn main() {
+    let path = env::args_os().nth(1).expect("Lean observation file");
+    let source = fs::read_to_string(path).unwrap();
+    for row in source.lines() {
+        let fields: [&str; 5] = row
+            .split('\t')
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("five fields");
+        if fields[0].starts_with("cert-") {
+            compare_certificate(fields);
+        } else {
+            compare(fields);
+        }
+    }
+}

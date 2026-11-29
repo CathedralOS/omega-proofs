@@ -36,6 +36,12 @@ from soundness.index_typing.check import check as check_index_typing
 from soundness.indexed_roots.check import check as check_indexed_roots
 from soundness.module_roster.check import check as check_module_roster
 from soundness.identity.check import check as check_identity
+from soundness.formation_comparison.check import check as check_formation_comparison
+from soundness.formation_lambda.check import check as check_formation_lambda
+from soundness.formation_levels.check import check as check_formation_levels
+from soundness.formation_receiver.check import check as check_formation_receiver
+from soundness.formation_rust.check import check as check_formation_rust
+from soundness.formation_typing.check import check as check_formation_typing
 from soundness.ground.check import check as check_ground
 from soundness.typed_beta.check import check as check_typed_beta
 from soundness.inference_cache.check import check as check_inference_cache
@@ -201,6 +207,15 @@ def checks():
                        out / "telescope", out / "iota-formation", out / "iota",
                        out / "iota-hypothesis", out / "iota-family-type")
     check_index_receiver(verify.COMPILER, out / "index-receiver")
+    check_formation_levels(lean, verify.COMPILER, out / "formation-levels", out / "term-substitution")
+    check_formation_rust(verus, verify.COMPILER, out / "formation-rust")
+    check_formation_typing(lean, verify.COMPILER, out / "formation-typing", out / "term-substitution",
+                           out / "index-typing", out / "formation-levels", out / "binder-conversion")
+    check_formation_lambda(lean, verify.COMPILER, out / "formation-lambda", out / "term-substitution",
+                           out / "index-typing", out / "formation-typing")
+    check_formation_receiver(verify.COMPILER, out / "formation-receiver")
+    check_formation_comparison(lean, verify.COMPILER, out / "formation-comparison", out / "term-substitution",
+                               out / "index-typing", out / "formation-levels", out / "formation-typing")
     check_iota_formation_cases(verify.COMPILER, out / "iota-formation-cases")
     check_level_bounds(verus, verify.COMPILER, out / "universe-bounds")
     check_compiler_source(verify.COMPILER, out / "compiler-source")

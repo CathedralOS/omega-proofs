@@ -1,0 +1,91 @@
+import FormationTrace
+import SubjectReduction
+
+namespace Omega.FormationTyping.Ordinary
+open Omega.Dependent Omega.FormationLevels Omega.IndexTyping Omega.FormationTyping.Declarative
+
+abbrev Engine := {n : Nat} → Ctx n → Tm n → Nat → Result n
+
+structure Comparison where
+  run : {n : Nat} → Ctx n → Tm n → Tm n → Tm n → Nat → Option Nat
+
+def Comparison.Sound (cmp : Comparison) (u : Nat) : Prop :=
+  ∀ {n} (Γ : Ctx n) (inferred domain : Tm n) (k l) fuel left,
+    Formed u Γ → Sorted u Γ inferred → Derives u Γ domain (.univ k l) →
+    cmp.run Γ inferred domain (.univ k l) fuel = some left → Equal inferred domain
+
+def applyCheck (rec : Engine) (cmp : Comparison) (Γ : Ctx n) (f a : Tm n) (fuel : Nat) : Result n := do
+  let (typeOfFn,r₁) ← rec Γ f fuel
+  let (.pi A B,r₂) ← Head.run r₁ typeOfFn [] | none
+  let (typeOfArg,r₃) ← rec Γ a r₂
+  let (k,l,r₄) ← asSort (rec Γ A r₃)
+  let left ← cmp.run Γ @@ACTUAL@@ @@EXPECTED@@ (.univ k l) r₄
+  return (@@RETURN@@,left)
+
+-- The observation limit unrolls calls made by application inference, including
+-- the recursive inference of its computed domain. Reduction fuel is separate.
+def engine (u : Nat) (cmp : Comparison) : Nat → Engine
+  | 0 => fun _ _ _ => none
+  | depth+1 => fun Γ t fuel =>
+    infer ⟨fun Δ node b => match node with
+      | .app f a => applyCheck (@engine u cmp depth) cmp Δ f a b
+      | _ => none⟩ u Γ t fuel
+
+def EngineSound (u : Nat) (r : Engine) : Prop :=
+  ∀ {n} (Γ : Ctx n) (t : Tm n) fuel, Formed u Γ → Correct u Γ t (r Γ t fuel)
+
+theorem application_typed {r : Engine} (child : EngineSound u @r)
+    (compare : cmp.Sound u) (formed : Formed u Γ)
+    (ok : applyCheck @r cmp Γ f a fuel = some (result,left)) : Derives u Γ (.app f a) result := by
+  cases fn : r Γ f fuel with
+  | none => simp [applyCheck,fn] at ok
+  | some p =>
+    obtain ⟨T,r₁⟩ := p
+    cases wh : Head.run r₁ T [] with
+    | none => simp [applyCheck,fn,wh] at ok
+    | some p =>
+      obtain ⟨h,r₂⟩ := p
+      cases h with
+      | var | univ | app | lam => simp [applyCheck,fn,wh] at ok
+      | pi A B =>
+        cases arg : r Γ a r₂ with
+        | none => simp [applyCheck,fn,wh,arg] at ok
+        | some p =>
+          obtain ⟨typeOfArg,r₃⟩ := p
+          cases dom : asSort (r Γ A r₃) with
+          | none => simp [applyCheck,fn,wh,arg,dom] at ok
+          | some p =>
+            obtain ⟨k,l,r₄⟩ := p
+            cases same : cmp.run Γ typeOfArg A (.univ k l) r₄ with
+            | none => simp [applyCheck,fn,wh,arg,dom,same] at ok
+            | some remain =>
+              simp [applyCheck,fn,wh,arg,dom,same] at ok
+              obtain ⟨rfl,rfl⟩ := ok
+              have fTyped := (child Γ f fuel formed fn).1
+              have aTyped := (child Γ a r₂ formed arg).1
+              have dTyped := (sort_correct (child Γ A r₃ formed) dom).1
+              obtain ⟨_,_,fnSorted⟩ := Declarative.regularity formed fTyped
+              have piFormed := Declarative.head_preserves formed fnSorted wh
+              have callable := Derives.convert fTyped (.beta (ParamAgreement.run_compatible wh)) piFormed
+              have equal := compare Γ _ _ _ _ _ _ formed (Declarative.regularity formed aTyped) dTyped same
+              exact .app callable (.convert aTyped equal dTyped)
+
+theorem engine_sound (compare : cmp.Sound u) (depth : Nat) :
+    EngineSound u (@engine u cmp depth) := by
+  induction depth with
+  | zero => intro _ _ _ _ _ _ _ h; contradiction
+  | succ d ih =>
+    intro n Γ t fuel formed
+    unfold engine
+    refine @infer_correct _ _ _ ?_ t Γ formed fuel
+    intro m Δ term b ctx kind
+    cases term with
+    | app f a =>
+      intro R left ok
+      have typed := application_typed ih compare ctx ok
+      exact ⟨typed,typed.scope ctx.scope⟩
+    | var | univ | pi | lam => contradiction
+
+#print axioms application_typed
+#print axioms engine_sound
+end Omega.FormationTyping.Ordinary

@@ -1,0 +1,157 @@
+import Dependent
+import UniverseLevels
+
+namespace Omega.FormationLevels
+open Omega.Dependent
+
+def toUniverse : Level → OmegaProofs.Universe.Level
+  | .lit n => .constant n
+  | .param i => .parameter i
+  | .next l => .successor (toUniverse l)
+  | .join l r => .maximum (toUniverse l) (toUniverse r)
+
+def denote (ρ : Nat → Nat) (l : Level) := OmegaProofs.Universe.denote ρ (toUniverse l)
+
+-- Only constant and parameter payloads occupy a u32. Depth and values of a
+-- symbolic expression have no such bound in its mathematical interpretation.
+def Fits : Level → Prop
+  | .lit n | .param n => n < 2^32
+  | .next l => Fits l
+  | .join l r => Fits l ∧ Fits r
+
+def successor (l : Level) : Option Level := match l with
+  | .lit value => if value+@@ADD@@ < 2^32 then some (.lit (value+@@ADD@@)) else none
+  | symbolic => some (@@SYMBOLIC@@)
+
+def maximum (a b : Level) : Level := match a,b with
+  | .lit left,.lit right => .lit (@@FOLD@@ left right)
+  | left,right => .join @@LEFT@@ @@RIGHT@@
+
+theorem maximum_denote (ρ : Nat → Nat) (l r : Level) :
+    denote ρ (maximum l r) = max (denote ρ l) (denote ρ r) := by
+  cases l <;> cases r <;> rfl
+
+theorem successor_denote (ρ : Nat → Nat) (ok : successor l = some s) :
+    denote ρ s = denote ρ l + 1 := by
+  cases l with
+  | lit n =>
+    simp only [successor] at ok
+    split at ok
+    · cases ok; rfl
+    · contradiction
+  | param | next | join => cases ok; rfl
+
+theorem maximum_scoped (hl : l.Scoped u) (hr : r.Scoped u) : (maximum l r).Scoped u := by
+  cases l <;> cases r <;> first | exact ⟨hl,hr⟩ | trivial
+
+theorem successor_scoped (hl : l.Scoped u) (ok : successor l = some s) : s.Scoped u := by
+  cases l with
+  | lit n =>
+    simp only [successor] at ok
+    split at ok
+    · cases ok; trivial
+    · contradiction
+  | param | next | join => cases ok; exact hl
+
+theorem maximum_fits (hl : Fits l) (hr : Fits r) : Fits (maximum l r) := by
+  cases l <;> cases r <;> first | exact ⟨hl,hr⟩ | exact Nat.max_lt.mpr ⟨hl,hr⟩
+
+theorem successor_fits (hl : Fits l) (ok : successor l = some s) : Fits s := by
+  cases l with
+  | lit n =>
+    simp only [successor] at ok
+    split at ok
+    · cases ok; assumption
+    · contradiction
+  | param | next | join => cases ok; exact hl
+
+theorem overflow_iff (h : Fits l) : successor l = none ↔ l = .lit (2^32-1) := by
+  cases l with
+  | lit n =>
+    change n < 2^32 at h
+    constructor
+    · intro stopped
+      simp only [successor] at stopped
+      split at stopped
+      · contradiction
+      · congr 1; omega
+    · intro eq
+      cases eq
+      rfl
+  | param | next | join => constructor <;> intro impossible <;> cases impossible
+
+inductive Formation where | pi | sigma
+
+def formed (formation : Formation) (kd : Kind) (d : Level) (kc : Kind) (c : Level) : Kind × Level :=
+  let level := maximum @@DOM@@ @@COD@@
+  match formation with
+  | .pi => match kc with
+    | .strict => (@@PISTRICT@@,level)
+    | .relevant => (@@PITYPE@@,level)
+  | .sigma => match kd,kc with
+    | .strict,.strict => (@@SIGSTRICT@@,level)
+    | _,_ => (@@SIGTYPE@@,level)
+
+def sortLeaf (_k : Kind) (l : Level) : Option (Kind × Level) := do
+  let s ← successor l
+  return (@@SORTKIND@@,s)
+
+theorem leaf_typing (hl : l.Scoped u) (ok : sortLeaf k l = some (out,s)) (Γ : Ctx n) :
+    out = .relevant ∧ HasType u Γ (.univ k l) (.univ out (.next l)) ∧
+      s.Scoped u ∧ ∀ ρ, denote ρ s = denote ρ (.next l) := by
+  cases hs : successor l with
+  | none => simp [sortLeaf,hs] at ok
+  | some z =>
+    simp [sortLeaf,hs] at ok
+    obtain ⟨rfl,rfl⟩ := ok
+    exact ⟨rfl,.sort hl,successor_scoped hl hs,fun ρ => successor_denote ρ hs⟩
+
+theorem pi_typing (dom : HasType u Γ A (.univ kd d)) (cod : HasType u (.ext Γ A) B (.univ kc c)) :
+    HasType u Γ (.pi A B) (.univ (formed .pi kd d kc c).1 (.join d c)) ∧
+    ∀ ρ, denote ρ (formed .pi kd d kc c).2 = denote ρ (.join d c) := by
+  cases kc <;> exact ⟨.pi dom cod,fun ρ => maximum_denote ρ d c⟩
+
+theorem sigma_kind_level (kd kc : Kind) (d c : Level) :
+    ((formed .sigma kd d kc c).1 = .strict ↔ kd = .strict ∧ kc = .strict) ∧
+    ∀ ρ, denote ρ (formed .sigma kd d kc c).2 = denote ρ (.join d c) := by
+  cases kd <;> cases kc <;> exact ⟨by simp [formed],fun ρ => maximum_denote ρ d c⟩
+
+-- A variable can denote u32::MAX. The compiler still builds its symbolic
+-- successor, and that expression denotes u32::MAX + 1 at this assignment.
+theorem symbolic_past_u32 :
+    successor (.param 0) = some (.next (.param 0)) ∧
+    denote (fun _ => 2^32-1) (.next (.param 0)) = 2^32 ∧ successor (.lit (2^32-1)) = none :=
+  ⟨rfl,rfl,rfl⟩
+
+-- In addition to denoting the same number, folded and unfolded outputs
+-- compare equal in the existing Lean model of the kernel normalizer.
+open OmegaProofs.Universe (levelsEqual normalize collect)
+
+theorem maximum_normalized (l r : Level) :
+    levelsEqual (toUniverse (maximum l r)) (toUniverse (.join l r)) = true := by
+  cases l <;> cases r <;> simp [levelsEqual,maximum,toUniverse,normalize,collect]
+
+theorem successor_normalized (ok : successor l = some s) :
+    levelsEqual (toUniverse s) (toUniverse (.next l)) = true := by
+  cases l with
+  | lit n =>
+    simp only [successor] at ok
+    split at ok
+    · cases ok; simp [levelsEqual,toUniverse,normalize,collect]
+    · contradiction
+  | param | next | join => cases ok; simp [levelsEqual]
+
+#print axioms maximum_denote
+#print axioms successor_denote
+#print axioms maximum_scoped
+#print axioms successor_scoped
+#print axioms maximum_fits
+#print axioms successor_fits
+#print axioms overflow_iff
+#print axioms leaf_typing
+#print axioms pi_typing
+#print axioms sigma_kind_level
+#print axioms symbolic_past_u32
+#print axioms maximum_normalized
+#print axioms successor_normalized
+end Omega.FormationLevels
