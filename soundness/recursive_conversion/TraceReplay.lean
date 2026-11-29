@@ -117,6 +117,49 @@ private def specialize (steps : Nat) (c : Cursor u Γ a b) : Cursor u Γ a b :=
 private abbrev At (u : Nat) (Γ : Ctx n) (a b T : Tm n) :=
   Nat → Option { _left : Nat // Derives u Γ a T → Derives u Γ b T → Same u Γ a b T }
 
+-- A spine can occur inside an argument or under any number of eta steps.
+-- The same recorded execution supplies the evidence for each nested spine.
+def Trace.composed (t : Trace u Γ a b T) : Bool :=
+  t.spineTelescope.isSome || match t with
+  | .strict _ | .identical _ | .variable _ => true
+  | .heads _ _ child | .etaLeft _ _ child | .etaRight _ _ child | .bothLambda _ _ child => child.composed
+  | .application _ _ args fns => fns.terminal && args.composed
+
+private theorem compose_binder (l r : UnderBinder) (formed : Formed u Γ)
+    (ta : Derives u Γ a T) (tb : Derives u Γ b T) (expose : Head.run fuel T [] = some (.pi A B,left))
+    (child : Formed u (.ext Γ A) → Derives u (.ext Γ A) (l.term a) B → Derives u (.ext Γ A) (r.term b) B →
+      Same u (.ext Γ A) (l.term a) (r.term b) B) : Same u Γ a b T := by
+  have f := at_exposed_type formed ta expose
+  have g := at_exposed_type formed tb expose
+  obtain ⟨_,_,sort⟩ := regularity formed f
+  obtain ⟨_,_,dom⟩ := (pi_parts sort).1
+  exact fromFunctionBodies l r formed ta tb expose (child (.ext formed dom) (l.typed formed f) (r.typed formed g))
+
+theorem Trace.composed_sound (t : Trace u Γ a b T) (covered : t.composed = true) (formed : Formed u Γ)
+    (ta : Derives u Γ a T) (tb : Derives u Γ b T) : Same u Γ a b T := by
+  induction t with
+  | strict s => exact .strict s (.base ta) (.base tb)
+  | identical e => cases e; exact .known (.core ta tb (.beta .refl))
+  | «variable» e => cases e; exact .known (.core ta tb (.beta .refl))
+  | heads l r child ih =>
+    have sub : child.composed = true := by
+      obtain spine | sub := Bool.or_eq_true_iff.mp covered
+      · rw [Trace.composed.eq_def]
+        exact Bool.or_eq_true_iff.mpr (.inl spine)
+      · exact sub
+    have x := head_preserves formed ta l
+    have y := head_preserves formed tb r
+    exact .trans (.betaEq (.base ta) (.base x) (ParamAgreement.run_compatible l))
+      (.trans (ih sub formed x y) (.betaEq (.base y) (.base tb) (ParamAgreement.run_compatible r).symm))
+  | etaLeft e s child ih => exact compose_binder .body .applyFresh formed ta tb e (ih covered)
+  | etaRight e s child ih => exact .symm (compose_binder .body .applyFresh formed tb ta e (ih covered))
+  | bothLambda e s child ih => exact compose_binder .body .body formed ta tb e (ih covered)
+  | application f e args fns ih _ =>
+    obtain spine | kids := Bool.or_eq_true_iff.mp covered
+    · exact (Trace.application f e args fns).spine_sound formed ta tb (Option.some_get spine).symm
+    · obtain ⟨terminal,sub⟩ := Bool.and_eq_true_iff.mp kids
+      exact terminal_application formed f e fns terminal ta tb (ih sub formed)
+
 private theorem binderDomain (formed : Formed u Γ) (sort : Sorted u Γ T)
     (head : Head.run fuel T [] = some (.pi A B,left)) : Sorted u Γ A := by
   obtain ⟨_,_,s⟩ := sort
@@ -317,4 +360,5 @@ def replayApplications (formed : Formed u Γ) (steps depth budget : Nat) (tr : T
 
 #print axioms replayApplications
 #print axioms Trace.spine_sound
+#print axioms Trace.composed_sound
 end Omega.FormationTyping.RecursiveDecision

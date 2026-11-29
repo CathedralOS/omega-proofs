@@ -42,6 +42,10 @@ The dependent rules use the same typing and conversion judgments to form the typ
 
 ## Running the proof
 
+The projected judge also builds proofs for repeated dependent applications inside arguments and under arbitrarily many lambda and eta comparisons. The strict-fiber lambda fixture checks that this combined proof succeeds where the original direct and spine checks both miss it. For two functions with distinct native types instantiated from one explicit Pi family, the complete source run proves contextual equality when its body comparison closes by strict irrelevance or beta. [Completed comparisons](RecursiveSoundness.lean)
+
+For arbitrary finite runs, Lean reduces the outstanding obligation to individual application nodes. Take a successful comparison of `f x` with `g y` in which the native types of `f` and `g` differ beyond ordinary beta and universe equality. If the combined proof misses this node and the function comparison used a type-directed rule, its two recorded child comparisons must yield contextual equality at the left function type and its argument domain. The theorem derives the full result from these local obligations and handles the other nodes by induction. The outstanding case includes a shared type family that first exposes a Pi after its earlier arguments have been substituted. [Exact residual theorem](RecursiveResidual.lean)
+
 Pass the result of `soundness.conversion.check.read(compiler)` to `generate(sources)`. Compile the resulting `RecursiveDecision.lean` with the same module directories as `ConversionDecision` and `SpineInference`. The standalone runner `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)` also tests the generated code against the examples, then checks that the typing derivation fails for each mutated source.
 
 ```text

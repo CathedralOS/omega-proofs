@@ -441,6 +441,10 @@ REPORTS = {
         "DependentPiInversion.",
         "+core_components +index_image +term_image +contextual_instance +path_invert +transport_body +eta_indexed_pis +strict_indexed_pis strict_sort_obligation",
     ),
+    "DependentRegularity": (
+        "DependentRules.",
+        "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
@@ -458,11 +462,12 @@ REPORTS = {
         "RecursiveDecision.",
         "*contextualApplication +recordedApplication_advances +function_bodies_across_domains +function_bodies_at_pi_instances",
     ),
-    "TraceReplay": ("RecursiveDecision.", "*replayApplications +Trace.spine_sound"),
+    "TraceReplay": ("RecursiveDecision.", "*replayApplications +Trace.spine_sound +Trace.composed_sound"),
     "RecursiveSoundness": (
         "RecursiveDecision.",
-        "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine *completed_spine_under_binder",
+        "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine *completed_spine_under_binder *judgeAt_proved_on_composed *run_sound_at_pi_instances",
     ),
+    "RecursiveResidual": ("RecursiveDecision.", "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -595,6 +600,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 "ContextApplication",
                 "TraceReplay",
                 "RecursiveSoundness",
+                "RecursiveResidual",
             )
         },
     }
@@ -686,6 +692,12 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "SkipUnrecognizedHeterogeneousChildren",
+        replace(generated["RecursiveResidual"], ".composed = false → fns.usesTypedEquality",
+                ".composed = true → fns.usesTypedEquality"),
+        "RecursiveDecision.run_sound_from_heterogeneous_children",
+    )
     run(
         "InstantiateBothBodiesOnTheLeft",
         replace(rules, "(opened_family τ)", "(opened_family σ)"),

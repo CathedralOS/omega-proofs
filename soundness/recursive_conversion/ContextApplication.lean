@@ -105,18 +105,20 @@ theorem recorded_argument_in_rules (tr : Trace u Γ x y Q) (h : tr.recordedArgum
 -- Each native function checks under its own binder. The domain and
 -- codomain equalities transport the entire right body before using its
 -- recorded comparison in the context actually selected by the checker.
-theorem function_bodies_across_domains (l r : UnderBinder) (formed : Formed u Γ)
+theorem transported_bodies (l r : UnderBinder) (formed : Formed u Γ)
     (f : Derives u Γ a (.pi A B)) (g : Derives u Γ b (.pi E C))
     (domains : DependentRules.Derivation u Γ (.conversion A E (.univ kd i)))
     (codomains : DependentRules.Derivation u (.ext Γ A) (.conversion B C (.univ kc j)))
     (functions : DependentRules.Derivation u Γ (.conversion (.pi A B) (.pi E C) (.univ k t)))
-    (child : Trace u (.ext Γ A) (l.term a) (r.term b) B) (recorded : child.recordedArgument = true) :
+    (body : DependentRules.Derivation u (.ext Γ A) (.typing (l.term a) B) →
+      DependentRules.Derivation u (.ext Γ A) (.typing (r.term b) B) →
+      DependentRules.Derivation u (.ext Γ A) (.conversion (l.term a) (r.term b) B)) :
     DependentRules.Derivation u Γ (.conversion a b (.pi A B)) := by
   have ⟨dom,otherDom⟩ := DependentRules.typed_sides domains
   have cod := (DependentRules.typed_sides codomains).1
   have lhs := DependentRules.of_typing (l.typed formed f)
   have rhs := DependentRules.under_converted_domain domains otherDom (DependentRules.of_typing (r.typed formed g))
-  have bodies := recorded_argument_in_rules child recorded lhs (.convert rhs (.symm codomains) cod)
+  have bodies := body lhs (.convert rhs (.symm codomains) cod)
   have aEta := DependentRules.eta_expansion (DependentRules.of_typing f) dom cod
   have bEta := DependentRules.eta_expansion (.convert (DependentRules.of_typing g) (.symm functions)
     (DependentRules.typed_sides functions).1) dom cod
@@ -126,6 +128,61 @@ theorem function_bodies_across_domains (l r : UnderBinder) (formed : Formed u Γ
   have rightBeta := DependentRules.Derivation.coreEq (DependentRules.typed_sides bEta).2
     (.lam dom cod right) (.beta (.lam .refl (r.beta b)))
   exact .trans aEta (.trans leftBeta (.trans (.lambdaEq dom cod bodies) (.symm (.trans bEta rightBeta))))
+
+theorem function_bodies_across_domains (l r : UnderBinder) (formed : Formed u Γ)
+    (f : Derives u Γ a (.pi A B)) (g : Derives u Γ b (.pi E C))
+    (domains : DependentRules.Derivation u Γ (.conversion A E (.univ kd i)))
+    (codomains : DependentRules.Derivation u (.ext Γ A) (.conversion B C (.univ kc j)))
+    (functions : DependentRules.Derivation u Γ (.conversion (.pi A B) (.pi E C) (.univ k t)))
+    (child : Trace u (.ext Γ A) (l.term a) (r.term b) B) (recorded : child.recordedArgument = true) :
+    DependentRules.Derivation u Γ (.conversion a b (.pi A B)) :=
+  transported_bodies l r formed f g domains codomains functions (recorded_argument_in_rules child recorded)
+
+def Trace.familyBranch : Trace u Γ a b T → Bool
+  | .heads _ _ child => child.familyBranch
+  | .bothLambda _ _ child | .etaLeft _ _ child | .etaRight _ _ child => child.recordedArgument
+  | .strict _ | .identical _ | .variable _ => true
+  | .application .. => false
+
+private theorem exposed_pi {A D : Tm n} {B E : Tm (n+1)}
+    (h : Head.run fuel (.pi A B) [] = some (.pi D E,left)) : A = D ∧ B = E := by
+  simpa [Head.run,Head.focus,Head.contract] using (congrArg (Option.map Prod.fst) h)
+
+-- The projected comparison starts by reducing both subjects. Preserve their
+-- respective native typings until its lambda or eta branch opens the binder.
+theorem Trace.family_sound (tr : Trace u Γ a b T) (covered : tr.familyBranch = true) (formed : Formed u Γ)
+    (native : T = .pi A B) (f : Derives u Γ a (.pi A B)) (g : Derives u Γ b (.pi E C))
+    (domains : DependentRules.Derivation u Γ (.conversion A E (.univ kd i)))
+    (codomains : DependentRules.Derivation u (.ext Γ A) (.conversion B C (.univ kc j)))
+    (functions : DependentRules.Derivation u Γ (.conversion (.pi A B) (.pi E C) (.univ k t))) :
+    DependentRules.Derivation u Γ (.conversion a b T) := by
+  induction tr with
+  | strict s =>
+    cases native
+    exact .strict (DependentRules.of_typing s) (DependentRules.of_typing f)
+      (.convert (DependentRules.of_typing g) (.symm functions) (DependentRules.typed_sides functions).1)
+  | identical e => cases e; cases native; exact .coreEq (DependentRules.of_typing f) (DependentRules.of_typing f) (.beta .refl)
+  | «variable» e => cases e; cases native; exact .coreEq (DependentRules.of_typing f) (DependentRules.of_typing f) (.beta .refl)
+  | heads lh rh child ih =>
+    have hl := head_preserves formed f lh
+    have hr := head_preserves formed g rh
+    have inside := ih covered formed native hl hr domains codomains functions
+    cases native
+    have l := DependentRules.Derivation.coreEq (DependentRules.of_typing f) (DependentRules.of_typing hl)
+      (.beta (ParamAgreement.run_compatible lh))
+    have r := DependentRules.Derivation.coreEq (DependentRules.of_typing hr) (DependentRules.of_typing g)
+      (.beta (ParamAgreement.run_compatible rh).symm)
+    exact .trans l (.trans inside (.transportEq r (.symm functions) (DependentRules.typed_sides functions).1))
+  | bothLambda e _ child _ | etaLeft e _ child _ | etaRight e _ child _ =>
+    cases native
+    obtain ⟨d,c⟩ := exposed_pi e
+    cases d; cases c
+    first
+    | exact function_bodies_across_domains .body .body formed f g domains codomains functions child covered
+    | exact function_bodies_across_domains .body .applyFresh formed f g domains codomains functions child covered
+    | exact transported_bodies .applyFresh .body formed f g domains codomains functions
+        (fun x y => .symm (recorded_argument_in_rules child covered y x))
+  | application => contradiction
 
 theorem function_bodies_at_pi_instances {Θ : Ctx m} {Γ : Ctx n} {σ τ : Sub m n}
     (l r : UnderBinder) (formed : Formed u Γ) (telescope : Formed u Θ)

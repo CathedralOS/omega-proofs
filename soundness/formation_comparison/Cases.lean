@@ -654,6 +654,7 @@ private def binderResult (name : String) (k : Kind) (a b : Tm 7) (equal : Bool) 
   match RecursiveDecision.acceptedTrace formed 32 32 32 a b atBinder 256 with
   | some (_,tree) =>
     unless equal && needsBodyReplay tree && tree.analyze.covered.isNone &&
+        !tree.direct && tree.spineTelescope.isNone && tree.composed &&
         (RecursiveDecision.replayApplications formed 32 32 256 tree ta tb).isSome do
       throw (IO.userError s!"{name}: missing replay under the lambda")
   | none => if equal then throw (IO.userError s!"{name}: missing strict trace")

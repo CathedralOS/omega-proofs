@@ -163,6 +163,25 @@ private theorem terminal_evidence (t : Trace u Γ a b T) (flat : t.terminal = tr
         (eq.trans (.beta (ParamAgreement.run_compatible r).symm)),agree_heads l r h⟩
   | application | etaLeft | etaRight | bothLambda => contradiction
 
+theorem terminal_application (formed : Formed u Γ) (fn : Derives u Γ f F)
+    (expose : Head.run fuel F [] = some (.pi A B,left)) (fns : Trace u Γ f g F) (terminal : fns.terminal = true)
+    (ta : Derives u Γ (.app f x) T) (tb : Derives u Γ (.app g y) T)
+    (child : Derives u Γ x A → Derives u Γ y A → Same u Γ x y A) :
+    Same u Γ (.app f x) (.app g y) T := by
+  obtain ⟨l,s⟩ | ⟨equal,agree⟩ := terminal_evidence fns terminal
+  · exact strictApplication formed fn s expose ta tb
+  · have rightFn := agree.right_type formed fn (app_function_typable tb)
+    have fp := at_exposed_type formed fn expose
+    have gp := at_exposed_type formed rightFn expose
+    obtain ⟨xa,result⟩ := application_parts formed ta fp
+    have ya := (application_parts formed tb gp).1
+    obtain ⟨_,_,piSort⟩ := regularity formed fp
+    obtain ⟨_,_,cod⟩ := (pi_parts piSort).2
+    have resultSort := applied_family cod xa
+    obtain ⟨_,_,goal⟩ := regularity formed ta
+    exact .atType (.app (.known (.core fp gp equal)) (child xa ya)
+      (.base (.convert ta result.symm resultSort)) (.base (.convert tb result.symm resultSort))) result goal
+
 theorem Trace.direct_sound (t : Trace u Γ a b T) (covered : t.direct = true)
     (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T) : Same u Γ a b T := by
   induction t with
@@ -182,19 +201,7 @@ theorem Trace.direct_sound (t : Trace u Γ a b T) (covered : t.direct = true)
     exact (underBinder .body .body formed ta tb expose (fun c l r => .inl (ih covered c l r))).elim id False.elim
   | @application _ Γ f F fuel left A B x y g T fn expose args fns ih _ =>
     obtain ⟨terminal,sub⟩ := Bool.and_eq_true_iff.mp covered
-    obtain ⟨l,s⟩ | ⟨equal,agree⟩ := terminal_evidence fns terminal
-    · exact strictApplication formed fn s expose ta tb
-    · have rightFn := agree.right_type formed fn (app_function_typable tb)
-      have fp := at_exposed_type formed fn expose
-      have gp := at_exposed_type formed rightFn expose
-      obtain ⟨xa,result⟩ := application_parts formed ta fp
-      have ya := (application_parts formed tb gp).1
-      obtain ⟨_,_,piSort⟩ := regularity formed fp
-      obtain ⟨_,_,cod⟩ := (pi_parts piSort).2
-      have resultSort := applied_family cod xa
-      obtain ⟨_,_,goal⟩ := regularity formed ta
-      exact .atType (.app (.known (.core fp gp equal)) (ih sub formed xa ya)
-        (.base (.convert ta result.symm resultSort)) (.base (.convert tb result.symm resultSort))) result goal
+    exact terminal_application formed fn expose fns terminal ta tb (ih sub formed)
 
 private theorem terminal_at_zero (t : Trace u Γ a b T) (h : t.height = 0) : t.terminal = true := by
   induction t with
