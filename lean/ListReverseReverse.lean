@@ -9,7 +9,13 @@ theorem OmegaProofs.listReverseReverseUInt64 (xs : List UInt64) :
     xs.reverse.reverse = xs :=
   List.reverse_reverse xs
 
+theorem OmegaProofs.listReverseReverseInstances :
+    (∀ xs : List Bool, xs.reverse.reverse = xs) ∧
+    (∀ ys : List UInt64, ys.reverse.reverse = ys) :=
+  ⟨List.reverse_reverse, List.reverse_reverse⟩
+
 example : ([0, 1] : List UInt64).reverse ≠ [0, 1] := by decide
 
 #print axioms OmegaProofs.listReverseReverse
 #print axioms OmegaProofs.listReverseReverseUInt64
+#print axioms OmegaProofs.listReverseReverseInstances

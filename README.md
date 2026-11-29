@@ -14,6 +14,7 @@ Psi, Omega's portable program format.
 | [Eq.trans](lean/EqTrans.lean) | [Identity composes on borrowed values of generic type T](proofs/Eq.trans/generic.omg) | Named citation could not resolve the generic callable type |
 | [Eq.trans on Bool](lean/EqTrans.lean) | [From x = y and y = z, derive x = z](proofs/Eq.trans.Bool/law.omg) | Replayed with both premises |
 | [List.reverse_reverse on UInt64](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of u64 values](proofs/List.reverse_reverse.UInt64/law.omg) | Omega checks this law during compilation and publishes its list type |
+| [List.reverse_reverse on Bool and UInt64](lean/ListReverseReverse.lean) | [Two callers use the same generic proof on Boolean and u64 lists](proofs/List.reverse_reverse.instances/law.omg) | Both callers and their guarantees are checked during compilation |
 
 ## Run the checks
 
@@ -37,8 +38,11 @@ directory. Each theorem's negative test runs on a separate copy of its source.
 changing it to a strict inequality makes Omega refuse the theorem. The
 receiver reconstructs the expected transitivity rule and integer theory,
 checks which assumptions the saved proof uses, and asks the kernel to check
-that same proof at the reversed conclusion. The kernel rejects it. Omega
-uses five integer-theory assumptions. Lean reports `propext` for its
+that same proof at the reversed conclusion. The kernel rejects it. Four
+of Omega's assumptions introduce the integer type, its order, zero and
+the operation `n ↦ 2n + 1` used to build the upper bound. The fifth grants
+transitivity of integer order. This port checks that Omega applies that rule
+to the right values and premises. Lean reports `propext` for its
 upstream theorem. [Lean unsigned integer order](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/UInt/Lemmas.lean#L87)
 
 **Addition of natural numbers.** The Omega port defines zero, successor and
@@ -72,17 +76,10 @@ Lean reports `propext` (propositional extensionality) for both. Omega's saved
 Psi carries the list type; its compiler checks the plain-data law before
 publication. [Lean reverse definitions](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L546-L567) · [Lean reversal proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2478-L2485) · [Omega publication contract](https://github.com/CathedralOS/Omega/blob/dba5c228665f74e5358e3c9ff85dbce2fef5be4c/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/publication/mathematics.rs#L1-L12)
 
-### Remaining generic list check
-
-The upstream list theorem permits any element type. The pinned compiler
-refuses even the following simpler specialization when reading the instantiated
-`reflexive` signature. It reports `contract Identity changed its authored type
-application`. This is the first check to revisit before counting a generic
-list-reversal port.
-
-```omega
-use {omega}/language/core/foundation.omg as proof;
-data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
-machine reflexive<T>(xs: List<T>) ensures |proof|::Identity::<List<T>>(xs, xs) {}
-machine demand(xs: List<u64>) { reflexive::<u64>(xs); }
-```
+The generic list source has two callers. One asks for the theorem at
+`List<bool>` and one at `List<u64>`. Each states double reversal as its own
+guarantee and cites the generic proof. Changing just the Boolean caller to
+claim that a single reverse suffices fails at that caller. Changing just the
+integer caller fails at the integer caller. Checking both instances still
+leaves a separate question about whether Omega checks the declaration with
+its element type left arbitrary.
