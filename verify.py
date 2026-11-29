@@ -894,6 +894,30 @@ def natural_equivalence_ports():
         yield port(name + "_symm_apply", wrapper, [tag, payload])
 
 
+def integer_associated_port():
+    def equal(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def changed(machine, old, new, reason="no available equality proves"):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+
+    forward, reverse = "associate_of_equal_magnitudes", "equal_magnitudes_of_associate"
+    magnitudes = equal("a", "b")
+    controls = [changed(forward, f"requires {magnitudes}\n", "")]
+    parts = [equal(f"{part}(act(u, s), a)", f"{part}(t, b)") for part in ("positive", "negative")]
+    for part in ("positive", "negative"):
+        witness = equal(f"{part}(act(unit_between(s, t), s), a)", f"{part}(t, b)")
+        controls.append(changed(forward, witness, witness.replace("unit_between(s, t)", "|nat|::Nat::Zero")))
+    requires = "requires " + ",\n        ".join(parts)
+    for part in parts:
+        controls.append(changed(reverse, requires, "requires " + part, "a cited law's premise is not established"))
+    controls.append(changed(reverse, "ensures " + magnitudes + "\n{\n    magnitude_from_parts",
+                            "ensures " + equal("a", "|nat|::Nat::Succ { prev: b }") + "\n{\n    magnitude_from_parts"))
+    return Port("Int.natAbs_eq_iff_associated", "MathlibIntAssociated", "IntAssociated.magnitudeIff", controls,
+                source_directory="Nat.multiplication", source_name="integer_associated.omg",
+                source_dependencies=("law.omg",), mathlib_module="Mathlib.Data.Int.Associated",
+                axiom_dependencies=("propext", "Classical.choice"), replay=False)
+
+
 def integer_nat_abs_ports():
     module = "Mathlib.Data.Int.NatAbs"
     zero = "|nat|::Nat::Zero"
@@ -1949,6 +1973,7 @@ PORTS = (
     *superfactorial_ports(),
     *natural_unit_ports(),
     *integer_nat_abs_ports(),
+    integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
