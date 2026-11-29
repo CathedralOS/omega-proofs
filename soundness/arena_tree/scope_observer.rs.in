@@ -1,0 +1,14 @@
+        fn observe_scope(context: &Context, lookup: Option<(TermHandle, InferenceScope)>) {
+            use std::fmt::Write;
+            let mut line = match lookup {
+                None => String::from("observed-scope start"),
+                Some((term, id)) => format!(
+                    "observed-scope lookup {} {} {}",
+                    term.arena_index(), term.generation(), id.0
+                ),
+            };
+            for &binding in &context.bindings {
+                write!(line, " {} {}", binding.arena_index(), binding.generation()).unwrap();
+            }
+            println!("{line}");
+        }
