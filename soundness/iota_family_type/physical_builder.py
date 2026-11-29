@@ -7,7 +7,7 @@ from pathlib import Path
 from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL
 from soundness.ground.product_frames import exact
-from soundness.iota_family_type import physical_prefix
+from soundness.iota_family_type import physical_occurrence, physical_prefix
 from soundness.iota_formation import sites
 from soundness.verus_run import verify_case
 
@@ -139,7 +139,7 @@ def module(compiler, mutation=None):
 def attach(program, compiler):
     anchor = "pub(super) closed spec fn type_references(t:Option<Tree>)"
     program = change(program, anchor, template("builder_refs.rs.in") + "\n" + anchor)
-    return program + module(compiler)
+    return program + physical_occurrence.project(compiler) + module(compiler)
 
 
 def controls(verus, compiler, program, out):

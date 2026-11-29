@@ -5,7 +5,7 @@ from pathlib import Path
 from soundness.driver_flow import application_substitution
 from soundness.ground.driver import change_in_module, function_receiver
 from soundness.importing import physical_receiver
-from soundness.iota_family_type import physical_builder, physical_prefix
+from soundness.iota_family_type import physical_builder, physical_occurrence, physical_prefix
 from soundness.levels.check_rust import replace_once
 from soundness.typing import binder_results
 from soundness.typing import physical as physical_leaves
@@ -46,6 +46,7 @@ def check(verus, compiler, out, receiver):
     physical_leaves.check(verus, compiler, code, out / "ordinary-leaves")
     binder_results.controls(verus, compiler, code, out / "binder-results")
     physical_prefix.controls(verus, compiler, code, out / "native-block-prefix")
+    physical_occurrence.controls(verus, compiler, code, out / "block-occurrence")
     switched = replace_once(
         code,
         "let wanted=parsed_judgment(d);",

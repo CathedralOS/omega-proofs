@@ -1,3 +1,41 @@
+spec fn classified(a:&Arena,fields:Seq<Handle>,rs:Seq<RecursiveFieldSpec>,base:u32,nm:u32)->bool {
+    &&& forall|k:int|0<=k<rs.len() ==> {
+        let r=#[trigger] rs[k]; r.field_index<fields.len() &&
+            block_occurrence::occurs(a,fields[r.field_index as int],base,nm) &&
+            block_free(a,r.arg_binders@,base,nm) && block_free(a,r.index_args@,base,nm) &&
+            (forall|j:int|0<=j<k ==> (#[trigger] rs[j]).field_index<r.field_index)
+    }
+    &&& forall|i:int|0<=i<fields.len() && block_occurrence::occurs(a,#[trigger] fields[i],base,nm) ==>
+        exists|k:int|0<=k<rs.len() && (#[trigger] rs[k]).field_index==i
+}
+
+proof fn classify_next(a:&Arena,fs:Seq<Handle>,rs:Seq<RecursiveFieldSpec>,dom:Handle,
+        after:Seq<RecursiveFieldSpec>,base:u32,nm:u32)
+    requires classified(a,fs,rs,base,nm),
+        if block_occurrence::occurs(a,dom,base,nm) {
+            after.len()>0 && after==rs.push(after.last()) && after.last().field_index==fs.len() &&
+            block_free(a,after.last().arg_binders@,base,nm) && block_free(a,after.last().index_args@,base,nm)
+        } else {after==rs}
+    ensures classified(a,fs.push(dom),after,base,nm)
+{
+    assert forall|i:int|0<=i<fs.push(dom).len() && block_occurrence::occurs(a,#[trigger] fs.push(dom)[i],base,nm) implies
+        exists|k:int|0<=k<after.len() && (#[trigger] after[k]).field_index==i by {
+        if i<fs.len() {
+            let k=choose|k:int|0<=k<rs.len() && (#[trigger] rs[k]).field_index==i;
+            assert(after[k]==rs[k]);
+        } else {assert(after[rs.len() as int].field_index==i);}
+    }
+    assert forall|k:int|0<=k<after.len() implies {
+        let r=#[trigger] after[k]; r.field_index<fs.push(dom).len() &&
+        block_occurrence::occurs(a,fs.push(dom)[r.field_index as int],base,nm) &&
+        block_free(a,r.arg_binders@,base,nm) && block_free(a,r.index_args@,base,nm) &&
+        (forall|j:int|0<=j<k ==> (#[trigger] after[j]).field_index<r.field_index)
+    } by {
+        if k<rs.len() {assert(after[k]==rs[k]);} else {assert(after[k]==after.last());}
+        assert forall|j:int|0<=j<k implies (#[trigger] after[j]).field_index<after[k].field_index by {assert(after[j]==rs[j]);}
+    }
+}
+
 spec fn recursive_prefix(a:&Arena,rs:Seq<RecursiveFieldSpec>,field_count:nat,nm:usize)->bool {
     forall|i:int|0<=i<rs.len() ==> {
         let f=#[trigger] rs[i]; f.field_index<field_count && f.target_inductive<nm &&
@@ -11,15 +49,16 @@ fn recursive_field<E:HeadResults>(arena:&TermArena,heads:&mut E,mut cur:Handle,f
         np:usize,indices:&[Vec<Handle>])->(r:Result<RecursiveFieldSpec,()>)
     requires all_known(&arena.terms),known(&arena.terms,cur),indices.len()==nm
     ensures r matches Ok(f) ==> f.field_index==field && f.target_inductive<nm && represented(&arena.terms,f.arg_binders@) &&
-        represented(&arena.terms,f.index_args@) && f.index_args.len()==indices@[f.target_inductive as int].len()
+        represented(&arena.terms,f.index_args@) && f.index_args.len()==indices@[f.target_inductive as int].len() &&
+        block_free(&arena.terms,f.index_args@,base,nm) && block_free(&arena.terms,f.arg_binders@,base,nm)
 {
     let mut binders=Vec::new();
     loop
-        invariant represented(&arena.terms,binders@),known(&arena.terms,cur),
+        invariant represented(&arena.terms,binders@),known(&arena.terms,cur),block_free(&arena.terms,binders@,base,nm),
     {
         let head=observed_head(arena,heads,cur)?;
         if let Some((arg_dom,arg_cod))=pi_parts(arena,head) {
-            if heads.contains_inductive(arena,arg_dom,base,nm){return Err(());}
+            if block_occurrence::contains_any_inductive(arena,arg_dom,base,nm){return Err(());}
             binders.push(arg_dom);cur=arg_cod;
         } else {
             let (target,index_args)=inductive_head(arena,heads,head,base,nm,level,np,field.wrapping_add(binders.len()),indices,None)?;
@@ -36,7 +75,8 @@ fn parse_constructor<E:HeadResults>(arena:&TermArena,heads:&mut E,row:&Declarati
     ensures r matches Ok((p,returned)) ==> returned@==p.target_inductive &&
         row.kind==(DeclarationKind::Constructor{inductive:(base as int+p.target_inductive) as u32,constructor_index:c as u32}) &&
         parsed(&arena.terms,&p,Counts{base,level,nm:nm as usize,np,nc:0}) &&
-        p.output_indices.len()==indices@[p.target_inductive as int].len()
+        p.output_indices.len()==indices@[p.target_inductive as int].len() &&
+        classified(&arena.terms,p.field_types@,p.recursive_fields@,base,nm) && block_free(&arena.terms,p.output_indices@,base,nm)
 {
     let (inductive,constructor_index)=match row.kind {
         DeclarationKind::Constructor{inductive,constructor_index}=>(inductive,constructor_index),
@@ -52,15 +92,18 @@ fn parse_constructor<E:HeadResults>(arena:&TermArena,heads:&mut E,row:&Declarati
     let mut fields=Vec::new();let mut rs=Vec::new();
     loop
         invariant known(&arena.terms,current),represented(&arena.terms,fields@),
+            classified(&arena.terms,fields@,rs@,base,nm),
             recursive_prefix(&arena.terms,rs@,fields.len() as nat,nm as usize),
     {
         let head=observed_head(arena,heads,current)?;
         if let Some((domain,codomain))=pi_parts(arena,head) {
             let field_index=fields.len();
-            if heads.contains_inductive(arena,domain,base,nm) {
+            let ghost prior=rs@;
+            if block_occurrence::contains_any_inductive(arena,domain,base,nm) {
                 let f=recursive_field(arena,heads,domain,field_index,base,nm,level,np,indices)?;
                 rs.push(f);
             }
+            proof {classify_next(&arena.terms,fields@,prior,domain,rs@,base,nm);}
             fields.push(domain);current=codomain;
         } else {
             let (returned,output_indices)=inductive_head(arena,heads,head,base,nm,level,np,fields.len(),indices,Some(target))?;
