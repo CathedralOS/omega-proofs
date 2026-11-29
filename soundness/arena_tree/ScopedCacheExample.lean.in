@@ -1,0 +1,264 @@
+namespace ScopedCacheExample
+open CacheScope.Session Omega.DriverFlow.Handles
+
+-- Each digit identifies a live row at its physical ordinal. Stack order is
+-- significant, including its oldest binding. Scope zero denotes an empty stack.
+private def stackCode : List (Fin n) → Nat
+  | [] => 0
+  | i :: tail => (i.val + n * stackCode tail) + 1
+
+private def stackAt (n : Nat) : Nat → List (Fin n)
+  | 0 => []
+  | k+1 => if pos : 0 < n then ⟨k%n,Nat.mod_lt _ pos⟩ :: stackAt n (k/n) else []
+termination_by k => k
+decreasing_by exact Nat.lt_succ_of_le (Nat.div_le_self _ _)
+
+private theorem stack_round_trip (xs : List (Fin n)) : stackAt n (stackCode xs) = xs := by
+  induction xs with
+  | nil => rw [stackCode,stackAt]
+  | cons i xs ih =>
+    have pos := Nat.lt_of_le_of_lt (Nat.zero_le _) i.isLt
+    rw [stackCode,stackAt,dite_eq_left pos]
+    simp only [Nat.add_mul_mod_self_left,Nat.mod_eq_of_lt i.isLt,Nat.add_mul_div_left _ _ pos,
+      Nat.div_eq_of_lt i.isLt,Nat.zero_add,ih]
+
+private abbrev outer := localStack.take 2
+private abbrev shortStack := localStack.take 1
+
+-- The observed inference session starts at outer and interns one extension.
+-- Reserve its actual IDs; use disjoint stack codes to state the scope law
+-- for other calls without assuming that unrelated sessions number them alike.
+private def scopeNumber (hs : List (Fin localIds.length)) : Nat :=
+  if hs = outer then 0 else if hs = localStack then 1 else stackCode hs + 2
+
+private def bindingsAt : Nat → List (Fin localIds.length)
+  | 0 => outer
+  | 1 => localStack
+  | n+2 => stackAt localIds.length n
+
+private theorem scope_round_trip (hs : List (Fin localIds.length)) :
+    bindingsAt (scopeNumber hs) = hs := by
+  unfold scopeNumber
+  split
+  · next eq => subst hs; rfl
+  · split
+    · next eq => subst hs; rfl
+    · exact stack_round_trip hs
+
+private def scopeOf (hs : List Key) : Nat :=
+  ((hs.mapM (rank localIds)).map scopeNumber).getD 0
+
+private theorem current_scope (hs : List (Fin localIds.length)) :
+    bindingsAt (scopeOf (hs.map (fun i => localIds[i.val]))) = hs := by
+  have tracked : ∀ i : Fin localIds.length, rank localIds localIds[i.val] = some i := by decide
+  have back (xs : List (Fin localIds.length)) :
+      (xs.map (fun i => localIds[i.val])).mapM (rank localIds) = some xs := by
+    induction xs with
+    | nil => rfl
+    | cons i xs ih => simp only [List.map_cons,List.mapM_cons,tracked i,ih]; rfl
+  unfold scopeOf
+  rw [back]
+  exact scope_round_trip hs
+
+private def scopes (s : Nat) : Option Locals :=
+  readBindings (localView.graph []) (bindingsAt s)
+
+-- Compute required bindings in emitted postorder, then check each row's
+-- recurrence against its physical children before using those summaries.
+private def summaries : List (Key × Option Nat) := varafter.foldl (fun rows (h,r) =>
+  (h,CacheScope.rowBound (fun c => (rows.lookup c).join) 4294967295 r) :: rows) []
+private def required (h : Key) := (summaries.lookup h).join
+
+private theorem required_exact (i : Fin localIds.length) :
+    required localIds[i.val] = CacheScope.graphBound (localView.graph []) 4294967295 i := by
+  have rows : ∀ p : Fin localIds.length, required localIds[p.val] =
+      CacheScope.rowBound (fun j => required localIds[(widen p j).val]) 4294967295
+        ((localView.graph []).sourceRow p) := by decide
+  rw [rows i,CacheScope.graphBound]
+  congr 1
+  funext j
+  exact required_exact (widen i j)
+termination_by i.val
+decreasing_by exact j.isLt
+
+private def cacheOps : LeafCache.Primitives (Nat × Nat) where
+  required h _ := required h
+  scope hs s := (scopeOf hs,s)
+  read h _ := localRead h
+  shift _ _ _ := none
+  insertSort _ _ := none
+  instantiate _ s := (.error 0,s)
+
+private def measured {S : Type} (tick : S → S) : RecursiveInference.Operations (S × Table Key) where
+  leaves := {
+    required := fun h _ => required h, scope := fun hs s => (scopeOf hs,s)
+    read := fun h _ => localRead h
+    shift := fun h n (count,table) =>
+      if h = @@VAR_STORED@@ ∧ n = 2 then some (@@VAR_RESULT@@,tick count,table) else none
+    insertSort := fun level (count,table) =>
+      if level = 2 then some (@@VAR_DOMAIN_TYPE@@,tick count,table) else none
+    instantiate := fun _ s => (.error 0,s) }
+  heads := ⟨fun _ s => (none,s),fun _ _ _ => none,fun _ _ _ => none⟩
+  insertPi d b := fun (count,table) =>
+    if d = @@VAR_YOUNGEST@@ ∧ b = @@VAR_RESULT@@ then some (@@VAR_PARENT_RESULT@@,tick count,table) else none
+  compare _ _ _ _ _ := none
+  replace _ _ _ := none
+
+private abbrev ops := measured Nat.succ
+
+private def effects : RecursiveInference.Effects localRead localView [] [] ops where
+  leaves := by
+    constructor
+    · exact fun eq => eq
+    · intro l s out after ok
+      dsimp [ops,measured] at ok
+      split at ok <;> try contradiction
+      subst l; cases ok
+      exact ⟨by decide,rfl⟩
+    · intro b i s out after ok
+      dsimp [ops,measured] at ok
+      split at ok <;> try contradiction
+      rename_i selected
+      obtain ⟨rfl,dist⟩ := selected
+      have : i = 1 := by omega
+      subst i; cases ok
+      exact ⟨by decide,⟨fun h => varbefore.lookup h,localRead,.pi (.var 0) (.var 1),
+        BetaReadback.rows_kept (by rfl),fun _ _ keep => keep,by decide⟩⟩
+    · intro b s out after ok; cases ok
+  heads := by
+    constructor
+    · intro b s h next ok; cases ok
+    · intro b x s h next ok; cases ok
+    · intro f x s h next ok; cases ok
+  Levels := Nat
+  sortCall := fun _ s _ _ => (s,.error ())
+  compared := ⟨fun _ _ _ _ _ => False,fun _ _ _ _ _ _ => False,fun _ _ _ _ => False⟩
+  comparison := by intros; contradiction
+  substituted := by intros; contradiction
+  inserted := by
+    intro d b s k after ok
+    dsimp [ops,measured] at ok
+    split at ok <;> try contradiction
+    rename_i selected
+    obtain ⟨rfl,rfl⟩ := selected; cases ok; rfl
+
+private theorem frames : RecursiveInference.CacheEffects localRead localView [] 4294967295 scopes ops cacheOps where
+  covered := by
+    intro h r found
+    obtain ⟨xs,ys,rows,_⟩ := List.lookup_eq_some_iff.mp found
+    change h ∈ varafter.map Prod.fst
+    rw [rows]; simp
+  row := fun hit => hit
+  closed := by
+    intro h i s ranked
+    simp only [cacheOps]
+    rw [← rank_sound ranked,required_exact i] <;> simp
+  opened := by
+    intro hs ctx h i s ranked bound isOpen
+    change readBindings (localView.graph []) (bindingsAt (scopeOf _)) = some ctx
+    rw [current_scope]; exact bound
+  heads := by
+    intro table
+    constructor
+    · intro b s h next input ok; cases ok
+    · intro b x s h next input ok; cases ok
+    · intro f x s h next input ok; cases ok
+  allocation := by
+    intro row s k after ok
+    rcases s with ⟨count,table⟩
+    cases row <;> simp only [RecursiveInference.allocate,ops,measured] at ok <;> try contradiction
+    all_goals split at ok <;> cases ok <;> rfl
+  shift := by
+    intro h d s k after ok
+    dsimp [ops,measured] at ok
+    split at ok <;> cases ok <;> rfl
+  instantiate := by intro b s k next ok; cases ok
+  substitute := by intros; contradiction
+  comparison := by intros; contradiction
+
+private abbrev run := RecursiveInference.memoized localRead localIds [] ops cacheOps
+private abbrev parentTable := put (put (put emptyCache (0,@@VAR_YOUNGEST@@) @@VAR_DOMAIN_TYPE@@)
+  (scopeNumber localStack,@@VAR_QUERY@@) @@VAR_RESULT@@)
+  (scopeNumber outer,@@VAR_LAMBDA@@) @@VAR_PARENT_RESULT@@
+
+private theorem parent_run :
+    run 2 outer @@VAR_LAMBDA@@ (0,0,emptyCache) = some (@@VAR_PARENT_RESULT@@,0,3,parentTable) := by rfl
+
+-- The actual lambda's variable child shifts the earlier Pi by two. A second
+-- request at its original three bindings can reuse this result.
+theorem shifted_hit :
+    PhysicalTyping localRead (signature (localView.graph [])) localCtx @@VAR_QUERY@@ @@VAR_RESULT@@ ∧
+    PhysicalHistory localView [] (signature (localView.graph [])) 4294967295 scopes localRead parentTable := by
+  have parent := RecursiveInference.from_empty (v:=localView) (ds:=[]) rfl rfl effects frames
+    (hs:=outer) (ctx:=⟨2,.ext (.ext .empty (.univ 0)) (.pi (.var 0) (.var 1))⟩) rfl parent_run
+  have ran : run 1 localStack @@VAR_QUERY@@ (0,3,parentTable) = some (@@VAR_RESULT@@,0,3,parentTable) := by rfl
+  obtain ⟨child,hist⟩ := RecursiveInference.memoized_history (v:=localView) rfl rfl effects frames
+    1 (ctx:=localCtx) rfl parent.2 ran
+  exact ⟨OrdinaryInference.typed (v:=localView) rfl rfl child (ctx:=localCtx) rfl,hist⟩
+
+example : parentTable (scopeNumber shortStack,@@VAR_QUERY@@) = none ∧
+    run 1 shortStack @@VAR_QUERY@@ (0,3,parentTable) = none ∧
+    required @@VAR_QUERY@@ = some 2 ∧ scopeNumber localStack = 1 := by
+  exact ⟨rfl,rfl,rfl,by decide⟩
+
+-- Recompute these same slots with an edge table that actually grows.
+-- Walking again reuses the stored IDs. The count records successful calls
+-- to the three physical operations (the shift itself allocates several rows).
+private abbrev DynamicState := Nat × ScopeHistory.Edges
+private abbrev dynamicOps := measured (fun s : DynamicState => (s.1+1,s.2))
+private def dynamicCache (baseDepth : Nat) : LeafCache.Primitives (Nat × DynamicState) where
+  required h _ := required h
+  scope := fun hs (budget,count,edges) =>
+    let (next,id) := ScopeHistory.walk edges 0 (hs.drop baseDepth)
+    (id,budget,count,next)
+  read h _ := localRead h
+  shift _ _ _ := none
+  insertSort _ _ := none
+  instantiate _ s := (.error 0,s)
+
+private abbrev dynamicRun (baseDepth : Nat) :=
+  RecursiveInference.memoized localRead localIds [] dynamicOps (dynamicCache baseDepth)
+
+private abbrev finalEdges : ScopeHistory.Edges := [(0,@@VAR_YOUNGEST@@)]
+
+-- The domain's closed slot, the child's scope 1 and the parent's original
+-- scope 0 coincide with the validated table from the parent theorem.
+theorem dynamic_parent_and_hit :
+    dynamicRun 2 2 outer @@VAR_LAMBDA@@ (0,(0,[]),emptyCache) =
+      some (@@VAR_PARENT_RESULT@@,0,(3,finalEdges),parentTable) ∧
+    dynamicRun 2 1 localStack @@VAR_QUERY@@ (0,(3,finalEdges),parentTable) =
+      some (@@VAR_RESULT@@,0,(3,finalEdges),parentTable) ∧
+    PhysicalTyping localRead (signature (localView.graph [])) localCtx @@VAR_QUERY@@ @@VAR_RESULT@@ ∧
+    PhysicalHistory localView [] (signature (localView.graph [])) 4294967295 scopes localRead parentTable :=
+  ⟨rfl,rfl,shifted_hit⟩
+
+-- Start this session at empty so both the three-binding call and the later
+-- one-binding call can legally share the registry. Index one is then unbound.
+private abbrev allEdges : ScopeHistory.Edges :=
+  [(0,@@VAR_OLDEST@@),(1,@@VAR_STORED@@),(2,@@VAR_YOUNGEST@@)]
+private abbrev queryTable := put emptyCache (3,@@VAR_QUERY@@) @@VAR_RESULT@@
+
+-- A sibling at the original depth replaces its middle annotation. Its two
+-- new edges get fresh IDs while the earlier three-binding entry stays live.
+example :
+    let sibling := [@@VAR_OLDEST@@,@@VAR_OLDEST@@,@@VAR_YOUNGEST@@]
+    LeafCache.selectedScope (dynamicCache 0) sibling @@VAR_QUERY@@ (0,1,allEdges) =
+      (5,0,1,allEdges ++ [(1,@@VAR_OLDEST@@),(4,@@VAR_YOUNGEST@@)]) ∧
+    queryTable (5,@@VAR_QUERY@@) = none ∧ queryTable (3,@@VAR_QUERY@@) = some @@VAR_RESULT@@ :=
+  ⟨rfl,rfl,rfl⟩
+
+example :
+    dynamicRun 0 1 localStack @@VAR_QUERY@@ (0,(0,[]),emptyCache) =
+      some (@@VAR_RESULT@@,0,(1,allEdges),queryTable) ∧
+    dynamicRun 0 1 localStack @@VAR_QUERY@@ (0,(1,allEdges),queryTable) =
+      some (@@VAR_RESULT@@,0,(1,allEdges),queryTable) ∧
+    LeafCache.selectedScope (dynamicCache 0) [@@VAR_OLDEST@@] @@VAR_QUERY@@ (0,1,allEdges) =
+      (1,0,1,allEdges) ∧ queryTable (1,@@VAR_QUERY@@) = none ∧
+    LeafCache.compute dynamicOps.leaves [] [@@VAR_OLDEST@@] (.variable 1) ((1,allEdges),queryTable) =
+      some (.error (.unbound 1 1),((1,allEdges),queryTable)) ∧
+    dynamicRun 0 1 shortStack @@VAR_QUERY@@ (0,(1,allEdges),queryTable) = none :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+#print axioms dynamic_parent_and_hit
+#print axioms shifted_hit
+end ScopedCacheExample

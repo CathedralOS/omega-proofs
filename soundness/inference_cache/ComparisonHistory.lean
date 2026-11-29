@@ -7,12 +7,6 @@ open Omega.DriverFlow.RootCheck (Query)
 variable {read : Reader} {ids : List Key} {v : View ids} {pre : List DeclarationEntry}
   {ds : List (DeclRow (Fin ids.length))} {limit : Nat} {scopes : Nat → Option Locals}
 
-theorem WritesFrom.trans (first : WritesFrom read v ds limit scopes a b)
-    (second : WritesFrom read v ds limit scopes b c) : WritesFrom read v ds limit scopes a c := by
-  induction second with
-  | same => exact first
-  | store _ q k ih => exact .store ih q k
-
 -- The driver's history lists its most recent write first. The induction adds
 -- that write after the older ones, retaining the result of repeated keys.
 theorem writes_from_run {first last : State Locals Key}

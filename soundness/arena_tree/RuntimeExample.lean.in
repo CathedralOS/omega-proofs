@@ -1,3 +1,5 @@
+import ScopeHistory
+import ComparisonHistory
 import RecursiveCacheReplay
 import RuntimeGrantPaths
 import RuntimeSortCallback
@@ -58,10 +60,12 @@ example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR
 @@CACHE_EXECUTION@@
 
 @@RECURSIVE_CACHE@@
+@@SCOPED_CACHE@@
 
 @@INFERENCE_TREE@@
 
 @@SHARED_CACHE@@
+@@COMPARISON_CACHE@@
 
 -- The same open argument occurs at two binder depths. The result comes from
 -- the compiled normalizer; every older row is read again after it returns.

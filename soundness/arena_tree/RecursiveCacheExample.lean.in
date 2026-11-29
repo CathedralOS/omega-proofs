@@ -118,22 +118,23 @@ example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩
   have replayed : RecursiveInference.replay leafRead leafIds [] ops cache permit 2 [] input (0,0,empty) =
       some (output,0,2,afterLambda) := by rfl
   exact (RecursiveInference.checked (v:=leafView) rfl rfl effects tickets (fun eq => eq) rfl replayed).2
+@@INDEPENDENT_CACHE@@
+
 -- The joined signature and witness checker needs evidence of the parent's
 -- fresh write. A cached child here is part of the same computation.
 private def parentWrite : Write CacheScope.Session.Locals Key :=
-  ⟨LeafCache.request cache [] ⟨0,.empty⟩ input (0,0),output⟩
+  ⟨LeafCache.request arenaCache [] ⟨0,.empty⟩ input (0,0),output⟩
 
-private def parentMiss : RecursiveInference.Miss leafRead leafView [] [] parentWrite where
+private def parentMiss : RecursiveInference.StoredRun leafRead leafView [] [] 4294967295 (fun _ => none) parentWrite where
   State := Nat
   ops := ops
-  cache := cache
+  cache := arenaCache
   effects := effects
-  row := fun eq => eq
-  permit := permit
-  tickets := tickets
+  primitives := arenaEffects
   hs := []
   context := rfl
   initial := (0,0,empty)
+  history := .empty
   submitted := rfl
   depth := 1
   result := ⟨0,(0,2),afterLambda,.stored output⟩
@@ -153,5 +154,27 @@ example : SignatureInvocations.Writes leafView [] [] leafRead 4294967295 (fun _ 
     rw [CacheScope.graphBound,row]
     simp only [CacheScope.rowBound,childBound]
     rfl
-  · exact ⟨by decide,⟨parentMiss⟩⟩
+  · exact ⟨parentMiss⟩
+-- The public compiler call begins with an empty inference table and returns
+-- the two allocations on the same arena carried by its caller.
+private def publicCall : SignatureInvocations.InferenceCall leafRead leafView [] [] input output
+    (some (0,0)) (some (0,2)) where
+  ops := ops
+  cache := arenaCache
+  effects := effects
+  limit := 4294967295
+  scopes := fun _ => none
+  primitives := arenaEffects
+  depth := 2
+  budget := 0
+  heap := 0
+  initial := rfl
+  remaining := 0
+  afterHeap := 2
+  table := afterLambda
+  ran := independent_run
+  returned := rfl
+
+example : PhysicalTyping leafRead (signature (leafView.graph [])) ⟨0,.empty⟩ input output :=
+  SignatureInvocations.inferred_type (v:=leafView) rfl rfl ⟨publicCall⟩
 end RecursiveCacheExample

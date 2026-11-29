@@ -1,6 +1,6 @@
 import RuntimePiComparison
 import SignatureEntries
-import RecursiveInference
+import RecursiveHistory
 
 namespace Omega.Strengthening.Runtime.SignatureInvocations
 open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
@@ -68,7 +68,7 @@ def Writes (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin
     match read z.request.term with
     | some (.variable _) | some (.sort _) | some (.constant _) => Nonempty (LeafCache.Miss read v pre ds z)
     | some (.pi ..) | some (.lambda ..) | some (.apply ..) =>
-      z.child ∈ ids ∧ Nonempty (RecursiveInference.Miss read v pre ds z)
+      Nonempty (RecursiveInference.StoredRun read v pre ds limit scopes z)
     | none => False
 
 private theorem recorded_write (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
@@ -86,21 +86,36 @@ private theorem recorded_write (live : reindex read ids = some v) (packed : proj
     | obtain ⟨miss⟩ := event
       obtain ⟨mem,tree⟩ := LeafCache.miss_observed packed submitted miss
       exact ⟨mem,OrdinaryInference.typed live packed tree miss.context⟩
-    | obtain ⟨mem,⟨miss⟩⟩ := event
-      exact ⟨mem,OrdinaryInference.typed live packed (RecursiveInference.miss_observed packed miss) miss.context⟩
+    | obtain ⟨run⟩ := event
+      exact RecursiveInference.stored_typing live packed run
     | contradiction
 
-def Inferred (read : Reader) (v : View ids) (pre : List DeclarationEntry) (ds : List (DeclRow (Fin ids.length))) (subject out : Key) : Prop :=
-  ∃ (q : Request Locals Key), ∃ limit scopes final hist,
-    q.term = subject ∧ q.context = ⟨0,.empty⟩ ∧ RecordedRequest v ds limit scopes q ∧
-    Run Compiled.operands Omega.DriverFlow.Compiled.program ⟨.infer q,[],fun _ => none⟩ ⟨.inferred out,[],final⟩ hist ∧
-    Writes v pre ds read limit scopes hist
+-- Public compound inference clones the empty context, starts a fresh cache
+-- and returns its remaining normalization budget and mutated arena.
+structure InferenceCall (read : Reader) (v : View ids) (pre : List DeclarationEntry)
+    (ds : List (DeclRow (Fin ids.length))) (subject out : Key) (start finish : State σ) where
+  ops : RecursiveInference.Operations (σ × Table Key)
+  cache : LeafCache.Primitives (Nat × σ)
+  effects : RecursiveInference.Effects read v pre ds ops
+  limit : Nat
+  scopes : Nat → Option Locals
+  primitives : RecursiveInference.CacheEffects read v ds limit scopes ops cache
+  depth : Nat
+  budget : Nat
+  heap : σ
+  initial : start = some (budget,heap)
+  remaining : Nat
+  afterHeap : σ
+  table : Table Key
+  ran : RecursiveInference.memoized read ids pre ops cache depth [] subject (budget,heap,fun _ => none) =
+    some (out,remaining,afterHeap,table)
+  returned : finish = some (remaining,afterHeap)
 
 theorem inferred_type (live : reindex read ids = some v) (packed : projectDeclarations v pre = some ds)
-    (invoked : Inferred read v pre ds h out) :
+    (invoked : Nonempty (InferenceCall read v pre ds h out start finish)) :
     PhysicalTyping read (signature (v.graph ds)) ⟨0,.empty⟩ h out := by
-  obtain ⟨q,_,_,_,_,rfl,empty,wanted,ran,fresh⟩ := invoked
-  exact empty ▸ arena_handle_return live .empty wanted ran (fun w hw => recorded_write live packed fresh w hw)
+  obtain ⟨call⟩ := invoked
+  exact (RecursiveInference.from_empty live packed call.effects call.primitives (hs:=[]) rfl call.ran).1
 
 def BodyRun (read : Reader) (pre : List DeclarationEntry) (v : View ids) (ds : List (DeclRow (Fin ids.length)))
     (ops : HeadMachine.Operations σ) (B : Type) (w goal : Key) : Prop :=
@@ -132,7 +147,7 @@ structure Evidence (read : Reader) (v : View ids) (ops : HeadMachine.Operations 
     (B : Type) : Prop where
   inserted : ∀ {l s h last}, calls.insertSort l s = some (h,last) → read h = some (.sort l)
   scheduled : ∀ {pre ds h state out last}, projectDeclarations v pre = some ds →
-    calls.compound pre h state = (some out,last) → Inferred read v pre ds h out
+    calls.compound pre h state = (some out,last) → Nonempty (InferenceCall read v pre ds h out state last)
   checked : ∀ {pre ds w goal state last}, projectDeclarations v pre = some ds →
     calls.checkBody pre 0 w goal state = (true,last) → BodyRun read pre v ds ops B w goal
 
