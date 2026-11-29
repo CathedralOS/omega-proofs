@@ -52,9 +52,37 @@ def check(run):
     check_module(run, "PhysicalScopeDriver", {
         driver + "completed": USUAL, driver + "captured": ("propext",), driver + "record": ("propext",),
     }, HERE)
+    arena = RUNTIME + "RecursiveInference.ArenaOperations."
+    core = check_module(run, "ArenaOperations", {
+        **{arena + name: () for name in ("head_reads", "insertPi_call", "replace_call", "cache_instantiate",
+            "heads_table", "shift_table", "instantiate_table", "substitute_table")},
+        **{arena + name: ("propext",) for name in ("leaf_reads", "allocation_table")},
+    }, HERE)
+    reject_in_theorem(run, core, "SwapSubstitutionOperands",
+                      "a.replace b x s.1", "a.replace x b s.1", "replace_call")
+    summary = RUNTIME + "RecursiveInference.ArenaSummary."
+    check_module(run, "ArenaSummary", {
+        summary + "Matches.closed": USUAL, summary + "prefix_bound": EXACT, summary + "Chain.keeps": EXACT,
+        summary + "stale_or_missing": (), summary + "insertion_examples": (),
+    }, HERE)
+    allocation = RUNTIME + "RecursiveInference.ArenaAllocationLog."
+    check_module(run, "ArenaAllocationLog", {allocation + name: USUAL for name in
+        ("Receipt.chains", "Receipt.summary", "Receipt.covered", "Receipt.retained", "Receipt.row",
+         "Receipt.allocated_at", "Receipt.allocated_read", "allocation_prefix", "occupied_slot")}, HERE)
+    transform = RUNTIME + "ArenaTransforms."
+    check_module(run, "ArenaTransforms", {
+        **{transform + name: USUAL for name in ("physical_of_event", "event_iff_physical", "substitution_at", "lift_at",
+                          "replace_from_log", "lift_from_log")},
+        transform + "replay_event": ("propext",),
+    }, HERE)
+    comparison = RUNTIME + "ArenaComparison."
+    comparator = check_module(run, "ArenaComparison", {comparison + name: USUAL for name in
+        ("Child.recorded", "Evidence.callbacks", "Evidence.writes")}, HERE)
+    reject_in_theorem(run, comparator, "ReverseComparisonWrites",
+                      "st.2.2 last.2.2 :=", "last.2.2 st.2.2 :=", "Evidence.writes")
     transcript = check_module(run, "CheckTranscript", {
-        **{RUNTIME + "CheckTranscript." + name: USUAL for name in ("body_checked", "authorized")},
-        **{RUNTIME + "CheckTranscript." + name: EXACT for name in ("Capture.forest", "Supported.replay")},
+        RUNTIME + "CheckTranscript." + name: USUAL for name in
+        ("body_checked", "authorized", "Capture.changes", "Capture.forest", "Supported.replay")
     }, HERE)
     reject_in_theorem(run, transcript, "CheckTranscriptAgainstWitness",
                       "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")

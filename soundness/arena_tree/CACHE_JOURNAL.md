@@ -16,6 +16,10 @@ The open-variable example records each interner snapshot with the term and compl
 
 Changing a hit's result, exchanging two post-insertion events or deleting the comparison carrier's insertion from its map snapshot must each fail at the corresponding check. The comparison case establishes the observed trace and map transitions. For the shared lambda, Lean also runs the compiled scheduler with the observed binders, pairs both writes with the misses that opened them and proves their typing on the actual tables. Removing the first write makes the subsequent hit impossible. An arbitrary Rust invocation still requires a correspondence proof for its own inference and arena operations.
 
+The public lambda with an application body allocates the comparison carrier, infers its type and stores that result before substituting the argument and allocating the final Pi. Lean recovered the exact final table. Replaying the comparison with its incoming table still returned the expected Pi but lost the carrier entry. This distinguishes an identical theorem result from a faithful replay of the checker. [Application and carrier](ArenaCacheExample.lean.in)
+
+The open-variable example also records each call to insert and each required-binding read during its marked interval. Lean checked twelve allocated rows, all thirteen heap positions, the stale-generation miss and the bound at the time each lookup selected its cache scope. It read the last Pi from the allocation that returned its handle. [Heap reconstruction](SummaryTraceExample.lean.in)
+
 The registered gate writes the observed trace to `observed-scopes.log` beside the original `public.log`. To replay and mutate the saved logs from the proof repository root, run
 
 ```console

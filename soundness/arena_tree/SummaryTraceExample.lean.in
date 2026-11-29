@@ -1,0 +1,174 @@
+namespace Omega.Strengthening.Runtime.Example.SummaryTrace
+open RecursiveInference ArenaSummary ArenaGrants
+
+private abbrev limit := 2^32-1
+private def emptyHeap := initial (fun _ => none)
+
+private inductive Event where
+  | insert (entry : Insertion) (computed stored : Option Nat)
+  | read (h : Key) (actual : Option Nat)
+
+private def heap : List Insertion → Snapshot
+  | [] => emptyHeap
+  | w::older => insert limit (heap older) w
+
+private def allocated (prior : List Insertion) (slot : Nat) := prior.any (fun w => w.key.slot == slot)
+
+private theorem vacant (prior : List Insertion) (absent : allocated prior slot = false) :
+    Vacant (heap prior) slot := by
+  intro h same
+  induction prior with
+  | nil => rfl
+  | cons w older ih =>
+    simp [allocated] at absent
+    have distinct : h.slot ≠ w.key.slot := by rw [same]; exact Ne.symm absent.1
+    simp only [heap,ArenaSummary.insert,distinct,↓reduceIte]
+    exact ih (by simpa [allocated] using absent.2)
+
+-- Each read uses the state before the next recorded insertion. Insertion
+-- compares the constructor calculation and the installed slot independently.
+private def audit (prior : List Insertion) : List Event → Option (List Insertion)
+  | [] => some prior
+  | .read h actual :: rest =>
+    if (heap prior).required h = actual then audit prior rest else none
+  | .insert w computed stored :: rest =>
+    if allocated prior w.key.slot = false ∧
+        CacheScope.rowBound (heap prior).required limit w.row = computed ∧
+        (heap (w::prior)).required w.key = stored then audit (w::prior) rest else none
+
+private theorem audit_chain {start : Snapshot} (valid : Chain limit start (heap prior))
+    (ok : audit prior events = some stored) : Chain limit start (heap stored) := by
+  induction events generalizing prior with
+  | nil => cases ok; exact valid
+  | cons event rest ih =>
+    cases event with
+    | read h actual => simp only [audit] at ok; split at ok <;> first | exact ih valid ok | contradiction
+    | insert w _ _ =>
+      simp only [audit] at ok
+      split at ok
+      · rename_i matchRead
+        exact ih (prior:=w::prior) (.push valid (vacant prior matchRead.1)) ok
+      · contradiction
+
+private def events : List Event := [
+  @@EVENTS@@]
+private def writes := (events.filterMap (fun | .insert w _ _ => some w | .read .. => none)).reverse
+private def parent : Key := @@PARENT@@
+private def stale : Key := @@STALE@@
+
+-- The production cache looked up the lambda, its universe domain and its
+-- open variable. The Rust stale-generation probe followed the last insertion.
+theorem physical_summary_trace :
+    audit [] (events ++ [.read stale none]) = some writes ∧ Chain limit emptyHeap (heap writes) :=
+  ⟨rfl,audit_chain (prior:=[]) .start (events:=events ++ [.read stale none]) (by rfl)⟩
+
+private def domain : Key := @@DOMAIN@@
+private def earlier := ((events.take @@DOMAIN_CUT@@).filterMap
+  (fun | .insert w _ _ => some w | .read .. => none)).reverse
+private def ids := writes.reverse.map Insertion.key
+private def domainIndex := (rank ids domain).get (by decide)
+private def view := (reindex (heap writes).read ids).get (by decide)
+
+-- The zero returned at the domain lookup preceded allocation of its inferred
+-- type. Its row remains closed in the graph containing the final inferred Pi.
+theorem measured_domain_closed :
+    CacheScope.graphBound (view.graph []) limit domainIndex = some 0 := by
+  have prefixWrites : Chain limit emptyHeap (heap earlier) :=
+    audit_chain (prior:=[]) .start (events:=events.take @@DOMAIN_CUT@@) (by rfl)
+  have suffix : Chain limit (heap earlier) (heap writes) :=
+    audit_chain (prior:=earlier) .start (events:=events.drop @@DOMAIN_CUT@@) (by rfl)
+  obtain ⟨n,actual,bound⟩ := prefix_bound (ids:=ids) (v:=view) (ds:=[])
+    (endHeap:=heap writes) (i:=domainIndex) (h:=domain) (d:=0)
+    (by rfl) prefixWrites suffix (by rfl) (by rfl)
+  exact Nat.eq_zero_of_le_zero bound ▸ actual
+private def clearParent : Event → Event
+  | .insert w computed stored =>
+    .insert w computed (if w.key = parent then some 0 else stored)
+  | .read h result => .read h result
+
+-- Changing only the physical slot written for the final Pi fails even when
+-- the row, generation, constructor fold and every look-up are unchanged.
+theorem altered_insertion_refused : audit [] (events.map clearParent) = none := by rfl
+-- The returned Pi still requires two bindings. Replacing its count with zero
+-- or reusing its slot under the stale generation changes the audit result.
+theorem incorrect_summary_refused :
+    audit writes [.read parent (some 0)] = none ∧ audit writes [.read stale (some 2)] = none :=
+  ⟨rfl,rfl⟩
+
+private def log : ArenaAllocationLog.Log := ⟨[],writes.reverse⟩
+private abbrev Position := Fin (log.writes.length + 1)
+
+-- The Rust event carries the count actually installed. Recover rows from the
+-- public client's arena dump and fill the summary slot from that observed
+-- count. Log.atHeap independently recomputes the count from the children.
+private def rawWrites := events.filterMap (fun
+  | .insert w _ saved => some (w,saved)
+  | .read .. => none)
+
+private def applyRaw (p : Snapshot) (record : Insertion × Option Nat) : Snapshot where
+  read h := if h.slot = record.1.key.slot then
+    (if h = record.1.key then some record.1.row else none) else p.read h
+  slots i := if i = record.1.key.slot then
+    record.2.map (fun d => ⟨record.1.key.generation,d⟩) else p.slots i
+
+private def rawHeap (n : Position) : Snapshot := (rawWrites.take n.val).foldl applyRaw emptyHeap
+
+private theorem sameHeap : ∀ n : Position, rawHeap n = log.atHeap limit n.val := by
+  intro n
+  have checked : (List.finRange (log.writes.length+1)).map rawHeap =
+      (List.finRange (log.writes.length+1)).map (fun i => log.atHeap limit i.val) := rfl
+  exact List.map_inj_left.mp checked n (List.mem_finRange n)
+-- Only the two read callbacks are used by this receipt. The driver performing
+-- the original allocations ran in Rust and supplied rawWrites.
+private def rawOps : ArenaOperations Position where
+  leaves := {
+    required := fun h n => (rawHeap n).required h
+    read := fun h n => (rawHeap n).read h
+    scope := fun _ s => (0,s)
+    shift := fun _ _ _ => none
+    insertSort := fun _ _ => none
+    instantiate := fun _ s => (.error 0,s) }
+  insertApply _ _ _ := none
+  insertPi _ _ _ := none
+  replace _ _ _ := none
+  compare _ _ _ _ _ := none
+
+private def finalPosition : Position := ⟨log.writes.length,by omega⟩
+private def previous : Position := ⟨log.writes.length - 1,by omega⟩
+private def domainPosition : Position := ⟨earlier.length,by decide⟩
+private def finalRead := (rawHeap finalPosition).read
+private def body : Key := @@PARENT_BODY@@
+
+theorem allocation_roster :
+    log.valid = true ∧ log.listed ids = true ∧ log.writes.length = 12 ∧
+    log.atHeap limit domainPosition.val = heap earlier ∧ rawHeap domainPosition = heap earlier := by
+  repeat' constructor
+
+private def actual : ArenaAllocationLog.Receipt rawOps limit finalRead ids where
+  log := log
+  valid := allocation_roster.1
+  listed := allocation_roster.2.1
+  position s := s
+  finalRead := congrArg Snapshot.read (sameHeap finalPosition).symm
+  rawRead h s := congrArg (fun p : Snapshot => p.read h) (sameHeap s)
+  rawRequired h s := congrArg (fun p : Snapshot => p.required h) (sameHeap s)
+
+theorem allocation_receipt : Nonempty (ArenaAllocationLog.Receipt rawOps limit finalRead ids) := ⟨actual⟩
+
+-- The last measured allocation returned the parent Pi. Its domain and body
+-- are the handles reported independently by the public arena reader.
+theorem returned_pi_allocated :
+    actual.Allocated previous finalPosition parent (.pi domain body) ∧ finalRead parent = some (.pi domain body) := by
+  have allocatedPi : actual.Allocated previous finalPosition parent (.pi domain body) :=
+    ⟨rfl,⟨_,rfl,rfl,rfl⟩⟩
+  exact ⟨allocatedPi,actual.allocated_read allocatedPi⟩
+
+#print axioms allocation_roster
+#print axioms allocation_receipt
+#print axioms returned_pi_allocated
+
+#print axioms physical_summary_trace
+#print axioms incorrect_summary_refused
+#print axioms altered_insertion_refused
+#print axioms measured_domain_closed
+end Omega.Strengthening.Runtime.Example.SummaryTrace
