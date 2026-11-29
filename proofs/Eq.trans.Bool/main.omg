@@ -1,0 +1,17 @@
+use law.omg as law;
+data Transitivity = machine(x: bool, y: bool, z: bool)
+    requires x == y
+    requires y == z
+    ensures x == z;
+
+machine use_law<Law: Transitivity>(x: bool, y: bool, z: bool)
+requires x == y
+requires y == z
+ensures x == z
+{
+    Law(x, y, z);
+}
+machine main() {
+    use_law::<|law|::eq_trans>(false, false, false);
+    use_law::<|law|::eq_trans>(true, true, true);
+}

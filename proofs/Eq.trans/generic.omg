@@ -1,0 +1,5 @@
+use {omega}/language/core/foundation.omg as proof;
+public machine eq_trans<T>(x: @T, y: @T, z: @T)
+requires |proof|::Identity::<T>($x, $y)
+requires |proof|::Identity::<T>($y, $z)
+ensures |proof|::Identity::<T>($x, $z) {}

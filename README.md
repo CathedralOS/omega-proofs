@@ -1,47 +1,56 @@
 # Omega proof ports
 
-This repository checks Omega ports of upstream Lean theorems. The first port is
-`Bool.and_comm`. For every pair of booleans, `x && y` equals `y && x`.
+This repository checks ports of upstream Lean theorems with a pinned Omega
+compiler. Each port pairs a valid theorem with a small source change that Omega
+must refuse. For three ports, a separate receiver also checks the proof saved in
+Psi, Omega's portable program format.
 
-## Run the pilot
+| Lean reference | Statement checked in Omega | Saved Psi proof |
+| --- | --- | --- |
+| [Bool.and_comm](lean/BoolAndComm.lean) | [Swapping two Boolean operands preserves AND](proofs/Bool.and_comm/law.omg) | Replayed |
+| [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
+| [Eq.trans](lean/EqTrans.lean) | [Identity composes on borrowed values of generic type T](proofs/Eq.trans/generic.omg) | Named citation could not resolve the generic callable type |
+| [Eq.trans on Bool](lean/EqTrans.lean) | [From x = y and y = z, derive x = z](proofs/Eq.trans.Bool/law.omg) | Replayed with both premises |
+| [List.reverse_reverse on UInt64](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of u64 values](proofs/List.reverse_reverse.UInt64/law.omg) | Omega checks this law during compilation and publishes its list type |
 
-Install Git, Python 3.9 or newer, the pinned Lean toolchain using elan, and the
-Omega project's qualified `mbx` adapter and Rust build prerequisites. From the
-repository root run:
+## Run the checks
+
+Install Git, Python 3.9 or newer, the pinned Lean toolchain using elan, and
+Omega's qualified `mbx` adapter and Rust build prerequisites. Run from the
+repository root:
 
 ```sh
 python verify.py
 ```
 
 With a standalone Lean installation, set `LEAN` to its executable. The runner
-checks Lean's commit, fetches the compiler revision in `omega-revision` into
-`.omega/`, and builds it. Each run creates a fresh directory under `.out/`
-for the saved Psi program and compiler diagnostics. Psi is Omega's portable
-compiled program format.
+checks Lean's commit, fetches the revision in `omega-revision` into `.omega/`,
+and builds Omega. Each run writes the Lean axiom reports, Omega diagnostics,
+and applicable Psi files and replay logs under a fresh `.out/verification-*/`
+directory. Each theorem's negative test runs on a separate copy of its source.
 
-## What the checks measure
+## What the tests distinguish
 
-The [Lean reference](lean/BoolAndComm.lean) checks the upstream declaration at
-its exact type, repeats its `by decide` proof, and reports its transitive axiom
-dependencies. The runner requires an empty axiom report for this theorem.
-[Upstream source](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Bool.lean#L98)
+**Boolean conjunction.** Omega sorts and flattens pure conjunctions. The
+receiver checks that the stored guarantee still contains each distinct Boolean
+input. Changing a right-hand AND to OR produces a false claim. Lean checks a
+concrete counterexample, Omega refuses the changed source, and the kernel
+rejects the original proof at the changed goal. [Lean commutativity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Bool.lean#L98) · [Lean associativity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/SimpLemmas.lean#L385-L386)
 
-The [Omega theorem](proofs/Bool.and_comm/law.omg) quantifies over two built-in
-booleans. Both sides use short-circuit conjunction over pure inputs. The theorem
-has no hypotheses. Its empty body asks the compiler to derive its guarantee.
-The [generic consumer](proofs/Bool.and_comm/main.omg) makes the compiler save
-the evidence for a named theorem.
+**Transitivity.** Lean quantifies over any `Sort u`. Omega's generic source
+states identity on three borrowed values of the same type. Removing the
+second premise makes that source fail. For the Boolean specialization, the
+receiver reconstructs the exact two equality premises and their endpoints.
+Changing the conclusion to `x ≠ z` keeps both premises and makes the saved
+proof fail kernel type checking. The Lean and Omega checks of the Boolean
+proof report zero axioms. [Lean transitivity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L388-L389)
 
-The runner changes one operator in the theorem's right-hand side and checks
-that Omega reports an unproved `ensures` for that theorem. The Lean reference
-checks a concrete counterexample: at `x = true` and `y = false`, the left
-side is false and the changed right side is true.
-
-The [receiver](receiver/src/main.rs) runs in a separate process. It reads the saved
-Psi bytes, constructs the expected universal statement locally, and checks the
-proof. Omega sorts conjunction operands, so the two sides have the same
-stored form. The receiver checks that this form still contains both distinct
-Boolean inputs and that the certificate uses no axioms. It then asks the
-kernel to check that same proof against the changed goal and requires a type
-mismatch. This is a port of the theorem statement with an Omega derivation.
-Lean and Omega each check their own proof.
+**List reversal.** The Omega port follows Lean's accumulator proof. It proves
+the helper law by induction on the input list, then applies it with an empty
+accumulator. Deleting the recursive proof call fails at the nonempty list
+case. Changing the conclusion to say that a *single* reversal restores every
+list also fails. The port covers arbitrary finite lengths with `u64` elements.
+The Lean reference checks both the general theorem and its UInt64 instance;
+Lean reports `propext` (propositional extensionality) for both. Omega's saved
+Psi carries the list type; its compiler checks the plain-data law before
+publication. [Lean reverse definitions](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L546-L567) · [Lean reversal proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2478-L2485) · [Omega publication contract](https://github.com/CathedralOS/Omega/blob/dba5c228665f74e5358e3c9ff85dbce2fef5be4c/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/publication/mathematics.rs#L1-L12)

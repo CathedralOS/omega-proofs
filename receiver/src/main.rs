@@ -1,3 +1,6 @@
+mod statements;
+
+use statements::{Contract, Port};
 use std::error::Error;
 use std::path::Path;
 
@@ -6,7 +9,7 @@ use mathematical_kernel::{
     certificate_assumption_closure, verify_mathematical_certificate,
 };
 use proof_admission::{BoundedImplicationType, denote_bounded_implication_type};
-use semantic_vocabulary::{ProofTerm, Proposition, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{ProofTerm, Proposition};
 use terminal_codec::{
     CanonicalTerminalArtifact, decode_mathematical_certificate, theorem_citation_context,
     theorem_implication_key, validate_theorem_evidence,
@@ -14,88 +17,26 @@ use terminal_codec::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn subjects() -> [(ValueId, ScalarType); 2] {
-    [1, 2].map(|i| (ValueId::new(i).unwrap(), ScalarType::Boolean))
-}
-
-// Psi orders conjunction operands and merges identical clauses. Building the
-// two source expressions independently gives the same canonical conjunction
-// when both sides use AND. Its reflexive implication retains both variables.
-fn statement(wrong_goal: bool) -> Result<Proposition> {
-    use terminal_codec::contract_forms::{RepeatedClauses, clauses, conjunction, equal};
-    let [x, y] =
-        subjects().map(|(id, ty)| equal(ScalarTerm::value(id, ty), ScalarTerm::Boolean(true)));
-    let (x, y) = (x?, y?);
-    let left = conjunction(vec![x.clone(), y.clone()])?;
-    let swapped = vec![y, x];
-    let right = if wrong_goal {
-        Proposition::Disjunction(clauses(swapped, RepeatedClauses::Merge)?)
-    } else {
-        conjunction(swapped)?
-    };
-    let implies = |lhs, rhs| Proposition::Implication {
-        premise: Box::new(lhs),
-        conclusion: Box::new(rhs),
-    };
-    if left == right {
-        return Ok(implies(left, right));
-    }
-    let both_true = conjunction(vec![left.clone(), right.clone()])?;
-    let both_false = conjunction(vec![
-        implies(left, Proposition::Falsehood),
-        implies(right, Proposition::Falsehood),
-    ])?;
-    Ok(Proposition::Disjunction(clauses(
-        vec![both_true, both_false],
-        RepeatedClauses::Merge,
-    )?))
-}
-fn expected_type(statement: &Proposition) -> Result<BoundedImplicationType> {
+fn expected_type(contract: &Contract, statement: &Proposition) -> Result<BoundedImplicationType> {
     denote_bounded_implication_type(
-        &subjects(),
+        &contract.subjects,
         &[],
         &[],
-        &[],
+        &contract.premises,
         statement,
         &mut Budget::default(),
     )
     .map_err(|e| format!("cannot form the independent receiver goal: {e:?}").into())
 }
-
-// Check the meaning of the saved premise without the canonicalization helpers
-// used to construct our expected certificate type.
-fn retains_both_inputs(statement: &Proposition) -> bool {
-    let Proposition::Implication {
-        premise,
-        conclusion,
-    } = statement
-    else {
-        return false;
-    };
-    let Proposition::Conjunction(parts) = premise.as_ref() else {
-        return false;
-    };
-    let positive = |clause: &Proposition, id, ty| {
-        let Proposition::Equal(a, b) = clause else {
-            return false;
-        };
-        let value = ScalarTerm::value(id, ty);
-        let yes = ScalarTerm::Boolean(true);
-        (a == &value && b == &yes) || (a == &yes && b == &value)
-    };
-    premise == conclusion
-        && parts.len() == 2
-        && subjects()
-            .into_iter()
-            .all(|(id, ty)| parts.iter().any(|clause| positive(clause, id, ty)))
-}
-
 // The input here is a small, locally constructed, closed type. In particular
 // its constants must not refer to declarations in the sender's signature.
 fn import_closed_type(src: &TermArena, id: TermHandle, dst: &mut TermArena) -> Result<TermHandle> {
     let node = src.get(id);
     if matches!(node, Term::Constant { .. }) {
-        return Err("the receiver's Bool theorem unexpectedly depends on a declaration".into());
+        return Err(
+            "the receiver's independently constructed type unexpectedly depends on a declaration"
+                .into(),
+        );
     }
     let children = node
         .children()
@@ -104,18 +45,21 @@ fn import_closed_type(src: &TermArena, id: TermHandle, dst: &mut TermArena) -> R
     Ok(dst.insert(node.rebuilt(&children)))
 }
 
-fn replay(path: &Path) -> Result<()> {
+fn replay(port: Port, path: &Path) -> Result<()> {
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path)?)?;
     let module = artifact.semantic_module();
     if module.proofs.theorem_citations.is_empty() {
         return Err("the saved program carries no named theorem citation".into());
     }
     validate_theorem_evidence(module, &mut Budget::default())?;
+    let expectation = port.contract()?;
     for citation in &module.proofs.theorem_citations {
-        replay_citation(module, citation)?;
+        replay_citation(module, citation, port, &expectation)?;
     }
     println!(
-        "Bool.and_comm: saved proof accepted with no axioms; same proof refused for the OR goal (type mismatch)"
+        "{}: saved proof accepted with no axioms; same proof refused for {} (type mismatch)",
+        port.name(),
+        port.negative()
     );
     Ok(())
 }
@@ -123,6 +67,8 @@ fn replay(path: &Path) -> Result<()> {
 fn replay_citation(
     module: &terminal_psi::TerminalModule,
     citation: &terminal_psi::TheoremCitation,
+    port: Port,
+    expectation: &Contract,
 ) -> Result<()> {
     let terminal_psi::TheoremSource::Named(source_id) = citation.source else {
         return Err("expected a named theorem".into());
@@ -134,13 +80,17 @@ fn replay_citation(
         .iter()
         .map(|p| (p.id, p.scalar_type))
         .collect();
-    let required = statement(false)?;
-    if parameters != subjects()
-        || !contract.requires.is_empty()
+    let required = &expectation.goal;
+    if parameters != expectation.subjects
+        || contract.requires != expectation.premises
         || !contract.data_subjects.is_empty()
         || !contract.proof_parameters.is_empty()
-        || contract.ensures.as_slice() != std::slice::from_ref(&required)
-        || !retains_both_inputs(&contract.ensures[0])
+        || contract.ensures.as_slice() != std::slice::from_ref(required)
+        || !port.retains_claim(
+            &expectation.subjects,
+            &contract.requires,
+            &contract.ensures[0],
+        )
     {
         return Err(format!("unexpected theorem contract: {contract:?}").into());
     }
@@ -148,8 +98,8 @@ fn replay_citation(
     let [clause] = named.ensures.as_slice() else {
         return Err("the cited theorem must supply exactly one guarantee".into());
     };
-    if clause.proposition != required
-        || !named.requires.is_empty()
+    if &clause.proposition != required
+        || named.requires != expectation.premises
         || named.parameters != contract.parameters
     {
         return Err("the cited source theorem has different inputs, premises or conclusion".into());
@@ -167,7 +117,7 @@ fn replay_citation(
     {
         return Err("the saved theorem has unexpected free hypotheses or axioms".into());
     }
-    let expected = expected_type(&required)?;
+    let expected = expected_type(expectation, required)?;
     let receiver_key = theorem_implication_key(
         &expected.arena,
         &MathematicalCertificate::with_signature(
@@ -183,7 +133,7 @@ fn replay_citation(
     verify_mathematical_certificate(&mut proof.arena, &proof.certificate, &mut Budget::default())
         .map_err(|e| format!("saved theorem failed kernel checking: {e:?}"))?;
 
-    let changed = expected_type(&statement(true)?)?;
+    let changed = expected_type(expectation, &expectation.false_goal)?;
     if !changed.signature.is_empty() {
         return Err("the independent false goal has unexpected declarations".into());
     }
@@ -199,10 +149,14 @@ fn replay_citation(
 }
 
 fn main() -> Result<()> {
-    let [path]: [_; 1] = std::env::args_os()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| "usage: omega-proof-receiver <saved.psi>")?;
-    replay(Path::new(&path))
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (port, path) = match args.as_slice() {
+        [path] => (Port::AndComm, path),
+        [id, path] => (
+            Port::parse(id.to_str().ok_or("theorem ID must be UTF-8")?)?,
+            path,
+        ),
+        _ => return Err("usage: omega-proof-receiver [theorem-id] <saved.psi>".into()),
+    };
+    replay(port, Path::new(path))
 }

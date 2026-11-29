@@ -1,0 +1,4 @@
+public machine eq_trans(x: bool, y: bool, z: bool)
+requires x == y
+requires y == z
+ensures x == z {}

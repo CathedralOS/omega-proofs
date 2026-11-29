@@ -1,0 +1,44 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+// Move the head to the accumulator at each recursive step, as in Lean's
+// List.reverseAux. The element type stays UInt64 throughout this port.
+machine reverse_aux(xs: List<u64>, ys: List<u64>) -> List<u64>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> (reverse_aux(tail, List::Cons { head: head, tail: ys }))
+    }
+}
+
+machine reverse(xs: List<u64>) -> List<u64> {
+    transition { _ -> (reverse_aux(xs, List::Nil)) }
+}
+
+// Quantifying over the accumulator lets the Cons case use the induction
+// hypothesis on the tail with the new head already in the accumulator.
+machine aux_twice(xs: List<u64>, ys: List<u64>)
+terminates by xs
+ensures |proof|::Identity::<List<u64>>(
+    reverse_aux(reverse_aux(xs, ys), List::Nil), reverse_aux(ys, xs))
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(head, tail, ys)
+    }
+    machine done() {}
+    machine step(head: u64, tail: List<u64>, ys: List<u64>) {
+        aux_twice(tail, List::Cons { head: head, tail: ys });
+    }
+}
+
+public machine reverse_reverse(xs: List<u64>)
+ensures |proof|::Identity::<List<u64>>(reverse(reverse(xs)), xs)
+{
+    aux_twice(xs, List::Nil);
+}

@@ -1,4 +1,4 @@
-"""Verify the Lean declaration and its Omega port from the two pinned revisions."""
+"""Verify the Lean declarations and their Omega ports from the two pinned revisions."""
 import json
 import os
 from pathlib import Path
@@ -7,12 +7,87 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 
 
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT / ".omega"
-SOURCE = ROOT / "proofs" / "Bool.and_comm" / "law.omg"
 LEAN_COMMIT = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
+
+
+@dataclass(frozen=True)
+class NegativeControl:
+    original: str
+    replacement: str
+    refusal: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Port:
+    name: str
+    lean_file: str
+    lean_theorem: str
+    controls: list[NegativeControl]
+    source_name: str = "law.omg"
+    axiom_dependencies: tuple[str, ...] = ()
+    replay: bool = True
+
+
+PORTS = (
+    Port(
+        "Bool.and_comm", "BoolAndComm", "boolAndComm",
+        [
+            NegativeControl("(y && x)", "(y || x)", (
+                "cannot prove ensures contract for exit from and_comm", "x && y == y || x",
+            )),
+        ],
+    ),
+    Port(
+        "Bool.and_assoc", "BoolAndAssoc", "boolAndAssoc",
+        [
+            NegativeControl("(y && z)", "(y || z)", (
+                "cannot prove ensures contract for exit from and_assoc", "x && y && z == x && y || z",
+            )),
+        ],
+    ),
+    Port(
+        "Eq.trans", "EqTrans", "eqTrans",
+        [
+            NegativeControl("requires |proof|::Identity::<T>($y, $z)", "", (
+                "cannot prove ensures contract for exit from eq_trans",
+                "no available equality proves the stated Identity",
+            )),
+        ],
+        source_name="generic.omg",
+        replay=False,
+    ),
+    Port(
+        "Eq.trans.Bool", "EqTrans", "eqTransBool",
+        [
+            NegativeControl("ensures x == z", "ensures x != z", (
+                "cannot prove ensures contract for exit from eq_trans", "x != z",
+            )),
+            NegativeControl("requires y == z", "", (
+                "cannot prove ensures contract for exit from eq_trans", "x == z",
+            )),
+        ],
+    ),
+    Port(
+        "List.reverse_reverse.UInt64", "ListReverseReverse", "listReverseReverseUInt64",
+        [
+            NegativeControl("reverse(reverse(xs)), xs", "reverse(xs), xs", (
+                "cannot prove ensures contract for `reverse_reverse`",
+                "no available equality proves the stated Identity",
+            )),
+            NegativeControl("aux_twice(tail, List::Cons { head: head, tail: ys });", "", (
+                "cannot prove ensures contract for `aux_twice` in the case", "::Cons",
+                "no available equality proves the stated Identity",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+)
 
 
 def run(args, *, cwd=ROOT, env=None, expected=(0,)):
@@ -29,17 +104,15 @@ def run(args, *, cwd=ROOT, env=None, expected=(0,)):
     return result.stdout
 
 
-def verify_lean():
+def lean_toolchain():
     lean = os.environ.get("LEAN") or shutil.which("lean")
     if not lean:
         raise RuntimeError("Install elan or set LEAN to the pinned lean executable.")
     version = run([lean, "--version"])
     if LEAN_COMMIT not in version:
         raise RuntimeError(f"Expected Lean commit {LEAN_COMMIT}. Got {version.strip()}")
-    report = run([lean, "lean/BoolAndComm.lean"])
-    if "'OmegaProofs.boolAndComm' does not depend on any axioms" not in report.splitlines():
-        raise RuntimeError(f"Unexpected Lean axiom report:\n{report}")
-    return f"{version.strip()}\n{report.strip()}\n"
+    print(version.strip(), flush=True)
+    return lean, version.strip()
 
 
 def prepare_compiler():
@@ -68,44 +141,68 @@ def prepare_compiler():
     raise RuntimeError(f"The build did not report an omega executable.\n{build[-3000:]}")
 
 
-def verify():
-    lean_report = verify_lean()
-    print(lean_report, end="", flush=True)
-    omega = prepare_compiler()
-    output_base = ROOT / ".out"
-    output_base.mkdir(exist_ok=True)
-    out = Path(tempfile.mkdtemp(prefix="Bool.and_comm-", dir=output_base))
-    (out / "lean.log").write_text(lean_report, encoding="utf-8")
+def verify_port(port, lean, version, omega, out):
+    source = ROOT / "proofs" / port.name / port.source_name
+    lean_report = run([lean, ROOT / "lean" / f"{port.lean_file}.lean"])
+    (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
+    dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
+                    if port.axiom_dependencies else "does not depend on any axioms")
+    if f"'OmegaProofs.{port.lean_theorem}' {dependencies}" not in lean_report.splitlines():
+        raise RuntimeError(f"Unexpected Lean axiom report for {port.name}:\n{lean_report}")
     env = dict(os.environ, OMEGA_LIBRARY_ROOT=str(COMPILER / "source" / "library"))
 
     def compiler(*args, expected=(0,)):
-        return run(["mbx", "exec", str(omega), *args], cwd=SOURCE.parent, env=env, expected=expected)
+        return run(["mbx", "exec", str(omega), *args], cwd=source.parent, env=env, expected=expected)
 
-    report = compiler("--check", SOURCE.name)
+    report = compiler("--check", source.name)
     (out / "omega-check.log").write_text(report, encoding="utf-8")
-    artifact = out / "and_comm.psi"
+    text = source.read_text(encoding="utf-8")
+    for index, control in enumerate(port.controls, 1):
+        if text.count(control.original) != 1:
+            raise RuntimeError(f"Expected one occurrence of {control.original!r} in {source}.")
+        negative = out / f"negative-{index}"
+        negative.mkdir()
+        twin = negative / source.name
+        twin.write_text(text.replace(control.original, control.replacement), encoding="utf-8")
+        refusal = compiler("--check", str(twin), expected=(1, 2))
+        (negative / "omega-refusal.log").write_text(refusal, encoding="utf-8")
+        if not all(fragment in refusal for fragment in control.refusal):
+            raise RuntimeError(f"Unexpected negative-control diagnostic for {twin}.\n{refusal}")
+    if not port.replay:
+        print(f"{port.name} passed Lean and Omega source checks and its negative controls. "
+              f"Evidence: {out}", flush=True)
+        return
+    artifact = out / "theorem.psi"
     compiler("--emit-psi", str(artifact), "main.omg")
-    print(f"Omega accepted the theorem and wrote {artifact}", flush=True)
-
-    text = SOURCE.read_text(encoding="utf-8")
-    rhs = "(y && x)"
-    if text.count(rhs) != 1:
-        raise RuntimeError("Expected one right-hand conjunction in the theorem.")
-    negative = out / "negative"
-    negative.mkdir()
-    twin = negative / SOURCE.name
-    twin.write_text(text.replace(rhs, "(y || x)"), encoding="utf-8")
-    refusal = compiler("--check", str(twin), expected=(1, 2))
-    (out / "omega-refusal.log").write_text(refusal, encoding="utf-8")
-    if not ("cannot prove ensures contract for exit from and_comm" in refusal
-            and "x && y == y || x" in refusal):
-        raise RuntimeError(f"Expected an unproved contract for AND vs OR.\n{refusal}")
-    print("Omega left the AND-versus-OR guarantee unproved.", flush=True)
-
     replay = run(["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
-                  "--", artifact], cwd=COMPILER, env=env)
+                  "--", port.name, artifact], cwd=COMPILER, env=env)
     (out / "omega-replay.log").write_text(replay, encoding="utf-8")
-    print(replay.strip())
+    print(f"{port.name} passed Lean verification, Omega compilation, saved-proof replay, "
+          f"and its negative controls. Evidence: {out}", flush=True)
+
+
+def verify():
+    lean, version = lean_toolchain()
+    omega = prepare_compiler()
+    output_base = ROOT / ".out"
+    output_base.mkdir(exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="verification-", dir=output_base))
+    for port in PORTS:
+        directory = out / port.name
+        directory.mkdir()
+        verify_port(port, lean, version, omega, directory)
+
+    # These artifacts have the same three Boolean inputs. The supplied proof
+    # must still match the theorem the receiver was asked to verify.
+    mismatch = run(
+        ["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
+         "--", "Eq.trans.Bool", out / "Bool.and_assoc" / "theorem.psi"],
+        cwd=COMPILER, expected=(1,),
+    )
+    (out / "cross-theorem-refusal.log").write_text(mismatch, encoding="utf-8")
+    if "unexpected theorem contract" not in mismatch:
+        raise RuntimeError(f"Expected the receiver to reject the unrelated certificate.\n{mismatch}")
+    print("Receiver refused the associativity artifact supplied for equality transitivity.", flush=True)
 
 
 if __name__ == "__main__":

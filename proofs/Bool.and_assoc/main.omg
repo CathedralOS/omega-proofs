@@ -1,0 +1,14 @@
+use law.omg as law;
+
+data Associativity = machine(x: bool, y: bool, z: bool)
+    ensures ((x && y) && z) == (x && (y && z));
+
+machine use_law<Law: Associativity>(x: bool, y: bool, z: bool)
+ensures ((x && y) && z) == (x && (y && z))
+{
+    Law(x, y, z);
+}
+
+machine main() {
+    use_law::<|law|::and_assoc>(true, false, true);
+}

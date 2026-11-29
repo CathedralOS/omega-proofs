@@ -1,0 +1,4 @@
+public machine and_assoc(x: bool, y: bool, z: bool)
+ensures ((x && y) && z) == (x && (y && z))
+{
+}
