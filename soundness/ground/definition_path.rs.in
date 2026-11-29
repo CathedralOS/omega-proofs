@@ -1,0 +1,51 @@
+// A reference in a definition body adds two ordinary edges to the same
+// closure path the receiver's grant walk uses.
+proof fn follow_empty_definition(j:Judgment,i:u32,p:Seq<Syntax>)->(end:u32)
+    requires syntax_path(j,p),p.len()>0,p.last()==Syntax::Decl(i),(i as int)<j.signature.len(),
+        super::atomic_prefix_formed(j.signature,j.signature.len() as int),
+        j.signature[i as int].arity==0,super::atom_of(j.signature[i as int].ty)==Some(super::Atom::Empty),
+    ensures end<=i,(end as int)<j.signature.len(),j.signature[end as int].arity==0,
+        super::atom_of(j.signature[end as int].ty)==Some(super::Atom::Empty),
+        j.signature[end as int].kind is Ordinary,j.signature[end as int].body.is_none(),
+        super::body_origin(j.signature,i)==Some(end),named(j,end),dependencies(j).contains(end),
+    decreases i,
+{
+    let sig=j.signature;
+    let d=sig[i as int];
+    assert(super::atomic_row_formed(sig.take(i as int),d));
+    if let Some(t)=d.body {
+        if let Some(v)=super::atom_of(t) {
+            assert(super::proves_atom(v,super::Atom::Empty));
+            match v {super::Atom::Two|super::Atom::TwoZero|super::Atom::TwoOne|super::Atom::Empty|super::Atom::Universe(_,_)=>{}}
+            assert(false);
+        }
+        let next=super::name_of(t).unwrap();
+        assert(super::named_derivation(sig.take(i as int),t,d.ty));
+        assert(next<i);assert(sig.take(i as int)[next as int]==sig[next as int]);
+        let via=p.push(Syntax::Term(t));
+        assert(via.drop_last() =~= p);assert(syntax_path(j,via));
+        let path=via.push(Syntax::Decl(next));
+        assert(path.drop_last() =~= via);assert(syntax_path(j,path));
+        follow_empty_definition(j,next,path)
+    } else {
+        assert(named(j,i));
+        let ids=Seq::new(sig.len(),|k:int|k as u32);
+        assert(ids[i as int]==i);assert(ids.contains(i));
+        i
+    }
+}
+
+pub(super) proof fn empty_source(j:Judgment,i:u32)->(end:u32)
+    requires super::name_of(j.term)==Some(i),(i as int)<j.signature.len(),
+        super::atomic_prefix_formed(j.signature,j.signature.len() as int),
+        j.signature[i as int].arity==0,super::atom_of(j.signature[i as int].ty)==Some(super::Atom::Empty),
+    ensures end<=i,(end as int)<j.signature.len(),j.signature[end as int].kind is Ordinary,
+        j.signature[end as int].body.is_none(),j.signature[end as int].arity==0,
+        super::atom_of(j.signature[end as int].ty)==Some(super::Atom::Empty),
+        super::body_origin(j.signature,i)==Some(end),dependencies(j).contains(end),
+{
+    let p=seq![Syntax::Term(j.term),Syntax::Decl(i)];
+    assert(p.drop_last() =~= seq![Syntax::Term(j.term)]);
+    assert(syntax_path(j,p.drop_last()));assert(syntax_path(j,p));
+    follow_empty_definition(j,i,p)
+}

@@ -1,0 +1,40 @@
+spec fn literal_bodies(sig:Seq<DeclView>)->bool {
+    forall|k:int| 0<=k<sig.len() ==> match (#[trigger] sig[k]).body {Some(t)=>atom_of(t).is_some(),None=>true}
+}
+spec fn atomic_signature(sig:Seq<DeclView>)->bool {
+    ordinary_value_signature(sig) && literal_bodies(sig)
+}
+
+// Return the actual terminal declaration in the strictly descending chain.
+spec fn body_origin(sig:Seq<DeclView>,i:u32)->Option<u32> decreases i {
+    if i as int>=sig.len() {None} else {
+        match sig[i as int].body {
+            None=>Some(i),
+            Some(t)=>match name_of(t) {Some(k) if k<i=>body_origin(sig,k),_=>None},
+        }
+    }
+}
+
+proof fn keep_selected_prefix(a:&Arena,b:&Arena,rows:Seq<Declaration>)
+    requires b.keeps(a),ordinary_value_signature(signatures(a,rows)),
+    ensures signatures(a,rows)==signatures(b,rows)
+{
+    assert forall|k:int| 0<=k<rows.len() implies
+        #[trigger] signatures(a,rows)[k]==signatures(b,rows)[k] by {
+        assert(signatures(a,rows)[k]==declaration(rows[k],|h:H|tree_at(a,h)));
+        same_atomic_row(a,b,rows[k]);
+    }
+    assert(signatures(a,rows) =~= signatures(b,rows));
+}
+proof fn selected_prefix(a:&Arena,rows:Seq<Declaration>,n:int)
+    requires 0<=n<=rows.len(),ordinary_value_signature(signatures(a,rows)),
+    ensures signatures(a,rows.take(n))==signatures(a,rows).take(n),ordinary_value_signature(signatures(a,rows.take(n)))
+{
+    let full=signatures(a,rows);
+    let part=signatures(a,rows.take(n));
+    assert forall|k:int| 0<=k<n implies #[trigger] part[k]==full[k] by {
+        assert(rows.take(n)[k]==rows[k]);
+    }
+    assert(part =~= full.take(n));
+    assert forall|k:int| 0<=k<n implies atomic_row(#[trigger] part[k]) by {assert(atomic_row(full[k]));}
+}
