@@ -14,3 +14,13 @@ example {α : Type u} {β : Type v} {γ : Type w} :
     (∀ (h : β → γ) (g : α → β) (x : Option α),
       (x.map g).map h = x.map (h ∘ g)) :=
   ⟨fun law h g x => law x g h, fun law x g h => law h g x⟩
+
+-- https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Option/Basic.lean#L55-L56
+theorem OmegaProofs.optionMapNone {α : Type u} {β : Type v} (f : α → β) :
+    (none : Option α).map f = none := Option.map_none f
+
+theorem OmegaProofs.optionMapSome {α : Type u} {β : Type v} (a : α) (f : α → β) :
+    (some a).map f = some (f a) := Option.map_some a f
+
+#print axioms OmegaProofs.optionMapNone
+#print axioms OmegaProofs.optionMapSome

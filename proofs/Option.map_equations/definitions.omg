@@ -1,0 +1,13 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Option<T> { case None; case Some(value: T); }
+
+public let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, x: Option<A>): Option<B> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> Option::Some { value: f(value) }
+    };
+
+public let none<u: |proof|::Level, A: |proof|::Type<u>>(): Option<A> = Option::None;
+
+public let some<u: |proof|::Level, A: |proof|::Type<u>>(a: A): Option<A> = Option::Some { value: a };
