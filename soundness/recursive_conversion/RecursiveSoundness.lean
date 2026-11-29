@@ -21,6 +21,8 @@ def judgeAt {Γ : Ctx n} (formed : Formed u Γ) (steps inferDepth depth : Nat) (
   | some (.inr (left,tr)) =>
     let evidence : Option (PLift (Same u Γ a b T)) := if direct : tr.direct then
       some ⟨tr.direct_sound direct formed ta tb⟩
+    else if shape : tr.spineTelescope.isSome then
+      some ⟨tr.spine_sound formed ta tb (Option.some_get shape).symm⟩
     else match tr.analyze.covered with
       | some proof => some ⟨tr.sound formed ta tb (proof.down formed)⟩
       | none => replayApplications formed steps inferDepth fuel tr ta tb
@@ -35,13 +37,13 @@ theorem judgeAt_unequal {Γ : Ctx n} (formed : Formed u Γ) (ta : Derives u Γ a
   unfold judgeAt
   split <;> simp_all
 
-theorem judgeAt_proved_through_two (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
-    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) (limit : depth ≤ 2) :
+private theorem proved_from_trace (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left))
+    (covered : (run_trace formed ok).direct = true ∨ (run_trace formed ok).spineTelescope.isSome)
+    (equal : Same u Γ a b T) :
     judgeAt formed steps inferDepth depth a b T fuel ta tb =
-      .proved left ⟨ok,run_sound_through_two formed ta tb ok limit⟩ := by
+      .proved left ⟨ok,equal⟩ := by
   have selected := accepted_generated formed ok
-  have h := run_height formed ok
-  have direct := (run_trace formed ok).direct_through_one (by omega)
   unfold judgeAt
   split
   · rename_i obs; simp [acceptedTrace,obs] at selected
@@ -50,9 +52,27 @@ theorem judgeAt_proved_through_two (formed : Formed u Γ) (ta : Derives u Γ a T
     have pair : result = left ∧ tr = run_trace formed ok := by
       simpa [acceptedTrace,obs] using selected
     obtain ⟨rfl,rfl⟩ := pair
-    simp [direct]
+    obtain direct | spine := covered
+    · simp [direct]
+    · by_cases direct : (run_trace formed ok).direct = true <;> simp [direct,spine]
+
+theorem judgeAt_proved_through_two (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) (limit : depth ≤ 2) :
+    judgeAt formed steps inferDepth depth a b T fuel ta tb =
+      .proved left ⟨ok,run_sound_through_two formed ta tb ok limit⟩ := by
+  have h := run_height formed ok
+  exact proved_from_trace formed ta tb ok (.inl ((run_trace formed ok).direct_through_one (by omega)))
+    (run_sound_through_two formed ta tb ok limit)
+
+theorem judgeAt_proved_on_spine (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left))
+    (shape : (run_trace formed ok).spineTelescope = some tip) :
+    judgeAt formed steps inferDepth depth a b T fuel ta tb =
+      .proved left ⟨ok,(run_trace formed ok).spine_sound formed ta tb shape⟩ :=
+  proved_from_trace formed ta tb ok (.inr (by simp [shape])) ((run_trace formed ok).spine_sound formed ta tb shape)
 
 #print axioms judgeAt
 #print axioms judgeAt_unequal
 #print axioms judgeAt_proved_through_two
+#print axioms judgeAt_proved_on_spine
 end Omega.FormationTyping.RecursiveDecision

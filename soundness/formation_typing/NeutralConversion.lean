@@ -37,6 +37,43 @@ private def argument (u limit steps depth rounds : Nat) (Γ : Ctx n) (x y L R : 
     | none => none
     | some left => some ⟨left,fun formed _ _ _ _ => .known (FunctionEta.public_sound formed h).2⟩
 
+-- The two applications retain their independently assigned types. Equality
+-- of the next arguments extends the same dependent substitution on both sides.
+def Cursor.advanceAt {Γ : Ctx n} (c : Cursor u Γ f g) (A : Tm c.arity) (B : Tm (c.arity+1)) (last : Nat)
+    (reduce : Equal c.family (.pi A B))
+    (formedPi : Formed u c.telescope → Sorted u c.telescope c.family → Sorted u c.telescope (.pi A B))
+    (compare : Formed u Γ → Formed u c.telescope → Environment u c.telescope Γ c.lhs c.rhs → Sorted u c.telescope A →
+      Derives u Γ f (sub c.lhs (.pi A B)) → Derives u Γ x (sub c.lhs A) →
+      Derives u Γ y (sub c.rhs A) → Same u Γ x y (sub c.lhs A)) :
+    Cursor u Γ (.app f x) (.app g y) :=
+  ⟨c.arity+1,.ext c.telescope A,push x c.lhs,push y c.rhs,B,last,by
+    intro formed left right
+    obtain ⟨lt,lapp⟩ := left
+    obtain ⟨rt,rapp⟩ := right
+    obtain ⟨tel,env,sorted,lf,rf,functions⟩ := c.sound formed (app_function_typable lapp) (app_function_typable rapp)
+    obtain ⟨_,_,piSort⟩ := formedPi tel sorted
+    obtain ⟨⟨_,_,domain⟩,⟨kb,j,cod⟩⟩ := pi_parts piSort
+    have leftPi := Declarative.substitute piSort c.lhs Γ env.left
+    have rightPi := Declarative.substitute piSort c.rhs Γ env.right
+    have leftFn := Derives.convert lf (reduce.subst c.lhs) leftPi
+    have rightFn := Derives.convert rf (reduce.subst c.rhs) rightPi
+    have fn := Judgment.atType functions (reduce.subst c.lhs) leftPi
+    have tx := (application_parts formed lapp leftFn).1
+    have ty := (application_parts formed rapp rightFn).1
+    have args := compare formed tel env ⟨_,_,domain⟩ leftFn tx ty
+    have more := Coherence.extend tel env domain tx ty args
+    have lhs := Derives.app leftFn tx
+    have rhs := Derives.app rightFn ty
+    change Derives u Γ _ (plug x (sub (upS c.lhs) B)) at lhs
+    change Derives u Γ _ (plug y (sub (upS c.rhs) B)) at rhs
+    rw [instantiate] at lhs rhs
+    have resultSort := Declarative.substitute cod _ Γ more.left
+    have rightAtLeft := Judgment.convert (.base rhs) (.symm (more.terms cod)) resultSort
+    refine ⟨.ext tel domain,more,⟨kb,j,cod⟩,lhs,rhs,?_⟩
+    change Same u Γ _ _ (sub (push x c.lhs) B)
+    rw [← instantiate] at lhs rightAtLeft ⊢
+    exact .app fn args (.base lhs) rightAtLeft⟩
+
 def advanceWith (u steps depth : Nat) (Γ : Ctx n) (f g x y : Tm n)
     (c : Cursor u Γ f g)
     (compareArg : (L R : Tm n) → (k : Kind) → (l : Level) → Nat →
@@ -47,35 +84,11 @@ def advanceWith (u steps depth : Nat) (Γ : Ctx n) (f g x y : Tm n)
     | none => none
     | some (k,l,next) => do
       let ⟨last,compare⟩ ← compareArg (sub c.lhs A) (sub c.rhs A) k l next
-      return ⟨c.arity+1,.ext c.telescope A,push x c.lhs,push y c.rhs,B,last,by
-        intro formed left right
-        obtain ⟨lt,lapp⟩ := left
-        obtain ⟨rt,rapp⟩ := right
-        obtain ⟨tel,env,⟨_,_,sorted⟩,lf,rf,functions⟩ := c.sound formed (app_function_typable lapp) (app_function_typable rapp)
-        have piSort := head_preserves tel sorted expose
-        obtain ⟨_,⟨kb,j,cod⟩⟩ := pi_parts piSort
-        have domain := (sort_correct (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ tel) ds).1
-        have reduce := Equal.beta (ParamAgreement.run_compatible expose)
-        have leftPi := Declarative.substitute piSort c.lhs Γ env.left
-        have rightPi := Declarative.substitute piSort c.rhs Γ env.right
-        have leftFn := Derives.convert lf (reduce.subst c.lhs) leftPi
-        have rightFn := Derives.convert rf (reduce.subst c.rhs) rightPi
-        have fn := Judgment.atType functions (reduce.subst c.lhs) leftPi
-        have tx := (application_parts formed lapp leftFn).1
-        have ty := (application_parts formed rapp rightFn).1
-        have args := compare formed tx ty (Declarative.substitute domain _ Γ env.left) (env.terms domain)
-        have more := Coherence.extend tel env domain tx ty args
-        have lhs := Derives.app leftFn tx
-        have rhs := Derives.app rightFn ty
-        change Derives u Γ _ (plug x (sub (upS c.lhs) B)) at lhs
-        change Derives u Γ _ (plug y (sub (upS c.rhs) B)) at rhs
-        rw [instantiate] at lhs rhs
-        have resultSort := Declarative.substitute cod _ Γ more.left
-        have rightAtLeft := Judgment.convert (.base rhs) (.symm (more.terms cod)) resultSort
-        refine ⟨.ext tel domain,more,⟨kb,j,cod⟩,lhs,rhs,?_⟩
-        change Same u Γ _ _ (sub (push x c.lhs) B)
-        rw [← instantiate] at lhs rightAtLeft ⊢
-        exact .app fn args (.base lhs) rightAtLeft⟩
+      return c.advanceAt A B last (.beta (ParamAgreement.run_compatible expose))
+        (fun tel ⟨k,l,s⟩ => ⟨k,l,head_preserves tel s expose⟩)
+        (fun formed tel env _ _ tx ty => by
+          have dom := (sort_correct (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ tel) ds).1
+          exact compare formed tx ty (Declarative.substitute dom _ Γ env.left) (env.terms dom))
   | _ => none
 
 private def spine (u limit steps depth rounds : Nat) (Γ : Ctx n) :

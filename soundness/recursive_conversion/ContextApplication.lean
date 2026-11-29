@@ -41,6 +41,79 @@ private def traceBeta (tr : Trace u Γ x y Q) : Option (PLift (ParamAgreement.Be
     return ⟨.app f a⟩
   | _ => none
 
+-- Rust inferred the left function before comparing the arguments. Its
+-- normalized Pi and the telescope's instantiated Pi describe the same
+-- function, so their domains agree even when they differ in syntax.
+private def recordedArgument (tr : Trace u Γ x y Q) : Option (PLift
+    (∀ {L R k l}, Equal L Q → Derives u Γ L (.univ k l) → Same u Γ L R (.univ k l) →
+      Derives u Γ x L → Derives u Γ y R → Same u Γ x y L)) :=
+  match tr with
+  | .strict sorted => some ⟨fun align dom sides x y =>
+    .atType (.strict sorted (.base (.convert x align sorted))
+      (.coreConvert (.convert (.base y) (.symm sides) dom) align sorted)) align.symm dom⟩
+  | other => (traceBeta other).map fun ⟨eq⟩ => ⟨fun _ dom sides x y =>
+    .betaEq (.base x) (.convert (.base y) (.symm sides) dom) eq⟩
+
+-- Recognize the portion of the original trace for which argument equality
+-- survives transport to its native domain. The check reads constructors only.
+private def Trace.betaArgument : Trace u Γ x y Q → Bool
+  | .identical _ | .variable _ => true
+  | .heads _ _ child => child.betaArgument
+  | .application _ _ args fns => args.betaArgument && fns.betaArgument
+  | _ => false
+
+def Trace.recordedArgument : Trace u Γ x y Q → Bool
+  | .strict _ => true
+  | other => other.betaArgument
+
+private theorem betaArgument_present (t : Trace u Γ x y Q) (h : t.betaArgument = true) :
+    (traceBeta t).isSome := by
+  induction t with
+  | strict | etaLeft | etaRight | bothLambda => contradiction
+  | identical | «variable» => rfl
+  | heads _ _ _ ih => simpa [traceBeta] using ih h
+  | application _ _ args fns a f =>
+    obtain ⟨ha,hf⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨va,ea⟩ := Option.isSome_iff_exists.mp (a ha)
+    obtain ⟨vf,ef⟩ := Option.isSome_iff_exists.mp (f hf)
+    simp [traceBeta,ea,ef]
+
+private theorem recordedArgument_present (t : Trace u Γ x y Q) (h : t.recordedArgument = true) :
+    (recordedArgument t).isSome := by
+  cases t with
+  | strict => rfl
+  | identical | «variable» => rfl
+  | heads | application => simpa [recordedArgument] using betaArgument_present _ h
+  | etaLeft | etaRight | bothLambda => contradiction
+
+def recordedApplication {Γ : Ctx n} (c : Cursor u Γ f g) (fn : Derives u Γ f F)
+    (expose : Head.run fuel F [] = some (.pi Q C,left)) (tr : Trace u Γ x y Q) :
+    Option (Cursor u Γ (.app f x) (.app g y)) := do
+  let ⟨arg⟩ ← recordedArgument tr
+  match schema : c.family with
+  | .pi A B =>
+    return c.advanceAt A B c.fuel (schema ▸ .beta .refl)
+      (fun _ valid => schema ▸ valid) (fun formed _ env ⟨_,_,dom⟩ typed tx ty => by
+        have align := (PiEquality.pi_injective (type_unique typed (at_exposed_type formed fn expose))).1
+        exact arg align (Declarative.substitute dom _ Γ env.left) (env.terms dom) tx ty)
+  | _ => none
+
+abbrev Telescope := (m : Nat) × Tm m
+
+def cursorTelescope (c : Cursor u Γ f g) : Telescope := ⟨c.arity,c.family⟩
+
+theorem recordedApplication_advances (c : Cursor u Γ f g) (fn : Derives u Γ f F)
+    (expose : Head.run fuel F [] = some (.pi Q C,left)) (tr : Trace u Γ x y Q)
+    (shape : cursorTelescope c = ⟨m,.pi A B⟩) (eligible : tr.recordedArgument = true) :
+    ∃ next, recordedApplication c fn expose tr = some next ∧ cursorTelescope next = ⟨m+1,B⟩ := by
+  obtain ⟨ev,found⟩ := Option.isSome_iff_exists.mp (recordedArgument_present tr eligible)
+  cases c with
+  | mk arity telescope lhs rhs family budget sound =>
+    simp only [cursorTelescope,Sigma.mk.injEq] at shape
+    obtain ⟨rfl,types⟩ := shape
+    cases eq_of_heq types
+    simp [recordedApplication,found,Cursor.advanceAt,cursorTelescope]
+
 private def atArgument (steps : Nat) (L : Tm n) (tr : Trace u Γ x y Q) (fuel : Nat) :
     Option { _rest : Nat // ∀ {k l}, Derives u Γ L (.univ k l) →
       Has u Γ x L → Has u Γ y L → Same u Γ x y L } :=
@@ -151,4 +224,5 @@ def contextualApplication {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat
   | _ => none
 
 #print axioms contextualApplication
+#print axioms recordedApplication_advances
 end Omega.FormationTyping.RecursiveDecision

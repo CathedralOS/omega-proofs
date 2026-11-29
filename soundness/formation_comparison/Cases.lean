@@ -369,6 +369,8 @@ private def checkTrace (Δ : Ctx n) (a b : Tm n)
   let some (_,tr) := RecursiveDecision.acceptedTrace formed 32 32 32 a b U 256
     | throw (IO.userError "source comparison returned no strict-fiber trace")
   unless tr.analyze.covered.isNone do throw (IO.userError "expected distinct dependent domains")
+  unless !tr.direct && tr.spineTelescope.isSome do
+    throw (IO.userError "the two strict arguments must advance the original dependent telescope")
   let typed := ConversionDecision.ordinary_engine_sound 32 0 32
   unless (RecursiveDecision.replayApplications formed 32 32 256 tr
       (typed Δ a 256 formed ta).1 (typed Δ b 256 formed tb).1).isSome do

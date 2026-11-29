@@ -432,6 +432,7 @@ REPORTS = {
         "",
         "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +Contextual.Judgment.weakenTyping +Contextual.Judgment.weakenConversion +Contextual.Judgment.fresh +Contextual.Judgment.typedEta",
     ),
+    "BinderTransport": ("BinderTransport.", "+native_identity_domain +contextual_identity +strict_fiber_binder"),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
@@ -445,9 +446,9 @@ REPORTS = {
         "RecursiveDecision.",
         "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound +strictApplication +Trace.direct_sound *run_sound_through_two",
     ),
-    "ContextApplication": ("RecursiveDecision.", "*contextualApplication"),
-    "TraceReplay": ("RecursiveDecision.", "*replayApplications"),
-    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two"),
+    "ContextApplication": ("RecursiveDecision.", "*contextualApplication +recordedApplication_advances"),
+    "TraceReplay": ("RecursiveDecision.", "*replayApplications +Trace.spine_sound"),
+    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -694,6 +695,15 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             generated["TraceAnalysis"], "(limit : depth ≤ 2)", "(limit : depth ≤ 3)"
         ),
         "RecursiveDecision.run_sound_through_two",
+    )
+    run(
+        "KeepOldDomainAfterApplying",
+        replace(
+            generated["TraceReplay"],
+            "let ⟨m,.pi _ body⟩ ← fns.spineTelescope | none",
+            "let ⟨m,.pi dom _⟩ ← fns.spineTelescope | none\n    let body := wk dom",
+        ),
+        "RecursiveDecision.Trace.spine_sound",
     )
     run(
         "SpecializeAtLeftTypeAlone",

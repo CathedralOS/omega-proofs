@@ -43,6 +43,62 @@ private def headCursor (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.run m
     have rb := Derives.convert tb (type_unique hr nj) sr
     exact ⟨tel,env,⟨k,l,sort⟩,la,rb,fromHeads lh rh ctx la rb sl (env.terms sort) eq⟩⟩
 
+-- Start at a shared variable or identical function. Each application
+-- consumes one Pi in its original telescope, retaining the still-dependent
+-- codomain. Arguments read only their recorded comparison constructors.
+def Trace.spineTelescope {n} {Γ : Ctx n} {a b Q : Tm n} : Trace u Γ a b Q → Option Telescope
+  | .identical _ | .variable _ => some ⟨n,Q⟩
+  | .heads _ _ child => child.spineTelescope
+  | .application _ _ args fns => do
+    let ⟨m,.pi _ body⟩ ← fns.spineTelescope | none
+    if args.recordedArgument then some ⟨m+1,body⟩ else none
+  | _ => none
+
+private theorem same_cursor {Γ : Ctx n} {a b : Tm n} (e : a = b) (typed : Derives u Γ a Q) :
+    ∃ c : Cursor u Γ a b, cursorTelescope c = ⟨n,Q⟩ := by
+  subst b
+  refine ⟨⟨n,Γ,Tm.var,Tm.var,Q,0,?_⟩,rfl⟩
+  intro formed _ _
+  simp only [sub_vars]
+  exact ⟨formed,Coherence.identity _,regularity formed typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
+
+private theorem Trace.spine_cursor (t : Trace u Γ a b Q) (formed : Formed u Γ)
+    (typed : Derives u Γ a Q) (selected : t.spineTelescope = some tip) :
+    ∃ c : Cursor u Γ a b, cursorTelescope c = tip := by
+  induction t generalizing tip with
+  | strict | bothLambda | etaLeft | etaRight => contradiction
+  | identical e =>
+    obtain rfl := Option.some.inj selected
+    exact same_cursor e typed
+  | «variable» e =>
+    obtain rfl := Option.some.inj selected
+    exact same_cursor (congrArg Tm.var e) typed
+  | heads l r _ ih =>
+    obtain ⟨c,tip⟩ := ih formed (head_preserves formed typed l) selected
+    exact ⟨headCursor l r c,tip⟩
+  | @application _ Γ f F fuel left A B x y g T fn expose args fns _ ih =>
+    cases got : fns.spineTelescope with
+    | none => simp [Trace.spineTelescope,got] at selected
+    | some pair =>
+      obtain ⟨m,family⟩ := pair
+      cases family with
+      | var | univ | app | lam => simp [Trace.spineTelescope,got] at selected
+      | pi D E =>
+        by_cases accepted : args.recordedArgument = true
+        · obtain rfl : (⟨m+1,E⟩ : Telescope) = tip := by simpa [Trace.spineTelescope,got,accepted] using selected
+          obtain ⟨c,old⟩ := ih formed fn got
+          obtain ⟨next,_,h⟩ := recordedApplication_advances c fn expose args old accepted
+          exact ⟨next,h⟩
+        · simp [Trace.spineTelescope,got,accepted] at selected
+
+theorem Trace.spine_sound (t : Trace u Γ a b Q) (formed : Formed u Γ)
+    (ta : Derives u Γ a Q) (tb : Derives u Γ b Q) (selected : t.spineTelescope = some tip) :
+    Same u Γ a b Q := by
+  obtain ⟨c,_⟩ := t.spine_cursor formed ta selected
+  obtain ⟨_,_,_,left,_,eq⟩ := c.sound formed ⟨_,ta⟩ ⟨_,tb⟩
+  obtain ⟨_,_,sort⟩ := regularity formed ta
+  exact .atType eq (type_unique left ta) sort
+
 -- An earlier argument can supply the very function type that a later
 -- application needs to expose. Once both intermediate results have a common
 -- native type, keep its instantiated form in the ambient context.
@@ -231,11 +287,13 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
     binderArguments base
       (nativeArguments .body .body steps _ domain (nativeBodies ext steps depth child))
       (contextualArguments .body .body steps sorted expose (fun budget => child.bodyAt _ budget))
-  | @Trace.application _ _ _ f F _ _ _ _ x y g _ fn _ args fns =>
+  | @Trace.application _ _ _ f F _ _ _ _ x y g _ fn expose args fns =>
     let functions := replay formed steps depth fns
     let arguments := replay formed steps depth args
     let result := fun budget => do
       let c ← functions.cursor F fn budget
+      if let some next := recordedApplication c fn expose args then
+        return specialize steps next
       let next ← advanceWith u steps depth Γ f g x y c (fun L R _ _ budget =>
         (arguments.argument L R budget).map fun ev => ⟨ev.val,ev.property⟩)
       return specialize steps next
@@ -258,4 +316,5 @@ def replayApplications (formed : Formed u Γ) (steps depth budget : Nat) (tr : T
     exact rule formed ta tb sort (.known (.core sort sort (.beta .refl)))⟩
 
 #print axioms replayApplications
+#print axioms Trace.spine_sound
 end Omega.FormationTyping.RecursiveDecision
