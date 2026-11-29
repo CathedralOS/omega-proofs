@@ -96,6 +96,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimeSortCallback",
             "RuntimeGrantPaths",
             "ApplicationMap",
+            "BetaReadback",
             "ApplicationWrites",
             "Table",
             "Framing",

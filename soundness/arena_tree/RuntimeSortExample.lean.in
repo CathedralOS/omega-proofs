@@ -6,26 +6,22 @@ private def compareRows (a b : Key) := do
   let ds ← projectDeclarations v sortDeclarations
   return Root.equalRows v ds ⟨a,b,@@SORT_DOMAIN@@⟩
 
-private def sortOps : HeadMachine.Operations Nat where
-  instantiateEmpty b calls := (if b = @@SORT_BETA@@ then some b else none,calls+1)
-  substitute b x calls :=
-    if b = @@SORT_BODY@@ ∧ x = @@SORT_ARGUMENT@@ then some (@@SORT_HEAD@@,calls+1) else none
-  insertApply _ _ _ := none
+private def sortEvent (calls : Nat) : Option (BetaReadback.Event × Nat) :=
+  some (⟨@@SORT_BODY@@,@@SORT_ARGUMENT@@,@@SORT_HEAD@@⟩,calls+1)
+
+private def sortOps : HeadMachine.Operations Nat :=
+  BetaReadback.operations
+    (fun b calls => (if b = @@SORT_BETA@@ then some b else none,calls+1))
+    sortEvent (fun _ _ _ => none)
 
 private theorem sortPrimitives : HeadMachine.PrimitiveReads sortRead sortOps := by
-  constructor
+  apply BetaReadback.primitives
   · intro b s h last ok
-    by_cases eq : b = @@SORT_BETA@@ <;> simp_all [sortOps]
-  · intro b x s h last ok
-    by_cases operands : b = @@SORT_BODY@@ ∧ x = @@SORT_ARGUMENT@@
-    · obtain ⟨rfl,rfl⟩ := operands
-      simp [sortOps] at ok
-      obtain ⟨rfl,rfl⟩ := ok
-      intro t a body arg
-      cases unique_read body (Reads.var (by rfl) : Reads sortRead @@SORT_BODY@@ (.var 0))
-      cases unique_read arg (Reads.univ (by rfl) : Reads sortRead @@SORT_ARGUMENT@@ (.univ @@SORT_LEVEL@@))
-      exact .univ rfl
-    · simp [sortOps,operands] at ok
+    by_cases eq : b = @@SORT_BETA@@ <;> simp_all
+  · intro s e next event
+    cases event
+    apply BetaReadback.Event.at_session (B:=.var 0) (x:=.univ @@SORT_LEVEL@@)
+    decide
   · intro f x s h last ok
     cases ok
 

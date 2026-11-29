@@ -1,0 +1,119 @@
+import RuntimeHeadMachine
+
+namespace Omega.Strengthening.Runtime.BetaReadback
+open ArenaGrants StoredGraph
+
+-- This recursion is generated from the physical ordinary-row interpretation.
+-- The reader returns none both for a missing handle and for an unsupported row.
+def follows (read : Reader) (h : Key) : Tree → Bool
+@@FOLLOWS@@
+
+theorem follows_iff {read : Reader} {h : Key} {t : Tree} :
+    follows read h t = true ↔ Reads read h t := by
+  constructor
+  · intro ok
+    induction t generalizing h with
+    | var i | const i | univ i =>
+      simp only [follows] at ok
+      split at ok <;> simp_all <;> first | exact .var ‹_› | exact .const ‹_› | exact .univ ‹_›
+    | pi A B ih jh | lam A B ih jh | app A B ih jh =>
+      simp only [follows] at ok
+      split at ok <;> simp_all <;>
+        first | exact .pi ‹_› (ih ok.1) (jh ok.2)
+              | exact .lam ‹_› (ih ok.1) (jh ok.2)
+              | exact .app ‹_› (ih ok.1) (jh ok.2)
+  · intro ok
+    induction ok <;> simp_all [follows]
+
+def Keeps (earlier later : Reader) :=
+  ∀ h row, earlier h = some row → later h = some row
+
+theorem rows_kept {old new : List (Key × TermRow Key)} (pre : new.take old.length = old) :
+    Keeps (fun k => old.lookup k) (fun k => new.lookup k) := by
+  intro k row h
+  rw [← List.take_append_drop old.length new, pre]
+  simp [List.lookup_append, h]
+
+private theorem retain (keep : Keeps earlier later) (typed : Reads earlier h t) : Reads later h t := by
+  induction typed with
+  | var r => exact .var (keep _ _ r)
+  | const r => exact .const (keep _ _ r)
+  | univ r => exact .univ (keep _ _ r)
+  | pi r _ _ i j => exact .pi (keep _ _ r) i j
+  | lam r _ _ i j => exact .lam (keep _ _ r) i j
+  | app r _ _ i j => exact .app (keep _ _ r) i j
+
+-- Each operand is observed once in the writing heap and the result once in
+-- the returned heap. No scoped syntax or typing judgment is needed for the writer.
+def checked (before after : Reader) (body arg out : Key) (B x : Tree) : Bool :=
+  follows before body B && follows before arg x && follows after out (replace 0 x B)
+
+-- An inserting arena preserves older generational keys. A later session read
+-- may therefore interpret a beta result that another allocation has followed.
+theorem physical_replace {before after session : Reader} (inputs : Keeps before session) (output : Keeps after session)
+    (event : checked before after body arg out B x = true) : PhysicalReplace session body arg out := by
+  simp only [checked, Bool.and_eq_true] at event
+  have oldBody := retain inputs (follows_iff.mp event.1.1)
+  have oldArg := retain inputs (follows_iff.mp event.1.2)
+  intro held actual src argRead
+  cases unique_read src oldBody
+  cases unique_read argRead oldArg
+  exact retain output (follows_iff.mp event.2)
+
+theorem at_session {read : Reader} (event : checked read read body arg out B x = true) : PhysicalReplace read body arg out :=
+  physical_replace (fun _ _ ok => ok) (fun _ _ ok => ok) event
+
+structure Event where
+  body : Key
+  argument : Key
+  result : Key
+
+-- Only the three physical keys are replayed. The proof may use different heaps
+-- at entry, return and session readback and uses the actual writer's observations.
+def Event.Valid (e : Event) (session : Reader) : Prop :=
+  ∃ entry returned B x, Keeps entry session ∧ Keeps returned session ∧
+    checked entry returned e.body e.argument e.result B x = true
+
+theorem Event.at_session {read : Reader} {e : Event}
+    (ok : checked read read e.body e.argument e.result B x = true) : e.Valid read :=
+  ⟨read,read,B,x,(fun _ _ h => h),(fun _ _ h => h),ok⟩
+
+def replay (events : σ → Option (Event × σ)) (b x : Key) (s : σ) : Option (Key × σ) := do
+  let (e, next) ← events s
+  if b = e.body ∧ x = e.argument then some (e.result, next) else none
+
+theorem replay_reads {read : Reader} {events : σ → Option (Event × σ)}
+    (valid : ∀ s e next, events s = some (e,next) → e.Valid read)
+    (run : replay events b x s = some (out,last)) : PhysicalReplace read b x out := by
+  cases logged : events s with
+  | none => simp [replay, logged] at run
+  | some pair =>
+    obtain ⟨e,next⟩ := pair
+    by_cases inputs : b = e.body ∧ x = e.argument
+    · obtain ⟨rfl,rfl⟩ := inputs
+      simp [replay, logged] at run
+      obtain ⟨rfl,rfl⟩ := run
+      obtain ⟨entry,returned,B,a,keptIn,keptOut,check⟩ := valid s e _ logged
+      exact physical_replace keptIn keptOut check
+    · simp [replay, logged, inputs] at run
+
+def operations (instantiate : Key → σ → Option Key × σ) (events : σ → Option (Event × σ))
+    (insert : Key → Key → σ → Option (Key × σ)) : HeadMachine.Operations σ :=
+  ⟨instantiate, replay events, insert⟩
+
+-- For any represented write history, the client supplies the physical writer's
+-- observations. The substitution part of PrimitiveReads is discharged here.
+theorem primitives {read : Reader} {instantiate : Key → σ → Option Key × σ}
+    {insert : Key → Key → σ → Option (Key × σ)} {events : σ → Option (Event × σ)}
+    (empty : ∀ {b s h next}, instantiate b s = (some h,next) → h = b)
+    (eventsOk : ∀ s e next, events s = some (e,next) → e.Valid read)
+    (inserted : ∀ {f x s h next}, insert f x s = some (h,next) → read h = some (.apply f x)) :
+    HeadMachine.PrimitiveReads read (operations (σ:=σ) instantiate events insert) :=
+  ⟨empty, replay_reads eventsOk, inserted⟩
+
+#print axioms follows_iff
+#print axioms physical_replace
+#print axioms at_session
+#print axioms replay_reads
+#print axioms primitives
+end Omega.Strengthening.Runtime.BetaReadback

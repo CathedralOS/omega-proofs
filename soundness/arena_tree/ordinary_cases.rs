@@ -318,7 +318,53 @@ fn sort_case() {
     );
 }
 
+fn open_beta_case() {
+    let mut arena = TermArena::new();
+    let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let zero = arena.insert(Term::Variable(0));
+    let one = arena.insert(Term::Variable(1));
+    let argument = arena.insert(Term::Apply {
+        function: zero,
+        argument: one,
+    });
+    let inside = arena.insert(Term::Apply {
+        function: one,
+        argument: zero,
+    });
+    let body = arena.insert(Term::Lambda {
+        domain: zero,
+        body: inside,
+    });
+    let lambda = arena.insert(Term::Lambda { domain: u, body });
+    let parent = arena.insert(Term::Apply {
+        function: lambda,
+        argument,
+    });
+    let mut before = Vec::new();
+    println!("physical case betabefore");
+    emit(&arena, parent, &mut before);
+    println!(
+        "physical roots {} {} {}",
+        key(body),
+        key(argument),
+        key(parent)
+    );
+    let result = mathematical_kernel::weak_head_normalize(
+        &mut arena,
+        &Default::default(),
+        parent,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    println!("physical case betaafter");
+    let mut after = Vec::new();
+    emit(&arena, parent, &mut after);
+    emit(&arena, result, &mut after);
+    println!("physical roots {}", key(result));
+}
+
 fn main() {
+    open_beta_case();
     root_checks();
     sort_case();
     declaration_case();
