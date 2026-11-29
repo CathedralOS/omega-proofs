@@ -1,0 +1,49 @@
+import RuntimeJudgment
+
+namespace Omega.Strengthening.Runtime.BinderProgram
+open ArenaGrants StoredGraph
+
+-- Inference owns a clone of the caller's bindings. Its arena, cache and budget
+-- effects remain shared between children, sort checks and the final allocation.
+structure Frame (n : Nat) (S : Type) where
+  bindings : List (Fin n)
+  world : S
+  deriving Repr
+
+structure Operations (n : Nat) (S E : Type) where
+  infer : List (Fin n) → Key → EStateM E S Key
+  expose : List (Fin n) → Key → Key → EStateM E S Nat
+  allocate : TermRow Key → S → Key × S
+
+abbrev M (n : Nat) (S E A : Type) := EStateM E (Frame n S) A
+
+def liftWorld (f : List (Fin n) → EStateM E S A) : M n S E A := fun st =>
+  match f st.bindings st.world with
+  | .ok a s => .ok a ⟨st.bindings,s⟩
+  | .error e s => .error e ⟨st.bindings,s⟩
+
+def child (ops : Operations n S E) (h : Key) : M n S E Key :=
+  liftWorld fun hs => ops.infer hs h
+def sort (ops : Operations n S E) (h x : Key) : M n S E Nat :=
+  liftWorld fun hs => ops.expose hs h x
+def insert (ops : Operations n S E) (row : TermRow Key) : M n S E Key :=
+  liftWorld fun _ s => let (k,next) := ops.allocate row s; .ok k next
+def depth : M n S E Nat := fun st => .ok st.bindings.length st
+def push (a : Fin n) : M n S E Unit := fun st => .ok () { st with bindings := st.bindings ++ [a] }
+def restore (length : Nat) : M n S E Unit := fun st => .ok () { st with bindings := st.bindings.take length }
+
+def pi (ids : List Key) (ops : Operations ids.length S E) (a : Fin ids.length) (b : Key) : M ids.length S E Key := do
+@@PI@@
+
+def lambda (ids : List Key) (ops : Operations ids.length S E) (a : Fin ids.length) (b : Key) : M ids.length S E Key := do
+@@LAMBDA@@
+
+-- Select only represented Pi and lambda rows. Other terms belong to other
+-- compiled rules. Failure inside a selected rule retains its local call state.
+def run (ids : List Key) (read : Reader) (ops : Operations ids.length S E) (h : Key)
+    (st : Frame ids.length S) : Option (EStateM.Result E (Frame ids.length S) Key) := do
+  match ← read h with
+  | .pi a b => return pi ids ops (← rank ids a) b st
+  | .lambda a b => return lambda ids ops (← rank ids a) b st
+  | _ => none
+end Omega.Strengthening.Runtime.BinderProgram

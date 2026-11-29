@@ -75,4 +75,6 @@ example : PhysicalTyping binderRead binderSig openCaller @@BINDER_LAMBDA@@ @@BIN
   exact lambda_write binderLive binderPacked
     (hs:=[parentIndex,annotation])
     (a:=littleIndex) (inside:=openChild) second third rfl (littleTyped _) lambdaSort body rfl
+@@BINDER_EXECUTION@@
+
 end

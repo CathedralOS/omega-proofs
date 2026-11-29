@@ -62,6 +62,14 @@ fn binder_writes() {
     // In (A : U4, z : A), the lambda body returns z. Its type mentions A,
     // which is two binders away once the lambda introduces its own parameter.
     let a = arena.insert(Term::Variable(0));
+    let bad_pi = arena.insert(Term::Pi {
+        domain: little,
+        codomain: a,
+    });
+    let refusal = infer_type(&mut arena, &caller, bad_pi, &mut Budget::new(1)).unwrap_err();
+    assert!(
+        matches!(refusal, CoreError::NotASort { term, actual_type } if term == a && actual_type == little)
+    );
     let body = arena.insert(Term::Variable(1));
     let lambda = arena.insert(Term::Lambda {
         domain: little,
@@ -92,6 +100,7 @@ fn binder_writes() {
         lambda,
         lambda_type,
         codomain,
+        bad_pi,
     ];
     for h in [u2, u3].into_iter().chain(roots) {
         emit(&arena, h, &mut seen);

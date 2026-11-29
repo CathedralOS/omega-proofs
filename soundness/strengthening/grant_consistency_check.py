@@ -98,6 +98,8 @@ def module_runner(lean, out, module_dirs):
             "SignatureInvocations",
             "OrdinaryInference",
             "PhysicalApplicationMiss",
+            "BinderProgram",
+            "BinderExecution",
             "RuntimePiComparison",
             "RuntimeHeadMachine",
             "RuntimeHeadBound",
