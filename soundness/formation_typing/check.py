@@ -455,7 +455,7 @@ REPORTS = {
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate *run_framed_arguments",
     ),
     "NeutralOrigin": (
         "NeutralOrigin.",
@@ -485,6 +485,10 @@ REPORTS = {
     "RecursiveResidual": (
         "RecursiveDecision.",
         "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances *run_sound_after_substituting_head",
+    ),
+    "NeutralTransport": (
+        "NeutralTransport.",
+        "+recover_prefix *run_neutral_sound *run_sound_from_products_and_bodies +common_head_distinct_native_types",
     ),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
@@ -620,6 +624,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 "TraceReplay",
                 "RecursiveSoundness",
                 "RecursiveResidual",
+                "NeutralTransport",
                 "SubstitutionExposure",
             )
         },
@@ -712,6 +717,13 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "SubstituteLeftArgumentIntoBothResults",
+        replace(generated["NeutralTransport"],
+                "have result : EqD u Γ (plug x B) (plug y S)",
+                "have result : EqD u Γ (plug x B) (plug x S)"),
+        "NeutralTransport.run_sound_from_products_and_bodies",
+    )
     run(
         "SkipUnrecognizedHeterogeneousChildren",
         replace(generated["RecursiveResidual"], ".composed = false → fns.usesTypedEquality",

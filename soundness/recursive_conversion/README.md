@@ -54,6 +54,8 @@ For arbitrary finite runs, Lean reduces the outstanding obligation to individual
 
 ## Running the proof
 
+For every successful projected comparison of ordinarily typed endpoints, Lean reduces the remaining proof to typed Pi inversion and comparisons of opened function bodies. At neutral applications the argument and function may have different native types on the two sides. The proof starts at their common head, retains both native types, and substitutes each pair of arguments into the corresponding codomains. At each nested application the projected checker records the two head reductions before entering its argument, which lets the same induction handle applications inside arguments. The Pi inversion premise recovers the domain and codomain equalities from a contextual equality of two independently formed Pis, including a common universe for the two native codomains. The binder premise asks for equality of the actual opened children in the selected context when ordinary common typing and the existing composed proof do not suffice. Both premises remain open in general. [Full source-run induction and the common-head counterexample](NeutralTransport.lean)
+
 Pass the result of `soundness.conversion.check.read(compiler)` to `generate(sources)`. Compile the resulting `RecursiveDecision.lean` with the same module directories as `ConversionDecision` and `SpineInference`. The standalone runner `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)` also tests the generated code against the examples, then checks that the typing derivation fails for each mutated source.
 
 ```text
