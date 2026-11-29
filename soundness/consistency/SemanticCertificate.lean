@@ -14,10 +14,7 @@ def compareTypes {Γ : Ctx n} (formed : Formed u Γ) (steps depth limit rounds :
     match result : RecursiveDecision.run u steps depth limit Γ actual T (.univ k l) valid with
     | some (true,left) =>
       have actualSort := (Certificate.check_sound u _ _ _ _ _ _ _ _ formed guard).1
-      have same := SemanticComparison.run_checked formed (.of_ordinary actualSort) (.of_ordinary target) result
-      return ⟨left,fun ρ {_ _} e => by
-        obtain ⟨r,code⟩ := at_universe.mp (same.value ρ e.left)
-        exact .inr ⟨_,_,r,code⟩⟩
+      return ⟨left,SemanticComparison.change_at_sort formed (.of_ordinary actualSort) (.of_ordinary target) result⟩
     | _ => none
 
 private def rules (u steps depth limit rounds : Nat) : FunctionEtaCertificate.Rules u where

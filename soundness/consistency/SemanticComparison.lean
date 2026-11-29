@@ -174,6 +174,16 @@ theorem run_checked (formed : Declarative.Formed u Γ) (ta : Typed u Γ a T) (tb
   obtain ⟨framed,entry⟩ := run_framed_arguments formed ok
   exact (interpret (run_trace formed ok) formed framed).2 (call_start _ entry) ta tb
 
+-- Comparing two types in a shared universe makes them interchangeable for
+-- any witness interpreted in this context, including under its assumptions.
+theorem change_at_sort (formed : Declarative.Formed u Γ)
+    (actual : Typed u Γ A (.univ k l)) (target : Typed u Γ B (.univ k l))
+    (ok : run u steps inferDepth depth Γ A B (.univ k l) fuel = some (true,left)) :
+    Change Γ A B := by
+  intro ρ σ τ env
+  obtain ⟨r,code⟩ := at_universe.mp ((run_checked formed actual target ok).value ρ env.left)
+  exact .inr ⟨_,_,r,code⟩
+
 -- The comparator can use arbitrary nested application, eta, strict equality
 -- and reductions. Its successful result holds in every paired interpretation.
 theorem run_sound (formed : Declarative.Formed u Γ) (ta : HasD u Γ a T) (tb : HasD u Γ b T)

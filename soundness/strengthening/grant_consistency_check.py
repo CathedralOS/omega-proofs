@@ -19,6 +19,46 @@ THEOREMS = (
 )
 
 
+def check_module(run, module, reports):
+    source = (HERE / (module + ".lean")).read_text(encoding="utf8")
+    status, report = run(module, source)
+    if status or "sorryAx" in report:
+        raise RuntimeError(report)
+    for theorem, expected in reports.items():
+        lists = re.findall(
+            rf"^'{re.escape(theorem)}' depends on axioms: \[([^\]]*)\]$",
+            report,
+            re.MULTILINE,
+        )
+        if len(lists) != 1 or tuple(x.strip() for x in lists[0].split(",")) != expected:
+            raise RuntimeError(f"Unexpected axiom report for {theorem}:\n{report}")
+    return source
+
+
+def reject_in_theorem(run, source, name, before, after, theorem):
+    lines = source.splitlines(keepends=True)
+    start = next(
+        i
+        for i, line in enumerate(lines, 1)
+        if line.startswith("theorem " + theorem + " ")
+    )
+    end = next(
+        (
+            i
+            for i, line in enumerate(lines, 1)
+            if i > start and line.strip() and not line[0].isspace()
+        ),
+        len(lines) + 1,
+    )
+    declaration = "".join(lines[start - 1 : end - 1])
+    if declaration.count(before) != 1:
+        raise ValueError(f"Expected a unique {name} mutation in {theorem}")
+    lines[start - 1 : end - 1] = [declaration.replace(before, after)]
+    status, report = run(name, "".join(lines))
+    if not status or not any(f".lean:{i}:" in report for i in range(start, end)):
+        raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
+
+
 def check_proof(lean, out, module_dirs):
     if LEAN_COMMIT not in subprocess.check_output([lean, "--version"], text=True):
         raise ValueError(f"Expected Lean commit {LEAN_COMMIT}")
@@ -31,7 +71,7 @@ def check_proof(lean, out, module_dirs):
 
     def run(name, text):
         (out / (name + ".lean")).write_text(text, encoding="utf8")
-        compiled = ("GrantConsistency", "StoredGraph", "Table", "Framing", "OrdinaryWire")
+        compiled = ("GrantConsistency", "StoredGraph", "Table", "Framing", "OrdinaryWire", "GrantComparison")
         artifact = ["-o", name + ".olean"] if name in compiled else []
         result = subprocess.run(
             [lean, "-DwarningAsError=true", *artifact, name + ".lean"],
@@ -45,20 +85,8 @@ def check_proof(lean, out, module_dirs):
         (out / (name + ".log")).write_text(report, encoding="utf8")
         return result.returncode, report
 
-    source = (HERE / "GrantConsistency.lean").read_text(encoding="utf8")
-    status, report = run("GrantConsistency", source)
-    if status or "sorryAx" in report:
-        raise RuntimeError(report)
-    for theorem in THEOREMS:
-        lists = re.findall(
-            rf"^'{re.escape(theorem)}' depends on axioms: \[([^\]]*)\]$",
-            report,
-            re.MULTILINE,
-        )
-        expected = ("propext", "Classical.choice", "Quot.sound")
-        if len(lists) != 1 or tuple(x.strip() for x in lists[0].split(",")) != expected:
-            raise RuntimeError(f"Unexpected axiom report for {theorem}:\n{report}")
-
+    usual = ("propext", "Classical.choice", "Quot.sound")
+    source = check_module(run, "GrantConsistency", dict.fromkeys(THEOREMS, usual))
     for name, before, after, theorem in (
         (
             "ForgetOriginalGoal",
@@ -79,27 +107,7 @@ def check_proof(lean, out, module_dirs):
             "completed_convertible_needs_grant",
         ),
     ):
-        lines = source.splitlines(keepends=True)
-        start = next(
-            i
-            for i, line in enumerate(lines, 1)
-            if line.startswith("theorem " + theorem + " ")
-        )
-        end = next(
-            (
-                i
-                for i, line in enumerate(lines, 1)
-                if i > start and line.strip() and not line[0].isspace()
-            ),
-            len(lines) + 1,
-        )
-        declaration = "".join(lines[start - 1 : end - 1])
-        if declaration.count(before) != 1:
-            raise ValueError(f"Expected a unique {name} mutation in {theorem}")
-        lines[start - 1 : end - 1] = [declaration.replace(before, after)]
-        status, report = run(name, "".join(lines))
-        if not status or not any(f".lean:{i}:" in report for i in range(start, end)):
-            raise RuntimeError(f"Expected {name} to fail in {theorem}:\n{report}")
+        reject_in_theorem(run, source, name, before, after, theorem)
 
     from soundness.strengthening.stored_graph_check import check_graph
 
@@ -108,6 +116,21 @@ def check_proof(lean, out, module_dirs):
 
     check_theorems(run)
     return run
+
+    namespace = "Omega.Strengthening.GlobalTerms."
+    names = ("prepare_received_comparison", "compared_run", "compared_witness",
+             "compared_interpretation", "compared_bottom_has_no_assignment", "compared_bottom_needs_grant")
+    comparison = check_module(run, "GrantComparison", {namespace + name: usual for name in names})
+    reject_in_theorem(run, comparison, "CompareInferredToItself", "(lower p.globals p.locals T) (.univ",
+                      "(lower p.globals p.locals I) (.univ", "compared_run")
+    reject_in_theorem(run, comparison, "AcceptFalseComparison", "some (true,remaining)",
+                      "some (false,remaining)", "compared_run")
+    reject_in_theorem(run, comparison, "InferRequestedTypeAsWitness", ".empty r.witness I')",
+                      ".empty r.expected I')", "prepare_received_comparison")
+    check_module(run, "GrantComparisonExample", {
+        "Omega.Strengthening.GrantExample.eta_judgment": usual,
+        "Omega.Strengthening.GrantExample.ordinary_check_refuses_eta": ("propext",),
+    })
 
 
 def check(lean, compiler, out, module_dirs):
@@ -118,10 +141,11 @@ def check(lean, compiler, out, module_dirs):
     check_examples(run, compiler, out)
     report = run_example(compiler, out, "universal_grants")
     (out / "universal_grants.log").write_text(report, encoding="utf8")
-    if (
-        "Universal grants: both literal levels matched all receiver decisions."
-        not in report.splitlines()
-    ):
+    expected = {
+        "Universal grants: both literal levels matched all receiver decisions.",
+        "Granted type families: both eta directions and both controls matched.",
+    }
+    if not expected.issubset(report.splitlines()):
         raise RuntimeError(report)
 
 

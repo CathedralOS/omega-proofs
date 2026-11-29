@@ -40,6 +40,40 @@ def Authorized (u count level : Nat) (s : Sig) (Γ : Ctx n) (t T : Tm n) (grants
       Declarative.Derives u Θ (lower g v T) (.univ .relevant (.lit level)) ∧
       DependentRules.Derivation u Θ (.typing (lower g v t) (lower g v T))
 
+-- Both the synthesized and checked judgments use the caller's original
+-- witness and goal to choose the declarations they may use.
+theorem authorized_context {Γ : Ctx n} {t T : Tm n} {s : Sig} {grants : List Nat}
+    (bounded : Bounded s count) (wf : GoodSig s) (ctx : GoodCtx s Γ) (requested : Checks s Γ T (.univ level))
+    (permit : ∀ i d, Needed s Γ t T i → s i = some d → d.body = none → i ∈ grants) (u : Nat) :
+    let q := restrict s (Needed s Γ t T)
+    ∃ (w : Telescope u q count) (p : Nat) (Θ : Dependent.Ctx p) (g : Values p)
+      (v : Fin n → Dependent.Tm p), (∀ j, w.name j ∈ grants) ∧ Extends w.ctx w.values Γ Θ g v ∧
+      Declarative.Formed u Θ ∧ Realizes u Θ q g ∧ Locals u Θ Γ g v ∧
+      Derives u Θ (lower g v T) (.univ .relevant (.lit level)) := by
+  let K := Needed s Γ t T
+  let q := restrict s K
+  have closed := neededClosed s Γ t T
+  have finite : Bounded q count := by
+    intro i d hit
+    classical
+    by_cases hi : K i
+    · exact bounded _ _ (by simpa [q,restrict,hi] using hit)
+    · simp [q,restrict,hi] at hit
+  obtain ⟨w⟩ := finite_prefix (restrict_formed wf closed) count u
+  have whole : Realizes u w.ctx q w.values := whole_prefix finite ▸ w.realizes
+  obtain ⟨cg,_,gt⟩ := neededRoots s Γ t T
+  have qctx := ctx_transport closed (restrict_agrees s K) ctx cg
+  obtain ⟨p,Θ,g,v,ext,formed,world,locals⟩ := local_context qctx w.values whole w.formed
+  have target := checks_transport closed (restrict_agrees s K) requested cg gt (by simp [InSet,refs])
+  refine ⟨w,p,Θ,g,v,?_,ext,formed,world,locals,
+    checks_derives target g v world formed locals ⟨_,_,.sort trivial⟩⟩
+  intro j
+  classical
+  obtain ⟨_,d,hit,body,_⟩ := w.origin j
+  by_cases used : Needed s Γ t T (w.name j)
+  · exact permit _ d used (by simpa [restrict,used] using hit) body
+  · simp [restrict,used] at hit
+
 -- Formation of the expected type prevents unchecked beta expansions from
 -- entering the target through the source's untyped common-reduct comparison.
 theorem authorized_judgment {Γ : Ctx n} {t T : Tm n} {s : Sig} {grants : List Nat}
@@ -47,29 +81,11 @@ theorem authorized_judgment {Γ : Ctx n} {t T : Tm n} {s : Sig} {grants : List N
     (goal : Checks s Γ T (.univ level))
     (permit : ∀ i d, Needed s Γ t T i → s i = some d → d.body = none → i ∈ grants) (u : Nat) :
     Authorized u count level s Γ t T grants := by
-  let K := Needed s Γ t T
-  let q := restrict s K
-  obtain ⟨qwf,qctx,qchecked,allowed⟩ := authorization wf ctx checked permit
-  have finite : Bounded q count := by
-    intro i d hit
-    classical
-    by_cases hi : K i
-    · exact bounded _ _ (by simpa [q,restrict,hi] using hit)
-    · simp [q,restrict,hi] at hit
-  obtain ⟨w⟩ := finite_prefix qwf count u
-  have whole : Realizes u w.ctx q w.values := whole_prefix finite ▸ w.realizes
-  obtain ⟨p,Θ,g,v,ext,formed,world,locals⟩ := local_context qctx w.values whole w.formed
-  have qgoal : Checks q Γ T (.univ level) := by
-    apply checks_transport (K:=K) (s:=s) (fun _ seen _ edge => .step seen edge) (restrict_agrees s K) goal
-    · exact fun _ hi => .root (by simp [roots,hi])
-    · exact fun _ hi => .root (by simp [roots,hi])
-    · simp [InSet,refs]
-  have sorted := checks_derives qgoal g v world formed locals ⟨_,_,.sort trivial⟩
-  refine ⟨w,p,Θ,g,v,?_,ext,formed,world,sorted,
+  obtain ⟨w,p,Θ,g,v,allowed,ext,formed,world,locals,sorted⟩ := authorized_context bounded wf ctx goal permit u
+  obtain ⟨cg,wt,gt⟩ := neededRoots s Γ t T
+  have qchecked := checks_transport (neededClosed s Γ t T) (restrict_agrees s _) checked cg wt gt
+  exact ⟨w,p,Θ,g,v,allowed,ext,formed,world,sorted,
     DependentRules.of_typing (checks_derives qchecked g v world formed locals ⟨_,_,sorted⟩)⟩
-  intro j
-  obtain ⟨_,d,hit,op,_⟩ := w.origin j
-  exact allowed _ _ hit op
 
 theorem report_authorizes {grants : List Nat} {Γ : Ctx n} {t T : Tm n} {get : H → TermRow H} {rows : Nat → Option (DeclRow H)}
     (agrees : RowsAgree get rows s)

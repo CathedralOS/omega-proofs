@@ -17,11 +17,9 @@ private theorem empty_pair_code (ρ : Nat → Nat) (rank : Nat) :
 -- The retained assumptions may depend on one another. If they have a joint
 -- interpretation, applying a universal inhabitant to the empty type under
 -- that interpretation gives a contradiction.
-theorem no_universal_under_assignment {Γ : Ctx n} (k : Kind) (l : Level)
-    (witness : Tm n) (assignment : Envs ρ Γ σ τ) :
-    ¬ Derivation u Γ (.typing witness (.pi (.univ k l) (.var 0))) := by
-  intro checked
-  have fn := fundamental checked ρ assignment
+theorem no_universal_value (k : Kind) (l : Level) :
+    ¬ At ρ (.pi (.univ k l) (.var 0)) (.pi (.univ k l) (.var 0)) f g := by
+  intro fn
   cases k with
   | strict => exact empty_elimination (apply_at fn (empty_element ρ l))
   | relevant =>
@@ -31,6 +29,11 @@ theorem no_universal_under_assignment {Γ : Ctx n} (k : Kind) (l : Level)
     have same := unique code (empty_pair_code ρ 0) (.beta .refl)
     rw [same] at member
     exact member.1
+
+theorem no_universal_under_assignment {Γ : Ctx n} (k : Kind) (l : Level)
+    (witness : Tm n) (assignment : Envs ρ Γ σ τ) :
+    ¬ Derivation u Γ (.typing witness (.pi (.univ k l) (.var 0))) :=
+  fun checked => no_universal_value k l (fundamental checked ρ assignment)
 
 theorem no_universal_element (k : Kind) (l : Level) (t : Tm 0) :
     ¬ Derivation u .empty (.typing t (.pi (.univ k l) (.var 0))) :=

@@ -168,7 +168,11 @@ impl Submission {
     }
 }
 
+#[path = "support/granted_eta.rs"]
+mod granted_eta;
+
 fn main() {
+    granted_eta::check();
     for level in [0, 2] {
         let empty = |_: &mut TermArena, _: &Types| Vec::new();
         let good = Submission::build(level, empty, identity, Goal::Identity, &[]);
