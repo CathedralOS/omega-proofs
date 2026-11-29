@@ -1,4 +1,5 @@
 import ConversionDecision
+import TypeUniqueness
 import SpineInference
 import TypedEta
 
@@ -222,6 +223,43 @@ theorem run_height (formed : Formed u Γ)
       rw [← same]; exact row.bound formed accepted
     · simp [acceptedTrace,observe,probe,accepted] at selected
 
+def Trace.immediateStrict : Trace u Γ a b T → Bool
+  | .strict _ => true
+  | _ => false
+
+private theorem shared_strict (rec : Recurse u d) (formed : Formed u Γ)
+    (strict : Derives u Γ T (.univ .strict l))
+    (done : shared u steps inferDepth @rec Γ a b T fuel = some row) (yes : row.equal = true) :
+    (row.trace formed yes).immediateStrict = true := by
+  unfold shared at done
+  split at done
+  next => contradiction
+  next k j remaining inf =>
+    have found := (sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ T fuel formed) inf).1
+    have kind := (PiEquality.univ_injective (type_unique found strict)).1
+    subst k
+    simp only at done
+    cases done
+    rfl
+
+-- A successful query at a strict type returns before comparing the terms.
+-- Typing uniqueness relates the caller's universe to the one inference found.
+theorem run_strict_immediate (formed : Formed u Γ) (strict : Derives u Γ T (.univ .strict l))
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left)) :
+    (run_trace formed ok).immediateStrict = true := by
+  have selected := accepted_generated formed ok
+  cases probe : decideAt u steps inferDepth depth Γ a b T fuel with
+  | none => simp [acceptedTrace,observe,probe] at selected
+  | some row =>
+    by_cases yes : row.equal = true
+    · obtain ⟨_,same⟩ := (by simpa [acceptedTrace,observe,probe,yes] using selected :
+          row.left = left ∧ row.trace formed yes = run_trace formed ok)
+      rw [← same]
+      cases depth with
+      | zero => contradiction
+      | succ d => exact shared_strict _ formed strict probe yes
+    · simp [acceptedTrace,observe,probe,yes] at selected
+
 #print axioms run_trace
 #print axioms accepted_iff
 #print axioms accepted_generated
@@ -229,4 +267,5 @@ theorem run_height (formed : Formed u Γ)
 #print axioms observed_false
 #print axioms observed_accepted
 #print axioms run_height
+#print axioms run_strict_immediate
 end Omega.FormationTyping.RecursiveDecision

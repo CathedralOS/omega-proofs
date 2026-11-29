@@ -418,6 +418,9 @@ REPORTS = {
         "Declarative.",
         "+agree_heads +Equal.plug_arg +Agree.right_type +agree_applications",
     ),
+    "ParallelPreservation": (
+        "ParallelPreservation.", "+same_scope +parallel_preserves +equal_agree +sort_kind",
+    ),
     "TypedEta": (
         "FunctionEta.",
         "Converts.typed +cancel_fresh +fresh_typed +body_typed +expand +from_bodies",
@@ -452,7 +455,11 @@ REPORTS = {
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate",
+    ),
+    "NeutralOrigin": (
+        "NeutralOrigin.",
+        "neutral_route Route.common_origin +Route.strict_result *run_neutral_route *run_function_path *run_native_spine +normalized_application *run_exposed_spine *Examples.actual_strict_argument *Examples.actual_eta_argument",
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
@@ -606,6 +613,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 encoding="utf8"
             )
             for name in (
+                "NeutralOrigin",
                 "FunctionBodies",
                 "TraceAnalysis",
                 "ContextApplication",
