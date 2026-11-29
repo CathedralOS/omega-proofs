@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 import re
 import shutil
@@ -40,6 +41,7 @@ class Port:
     lean_type: str = ""
     run_source: bool = False
     inventory_module: str = ""
+    compiled_ring_equation: bool = False
 
 
 def product_ports():
@@ -506,14 +508,27 @@ def boolean_ports():
                        source_name="implications.omg", compiled_boolean_form=form, replay=False)
 
 
+@lru_cache(maxsize=2)
+def compiled_statements(report):
+    by_name = {}
+    for line in report.splitlines():
+        row = json.loads(line)
+        name = row["name"]
+        if name in by_name:
+            raise RuntimeError(f"Duplicate compiled Lean statement for {name}")
+        by_name[name] = row
+    return by_name
+
+
+def compiled_statement(port, report):
+    row = compiled_statements(report).get(port.name)
+    if row is None or tuple(row["axioms"]) != port.axiom_dependencies:
+        raise RuntimeError(f"Missing Lean statement or unexpected axioms for {port.name}: {row}")
+    return row
+
+
 def check_boolean_statement(port, report, source):
-    rows = [json.loads(line) for line in report.splitlines()]
-    matches = [row for row in rows if row["name"] == port.name]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected one compiled Lean statement for {port.name}")
-    row = matches[0]
-    if tuple(row["axioms"]) != port.axiom_dependencies:
-        raise RuntimeError(f"Lean assumptions differ for {port.name}: {row}")
+    row = compiled_statement(port, report)
     parameters = boolean_parameters(row["arity"])
     left, right = row["left"], row["right"]
     if port.compiled_boolean_form == "equation":
@@ -1365,6 +1380,44 @@ def fixed_width_order_equivalences():
                            replay=False)
 
 
+def fixed_width_ring_ports():
+    # The signed and unsigned declarations can use different axioms for the same law.
+    common = (
+        (("propext",), "add_assoc add_comm add_mul add_sub_cancel add_zero mul_add mul_assoc "
+         "mul_one mul_succ mul_two mul_zero one_mul sub_add_cancel sub_eq_add_neg sub_self "
+         "sub_zero succ_mul two_mul zero_add zero_mul"),
+        (("propext", "Quot.sound"), "add_neg_eq_sub mul_neg mul_sub neg_add neg_eq_neg_one_mul "
+         "neg_mul neg_mul_comm neg_mul_neg neg_neg neg_sub sub_mul sub_neg"),
+        (("propext", "Classical.choice", "Quot.sound"), "add_left_neg add_right_neg"),
+        ((), "neg_zero"),
+    )
+    signed = (((), "mul_comm zero_sub"), (("propext", "Quot.sound"), "sub_sub"))
+    unsigned = ((("propext",), "mul_comm zero_sub"), ((), "neg_one_eq"),
+                (("propext", "Quot.sound"), "sub_eq_add_mul"))
+    for width in INTEGER_WIDTHS:
+        for carrier, scalar, extra in ((f"Int{width}", f"i{width}", signed),
+                                      (f"UInt{width}", f"u{width}", unsigned)):
+            for axioms, names in (*common, *extra):
+                for name in names.split():
+                    yield Port(f"{carrier}.{name}", "FixedWidthRing", name, [], replay=False,
+                               source_directory="FixedWidth.ring", source_name=f"{scalar}.omg",
+                               axiom_dependencies=axioms, compiled_ring_equation=True)
+
+
+def check_ring_statement(port, report, source):
+    row = compiled_statement(port, report)
+    scalar = row["scalar"]
+    if port.source_name != f"{scalar}.omg":
+        raise RuntimeError(f"Omega carrier differs from Lean for {port.name}")
+    parameters = ", ".join(f"x{i}: {scalar}" for i in range(row["arity"]))
+    prefix = f"public machine {port.lean_theorem}({parameters})\nensures {row['left']} == "
+    header = prefix + row["right"]
+    if source.count(header + "\n{}") != 1:
+        raise RuntimeError(f"Omega modular equation differs from Lean for {port.name}")
+    return [NegativeControl(header, prefix + f"({row['right']} +% 1{scalar})",
+                            (f"cannot prove ensures contract for exit from {port.lean_theorem} at statement",))]
+
+
 def fixed_width_bound_ports():
     # The Lean file checks each signed minimum and maximum against its decimal literal.
     for width in INTEGER_WIDTHS:
@@ -2101,6 +2154,7 @@ PORTS = (
     *fixed_width_comparison_ports(),
     *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
+    *fixed_width_ring_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(
@@ -2588,6 +2642,8 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     controls = port.controls
     if port.compiled_boolean_form:
         controls = check_boolean_statement(port, lean_report, text)
+    elif port.compiled_ring_equation:
+        controls = check_ring_statement(port, lean_report, text)
     else:
         dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
                         if port.axiom_dependencies else "does not depend on any axioms")
