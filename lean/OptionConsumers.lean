@@ -49,4 +49,24 @@ theorem map_bind {α : Type u} {β : Type v} {γ : Type w} (x : Option α) (f : 
 
 #print axioms map_bind
 
+theorem bind_join {α : Type u} {β : Type v} (x : Option (Option α)) (f : α → Option β) :
+    x.join.bind f = x.bind (fun inner => inner.bind f) := Option.bind_join
+
+#print axioms bind_join
+
+theorem join_map_eq_map_join {α : Type u} {β : Type v} (x : Option (Option α)) (f : α → β) :
+    (x.map (Option.map f)).join = x.join.map f := Option.join_map_eq_map_join
+
+#print axioms join_map_eq_map_join
+
+theorem join_join {α : Type u} (x : Option (Option (Option α))) :
+    x.join.join = (x.map Option.join).join := Option.join_join
+
+#print axioms join_join
+
+theorem bind_map_comm {α : Type u} {β : Type v} (x : Option (Option α)) (f : α → β) :
+    x.bind (Option.map f) = (x.map (Option.map f)).bind id := Option.bind_map_comm
+
+#print axioms bind_map_comm
+
 end OmegaProofs.OptionConsumers

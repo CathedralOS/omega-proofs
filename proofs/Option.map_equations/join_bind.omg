@@ -1,0 +1,19 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+use bind_operations.omg as ops;
+
+let bind_join_statement<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x: |opt|::Option<|opt|::Option<A>>): |proof|::Type<max(u, v)> =
+    (f: A -> |opt|::Option<B>) -> |proof|::Identity::<|opt|::Option<B>>(
+        |ops|::bind::<A, B>(f, |ops|::join::<A>(x)),
+        |ops|::bind::<|opt|::Option<A>, B>(|ops|::bind::<A, B>(f), x));
+
+public machine bind_join<u: |proof|::Level, v: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<|opt|::Option<A>>)
+ensures bind_join_statement::<A, B>(x)
+{
+    transition x {
+        |opt|::Option::None -> {},
+        |opt|::Option::Some { value } -> {}
+    }
+}

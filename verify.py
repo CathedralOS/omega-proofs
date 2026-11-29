@@ -45,7 +45,7 @@ def option_consumer_ports():
         if case:
             diagnostic += f" in the case `{case}`"
         controls = [NegativeControl(original, replacement, (diagnostic, "no available equality proves the stated Identity"))]
-        if name == "bind_assoc":
+        if name in ("bind_assoc", "bind_join"):
             for label, arm in (("None", "None -> {},\n"), ("Some", "Some { value } -> {}\n")):
                 controls.append(NegativeControl(
                     "        |opt|::Option::" + arm, "",
@@ -123,6 +123,30 @@ def option_consumer_ports():
         "map_bind", "bind_map",
         "        |ops|::bind::<A, C>(|ops|::compose::<A, |opt|::Option<B>, |opt|::Option<C>>(|opt|::map::<B, C>(g), f), x));",
         "        |opt|::none::<C>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "bind_join", "join_bind",
+        "        |ops|::bind::<|opt|::Option<A>, B>(|ops|::bind::<A, B>(f), x));",
+        "        |opt|::none::<B>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "join_map_eq_map_join", "join_map",
+        "        |opt|::map::<A, B>(f, |ops|::join::<A>(x)));",
+        "        |opt|::none::<B>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "join_join", "join_map",
+        "        |ops|::join::<A>(|opt|::map::<|opt|::Option<|opt|::Option<A>>, |opt|::Option<A>>(|ops|::join::<A>(), x)));",
+        "        |opt|::none::<A>());",
+        case="Some", axioms=("propext",),
+    )
+    yield equation(
+        "bind_map_comm", "join_map",
+        "        |ops|::bind::<|opt|::Option<B>, B>(identity::<|opt|::Option<B>>(), |opt|::map::<|opt|::Option<A>, |opt|::Option<B>>(|opt|::map::<A, B>(f), x)));",
+        "        |opt|::none::<B>());",
         case="Some", axioms=("propext",),
     )
 
