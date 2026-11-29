@@ -54,8 +54,11 @@ fn replay(port: Port, path: &Path) -> Result<()> {
         "{}: saved proof accepted with {}; same proof refused for {} (type mismatch)",
         port.name(),
         match port {
-            Port::UInt64LeTrans => "five matched integer-theory assumptions",
-            _ => "no axioms",
+            Port::IntegerLeTrans { ty, .. } => format!(
+                "{} matched integer-theory assumptions",
+                integer_theory::assumption_count(ty)
+            ),
+            _ => String::from("no axioms"),
         },
         port.negative()
     );
@@ -113,7 +116,9 @@ fn replay_citation(
         return Err("the saved theorem has unexpected free hypotheses or level parameters".into());
     }
     match port {
-        Port::UInt64LeTrans => integer_theory::verify_order_signature(&mut proof, expectation)?,
+        Port::IntegerLeTrans { ty, .. } => {
+            integer_theory::verify_order_signature(&mut proof, expectation, ty)?
+        }
         _ if !certificate_assumption_closure(&proof.arena, &proof.certificate).is_empty() => {
             return Err("the saved theorem has unexpected axioms".into());
         }

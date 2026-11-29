@@ -9,7 +9,7 @@ pub(crate) enum Port {
     AndAssoc,
     EqSymm,
     EqTrans,
-    UInt64LeTrans,
+    IntegerLeTrans { name: &'static str, ty: IntegerType },
 }
 
 pub(crate) struct Contract {
@@ -26,8 +26,25 @@ impl Port {
             "Bool.and_assoc" => Ok(Self::AndAssoc),
             "Eq.symm.Bool" => Ok(Self::EqSymm),
             "Eq.trans.Bool" => Ok(Self::EqTrans),
-            "UInt64.le_trans" => Ok(Self::UInt64LeTrans),
-            _ => Err(format!("unknown theorem {id:?}").into()),
+            _ => {
+                let (name, sign, width) = [
+                    ("UInt8.le_trans", IntegerSign::Unsigned, 8),
+                    ("UInt16.le_trans", IntegerSign::Unsigned, 16),
+                    ("UInt32.le_trans", IntegerSign::Unsigned, 32),
+                    ("UInt64.le_trans", IntegerSign::Unsigned, 64),
+                    ("Int8.le_trans", IntegerSign::Signed, 8),
+                    ("Int16.le_trans", IntegerSign::Signed, 16),
+                    ("Int32.le_trans", IntegerSign::Signed, 32),
+                    ("Int64.le_trans", IntegerSign::Signed, 64),
+                ]
+                .into_iter()
+                .find(|&(name, _, _)| name == id)
+                .ok_or_else(|| format!("unknown theorem {id:?}"))?;
+                Ok(Self::IntegerLeTrans {
+                    name,
+                    ty: IntegerType::new(sign, width)?,
+                })
+            }
         }
     }
 
@@ -37,7 +54,7 @@ impl Port {
             Self::AndAssoc => "Bool.and_assoc",
             Self::EqSymm => "Eq.symm.Bool",
             Self::EqTrans => "Eq.trans.Bool",
-            Self::UInt64LeTrans => "UInt64.le_trans",
+            Self::IntegerLeTrans { name, .. } => name,
         }
     }
 
@@ -45,19 +62,17 @@ impl Port {
         match self {
             Self::AndComm | Self::AndAssoc => "the OR goal",
             Self::EqSymm | Self::EqTrans => "the disequality goal",
-            Self::UInt64LeTrans => "the reversed-order goal",
+            Self::IntegerLeTrans { .. } => "the reversed-order goal",
         }
     }
 
     pub(crate) fn contract(self) -> Result<Contract> {
         let arity = match self {
             Self::AndComm | Self::EqSymm => 2,
-            Self::AndAssoc | Self::EqTrans | Self::UInt64LeTrans => 3,
+            Self::AndAssoc | Self::EqTrans | Self::IntegerLeTrans { .. } => 3,
         };
         let ty = match self {
-            Self::UInt64LeTrans => {
-                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
-            }
+            Self::IntegerLeTrans { ty, .. } => ScalarType::Integer(ty),
             _ => ScalarType::Boolean,
         };
         let subjects: Vec<_> = (1..=arity)
@@ -68,7 +83,7 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         let (premises, goal, false_goal) = match self {
-            Self::UInt64LeTrans => {
+            Self::IntegerLeTrans { .. } => {
                 let [x, y, z] = values.as_slice() else {
                     unreachable!()
                 };
@@ -151,7 +166,7 @@ impl Port {
             .map(|&(id, ty)| ScalarTerm::value(id, ty))
             .collect();
         match self {
-            Self::UInt64LeTrans => {
+            Self::IntegerLeTrans { .. } => {
                 let [x, y, z] = vals.as_slice() else {
                     return false;
                 };

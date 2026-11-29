@@ -91,6 +91,32 @@ def natural_product_port(name, lean_theorem, original, false_conclusion, citatio
     )
 
 
+INTEGER_WIDTHS = (8, 16, 32, 64)
+
+
+def integer_order_ports():
+    controls = [
+        NegativeControl("ensures x <= z", "ensures x < z", (
+            "cannot prove ensures contract for exit from le_trans", "x < z.",
+        )),
+        NegativeControl("ensures x <= z", "ensures z <= x", (
+            "cannot prove ensures contract for exit from le_trans", "z <= x.",
+        )),
+        NegativeControl("requires x <= y", "", (
+            "cannot prove ensures contract for exit from le_trans", "x <= z.",
+        )),
+        NegativeControl("requires y <= z", "", (
+            "cannot prove ensures contract for exit from le_trans", "x <= z.",
+        )),
+    ]
+    for prefix in ("UInt", "Int"):
+        for width in INTEGER_WIDTHS:
+            carrier = f"{prefix}{width}"
+            wrapper = "UInt64LeTrans" if carrier == "UInt64" else "FixedWidthLeTrans"
+            yield Port(f"{carrier}.le_trans", wrapper, f"{carrier.lower()}LeTrans",
+                       controls, axiom_dependencies=("propext",))
+
+
 PORTS = (
     *boolean_equation_ports(),
     Port(
@@ -500,24 +526,7 @@ PORTS = (
         "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, d))",
         "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, c))", "mul_left_comm(b, c, d);", axioms=("propext",),
     ),
-    Port(
-        "UInt64.le_trans", "UInt64LeTrans", "uint64LeTrans",
-        [
-            NegativeControl("ensures x <= z", "ensures x < z", (
-                "cannot prove ensures contract for exit from le_trans", "x < z.",
-            )),
-            NegativeControl("ensures x <= z", "ensures z <= x", (
-                "cannot prove ensures contract for exit from le_trans", "z <= x.",
-            )),
-            NegativeControl("requires x <= y", "", (
-                "cannot prove ensures contract for exit from le_trans", "x <= z.",
-            )),
-            NegativeControl("requires y <= z", "", (
-                "cannot prove ensures contract for exit from le_trans", "x <= z.",
-            )),
-        ],
-        axiom_dependencies=("propext",),
-    ),
+    *integer_order_ports(),
     Port(
         "Nat.add_comm", "NatAddComm", "natAddComm",
         [
@@ -948,10 +957,14 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         return
     artifact = out / "theorem.psi"
     compiler("--emit-psi", str(artifact), "main.omg")
+    execution = compiler("run", str(artifact))
+    (out / "omega-run.log").write_text(execution, encoding="utf-8")
+    if "Psi exit 0" not in execution.splitlines():
+        raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
     replay = run(["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
                   "--", port.name, artifact], cwd=COMPILER, env=env)
     (out / "omega-replay.log").write_text(replay, encoding="utf-8")
-    print(f"{port.name} passed Lean verification, Omega compilation, saved-proof replay, "
+    print(f"{port.name} passed Lean verification, Psi execution, saved-proof replay, "
           f"and its negative controls. Evidence: {out}", flush=True)
 
 
@@ -969,17 +982,28 @@ def verify(omega_revision=None):
         directory.mkdir()
         verify_port(port, lean, version, omega, directory, mathlib, lean_reports)
 
-    # These artifacts have the same three Boolean inputs. The supplied proof
-    # must still match the theorem the receiver was asked to verify.
-    mismatch = run(
-        ["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
-         "--", "Eq.trans.Bool", out / "Bool.and_assoc" / "theorem.psi"],
-        cwd=COMPILER, expected=(1,),
-    )
-    (out / "cross-theorem-refusal.log").write_text(mismatch, encoding="utf-8")
-    if "unexpected theorem contract" not in mismatch:
-        raise RuntimeError(f"Expected the receiver to reject the unrelated certificate.\n{mismatch}")
-    print("Receiver refused the associativity artifact supplied for equality transitivity.", flush=True)
+    verify_artifact_substitutions(out)
+
+
+def verify_artifact_substitutions(out):
+    def refuse(requested, supplied, log):
+        report = run(
+            ["mbx", "run", "--locked", "--manifest-path", ROOT / "receiver" / "Cargo.toml",
+             "--", requested, out / supplied / "theorem.psi"],
+            cwd=COMPILER, expected=(1,),
+        )
+        log.write_text(report, encoding="utf-8")
+        if "unexpected theorem contract" not in report:
+            raise RuntimeError(f"Receiver did not reject {supplied} as {requested}:\n{report}")
+
+    refuse("Eq.trans.Bool", "Bool.and_assoc", out / "cross-theorem-refusal.log")
+    for index, width in enumerate(INTEGER_WIDTHS):
+        other_width = INTEGER_WIDTHS[(index + 1) % len(INTEGER_WIDTHS)]
+        for prefix, other_prefix in (("UInt", "Int"), ("Int", "UInt")):
+            port = f"{prefix}{width}.le_trans"
+            refuse(port, f"{prefix}{other_width}.le_trans", out / port / "cross-width-refusal.log")
+            refuse(port, f"{other_prefix}{width}.le_trans", out / port / "cross-sign-refusal.log")
+    print("Receiver refused the cross-theorem, cross-width and cross-sign substitutions.", flush=True)
 
 
 if __name__ == "__main__":
