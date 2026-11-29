@@ -26,6 +26,12 @@ def project(typing):
         result = matches[0]
         return [names[key] for key in (result if isinstance(result, tuple) else (result,))]
 
+    positions = [t.index(pattern) for pattern in (
+        "(Term::Pair{first:lf,second:ls,},Term::Pair{first:rf,second:rs,},)",
+        "(Term::Pair{first,second},_)", "(_,Term::Pair{first,second})",
+    )]
+    if positions[0] >= min(positions[1:]):
+        raise ValueError("The written pair comparison must precede both one-sided eta arms")
     pair = r"Term::Pair\{first:lf,second:ls,\},Term::Pair\{first:rf,second:rs,\},"
     head = r"letty=head\(arena,context,shared_type,budget,retained\)\?;matcharena.get\(ty\)\{"
     sigma = r"Term::Sigma\{domain,codomain\}=>"
