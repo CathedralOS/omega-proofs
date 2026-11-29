@@ -1,7 +1,7 @@
 use mathematical_kernel::{
     Budget, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
-    TermHandle, check_signature, declare_mutual_inductive_family, instantiate_levels,
-    judgment_assumption_closure, weak_head_normalize,
+    TermHandle, check_signature, check_signature_with_attribution, declare_mutual_inductive_family,
+    instantiate_levels, judgment_assumption_closure, weak_head_normalize,
 };
 use semantic_vocabulary::ProofTerm;
 use std::collections::BTreeSet;
@@ -89,7 +89,8 @@ fn main() {
     // sibling's type has exactly the same declaration references.
     let mut forged = declarations.clone();
     forged[8].ty = forged[7].ty;
-    let failure = check_signature(&mut arena, &forged, &mut Budget::default()).unwrap_err();
+    let failure =
+        check_signature_with_attribution(&mut arena, &forged, &mut Budget::default()).unwrap_err();
     assert_eq!(failure.declaration, 8);
     assert!(matches!(failure.error, CoreError::InvalidRecursorType));
     let grants = BTreeSet::from([0]);

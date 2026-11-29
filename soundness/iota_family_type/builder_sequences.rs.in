@@ -1,9 +1,9 @@
-spec fn sources(a:&Arena,hs:Seq<Handle>)->Seq<Refs> {hs.map_values(|h:Handle| names(a,h))}
+spec fn sources(a:&Arena,hs:Seq<Handle>)->Seq<References> {hs.map_values(|h:Handle| names(a,h))}
 spec fn represented(a:&Arena,hs:Seq<Handle>)->bool {forall|i:int|0<=i<hs.len() ==> known(a,#[trigger] hs[i])}
-spec fn interval(xs:Seq<Refs>,l:int,r:int)->Refs {ISet::new(|k:u32|exists|j:int|l<=j<r && (#[trigger] xs[j]).contains(k))}
-proof fn empty(xs:Seq<Refs>,i:int) ensures interval(xs,i,i)==Refs::empty()
-{assert(interval(xs,i,i) =~= Refs::empty());}
-proof fn split(xs:Seq<Refs>,l:int,i:int,r:int) requires 0<=l<=i<=r<=xs.len()
+spec fn interval(xs:Seq<References>,l:int,r:int)->References {ISet::new(|k:u32|exists|j:int|l<=j<r && (#[trigger] xs[j]).contains(k))}
+proof fn empty(xs:Seq<References>,i:int) ensures interval(xs,i,i)==References::empty()
+{assert(interval(xs,i,i) =~= References::empty());}
+proof fn split(xs:Seq<References>,l:int,i:int,r:int) requires 0<=l<=i<=r<=xs.len()
     ensures interval(xs,l,r)==interval(xs,l,i).union(interval(xs,i,r))
 {
     assert(interval(xs,l,r) =~= interval(xs,l,i).union(interval(xs,i,r))) by {
@@ -17,12 +17,12 @@ proof fn split(xs:Seq<Refs>,l:int,i:int,r:int) requires 0<=l<=i<=r<=xs.len()
         }
     }
 }
-proof fn unit(xs:Seq<Refs>,i:int) requires 0<=i<xs.len()
+proof fn unit(xs:Seq<References>,i:int) requires 0<=i<xs.len()
     ensures interval(xs,i,i+1)==xs[i]
 {assert(interval(xs,i,i+1) =~= xs[i]);}
-spec fn all(xs:Seq<Refs>)->Refs {interval(xs,0,xs.len() as int)}
+spec fn all(xs:Seq<References>)->References {interval(xs,0,xs.len() as int)}
 #[verifier::loop_isolation(false)]
-fn vars(s:&mut TermArena,mut head:N,count:usize,offset:usize)->(r:Result<N,()>)
+fn apply_variables(s:&mut TermArena,mut head:BuiltTerm,count:usize,offset:usize)->(r:Result<BuiltTerm,()>)
     requires ready(old(s)),backed(&old(s).terms,head)
     ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==head.refs@
 {
@@ -33,32 +33,32 @@ fn vars(s:&mut TermArena,mut head:N,count:usize,offset:usize)->(r:Result<N,()>)
         let ghost prev=s.terms;
         let var=leaf(s,Term::Variable(offset.wrapping_add(count-1-i) as u32))?;
         proof {trans(&origin,&prev,&s.terms);}
-        let ghost prev=s.terms;head=combine(s,head,var,false)?;
+        let ghost prev=s.terms;head=insert_binary(s,head,var,false)?;
         proof {trans(&origin,&prev,&s.terms);assert(head.refs@ =~= refs);}
     }
     Ok(head)
 }
 #[derive(Clone,Copy)]
 struct Moves {first_cut:usize,first_amount:u32,second_cut:usize,second_amount:u32,relative:bool}
-fn domain(s:&mut TermArena,h:Handle,index:usize,p:Moves)->(r:Result<N,()>)
+fn domain(s:&mut TermArena,h:Handle,index:usize,p:Moves)->(r:Result<BuiltTerm,()>)
     requires ready(old(s)),known(&old(s).terms,h)
     ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) &&
         backed(&final(s).terms,v) && v.refs@==names(&old(s).terms,h)
 {
-    let ghost origin=s.terms;let pos=if p.relative {index} else {0};let x=original(s,h);
+    let ghost origin=s.terms;let pos=if p.relative {index} else {0};let x=represented_term(s,h);
     let x=shifted(s,x,p.first_cut.wrapping_add(pos) as u32,p.first_amount)?;
     let ghost mid=s.terms;let x=shifted(s,x,p.second_cut.wrapping_add(pos) as u32,p.second_amount)?;
     proof {trans(&origin,&mid,&s.terms);} Ok(x)
 }
 // The builder applies arguments forward and wraps Pi domains in reverse.
 #[verifier::loop_isolation(false)]
-fn telescope(s:&mut TermArena,origin:Ghost<Arena>,hs:&[Handle],mut head:N,p:Moves,bind:bool)->(r:Result<N,()>)
+fn telescope(s:&mut TermArena,origin:Ghost<Arena>,hs:&[Handle],mut head:BuiltTerm,p:Moves,bind:bool)->(r:Result<BuiltTerm,()>)
     requires ready(old(s)),extends(&origin@,&old(s).terms),represented(&origin@,hs@),backed(&old(s).terms,head)
     ensures r matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) &&
         v.refs@==head.refs@.union(all(sources(&origin@,hs@)))
 {
     let ghost start=s.terms;let ghost initial=head.refs@;let ghost xs=sources(&origin@,hs@);
-    proof {empty(xs,0);empty(xs,hs.len() as int);assert(initial.union(Refs::empty()) =~= initial);}
+    proof {empty(xs,0);empty(xs,hs.len() as int);assert(initial.union(References::empty()) =~= initial);}
     for done in 0..hs.len()
         invariant ready(s),extends(&start,&s.terms),extends(&origin@,&s.terms),backed(&s.terms,head),
             head.refs@==initial.union(if bind {interval(xs,hs.len()-done,hs.len() as int)}else{interval(xs,0,done as int)}),
@@ -66,7 +66,7 @@ fn telescope(s:&mut TermArena,origin:Ghost<Arena>,hs:&[Handle],mut head:N,p:Move
         let j=if bind {hs.len()-1-done} else {done};
         let h=hs[j];let ghost a=s.terms;let item=domain(s,h,j,p)?;
         proof {trans(&start,&a,&s.terms);trans(&origin@,&a,&s.terms);}
-        let ghost b=s.terms;head=if bind {combine(s,item,head,true)?} else {combine(s,head,item,false)?};
+        let ghost b=s.terms;head=if bind {insert_binary(s,item,head,true)?} else {insert_binary(s,head,item,false)?};
         proof {trans(&start,&b,&s.terms);trans(&origin@,&b,&s.terms);unit(xs,j as int);
             if bind {split(xs,j as int,j+1,hs.len() as int);assert(head.refs@ =~= initial.union(interval(xs,j as int,hs.len() as int)));}
             else {split(xs,0,j as int,j+1);assert(head.refs@ =~= initial.union(interval(xs,0,j+1)));}}

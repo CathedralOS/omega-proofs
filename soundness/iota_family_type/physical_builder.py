@@ -1,8 +1,8 @@
 """Bind each recursor builder phase to its operations on the physical term arena."""
 
+import re
 from hashlib import sha256
 from pathlib import Path
-import re
 
 from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL
@@ -59,6 +59,16 @@ def module(compiler, mutation=None):
     exact(
         source,
         "fn identity_levels(arity:u32)->Vec<Level>{(0..arity).map(Level::Parameter).collect()}",
+    )
+    exact(
+        source,
+        "let nm=num_mutual as usize;let nc=num_constructors as usize;let block_len=2*nm+nc;"
+        "if nm==0||position+block_len>declarations.len(){",
+    )
+    exact(
+        source,
+        "let base=u32::try_from(position).map_err(|_|SignatureCheckError{"
+        "declaration:position,error:CoreError::InvalidInductiveDeclaration,})?;",
     )
     exact(source, "let rec_pos=position+nm+nc+m;let rec_decl=&declarations[rec_pos];")
     exact(
@@ -158,7 +168,7 @@ def controls(verus, compiler, program, out):
             "wrap_methods_twice",
             "for &motive_ty in motive_tys.iter()",
             "for &motive_ty in minor_tys.iter()",
-            "build",
+            "build_recursor_type",
             "b.references(",
         ),
     ):

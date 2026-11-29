@@ -20,10 +20,16 @@ pub(super) closed spec fn inputs(s:&TermArena,c:&Certificate,b:&Block)->bool {
     position(b,b.indices.len() as int)<=u32::MAX as int+1 &&
     forall|m:int|0<=m<b.indices.len() ==> #[trigger] supplied(&s.terms,c,b,m)
 }
+pub(super) closed spec fn sibling_steps(s:&TermArena,c:&Certificate,b:&Block)->bool {
+    let j=judgment(*s,*c);
+    forall|a:usize,d:usize,p:Seq<grant_walk::Syntax>| #[trigger] b.member(a) && b.member(d) &&
+        grant_walk::sibling_path(j,p) && p.len()>0 && p.last()==grant_walk::Syntax::Decl(position(b,a as int) as u32)
+        ==> #[trigger] grant_walk::sibling_path(j,p.push(grant_walk::Syntax::Decl(position(b,d as int) as u32)))
+}
 #[verifier::loop_isolation(false)]
 pub(super) fn check_recursors(s:&mut TermArena,c:&Certificate,b:&Block)->(r:Result<Ghost<Seq<Handle>>,()>)
     requires inputs(old(s),c,b)
-    ensures r matches Ok(gs) ==> admitted(final(s),c,b,&old(s).terms,gs@)
+    ensures r matches Ok(gs) ==> admitted(final(s),c,b,&old(s).terms,gs@) && sibling_steps(final(s),c,b)
 {
     let ghost start=s.terms;let ghost mut built:Seq<Handle>=seq![];
     let d=b.counts();
@@ -32,13 +38,20 @@ pub(super) fn check_recursors(s:&mut TermArena,c:&Certificate,b:&Block)->(r:Resu
     {
         let idx=b.base as usize+d.nm+d.nc+m;let row=&c.signature[idx];
         if !shifted_equality::metadata(row,b.base+m as u32,b.level){return Err(());}
-        let ghost prev=s.terms;let h=build(s,Ghost(start),b,m)?;
+        let ghost prev=s.terms;let h=build_recursor_type(s,Ghost(start),b,m)?;
         proof {trans(&start,&prev,&s.terms);
             assert forall|i:int|0<=i<built.len() implies accepted(&s.terms,c,b,&start,i,#[trigger] built[i]) by {
                 assert(accepted(&prev,c,b,&start,i,built[i]));}
             assert(idx as int==position(b,m as int));assert(supplied(&start,c,b,m as int));assert(known(&start,physical(row.ty)));}
         if !shifted_equality::matches_built(s,unpack(row.ty),h){return Err(());}
         proof {assert(accepted(&s.terms,c,b,&start,m as int,h));built=built.push(h);}
+    }
+    proof {
+        assert(admitted(s,c,b,&start,built));let j=judgment(*s,*c);
+        assert forall|a:usize,d:usize,p:Seq<grant_walk::Syntax>| #[trigger] b.member(a) && b.member(d) &&
+            grant_walk::sibling_path(j,p) && p.len()>0 && p.last()==grant_walk::Syntax::Decl(position(b,a as int) as u32)
+            implies #[trigger] grant_walk::sibling_path(j,p.push(grant_walk::Syntax::Decl(position(b,d as int) as u32))) by {
+                sibling(s,c,b,&start,built,a,d,p);}
     }
     Ok(Ghost(built))
 }

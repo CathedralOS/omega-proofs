@@ -1,4 +1,4 @@
-fn hypothesis(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,nf:usize,q:usize,f:&RecursiveFieldSpec)->(out:Result<N,()>)
+fn hypothesis(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,nf:usize,q:usize,f:&RecursiveFieldSpec)->(out:Result<BuiltTerm,()>)
     requires ready(old(s)),extends(&origin@,&old(s).terms),f.target_inductive<d.nm,f.field_index<nf,
         represented(&origin@,f.arg_binders@),represented(&origin@,f.index_args@)
     ensures out matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==rec_ref(&origin@,*f)
@@ -11,13 +11,13 @@ fn hypothesis(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,nf:usize,q:u
     let ghost a=s.terms;ih=telescope(s,origin,&f.@@IH_INDICES@@,ih,Moves{first_cut:r.wrapping_add(j),first_amount:extra,second_cut:r,second_amount:after,relative:false},false)?;
     proof {trans(&start,&a,&s.terms);}
     let ghost a=s.terms;let fvar=leaf(s,Term::Variable(r.wrapping_add(q).wrapping_add(nf-1-j) as u32))?;proof {trans(&start,&a,&s.terms);}
-    let ghost a=s.terms;let app=vars(s,fvar,r,0)?;proof {trans(&start,&a,&s.terms);}
-    let ghost a=s.terms;ih=combine(s,ih,app,false)?;proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);}
+    let ghost a=s.terms;let app=apply_variables(s,fvar,r,0)?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;ih=insert_binary(s,ih,app,false)?;proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);}
     let ghost a=s.terms;ih=telescope(s,origin,&f.arg_binders,ih,Moves{first_cut:j,first_amount:extra,second_cut:0,second_amount:after,relative:true},true)?;
     proof {trans(&start,&a,&s.terms);assert(ih.refs@ =~= rec_ref(&origin@,*f));} Ok(ih)
 }
 #[verifier::loop_isolation(false)]
-fn minor(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,ctor:&ParsedConstructor)->(out:Result<N,()>)
+fn minor(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,ctor:&ParsedConstructor)->(out:Result<BuiltTerm,()>)
     requires ready(old(s)),extends(&origin@,&old(s).terms),parsed(&origin@,ctor,d),d.base as int+d.nm+c<=u32::MAX
     ensures out matches Ok(v) ==> ready(final(s)) && extends(&old(s).terms,&final(s).terms) && backed(&final(s).terms,v) && v.refs@==minor_ref(&origin@,d,ctor,c as int)
 {
@@ -27,12 +27,12 @@ fn minor(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,ctor:&ParsedConst
     let ghost a=s.terms;codomain=telescope(s,origin,&ctor.output_indices,codomain,Moves{first_cut:nf,first_amount:extra,second_cut:0,second_amount:nr as u32,relative:false},false)?;
     proof {trans(&start,&a,&s.terms);}
     let ghost a=s.terms;let mut app=constant(s,@@CTOR_ORDINAL@@,d.level)?;proof {trans(&start,&a,&s.terms);}
-    let ghost a=s.terms;app=vars(s,app,d.np,nr.wrapping_add(nf).wrapping_add(extra as usize))?;proof {trans(&start,&a,&s.terms);}
-    let ghost a=s.terms;app=vars(s,app,nf,nr)?;proof {trans(&start,&a,&s.terms);}
-    let ghost a=s.terms;let mut result=combine(s,codomain,app,false)?;
-    let ghost core=Refs::empty().insert((d.base as int+d.nm+c) as u32).union(all(sources(&origin@,ctor.output_indices@)));
+    let ghost a=s.terms;app=apply_variables(s,app,d.np,nr.wrapping_add(nf).wrapping_add(extra as usize))?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;app=apply_variables(s,app,nf,nr)?;proof {trans(&start,&a,&s.terms);}
+    let ghost a=s.terms;let mut result=insert_binary(s,codomain,app,false)?;
+    let ghost core=References::empty().insert((d.base as int+d.nm+c) as u32).union(all(sources(&origin@,ctor.output_indices@)));
     let ghost xs=recs(&origin@,ctor);let mut q=nr;
-    proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);assert(result.refs@ =~= core);empty(xs,nr as int);assert(core.union(Refs::empty()) =~= core);}
+    proof {trans(&start,&a,&s.terms);trans(&origin@,&start,&s.terms);assert(result.refs@ =~= core);empty(xs,nr as int);assert(core.union(References::empty()) =~= core);}
     while q>0
         invariant q<=nr,ready(s),extends(&start,&s.terms),extends(&origin@,&s.terms),backed(&s.terms,result),
             result.refs@==core.union(interval(xs,q as int,nr as int)),
@@ -40,7 +40,7 @@ fn minor(s:&mut TermArena,origin:Ghost<Arena>,d:Counts,c:usize,ctor:&ParsedConst
     {
         q-=1;let rec=&ctor.recursive_fields[q];let ghost a=s.terms;let ih=hypothesis(s,origin,d,c,nf,q,rec)?;
         proof {trans(&start,&a,&s.terms);trans(&origin@,&a,&s.terms);}
-        let ghost a=s.terms;result=combine(s,ih,result,true)?;
+        let ghost a=s.terms;result=insert_binary(s,ih,result,true)?;
         proof {trans(&start,&a,&s.terms);trans(&origin@,&a,&s.terms);unit(xs,q as int);split(xs,q as int,q+1,nr as int);
             assert(result.refs@ =~= core.union(interval(xs,q as int,nr as int)));}
     }
