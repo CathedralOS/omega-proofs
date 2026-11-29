@@ -22,6 +22,7 @@ from soundness.strengthening.grant_consistency_check import (
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / "inference_cache"
 CASES = {
+    "inferenceTree": tuple("TREE_" + field for field in ("U0", "U1", "S", "A", "F", "PI", "VAR", "APP", "LAMBDA", "RESULT", "WRONG", "CARRIER", "CARRIER_TYPE", "PI_RESULT")),
     "leafcache": ("LEAF_SORT","SECOND_SORT","LEAF_SUCCESSOR","SEPARATE_SUCCESSOR","LEAF_ALIAS","LEAF_BODY"),
     "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
     "binders": tuple("BINDER_" + name for name in ("OUTER", "ANNOTATION", "SMALL", "LARGE", "X", "Y", "SMALL_HEAD", "LARGE_HEAD", "PI", "FORMATION", "BODY", "LAMBDA", "LAMBDA_TYPE", "BODY_TYPE")),
@@ -44,7 +45,7 @@ CASES = {
 
 
 def fixture(output):
-    physical_decls = {"names": [], "exposure": [], "leafcache": [], "binders": []}
+    physical_decls = {"names": [], "exposure": [], "leafcache": [], "binders": [], "inferenceTree": []}
     level = None
     budgets = None
     grants = None
@@ -127,6 +128,7 @@ def fixture(output):
         .replace("@@BINDER_PROOF@@", (HERE / "BinderWriteExample.lean.in").read_text(encoding="utf8"))
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@INFERENCE_TREE@@", (HERE / "InferenceTreeExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SIGNATURE_PROOF@@", (HERE / "SignatureExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
@@ -143,6 +145,7 @@ def fixture(output):
         src = src.replace("@@PREFIX_" + label + "@@", value)
     return (
         src.replace("@@DECLS@@", "[" + ",".join(physical_decls["names"]) + "]")
+        .replace("@@TREE_DECLS@@", "[" + ",".join(physical_decls["inferenceTree"]) + "]")
         .replace("@@LEAF_DECLS@@", "[" + ",".join(physical_decls["leafcache"]) + "]")
         .replace("@@BINDER_DECLS@@", "[" + ",".join(physical_decls["binders"]) + "]")
         .replace("@@EXPOSURE_DECLS@@", "[" + ",".join(physical_decls["exposure"]) + "]")
@@ -411,8 +414,12 @@ def check(lean, compiler, out, modules):
         for name in ("pi_write", "lambda_write", "recorded", "cached_result")}, CACHE)
     reject_in_theorem(run, binder, "WrongPiLevel", ".sort (max i j)", ".sort i", "pi_write")
     reject_in_theorem(run, binder, "WrongLambdaChild", "(.pi ids[a.val] y)", "(.pi ids[a.val] b)", "lambda_write")
+    tree = check_module(run, "OrdinaryInference", {ns + "OrdinaryInference." + name: usual
+        for name in ("applied", "typed")}, CACHE)
+    reject_in_theorem(run, tree, "ExchangeCalleeAndArgument",
+        "some (.apply f q.argument)", "some (.apply q.argument f)", "applied")
     public_entries.check(run, compiler, CACHE, mir)
-    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs"))
+    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
     example = fixture(output)

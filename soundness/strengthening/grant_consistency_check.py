@@ -96,6 +96,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimeHeadCheck",
             "SignatureEntries",
             "SignatureInvocations",
+            "OrdinaryInference",
             "RuntimePiComparison",
             "RuntimeHeadMachine",
             "RuntimeHeadBound",

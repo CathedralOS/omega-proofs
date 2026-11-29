@@ -57,7 +57,7 @@ def PiReceipt (read : Reader) (actual : List DeclarationEntry) (v : View ids)
           Returns calls (PiReceipt read actual v ds ops sort calls depth)
             (Omega.DriverFlow.PiProgram.run ctx ld lc rd rc) (some (remaining,last)) answer final
 
-private theorem pi_parts (src : Reads read h (erase t)) (row : read h = some (.pi d c)) :
+theorem pi_parts (src : Reads read h (erase t)) (row : read h = some (.pi d c)) :
     ∃ A B, t = .pi A B ∧ Reads read d (erase A) ∧ Reads read c (erase B) := by
   cases t <;> cases src <;> simp_all
   exact ⟨_,_,⟨rfl,rfl⟩,‹_›,‹_›⟩
