@@ -581,6 +581,7 @@ def check(lean, compiler, out, modules):
         **{"NamedCheckDriver." + name: exact for name in ("compiled_check", "physical_check", "cache_stamps",
             "public_question", "changed_store_refused")},
         **{"NamedCheckAlignment." + name: exact for name in ("driver_forest", "direct", "direct_ordered")},
+        "NamedCheckReturn.replay_of_acceptance": usual,
         "NamedCheckReturn.actual_check": exact,
         "NamedCheckReturn.captured": usual,
         "NamedCheckReturn.checked": usual,

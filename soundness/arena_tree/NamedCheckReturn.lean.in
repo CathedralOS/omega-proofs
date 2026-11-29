@@ -9,19 +9,23 @@ abbrev finish : Root.ComparisonState Pos := some (final.budget,invocation.evalua
 
 theorem actual_check : body pre 0 initial.witness initial.goal entry = (true,finish) := by rfl
 
+-- Comparison made two private inference calls. The generic construction can
+-- also keep every measured heap, including the states inside those callbacks.
+theorem replay_of_acceptance :
+    ∃ e : PhysicalCheckReturn.Execution rd view pre ds source initial.witness initial.goal entry finish,
+      e.toInvocation.toWindow.Covers (List.finRange (log.writes.length+1)) :=
+  PhysicalCheckReturn.execution_covering_of_accepted rfl actual_check _
+
 private structure Ordered (es : List ScopeSession.Event) where
   call : (i : Fin records.length) → let r := records[i]
     CallAlignment.Call rd view pre ds invocation.ops.core invocation.ops.cache
       (SessionInference.occurred es) NamedCheckAlignment.forest r.bindings r.term r.initial r.returned r.final
   ordered : ∀ i j, i.val < j.val → (call i).position < (call j).position
 
-private theorem live : ∀ j : Fin NamedCheckLogged.records.length,
-    NamedCheckLogged.records[j].initial.2.1 ≠ 0 ∧ NamedCheckLogged.records[j].final.2.1 ≠ 0 := by decide
-
 -- The public Check starts with an empty cache and exits on the very same
 -- heap and budget in both the raw and finite-state executions.
 theorem captured :
-    Nonempty (PhysicalCheckReturn.Return rd view pre ds source body initial.witness initial.goal entry finish) := by
+    Nonempty (PhysicalCheckReturn.Return rd view pre ds source initial.witness initial.goal entry finish) := by
   obtain ⟨journal,ran,events,scopes⟩ := NamedCheckDriver.physical_check
   have closed : RecordedScopes.calls journal.events = [] := by rw [events]; rfl
   let cap : CheckTranscript.Capture rd view pre ds invocation.ops initial.witness initial.goal := {
@@ -45,7 +49,6 @@ theorem captured :
             remaining := final.budget
             input := rfl
             output := rfl
-            actual := actual_check
             capture := cap
             forest := NamedCheckAlignment.forest
             parsed := parsed
@@ -53,12 +56,7 @@ theorem captured :
             restored := []
             records := records
             logged := logged
-            rawLogged := rawLogged
-            liveRecords := ?_
             supported := supp }⟩
-  intro r mem
-  obtain ⟨i,lt,eq⟩ := List.getElem_of_mem mem
-  exact eq ▸ live ⟨i,lt⟩
 
 theorem checked : CheckedHandles rd (signature (view.graph ds)) initial.witness initial.goal := by
   obtain ⟨r⟩ := captured
@@ -67,4 +65,5 @@ theorem checked : CheckedHandles rd (signature (view.graph ds)) initial.witness 
 #print axioms captured
 #print axioms checked
 #print axioms actual_check
+#print axioms replay_of_acceptance
 end Omega.Strengthening.Runtime.Example.NamedCheckReturn
