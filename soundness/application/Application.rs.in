@@ -1,0 +1,152 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle = u64;
+type Sort = u64;
+type Expr = int;
+uninterp spec fn meaning(id:TermHandle)->Expr;
+uninterp spec fn pi(a:Expr,b:Expr)->Expr;
+uninterp spec fn application(f:Expr,a:Expr)->Expr;
+uninterp spec fn universe(s:Sort)->Expr;
+uninterp spec fn plug(b:Expr,a:Expr)->Expr;
+uninterp spec fn typed(g:u64,x:Expr,t:Expr)->bool;
+uninterp spec fn agrees(g:u64,left:Expr,right:Expr,at:Expr)->bool;
+uninterp spec fn performed_substitution(body:TermHandle,arg:TermHandle,out:TermHandle)->bool;
+uninterp spec fn inferred_child(g:u64,t:TermHandle,out:TermHandle)->bool;
+uninterp spec fn whnf(g:u64,t:TermHandle,out:TermHandle)->bool;
+
+// A derivation ending in Pi elimination supplies the two typing premises and
+// the family applied to this argument. The second conjunct records which
+// concrete telescope and substitution generated those judgments.
+spec fn application_rule(g:u64,f:TermHandle,a:TermHandle,d:TermHandle,b:TermHandle,out:TermHandle)->bool {
+    typed(g,meaning(f),pi(meaning(d),meaning(b))) && typed(g,meaning(a),meaning(d))
+    && meaning(out)==plug(meaning(b),meaning(a))
+    && performed_substitution(b,a,out)
+    && exists|u:TermHandle,h:TermHandle| inferred_child(g,f,u) && whnf(g,u,h)
+        && node(h)==(Term::Pi{domain:d,codomain:b})
+}
+spec fn by_application(g:u64,f:TermHandle,a:TermHandle,out:TermHandle)->bool {
+    exists|d:TermHandle,b:TermHandle| #[trigger] application_rule(g,f,a,d,b,out)
+}
+// Interpret the collected evidence in any typing judgment with Pi elimination.
+proof fn derive_application(g:u64,f:TermHandle,a:TermHandle,out:TermHandle)
+    requires by_application(g,f,a,out),
+        forall|function:Expr,arg:Expr,domain:Expr,family:Expr|
+            #[trigger] typed(g,function,pi(domain,family)) && #[trigger] typed(g,arg,domain)
+            ==> typed(g,application(function,arg),plug(family,arg))
+    ensures typed(g,application(meaning(f),meaning(a)),meaning(out))
+{
+    let (d,b)=choose|d,b| #[trigger] application_rule(g,f,a,d,b,out);
+    assert(typed(g,meaning(f),pi(meaning(d),meaning(b))) && typed(g,meaning(a),meaning(d)));
+}
+spec fn conversion_rule(g:u64)->bool {
+    forall|x:Expr,u:Expr,a:Expr,s:Sort|
+        #[trigger] typed(g,x,u) && #[trigger] agrees(g,u,a,universe(s))
+        && typed(g,a,universe(s)) ==> typed(g,x,a)
+}
+
+#[derive(Copy,Clone)]
+enum Term { Apply{function:TermHandle,argument:TermHandle}, Pi{domain:TermHandle,codomain:TermHandle},
+    Pair{first:TermHandle,second:TermHandle}, Sort(Sort), Other }
+uninterp spec fn node(h:TermHandle)->Term;
+struct TermArena {}
+struct Context { scope:u64 }
+struct Budget {}
+enum CoreError { NotAFunction{function:TermHandle,actual_type:TermHandle},
+    NotASort{term:TermHandle,actual_type:TermHandle},
+    ArgumentTypeMismatch{expected:TermHandle,actual:TermHandle}, Other }
+impl Context { fn signature(&self)->(s:u64) ensures s==self.scope {self.scope} }
+impl TermArena {
+    #[verifier::external_body]
+    fn get(&self,h:TermHandle)->(t:Term)
+        ensures t==node(h),
+            match t {Term::Pi{domain,codomain}=>meaning(h)==pi(meaning(domain),meaning(codomain)),
+                Term::Sort(s)=>meaning(h)==universe(s),_=>true}
+    {unimplemented!()}
+    fn node(&self,h:TermHandle)->(t:Term) ensures t==node(h) {self.get(h)}
+    #[verifier::external_body]
+    fn insert(&mut self,t:Term)->(h:TermHandle)
+        ensures node(h)==t, match t {Term::Sort(s)=>meaning(h)==universe(s),_=>true}
+    {unimplemented!()}
+}
+#[verifier::external_body]
+fn weak_head_normalize(_:&mut TermArena,g:u64,t:TermHandle,_:&mut Budget)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> whnf(g,t,r->Ok_0) && meaning(t)==meaning(r->Ok_0)
+{unimplemented!()}
+fn inferred_sort(arena:&mut TermArena,context:&Context,term:TermHandle,inferred:TermHandle,
+    budget:&mut Budget)->(r:Result<Sort,CoreError>)
+    ensures r is Ok ==> meaning(inferred)==universe(r->Ok_0)
+@@INFERRED_SORT@@
+#[verifier::external_body]
+fn substitute(_:&mut TermArena,body:TermHandle,argument:TermHandle)->(out:TermHandle)
+    ensures performed_substitution(body,argument,out),meaning(out)==plug(meaning(body),meaning(argument))
+{unimplemented!()}
+
+#[derive(Copy,Clone)] struct Terms { left:TermHandle,right:TermHandle }
+#[derive(Copy,Clone)] struct Query { terms:Terms,shared_type:TermHandle,retained:bool }
+impl Query {
+    fn ordinary(left:TermHandle,right:TermHandle,shared_type:TermHandle)->(q:Self)
+        ensures q.terms.left==left,q.terms.right==right,q.shared_type==shared_type,!q.retained
+    @@ORDINARY@@
+}
+enum Operation { Infer(TermHandle),Check{term:TermHandle,expected:TermHandle},Convert(Query) }
+enum Compared { Argument {domain:TermHandle,codomain:TermHandle,argument:TermHandle,argument_type:TermHandle} }
+enum Pending {
+    ApplyFunction{function:TermHandle,argument:TermHandle},ApplyPair{argument:TermHandle,codomain:TermHandle},
+    ApplyArgument{domain:TermHandle,codomain:TermHandle,argument:TermHandle},
+    ApplyDomain{domain:TermHandle,codomain:TermHandle,argument:TermHandle,argument_type:TermHandle},
+    Compared(Compared),Empty
+}
+struct Top {frame:Pending}
+impl Top {
+    fn push(&mut self,frame:Pending) ensures final(self).frame==frame {self.frame=frame;}
+}
+#[derive(Copy,Clone)] enum JudgmentValue { Inferred(TermHandle),Checked,Converted(bool) }
+impl JudgmentValue {
+    fn require_inferred(self)->(t:TermHandle) requires self is Inferred ensures t==self->Inferred_0
+        {match self {Self::Inferred(t)=>t,_=>unreachable!()}}
+    fn require_checked(self) requires self is Checked {}
+    fn require_converted(self)->(b:bool) requires self is Converted ensures b==self->Converted_0
+        {match self {Self::Converted(b)=>b,_=>unreachable!()}}
+}
+// A child runs with the parent's frame suspended. Conversion supplies a
+// comparison judgment at its exact inputs, without granting application typing.
+#[verifier::external_body]
+fn child(g:u64,op:Operation)->(r:Result<JudgmentValue,CoreError>)
+    ensures r is Ok ==> match op {
+        Operation::Infer(t)=>r->Ok_0 is Inferred && inferred_child(g,t,r->Ok_0->Inferred_0)
+            && typed(g,meaning(t),meaning(r->Ok_0->Inferred_0)),
+        Operation::Check{term,expected}=>r->Ok_0 is Checked && typed(g,meaning(term),meaning(expected)),
+        Operation::Convert(q)=>r->Ok_0 is Converted && (r->Ok_0->Converted_0 ==>
+            agrees(g,meaning(q.terms.left),meaning(q.terms.right),meaning(q.shared_type)))
+    }
+{unimplemented!()}
+
+fn infer_application(arena:&mut TermArena,context:&Context,term:TermHandle,budget:&mut Budget,
+    Ghost(f):Ghost<TermHandle>,Ghost(a):Ghost<TermHandle>)->(r:Result<TermHandle,CoreError>)
+    requires node(term)==(Term::Apply{function:f,argument:a}),conversion_rule(context.scope)
+    ensures r is Ok ==> by_application(context.scope,f,a,r->Ok_0)
+{
+    let mut current;
+    let mut pending=Top{frame:Pending::Empty};
+    let Term::Apply{function,argument}=arena.get(term) else {unreachable!()};
+    @@ENTRY@@
+    let value=child(context.scope,current)?;
+    let inferred=value.require_inferred();
+    let ghost function_type=inferred;
+    let Pending::ApplyFunction{function,argument}=pending.frame else {unreachable!()};
+    @@FUNCTION@@
+    let value=child(context.scope,current)?;
+    let inferred=value.require_inferred();
+    let Pending::ApplyArgument{domain,codomain,argument}=pending.frame else {unreachable!()};
+    @@ARGUMENT@@
+    let value=child(context.scope,current)?;
+    let inferred=value.require_inferred();
+    let Pending::ApplyDomain{domain,codomain,argument,argument_type}=pending.frame else {unreachable!()};
+    @@DOMAIN@@
+    let value=child(context.scope,current)?;
+    let equal=value.require_converted();
+    let Pending::Compared(Compared::Argument{domain,codomain,argument,argument_type})=pending.frame else {unreachable!()};
+    @@COMPARED@@
+    @@RETURN@@
+}
+}

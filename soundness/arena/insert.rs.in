@@ -1,0 +1,53 @@
+verus! {
+impl Handle {
+    fn from_parts(arena_index:u32,generation:u32)->(h:Self)
+        ensures h.arena_index==arena_index && h.generation==generation,
+    { @@HANDLE@@ }
+}
+fn next_arena_index(len:usize)->(r:u32)
+    requires len<u32::MAX && len<usize::MAX,
+    ensures r==len+1,
+{ @@NEXT@@ }
+impl Arena {
+    spec fn valid_metadata(&self)->bool {
+        &&& self.fresh_generation>0
+        &&& self.implicit_slot_metadata ==> self.fresh
+        &&& self.fresh ==> self.metadata.free_indices.len()==0
+        &&& !self.implicit_slot_metadata ==> self.metadata.generations.len()==self.items.len() &&
+            self.metadata.occupied.len()==self.items.len()
+        &&& self.metadata.free_indices@.no_duplicates()
+        &&& forall|k:u32| #[trigger] self.metadata.free_indices@.contains(k) ==> 0<k<=self.items.len() &&
+            !self.metadata.occupied@[k-1] && self.metadata.generations@[k-1]>0
+    }
+    fn append_slot_metadata(&mut self)
+        ensures final(self).items@==old(self).items@,
+            final(self).active_count==old(self).active_count,final(self).rewrite_revision==old(self).rewrite_revision,
+            final(self).fresh_generation==old(self).fresh_generation,final(self).fresh==old(self).fresh,
+            final(self).implicit_slot_metadata==old(self).implicit_slot_metadata,
+            final(self).metadata.free_indices@==old(self).metadata.free_indices@,
+            final(self).metadata.generations@==if old(self).implicit_slot_metadata {old(self).metadata.generations@}
+                else {old(self).metadata.generations@.push(old(self).fresh_generation)},
+            final(self).metadata.occupied@==if old(self).implicit_slot_metadata {old(self).metadata.occupied@}
+                else {old(self).metadata.occupied@.push(true)},
+    { @@APPEND_METADATA@@ }
+    spec fn keeps(&self,previous:&Arena)->bool {
+        forall|h:Handle| #[trigger] previous.live(h) ==> self.live(h) &&
+            self.items@[h.arena_index-1]==previous.items@[h.arena_index-1]
+    }
+    fn insert(&mut self,item:u64)->(r:Handle)
+        requires old(self).valid_metadata(),old(self).active_count<usize::MAX,
+            old(self).metadata.free_indices.len()==0 ==> old(self).items.len()<u32::MAX && old(self).items.len()<usize::MAX,
+            old(self).metadata.free_indices.len()>0 ==> old(self).rewrite_revision<u64::MAX,
+        ensures final(self).live(r),final(self).items@[r.arena_index-1]==item,
+            !old(self).live(r),final(self).keeps(old(self)),final(self).valid_metadata(),
+            final(self).items.len()==old(self).items.len() + (if old(self).metadata.free_indices.len()==0 {1int} else {0int}),
+            forall|h:Handle| #[trigger] old(self).live(h) ==> h.arena_index!=r.arena_index,
+            forall|h:Handle| #[trigger] final(self).live(h) ==> h==r || old(self).live(h),
+    {
+        broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+        let ghost before=*self;
+        let ghost free=self.metadata.free_indices@;
+        @@INSERT@@
+    }
+}
+}

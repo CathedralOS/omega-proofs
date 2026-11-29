@@ -1,0 +1,138 @@
+use vstd::prelude::*;
+use vstd::bytes::{spec_u32_to_le_bytes as le, spec_u32_from_le_bytes as word, lemma_auto_spec_u32_to_from_le_bytes};
+
+verus! {
+pub assume_specification [u32::to_le_bytes](value: u32) -> (out: [u8; 4])
+    ensures out@ == vstd::bytes::spec_u32_to_le_bytes(value);
+
+spec fn field_bytes(words: Seq<u32>) -> Seq<u8>
+    decreases words.len(),
+{
+    if words.len() == 0 { seq![] }
+    else { le(words.first()) + field_bytes(words.skip(1)) }
+}
+
+spec fn frame(tag: u8, words: Seq<u32>) -> Seq<u8> {
+    seq![tag] + field_bytes(words)
+}
+
+proof fn fields_injective(left: Seq<u32>, right: Seq<u32>)
+    requires field_bytes(left) == field_bytes(right),
+    ensures left == right,
+    decreases left.len(),
+{
+    lemma_auto_spec_u32_to_from_le_bytes();
+    if left.len() > 0 { assert(le(left.first()).len() == 4); assert(field_bytes(left).len() >= 4); }
+    if right.len() > 0 { assert(le(right.first()).len() == 4); assert(field_bytes(right).len() >= 4); }
+    if left.len() > 0 && right.len() > 0 {
+        let bytes = field_bytes(left);
+        assert(le(left.first()) =~= bytes.take(4));
+        assert(le(right.first()) =~= bytes.take(4));
+        assert(field_bytes(left.skip(1)) =~= bytes.skip(4));
+        assert(field_bytes(right.skip(1)) =~= bytes.skip(4));
+        fields_injective(left.skip(1), right.skip(1));
+        assert(left =~= right) by {
+            assert forall|i:int| 0 <= i < left.len() implies left[i] == #[trigger] right[i] by {
+                if i > 0 {assert(left.skip(1)[i-1] == right.skip(1)[i-1]);}
+            }
+        }
+    } else if left.len() == 0 && right.len() == 0 {
+        assert(left =~= right);
+    }
+}
+
+proof fn frames_injective(left_tag:u8, left:Seq<u32>, right_tag:u8, right:Seq<u32>)
+    requires frame(left_tag,left) == frame(right_tag,right),
+    ensures left_tag == right_tag, left == right,
+{
+    assert(frame(left_tag,left)[0] == left_tag);
+    assert(frame(right_tag,right)[0] == right_tag);
+    assert(field_bytes(left) =~= frame(left_tag,left).skip(1));
+    assert(field_bytes(right) =~= frame(right_tag,right).skip(1));
+    fields_injective(left,right);
+}
+
+#[derive(PartialEq,Eq,Debug)]
+enum CodecError { UnexpectedEnd, Invalid, MalformedMathematicalCertificate(&'static str) }
+
+struct Writer { bytes: Vec<u8> }
+
+impl Writer {
+    fn bytes(&mut self, bytes: &[u8])
+        ensures final(self).bytes@ == old(self).bytes@ + bytes@,
+    @@BYTES@@
+
+    fn u8(&mut self, value: u8)
+        ensures final(self).bytes@ == old(self).bytes@ + seq![value],
+    @@WRITE8@@
+
+    fn u32(&mut self, value: u32)
+        ensures final(self).bytes@ == old(self).bytes@ + le(value),
+    @@WRITE32@@
+}
+
+struct Reader<'a> { bytes: &'a [u8], offset: usize }
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> (res: Result<&'a [u8],CodecError>)
+        requires old(self).offset <= old(self).bytes.len(),
+        ensures
+            final(self).bytes == old(self).bytes,
+            res.is_ok() == (old(self).offset as int + len <= old(self).bytes.len()),
+            res.is_err() ==> final(self).offset == old(self).offset,
+            res.is_ok() ==> final(self).offset == old(self).offset as int + len &&
+                res.unwrap()@ == old(self).bytes@.subrange(old(self).offset as int, final(self).offset as int),
+    @@TAKE@@
+
+    fn array<const N: usize>(&mut self) -> (res: Result<[u8;N],CodecError>)
+        requires old(self).offset <= old(self).bytes.len(),
+        ensures final(self).bytes == old(self).bytes,
+            res.is_ok() == (old(self).offset as int + N <= old(self).bytes.len()),
+            res.is_ok() ==> final(self).offset == old(self).offset as int + N &&
+                res.unwrap()@ == old(self).bytes@.subrange(old(self).offset as int, final(self).offset as int),
+            res.is_err() ==> final(self).offset == old(self).offset,
+    {
+        let bytes = self.take(N)?;
+        let mut array = [0u8; N];
+        let mut i = 0;
+        while i < N
+            invariant i <= N, bytes.len() == N, forall|k:int| 0 <= k < i ==> #[trigger] array[k] == bytes[k],
+            decreases N - i,
+        { array[i] = bytes[i]; i += 1; }
+        assert(array@ =~= bytes@);
+        Ok(array)
+    }
+
+    fn u8(&mut self) -> (res:Result<u8,CodecError>)
+        requires old(self).offset < old(self).bytes.len(),
+        ensures res == Ok(old(self).bytes@[old(self).offset as int]),
+            final(self).bytes == old(self).bytes, final(self).offset == old(self).offset + 1,
+    @@READ8@@
+
+    fn u32(&mut self) -> (res:Result<u32,CodecError>)
+        requires old(self).offset as int + 4 <= old(self).bytes.len(),
+        ensures res == Ok(word(old(self).bytes@.subrange(old(self).offset as int, old(self).offset + 4))),
+            final(self).bytes == old(self).bytes, final(self).offset == old(self).offset + 4,
+    @@READ32@@
+
+}
+
+type TermHandle = usize;
+type Level = u64;
+type Sort = u64;
+@@TERM@@
+
+fn child(reader: &mut Reader, handles: &[TermHandle]) -> (res: Result<TermHandle, CodecError>)
+    requires old(reader).offset as int + 4 <= old(reader).bytes.len(),
+    ensures
+        final(reader).bytes == old(reader).bytes,
+        final(reader).offset == old(reader).offset as int + 4,
+        ({
+            let offset = old(reader).offset as int;
+            let index = word(old(reader).bytes@.subrange(offset, offset+4)) as int;
+            if index < handles.len() {res == Ok(handles@[index])} else {res.is_err()}
+        }),
+@@CHILD@@
+
+@@ROUNDTRIPS@@
+}

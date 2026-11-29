@@ -1,0 +1,90 @@
+verus! {
+type Edge=(Handle,u32);
+uninterp spec fn closed(row:u64,d:nat)->bool;
+spec fn row(a:&Arena,h:Handle)->u64 {a.items@[h.arena_index-1]}
+impl TermArena {
+    spec fn sound_bounds(&self)->bool {
+        forall|h:Handle,d:nat| #[trigger] self.entry(h) matches Some(s) && s.1<=d ==>
+            self.terms.live(h) && #[trigger] closed(row(&self.terms,h),d)
+    }
+    proof fn empty_summaries_are_sound(&self)
+        requires self.binding_requirements.len()==0,
+        ensures self.sound_bounds(),
+    {
+        assert forall|h:Handle| #[trigger] self.entry(h)==None by {}
+    }
+    // Interpretation of variables and of constructor edges in this source row.
+    spec fn shape(&self,item:u64,var:Option<u32>,edges:Seq<Edge>)->bool {
+        match var {
+            Some(i)=> forall|d:nat| #[trigger] closed(item,d) == (i<d),
+            None=> forall|d:nat| (forall|j:int| 0<=j<edges.len() ==> {
+                let (h,b) = #[trigger] edges[j];
+                self.terms.live(h) && closed(row(&self.terms,h),d+b as nat)
+            }) ==> #[trigger] closed(item,d),
+        }
+    }
+    spec fn bounded(&self,edges:Seq<Edge>,n:int,b:u32)->bool {
+        forall|j:int| 0<=j<n ==> {
+            let (h,k)=#[trigger] edges[j];
+            self.entry(h) matches Some(s) && s.1 <= b+k
+        }
+    }
+    #[verifier::loop_isolation(false)]
+    fn compute_required(&self,item:u64,var:Option<u32>,edges:&[Edge])->(r:Option<u32>)
+        requires self.sound_bounds(),self.shape(item,var,edges@),
+        ensures r matches Some(b) ==> forall|d:nat| d>=b ==> #[trigger] closed(item,d),
+    {
+        if let Some(index)=var { return @@VAR@@; }
+        let mut required=0u32;
+        let mut i=0usize;
+        while i<edges.len()
+            invariant i<=edges.len(),self.bounded(edges@,i as int,required),
+            decreases edges.len()-i,
+        {
+            let (child,binders)=edges[i];
+            let child_bound=self.required_bindings(child)?;
+            @@UPDATE@@
+            assert(self.bounded(edges@,i+1,required));
+            i+=1;
+        }
+        proof {
+            assert forall|d:nat| d>=required implies #[trigger] closed(item,d) by {
+                assert forall|j:int| 0<=j<edges.len() implies {
+                    let (h,k)=#[trigger] edges@[j];
+                    self.terms.live(h) && closed(row(&self.terms,h),d+k as nat)
+                } by {
+                    let (h,k)=edges@[j];
+                    assert(self.entry(h) is Some);
+                    assert(self.entry(h).unwrap().1<=required+k);
+                    assert(closed(row(&self.terms,h),d+k as nat));
+                }
+            }
+        }
+        Some(required)
+    }
+    #[verifier::loop_isolation(false)]
+    fn insert_with_checked_bound(&mut self,item:u64,var:Option<u32>,edges:&[Edge],params:Option<bool>)->(h:Handle)
+        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
+            old(self).terms.items.len()+2<=usize::MAX,
+            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
+            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+            old(self).sound_bounds(),old(self).shape(item,var,edges@),
+        ensures final(self).terms.live(h),final(self).terms.items@[h.arena_index-1]==item,
+            final(self).sound_bounds(),
+    {
+        let ghost before=*self;
+        let bound=self.compute_required(item,var,edges);
+        let handle=self.insert_with_summaries(item,bound,params);
+        proof {
+            assert forall|h:Handle,d:nat| #[trigger] self.entry(h) matches Some(s) && s.1<=d
+                implies self.terms.live(h) && #[trigger] closed(row(&self.terms,h),d) by {
+                if h!=handle {
+                    assert(self.terms.live(h) && before.terms.live(h));
+                    assert(closed(row(&before.terms,h),d));
+                }
+            }
+        }
+        handle
+    }
+}
+}

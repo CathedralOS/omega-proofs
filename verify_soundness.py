@@ -6,11 +6,20 @@ import tempfile
 
 import verify
 from soundness.admission.check import checked_admission
+from soundness.application.check import check as check_application
+from soundness.arena.check import (
+    check as check_arena_lookup, check_bound as check_arena_bound,
+    check_insert as check_arena_insert, check_store as check_arena_store,
+)
+from soundness.arena.check_arity import check as check_parameter_arity
 from soundness.batch.check import check as check_batch
 from soundness.binders.check_level import check as check_level_scope, check_summaries
 from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
+from soundness.conversion.check import check as check_conversion
+from soundness.dependent.check import check as check_dependent
 from soundness.level_substitution.check import check as check_level_substitution
+from soundness.key.check import check as check_carrier_rows
 from soundness.closure.check import checked_closure
 from soundness.levels.check_rust import check as check_universe_rust
 from soundness.levels.check_loop import check as check_universe_loop
@@ -20,6 +29,8 @@ from soundness.reduction.check import check as check_reduction
 from soundness.reduction.check_focus import check as check_focus
 from soundness.reduction.check_rebuild import check as check_rebuild
 from soundness.receiver.check import check as check_receiver
+from soundness.remapping.check import check as check_remapping
+from soundness.remap_leaves.check import check as check_remap_leaves
 from soundness.signature.check import check as check_signature
 from soundness.structural.check import check as check_structural
 from soundness.typing.check import check as check_leaf_typing
@@ -46,6 +57,7 @@ def checks():
     (out / "pins.txt").write_text(f"{version}\nOmega {revision}\n", encoding="utf-8")
     print(f"Soundness evidence: {out}", flush=True)
     check_reduction(lean, verify.COMPILER, out / "reduction")
+    check_dependent(lean, out / "dependent")
     beta = ROOT / "soundness" / "reduction" / "Beta.lean"
     report = verify.run([lean, "-DwarningAsError=true", beta])
     (out / "beta.log").write_text(report, encoding="utf-8")
@@ -89,8 +101,17 @@ def checks():
     check_level_scope(verus, verify.COMPILER, out / "level-scope-rust")
     check_summaries(verus, verify.COMPILER, out / "scope-summary-rust")
     check_focus(verus, verify.COMPILER, out / "focus-rust")
+    check_arena_lookup(verus, verify.COMPILER, out / "arena")
+    check_arena_insert(verus, verify.COMPILER, out / "arena")
+    check_arena_store(verus, verify.COMPILER, out / "arena")
+    check_arena_bound(verus, verify.COMPILER, out / "arena")
+    check_parameter_arity(verus, verify.COMPILER, out / "arena")
     check_rebuild(verus, verify.COMPILER, out / "rebuild-rust")
+    check_remapping(verus, verify.COMPILER, out / "remapping")
+    check_remap_leaves(lean, verus, verify.COMPILER, out / "remap-leaves")
     check_structural(verus, verify.COMPILER, out / "structural-rust")
+    check_conversion(verus, verify.COMPILER, out / "conversion")
+    check_application(verus, verify.COMPILER, out / "application")
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")
     check_level_substitution(verus, verify.COMPILER, out / "level-substitution-rust")
@@ -100,6 +121,7 @@ def checks():
     print("Universe-level equality passed its Lean proofs and compiled Rust comparison.", flush=True)
     checked_admission(lean, omega, out / "admission")
     check_receiver(verus, verify.COMPILER, out / "receiver")
+    check_carrier_rows(verus, verify.COMPILER, out / "carrier-rows")
     checked_closure(lean, out / "closure")
 
 

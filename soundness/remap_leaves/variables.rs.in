@@ -1,0 +1,132 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle = u64;
+type Level = u32; // Uninspected by the two variable remappings.
+#[derive(Clone, Copy)]
+@@REMAPPING@@
+
+#[derive(Clone, Copy)]
+enum Term { Variable(u32), Other }
+
+enum Call { Insert(Term), Shift(TermHandle, u32, u32) }
+
+// Binary children and binder-labelled edges can encode an ordered term tree.
+enum Expr { Var(nat), Atom(nat), Children(Box<Expr>,Box<Expr>), Bind(nat,Box<Expr>) }
+
+spec fn lifted(e:&Expr,d:nat,k:nat) -> Expr decreases e {
+    match e {
+        Expr::Var(i) => Expr::Var(if *i < d {*i} else {*i + k}),
+        Expr::Atom(_) => *e,
+        Expr::Children(x,y) => Expr::Children(Box::new(lifted(x,d,k)),Box::new(lifted(y,d,k))),
+        Expr::Bind(n,x) => Expr::Bind(*n,Box::new(lifted(x,d+*n,k))),
+    }
+}
+spec fn replaced(e:&Expr,d:nat,arg:&Expr) -> Expr decreases e {
+    match e {
+        Expr::Var(i) => if *i < d {*e} else if *i == d {lifted(arg,0,d)}
+            else {Expr::Var((*i - 1) as nat)},
+        Expr::Atom(_) => *e,
+        Expr::Children(x,y) => Expr::Children(Box::new(replaced(x,d,arg)),Box::new(replaced(y,d,arg))),
+        Expr::Bind(n,x) => Expr::Bind(*n,Box::new(replaced(x,d+*n,arg))),
+    }
+}
+
+// The production branch can reuse the input, insert a variable, or invoke
+// shift. Record every call so the postcondition checks its exact operands.
+struct TermArena {
+    node: Term,
+    input: TermHandle,
+    output: TermHandle,
+    calls: Ghost<Seq<Call>>,
+    view: Ghost<Map<TermHandle,Expr>>,
+}
+impl TermArena {
+    fn node(&self, h:TermHandle) -> (r:&Term)
+        requires h == self.input,
+        ensures *r == self.node,
+    { &self.node }
+
+    fn insert(&mut self, node:Term) -> (r:TermHandle)
+        requires node is Variable,
+        ensures r == old(self).output, final(self).calls@ == old(self).calls@.push(Call::Insert(node)),
+            final(self).view@ == old(self).view@.insert(r,Expr::Var(node->Variable_0 as nat)),
+    {
+        proof {
+            self.calls = Ghost(self.calls@.push(Call::Insert(node)));
+            self.view = Ghost(self.view@.insert(self.output,Expr::Var(node->Variable_0 as nat)));
+        }
+        self.output
+    }
+}
+fn shift(arena:&mut TermArena, h:TermHandle, cutoff:u32, amount:u32) -> (r:TermHandle)
+    requires old(arena).view@.contains_key(h),
+    ensures r == old(arena).output, final(arena).calls@ == old(arena).calls@.push(Call::Shift(h,cutoff,amount)),
+        final(arena).view@ == old(arena).view@.insert(r,lifted(&old(arena).view@[h],cutoff as nat,amount as nat)),
+{
+    proof {
+        arena.calls = Ghost(arena.calls@.push(Call::Shift(h,cutoff,amount)));
+        arena.view = Ghost(arena.view@.insert(arena.output,lifted(&arena.view@[h],cutoff as nat,amount as nat)));
+    }
+    arena.output
+}
+
+spec fn binder_sensitive(op:Remapping) -> bool {
+    op is Shift || op is Substitute
+}
+spec fn represents_leaf(arena:&TermArena) -> bool {
+    arena.view@.contains_key(arena.input) && match arena.node {
+        Term::Variable(i) => arena.view@[arena.input] == Expr::Var(i as nat),
+        Term::Other => arena.view@[arena.input] is Atom,
+    }
+}
+spec fn wanted(op:Remapping,view:Map<TermHandle,Expr>,input:TermHandle,d:u32)->Expr {
+    match op {
+        Remapping::Shift{amount} => lifted(&view[input],d as nat,amount as nat),
+        Remapping::Substitute{argument} => replaced(&view[input],d as nat,&view[argument]),
+        _ => arbitrary(),
+    }
+}
+
+spec fn fits(op:Remapping,t:Term,cut:u32) -> bool {
+    match (op,t) {
+        (Remapping::Shift{amount}, Term::Variable(i)) => i < cut || i as nat + amount <= u32::MAX,
+        _ => true,
+    }
+}
+
+spec fn expected(op:Remapping,t:Term,d:u32)->Option<Call> {
+    match (op,t) {
+        (Remapping::Shift{amount},Term::Variable(i)) => if i < d {None} else {
+            Some(Call::Insert(Term::Variable((i + amount) as u32)))
+        },
+        (Remapping::Substitute{argument},Term::Variable(i)) => if i < d {None} else if i == d {
+            Some(Call::Shift(argument,0,d))
+        } else {Some(Call::Insert(Term::Variable((i-1) as u32)))},
+        _ => None,
+    }
+}
+
+impl Remapping<'_> {
+    fn child_scope(self,scope:u32,binders:u32) -> (out:u32)
+        requires binder_sensitive(self) ==> scope as nat + binders <= u32::MAX,
+        ensures out as nat == if binder_sensitive(self) {scope as nat + binders} else {0},
+    @@CHILD@@
+
+    fn leaf(self,arena:&mut TermArena,term:TermHandle,scope:u32)->(out:Result<TermHandle,u32>)
+        requires binder_sensitive(self), term == old(arena).input, fits(self,old(arena).node,scope),
+            represents_leaf(old(arena)), self matches Remapping::Substitute{argument} ==> old(arena).view@.contains_key(argument),
+        ensures match expected(self,old(arena).node,scope) {
+            Some(c) => out == Ok::<TermHandle,u32>(old(arena).output) &&
+                final(arena).calls@ == old(arena).calls@.push(c),
+            None => out == Ok::<TermHandle,u32>(term) && final(arena).calls@ == old(arena).calls@,
+        },
+        out matches Ok(h) ==> final(arena).view@.contains_key(h) &&
+            final(arena).view@[h] == wanted(self,old(arena).view@,term,scope),
+    {
+        match (self, arena.node(term)) {
+            @@VAR_ARMS@@
+            @@FALLBACK@@
+        }
+    }
+}
+}

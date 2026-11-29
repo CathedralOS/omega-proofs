@@ -1,0 +1,146 @@
+use vstd::prelude::*;
+verus! {
+type TermHandle = u64;
+type Level = Ghost<int>; // Arbitrary level payload; only the sort tag is inspected.
+#[derive(Clone,Copy)]
+@@SORT@@
+impl Sort {
+    fn is_strict(&self) -> (yes:bool)
+        ensures yes == (*self is Strict)
+    @@IS_STRICT@@
+}
+enum Expr { Sort(Sort), Term(int) }
+uninterp spec fn meaning(h:TermHandle)->Expr;
+uninterp spec fn typing(scope:u64, t:Expr, ty:Expr)->bool;
+uninterp spec fn reduced(scope:u64, policy:u64, input:TermHandle, output:TermHandle)->bool;
+
+#[derive(Clone,Copy)]
+struct Terms { left:TermHandle, right:TermHandle }
+#[derive(Clone,Copy)]
+struct Query { terms:Terms, shared_type:TermHandle, retained:u64 }
+struct TermArena {}
+struct Context { scope:u64 }
+impl Context {
+    fn signature(&self)->(sig:u64) ensures sig==self.scope {self.scope}
+}
+struct Budget {}
+enum CoreError { NotASort{term:TermHandle,actual_type:TermHandle}, Other }
+enum Term { Sort(Sort), Other }
+enum Step { Complete(bool), Delegated(Query) }
+spec fn sorted(context:&Context,q:Query,s:Sort)->bool {
+    typing(context.scope,meaning(q.shared_type),Expr::Sort(s))
+}
+spec fn both_typed(context:&Context,q:Query)->bool {
+    typing(context.scope,meaning(q.terms.left),meaning(q.shared_type)) &&
+    typing(context.scope,meaning(q.terms.right),meaning(q.shared_type))
+}
+spec fn strict_at(context:&Context,q:Query)->bool {
+    exists|s:Sort| s is Strict && #[trigger] sorted(context,q,s)
+}
+spec fn direct_equality(context:&Context,q:Query)->bool {
+    both_typed(context,q) && (exists|s:Sort| #[trigger] sorted(context,q,s)) &&
+    (strict_at(context,q) || meaning(q.terms.left)==meaning(q.terms.right))
+}
+enum Event { Infer(TermHandle), Check(TermHandle,TermHandle) }
+spec fn ordered(q:Query)->Seq<Event> {
+    seq![Event::Infer(q.shared_type),Event::Check(q.terms.left,q.shared_type),Event::Check(q.terms.right,q.shared_type)]
+}
+
+// The dispatcher owns child judgments. Successful return here means that
+// it resumed the right continuation in the same scope after a real judgment.
+#[verifier::external_body]
+fn child_infer(context:&Context,t:TermHandle)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> typing(context.scope,meaning(t),meaning(r->Ok_0))
+{unimplemented!()}
+#[verifier::external_body]
+fn child_check(context:&Context,t:TermHandle,expected:TermHandle,sort:Sort)->(r:Result<(),CoreError>)
+    requires typing(context.scope,meaning(expected),Expr::Sort(sort))
+    ensures r is Ok ==> typing(context.scope,meaning(t),meaning(expected))
+{unimplemented!()}
+
+fn infer(context:&Context,t:TermHandle,events:&mut Vec<Event>)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> typing(context.scope,meaning(t),meaning(r->Ok_0)) &&
+                        final(events)@==old(events)@.push(Event::Infer(t))
+{
+    let result=child_infer(context,t)?;
+    events.push(Event::Infer(t)); Ok(result)
+}
+fn check(context:&Context,t:TermHandle,ty:TermHandle,sort:Sort,events:&mut Vec<Event>)->(r:Result<(),CoreError>)
+    requires typing(context.scope,meaning(ty),Expr::Sort(sort))
+    ensures r is Ok ==> typing(context.scope,meaning(t),meaning(ty)) &&
+                        final(events)@==old(events)@.push(Event::Check(t,ty))
+{
+    child_check(context,t,ty,sort)?;
+    events.push(Event::Check(t,ty)); Ok(())
+}
+
+impl TermArena {
+    #[verifier::external_body]
+    fn get(&self,h:TermHandle)->(n:Term)
+        ensures match n {Term::Sort(s)=>meaning(h)==Expr::Sort(s),_=>true}
+    {unimplemented!()}
+    #[verifier::external_body]
+    fn structurally_equal_dag(&self,l:TermHandle,r:TermHandle)->(yes:bool)
+        ensures yes ==> meaning(l)==meaning(r)
+    {unimplemented!()}
+}
+#[verifier::external_body]
+fn weak_head_normalize(_:&mut TermArena,_:u64,t:TermHandle,_:&mut Budget)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> meaning(r->Ok_0)==meaning(t)
+{unimplemented!()}
+#[verifier::external_body]
+fn weak_head_normalize_retaining(_:&mut TermArena,scope:u64,t:TermHandle,_:&mut Budget,policy:u64)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> meaning(r->Ok_0)==meaning(t) && reduced(scope,policy,t,r->Ok_0)
+{unimplemented!()}
+
+fn head(arena:&mut TermArena,context:&Context,term:TermHandle,budget:&mut Budget,retained:u64)->(r:Result<TermHandle,CoreError>)
+    ensures r is Ok ==> meaning(r->Ok_0)==meaning(term) && reduced(context.scope,retained,term,r->Ok_0)
+@@HEAD@@
+fn inferred_sort(arena:&mut TermArena,context:&Context,term:TermHandle,inferred:TermHandle,budget:&mut Budget)->(r:Result<Sort,CoreError>)
+    ensures r is Ok ==> meaning(inferred)==Expr::Sort(r->Ok_0)
+@@INFERRED_SORT@@
+
+// Expose the handoff explicitly: deeper comparison may yield, delegate
+// again or complete inside enter_heads. Its outcome is outside this proof.
+fn enter_heads(_:&mut TermArena,_:&Context,q:Query,_:&mut Budget)->(r:Result<Step,CoreError>)
+    ensures r == Ok::<Step,CoreError>(Step::Delegated(q))
+{ Ok(Step::Delegated(q)) }
+
+spec fn forwarded(context:&Context,original:Query,next:Query)->bool {
+    next.shared_type==original.shared_type && next.retained==original.retained &&
+    reduced(context.scope,original.retained,original.terms.left,next.terms.left) &&
+    reduced(context.scope,original.retained,original.terms.right,next.terms.right) &&
+    meaning(original.terms.left)==meaning(next.terms.left) &&
+    meaning(original.terms.right)==meaning(next.terms.right)
+}
+fn compare_formed(arena:&mut TermArena,context:&Context,query:Query,inferred:TermHandle,budget:&mut Budget,
+    events:&Vec<Event>)->(r:Result<Step,CoreError>)
+    requires both_typed(context,query),typing(context.scope,meaning(query.shared_type),meaning(inferred)),events@==ordered(query)
+    ensures match r {
+        Ok(Step::Complete(true))=>direct_equality(context,query),
+        Ok(Step::Delegated(next))=>forwarded(context,query,next) && both_typed(context,query)
+                                   && exists|s:Sort| #[trigger] sorted(context,query,s),
+        _=>true
+    }
+{
+    let step=@@SHARED_SORT@@;
+    Ok(step)
+}
+fn public_frame(arena:&mut TermArena,context:&Context,query:Query,budget:&mut Budget)->(r:Result<Step,CoreError>)
+    ensures match r {
+        Ok(Step::Complete(true))=>direct_equality(context,query),
+        Ok(Step::Delegated(next))=>both_typed(context,query) && forwarded(context,query,next)
+                                  && exists|s:Sort| #[trigger] sorted(context,query,s),
+        _=>true
+    }
+{
+    let mut events=Vec::new();
+    let ty=infer(context,@@INFER_TERM@@,&mut events)?;
+    let shared_sort=weak_head_normalize(arena,context.signature(),ty,budget)?;
+    let sort=inferred_sort(arena,context,query.shared_type,shared_sort,budget)?;
+    @@LEFT_CHECK@@
+    @@RIGHT_CHECK@@
+    assert(events@ =~= ordered(query));
+    compare_formed(arena,context,query,@@SAVED_SORT@@,budget,&events)
+}
+}

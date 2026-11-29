@@ -1,0 +1,54 @@
+use vstd::prelude::*;
+verus! {
+#[derive(Copy,Clone)]
+struct Handle { arena_index:u32,generation:u32 }
+impl Handle {
+    fn arena_index(self)->(r:u32) ensures r==self.arena_index { @@INDEX@@ }
+    fn generation(self)->(r:u32) ensures r==self.generation { @@GEN@@ }
+    fn is_valid(self)->(r:bool) ensures r==(self.arena_index!=0) { @@VALID@@ }
+}
+struct Metadata { generations:Vec<u32>,occupied:Vec<bool>,free_indices:Vec<u32> }
+struct Arena {items:Vec<u64>,fresh:bool,fresh_generation:u32,metadata:Metadata,
+    implicit_slot_metadata:bool,active_count:usize,rewrite_revision:u64}
+fn invalid_index()->(i:usize) ensures i==usize::MAX { @@INVALID@@ }
+fn storage_index_from_arena_index(id:u32)->(i:usize)
+    ensures i == (if id==0 {usize::MAX} else {(id-1) as usize}),
+{ @@STORAGE@@ }
+impl Arena {
+    fn slot_metadata(&self)->(m:&Metadata) ensures *m==self.metadata {&self.metadata}
+    spec fn authentic(&self,h:Handle)->bool {
+        let i=h.arena_index-1;
+        &&& h.arena_index!=0 && h.generation!=0
+        &&& if self.fresh { h.generation==self.fresh_generation && i<self.items.len() }
+            else { i<self.metadata.generations.len() && i<self.metadata.occupied.len() &&
+                self.metadata.generations@[i]==h.generation && self.metadata.occupied@[i] }
+    }
+    spec fn live(&self,h:Handle)->bool {
+        self.authentic(h) && h.arena_index-1 < self.items.len()
+    }
+    fn index_from_valid_handle(&self,handle:Handle)->(r:usize)
+        ensures r==if self.authentic(handle) {(handle.arena_index-1) as usize} else {usize::MAX},
+    { @@RESOLVE@@ }
+    fn try_get(&self,handle:Handle)->(r:Option<&u64>)
+        ensures r==if self.live(handle) {Some(&self.items@[handle.arena_index-1])} else {None},
+    { @@GET@@ }
+}
+type Summary=(u32,u32,bool);
+struct TermArena {terms:Arena,binding_requirements:Vec<Option<Summary>>}
+impl TermArena {
+    spec fn entry(&self,h:Handle)->Option<Summary> {
+        let k=h.arena_index as int;
+        if !self.terms.live(h) || k>=self.binding_requirements.len() {None}
+        else { match self.binding_requirements@[k] {
+            Some(s) if s.0==h.generation => Some(s),
+            _=>None,
+        }}
+    }
+    fn required_bindings(&self,term:Handle)->(r:Option<u32>)
+        ensures r==match self.entry(term) {Some(s)=>Some(s.1),None=>None},
+    { @@REQUIRED@@ }
+    fn has_level_params(&self,term:Handle)->(r:Option<bool>)
+        ensures r==match self.entry(term) {Some(s)=>Some(s.2),None=>None},
+    { @@PARAMS@@ }
+}
+}

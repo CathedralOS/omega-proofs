@@ -1,0 +1,251 @@
+use std::collections::HashMap;
+use vstd::prelude::*;
+use vstd::std_specs::hash::{group_hash_axioms, hash_map_inv, obeys_key_model};
+
+verus! {
+type TermHandle = u64;
+type Edge = (TermHandle,u32);
+type Key = (TermHandle,u32);
+const MAX_SUBTERMS:usize = @@MAX@@;
+#[derive(Copy, Clone)]
+@@WORK@@
+// Each run fixes the source arena and operation. Handles keep their meanings
+// during that run, even as the destination grows. Meanings are arbitrary IDs.
+uninterp spec fn meaning(h:TermHandle) -> int;
+uninterp spec fn wanted(h:TermHandle,d:u32) -> int;
+uninterp spec fn edges(h:TermHandle) -> Seq<Edge>;
+uninterp spec fn depth(d:u32, binders:u32) -> u32;
+uninterp spec fn construct(h:TermHandle, child_meanings:Seq<int>) -> int;
+spec fn parts(h:TermHandle,d:u32) -> Seq<int> {
+    edges(h).map_values(|e:Edge| wanted(e.0,depth(d,e.1)))
+}
+spec fn meanings(hs:Seq<TermHandle>) -> Seq<int> { hs.map_values(|h:TermHandle| meaning(h)) }
+spec fn original(h:TermHandle) -> Seq<int> {
+    edges(h).map_values(|e:Edge| meaning(e.0))
+}
+spec fn compositional() -> bool {
+    forall|h:TermHandle,d:u32| edges(h).len() > 0 ==>
+        #[trigger] wanted(h,d) == construct(h,parts(h,d)) && meaning(h) == construct(h,original(h))
+}
+
+// Execute the remaining instructions on ideal child meanings. Each pending
+// Enter can be summarized by its specified mathematical answer; a Finish
+// is allowed to consume only the complete ordered suffix belonging to it.
+spec fn completes(p:Seq<Work>, v:Seq<int>, goal:int) -> bool
+    decreases p.len(),
+{
+    if p.len()==0 { v == seq![goal] }
+    else { match p.last() {
+        Work::Enter{term,scope} => completes(p.drop_last(),v.push(wanted(term,scope)),goal),
+        Work::Finish{term,scope} => {
+            let cut = v.len()-edges(term).len();
+            edges(term).len()>0 && cut>=0 && v.skip(cut)==parts(term,scope) &&
+                completes(p.drop_last(),v.take(cut).push(wanted(term,scope)),goal)
+        }
+    } }
+}
+
+proof fn entered(p:Seq<Work>,v:Seq<int>,h:TermHandle,d:u32,g:int)
+    ensures completes(p.push(Work::Enter{term:h,scope:d}),v,g) ==
+        completes(p,v.push(wanted(h,d)),g),
+{ assert(p.push(Work::Enter{term:h,scope:d}).drop_last() =~= p); }
+proof fn start_finish(p:Seq<Work>,v:Seq<int>,h:TermHandle,d:u32,g:int)
+    requires edges(h).len()>0, completes(p,v.push(wanted(h,d)),g),
+    ensures completes(p.push(Work::Finish{term:h,scope:d}),v+parts(h,d),g),
+{
+    assert((v+parts(h,d)).skip(v.len() as int) =~= parts(h,d));
+    assert((v+parts(h,d)).take(v.len() as int) =~= v);
+    assert(p.push(Work::Finish{term:h,scope:d}).drop_last() =~= p);
+}
+proof fn pushed(v:Seq<TermHandle>,h:TermHandle)
+    ensures meanings(v.push(h)) == meanings(v).push(meaning(h)),
+{ assert(meanings(v.push(h)) =~= meanings(v).push(meaning(h))); }
+spec fn cache_ok(m:Map<Key,TermHandle>) -> bool {
+    forall|k:Key| m.contains_key(k) ==> meaning(#[trigger] m[k]) == wanted(k.0,k.1)
+}
+proof fn record(m:Map<Key,TermHandle>,k:Key,h:TermHandle)
+    requires cache_ok(m),meaning(h)==wanted(k.0,k.1),
+    ensures cache_ok(m.insert(k,h)),
+{}
+
+// A finite acyclic arena admits a positive cost for visiting each term.
+// A compound visit pays for one Finish instruction and all its children.
+type Cost = spec_fn(TermHandle)->nat;
+spec fn child_cost(xs:Seq<Edge>,cost:Cost)->nat
+    decreases xs.len(),
+{
+    if xs.len()==0 {0} else {child_cost(xs.drop_last(),cost)+cost(xs.last().0)}
+}
+spec fn ranked(cost:Cost)->bool {
+    forall|h:TermHandle| #[trigger] cost(h)>0 &&
+        (edges(h).len()>0 ==> cost(h)>1+child_cost(edges(h),cost))
+}
+spec fn work_cost(xs:Seq<Work>,cost:Cost)->nat
+    decreases xs.len(),
+{
+    if xs.len()==0 {0} else {work_cost(xs.drop_last(),cost)+match xs.last() {
+        Work::Enter{term,..}=>cost(term), Work::Finish{..}=>1nat,
+    }}
+}
+proof fn push_cost(xs:Seq<Work>, item:Work,cost:Cost)
+    ensures work_cost(xs.push(item),cost)==work_cost(xs,cost)+match item {
+        Work::Enter{term,..}=>cost(term), Work::Finish{..}=>1nat,
+    },
+{ assert(xs.push(item).drop_last() =~= xs); }
+
+#[verifier::external_body]
+fn slots(h:TermHandle)->(v:Vec<Edge>) ensures v@ == edges(h), v.len()<=MAX_SUBTERMS
+{unimplemented!()}
+#[verifier::external_body]
+fn preserves(h:TermHandle,d:u32)->(yes:bool) ensures yes ==> meaning(h)==wanted(h,d)
+{unimplemented!()}
+#[verifier::external_body]
+fn leaf(h:TermHandle,d:u32)->(r:Result<TermHandle,u32>)
+    requires edges(h).len()==0,
+    ensures r matches Ok(out) ==> meaning(out)==wanted(h,d),
+{unimplemented!()}
+#[verifier::external_body]
+fn child_scope(d:u32,b:u32)->(r:u32) ensures r==depth(d,b)
+{unimplemented!()}
+#[verifier::external_body]
+fn rebuild(term:TermHandle,children:&[TermHandle])->(r:TermHandle)
+    requires edges(term).len()>0, children.len()==edges(term).len(),
+    ensures meaning(r)==construct(term,meanings(children@)),
+{unimplemented!()}
+
+#[verifier::loop_isolation(false)]
+fn remap(root:TermHandle,scope:u32,Ghost(cost):Ghost<Cost>)->(r:Result<TermHandle,u32>)
+    requires compositional(),obeys_key_model::<Key>(),ranked(cost),
+    ensures r matches Ok(out) ==> meaning(out)==wanted(root,scope),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    if @@ROOT_GUARD@@ { return Ok(root); }
+    let mut pending=@@INITIAL@@;
+    let mut values:Vec<TermHandle>=Vec::new();
+    let mut mapped:HashMap<Key,TermHandle>=HashMap::new();
+    let ghost goal=wanted(root,scope);
+    proof {
+        let empty=Seq::<Work>::empty();
+        assert(pending@ =~= empty.push(Work::Enter{term:root,scope}));
+        assert(meanings(values@) =~= Seq::<int>::empty());
+        assert(meanings(values@).push(goal) =~= seq![goal]);
+        assert(completes(empty,meanings(values@).push(goal),goal));
+        entered(empty,meanings(values@),root,scope,goal);
+    }
+    loop
+        invariant hash_map_inv(&mapped),cache_ok(mapped@),completes(pending@,meanings(values@),goal),
+        decreases work_cost(pending@,cost),
+    {
+        let ghost old_work=pending@;
+        let ghost v=values@;
+        let Some(work)=pending.pop() else {
+            assert(meanings(v)==seq![goal]);
+            assert(meanings(v)[0]==goal);
+            assert(meanings(v)[0]==meaning(v[0]));
+            assert(v.len()==1 && meaning(v[0])==goal);
+            return Ok(values.pop().expect("the root has one remapped result"));
+        };
+        assert(old_work == pending@.push(work));
+        proof {push_cost(pending@,work,cost);}
+        match work {
+            Work::Enter{term,scope} => {
+                proof {entered(pending@,meanings(v),term,scope,goal);}
+                if let Some(&result)=@@CACHE_GET@@ {
+                    proof {pushed(v,result);}
+                    values.push(result);
+                    continue;
+                }
+                if @@TERM_GUARD@@ {
+                    proof {record(mapped@,(term,scope),term);pushed(v,term);}
+                    @@CACHE_SKIP@@
+                    values.push(term);
+                    continue;
+                }
+                let slots=slots(term);
+                if slots.is_empty() {
+                    let result=leaf(term,scope)?;
+                    proof {record(mapped@,(term,scope),result);pushed(v,result);}
+                    @@CACHE_LEAF@@
+                    values.push(result);
+                } else {
+                    proof {
+                        start_finish(pending@,meanings(v),term,scope,goal);
+                        push_cost(pending@,Work::Finish{term,scope},cost);
+                    }
+                    pending.push(@@FINISH@@);
+                    let mut n=slots.len();
+                    let ghost total=work_cost(pending@,cost)+child_cost(slots@,cost);
+                    assert(slots@.take(n as int) =~= slots@);
+                    while n>0
+                        invariant n<=slots.len(),
+                            completes(pending@,meanings(v)+parts(term,scope).take(n as int),goal),
+                            work_cost(pending@,cost)+child_cost(slots@.take(n as int),cost)==total,
+                        decreases n,
+                    {
+                        n-=1;
+                        let (child,binders)=slots[n];
+                        let d=@@CHILD_SCOPE@@;
+                        proof {
+                            let prefix=meanings(v)+parts(term,scope).take(n as int);
+                            assert(prefix.push(wanted(child,depth(scope,binders))) =~=
+                                meanings(v)+parts(term,scope).take(n+1));
+                            entered(pending@,prefix,child,d,goal);
+                            push_cost(pending@,Work::Enter{term:child,scope:d},cost);
+                            assert(slots@.take(n+1).drop_last() =~= slots@.take(n as int));
+                            assert(slots@.take(n+1).last()==slots@[n as int]);
+                        }
+                        pending.push(Work::Enter{term:child,scope:d});
+                    }
+                    assert(meanings(v)+parts(term,scope).take(0) =~= meanings(v));
+                }
+            }
+            Work::Finish{term,scope} => {
+                assert(old_work.last()==work && old_work.drop_last()==pending@);
+                let slots=slots(term);
+                let mut children=[term;MAX_SUBTERMS];
+                let ghost cut=v.len()-slots.len();
+                let mut n=slots.len();
+                while n>0
+                    invariant n<=slots.len(), values@==v.take(cut+n),
+                        values.len()==cut+n,
+                        forall|i:int| n<=i<slots.len() ==> #[trigger] children@[i]==v[cut+i],
+                    decreases n,
+                {
+                    n-=1;
+                    let ghost old=values@;
+                    @@POP_CHILD@@
+                    assert(old.drop_last() =~= v.take(cut+n));
+                }
+                let mut changed=false;
+                let mut i=0usize;
+                while i<slots.len() && !changed
+                    invariant i<=slots.len(),
+                        !changed ==> forall|j:int| 0<=j<i ==> #[trigger] slots@[j].0==children@[j],
+                    decreases slots.len()-i,
+                {
+                    changed = @@CHANGED@@;
+                    i+=1;
+                }
+                let kids=&children[..slots.len()];
+                assert(meanings(kids@) =~= parts(term,scope)) by {
+                    assert forall|j:int| 0<=j<slots.len() implies
+                        #[trigger] meanings(kids@)[j]==parts(term,scope)[j] by {
+                        assert(meanings(v).skip(cut)[j]==meanings(v)[cut+j]);
+                    }
+                }
+                let result=if changed {rebuild(term,kids)} else {
+                    assert(meanings(kids@) =~= original(term));
+                    term
+                };
+                assert(meaning(result)==wanted(term,scope));
+                proof {
+                    assert(meanings(values@) =~= meanings(v).take(cut));
+                    record(mapped@,(term,scope),result);pushed(values@,result);
+                }
+                @@CACHE_FINISH@@
+                values.push(result);
+            }
+        }
+    }
+}
+}

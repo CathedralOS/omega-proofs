@@ -1,0 +1,21 @@
+verus! {
+impl TermArena {
+    // The two supplied options are the results of insert's constructor folds.
+    fn insert_with_summaries(&mut self,term:u64,required:Option<u32>,has_level_params:Option<bool>)->(h:Handle)
+        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
+            old(self).terms.items.len()+2<=usize::MAX,
+            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
+            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+        ensures final(self).terms.live(h), final(self).terms.items@[h.arena_index-1]==term,
+            final(self).terms.keeps(&old(self).terms),final(self).terms.valid_metadata(),
+            forall|new_h:Handle| #[trigger] final(self).terms.live(new_h) ==> new_h==h || old(self).terms.live(new_h),
+            final(self).entry(h)==match (required,has_level_params) {
+                (Some(d),Some(p))=>Some((h.generation,d,p)),_=>None,
+            },
+            forall|old_h:Handle| #[trigger] old(self).terms.live(old_h) ==> final(self).entry(old_h)==old(self).entry(old_h),
+    {
+        let ghost before=*self;
+        @@STORE@@
+    }
+}
+}
