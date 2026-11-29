@@ -3,14 +3,20 @@ open ArenaGrants StoredGraph CacheScope.Session
 
 private abbrev rustBase : List Key := @@OBSERVED_BASE@@
 private abbrev rustCalls : List (Key × ScopeSession.Event) := @@OBSERVED_CALLS@@
+private abbrev parentSnapshot : ScopeSession.Lookup := @@PARENT_SNAPSHOT@@
+private abbrev childSnapshot : ScopeSession.Lookup := @@CHILD_SNAPSHOT@@
 private abbrev rustEvents := (rustCalls.map Prod.snd).reverse
 
 -- The public Rust call ends after the lambda returns. The two observations
 -- are its parent lookup and its nested variable lookup, in that order.
 private theorem rustTrace : ScopeSession.Run rustBase finalState rustEvents := by
-  have parent := ScopeSession.Run.scopedCall (ScopeSession.Run.start (base:=rustBase))
-  have child := ScopeSession.Run.scopedCall ((parent.driver (ScopeSession.dispatch rustBase)).driver
-    (ScopeSession.enter rustBase @@OBSERVED_BINDER@@))
+  have parentRead : ScopeSession.PhysicalReturn [] [] parentSnapshot :=
+    .ofSnapshot (by decide) (by decide) rfl (by decide) trivial rfl rfl
+  have childRead : ScopeSession.PhysicalReturn parentSnapshot.edges [@@OBSERVED_BINDER@@] childSnapshot :=
+    .ofSnapshot (by decide) (by decide) rfl (by decide) ⟨rfl,trivial⟩ rfl rfl
+  have parent := (ScopeSession.Run.start (base:=rustBase)).physicalCall parentRead
+  have child := ((parent.driver (ScopeSession.dispatch rustBase)).driver
+    (ScopeSession.enter rustBase @@OBSERVED_BINDER@@)).physicalCall childRead
   exact child.driver (ScopeSession.leave rustBase @@OBSERVED_BINDER@@)
 
 theorem observed_public_parent :

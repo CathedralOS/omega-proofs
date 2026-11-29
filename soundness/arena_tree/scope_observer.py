@@ -1,5 +1,6 @@
 """Observe the public lambda's cache in a scratch copy of the kernel package."""
 
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import shutil
@@ -28,7 +29,7 @@ def instrument(source):
     site = "                    inferred_types.scope(&context)\n"
     return replace_once(result, site, site.replace("inferred_types.scope(&context)",
         "let actual = inferred_types.scope(&context);\n"
-        "                    InferredTypes::observe_scope(&context, Some((term, actual)));\n"
+        "                    InferredTypes::observe_scope(&context, Some((inferred_types, term, actual)));\n"
         "                    actual"))
 
 
@@ -90,6 +91,50 @@ def interval(lines):
     return keys(lines[roots].split()[2:]), lines[roots+1:end]
 
 
+@dataclass(frozen=True)
+class Lookup:
+    subject: tuple
+    scope: int
+    stack: list
+    edges: list   # (assigned ID, parent ID, binding)
+    active: list  # (binding, assigned ID)
+
+
+def number(token):
+    if not token.isascii() or not token.isdecimal():
+        raise ValueError("invalid scope number")
+    return int(token)
+
+
+def records(fields, width):
+    tokens = fields.split()
+    if len(tokens) % width:
+        raise ValueError("incomplete interner snapshot row")
+    for pos in range(0, len(tokens), width):
+        yield tokens[pos:pos+width]
+
+
+def snapshot(line):
+    header, marker, rest = line.partition(" edges")
+    edges, active_marker, active = rest.partition(" active")
+    tag, op, slot, generation, scope, *binders = header.split()
+    if (tag, op) != ("observed-scope", "lookup") or not marker or not active_marker:
+        raise ValueError("unexpected open scope event")
+    subject, = keys([slot, generation])
+    entries = []
+    for assigned, parent, slot, generation in records(edges, 4):
+        binding, = keys([slot, generation])
+        assigned = number(assigned)
+        if assigned != len(entries) + 1:
+            raise ValueError("scope map IDs are not contiguous in allocation order")
+        entries.append((assigned, number(parent), binding))
+    chain = []
+    for slot, generation, assigned in records(active, 3):
+        binding, = keys([slot, generation])
+        chain.append((binding, number(assigned)))
+    return Lookup(subject, number(scope), keys(binders), entries, chain)
+
+
 def parse(observed, baseline):
     lines = observed.splitlines()
     # Compare every public product, including the parent type and scratch rows.
@@ -104,13 +149,7 @@ def parse(observed, baseline):
     if (tag, start) != ("observed-scope", "start"):
         raise ValueError("unexpected cache session start")
     base = keys(args)
-    calls = []
-    for line in captured[1:]:
-        tag, op, slot, generation, scope, *binders = line.split()
-        if (tag, op) != ("observed-scope", "lookup") or not scope.isascii() or not scope.isdecimal():
-            raise ValueError("unexpected open scope event")
-        subject, = keys([slot, generation])
-        calls.append((subject, int(scope), keys(binders)))
+    calls = [snapshot(line) for line in captured[1:]]
     validate(base, calls, baseline)
     return base, calls
 
@@ -119,14 +158,22 @@ def validate(base, calls, baseline):
     (oldest, stored, youngest, variable, parent), _ = interval(baseline.splitlines())
     if base != [oldest, stored]:
         raise ValueError("scope observer reported a different initial binder stack")
-    if calls != [(parent, 0, base), (variable, 1, [*base, youngest])]:
+    if calls != [Lookup(parent, 0, base, [], []),
+                 Lookup(variable, 1, [*base, youngest], [(1, 0, youngest)], [(youngest, 1)])]:
         raise ValueError("scope observer reported different public lambda lookups")
 
 
 def controls(base, calls, baseline):
     first, second = calls
-    h, scope, stack = second
-    for wrong in ((h, first[1], stack), (h, scope, [*stack[:-1], (stack[-1][0], stack[-1][1] ^ 1)])):
+    youngest = second.stack[-1]
+    wrong_generation = (youngest[0], youngest[1] ^ 1)
+    for wrong in (
+        replace(second, scope=first.scope),
+        replace(second, stack=[*second.stack[:-1], wrong_generation]),
+        replace(second, edges=[]),
+        replace(second, edges=[(1, 1, youngest)]),
+        replace(second, active=[(wrong_generation, 1)]),
+    ):
         try:
             validate(base, [first, wrong], baseline)
         except ValueError as error:
@@ -149,8 +196,13 @@ def render(base, calls, result):
         return f"⟨{h[0]},{h[1]}⟩"
     def stack(hs):
         return "[" + ",".join(map(key, hs)) + "]"
-    observed = "[" + ",".join(f"({key(h)},⟨{stack(hs)},{scope}⟩)" for h, scope, hs in calls) + "]"
+    def lookup(call):
+        edges = ",".join(f"({parent},{key(h)})" for _, parent, h in call.edges)
+        active = ",".join(f"({key(h)},{i})" for h, i in call.active)
+        return f"⟨[{edges}],[{active}],{call.scope}⟩"
+    observed = "[" + ",".join(f"({key(c.subject)},⟨{stack(c.stack)},{c.scope}⟩)" for c in calls) + "]"
     template = (HERE / "ObservedScopeExample.lean.in").read_text(encoding="utf8")
     return (template.replace("@@OBSERVED_BASE@@", stack(base)).replace("@@OBSERVED_CALLS@@", observed)
-        .replace("@@OBSERVED_PARENT@@", key(calls[0][0])).replace("@@OBSERVED_CHILD@@", key(calls[1][0]))
-        .replace("@@OBSERVED_BINDER@@", key(calls[1][2][-1])).replace("@@OBSERVED_RESULT@@", key(result)))
+        .replace("@@PARENT_SNAPSHOT@@", lookup(calls[0])).replace("@@CHILD_SNAPSHOT@@", lookup(calls[1]))
+        .replace("@@OBSERVED_PARENT@@", key(calls[0].subject)).replace("@@OBSERVED_CHILD@@", key(calls[1].subject))
+        .replace("@@OBSERVED_BINDER@@", key(calls[1].stack[-1])).replace("@@OBSERVED_RESULT@@", key(result)))
