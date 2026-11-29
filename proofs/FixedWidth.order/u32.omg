@@ -1,0 +1,57 @@
+public machine le_refl(x: u32)
+ensures x <= x
+{}
+
+public machine lt_irrefl(x: u32)
+ensures !(x < x)
+{}
+
+public machine le_of_eq(x: u32, y: u32)
+requires x == y
+ensures x <= y
+{}
+
+public machine le_of_lt(x: u32, y: u32)
+requires x < y
+ensures x <= y
+{}
+
+public machine ne_of_lt(x: u32, y: u32)
+requires x < y
+ensures x != y
+{}
+
+public machine lt_asymm(x: u32, y: u32)
+requires x < y
+ensures !(y < x)
+{}
+
+public machine le_antisymm(x: u32, y: u32)
+requires x <= y
+requires y <= x
+ensures x == y
+{}
+
+public machine lt_of_le_of_lt(x: u32, y: u32, z: u32)
+requires x <= y
+requires y < z
+ensures x < z
+{}
+
+public machine lt_of_lt_of_le(x: u32, y: u32, z: u32)
+requires x < y
+requires y <= z
+ensures x < z
+{}
+
+public machine lt_of_le_of_ne(x: u32, y: u32)
+requires x <= y
+requires x != y
+ensures x < y
+{}
+
+public machine le_total(x: u32, y: u32)
+ensures x <= y || y <= x
+{
+    transition { x <= y -> {}, _ -> {} }
+}

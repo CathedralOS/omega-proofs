@@ -37,6 +37,7 @@ class Port:
     mathlib_module: str = ""
     compiled_boolean_form: str = ""
     source_dependencies: tuple[str, ...] = ()
+    lean_type: str = ""
 
 
 def option_consumer_ports():
@@ -521,6 +522,60 @@ def natural_subtraction_port(name, wrapper, left, right, citation=None, axioms=(
 
 
 INTEGER_WIDTHS = (8, 16, 32, 64)
+
+
+def fixed_width_comparison_ports():
+    # Each row gives the whole comparison contract and a false conclusion.
+    shapes = (
+        ("le_refl", "x", (), "x <= x", "x < x"),
+        ("lt_irrefl", "x", (), "!(x < x)", "x < x"),
+        ("le_of_eq", "xy", ("x == y",), "x <= y", "x < y"),
+        ("le_of_lt", "xy", ("x < y",), "x <= y", "y <= x"),
+        ("ne_of_lt", "xy", ("x < y",), "x != y", "x == y"),
+        ("lt_asymm", "xy", ("x < y",), "!(y < x)", "y < x"),
+        ("le_antisymm", "xy", ("x <= y", "y <= x"), "x == y", "x != y"),
+        ("lt_of_le_of_lt", "xyz", ("x <= y", "y < z"), "x < z", "z < x"),
+        ("lt_of_lt_of_le", "xyz", ("x < y", "y <= z"), "x < z", "z < x"),
+        ("lt_of_le_of_ne", "xy", ("x <= y", "x != y"), "x < y", "y < x"),
+        ("le_total", "xy", (), "x <= y || y <= x", "x < y || y < x"),
+    )
+    def lean_relation(clause):
+        if clause.startswith("!(") and clause.endswith(")"):
+            return "¬" + lean_relation(clause[2:-1])
+        for omega, lean in ((" <= ", " ≤ "), (" == ", " = "), (" != ", " ≠ "), (" || ", " ∨ ")):
+            clause = clause.replace(omega, lean)
+        return clause
+
+    for prefix, primitive in (("UInt", "u"), ("Int", "i")):
+        for width in INTEGER_WIDTHS:
+            scalar = f"{primitive}{width}"
+            for name, variables, premises, goal, false_goal in shapes:
+                parameters = ", ".join(f"{var}: {scalar}" for var in variables)
+                def header(requirements, ensures):
+                    return "\n".join([f"public machine {name}({parameters})",
+                                      *(f"requires {req}" for req in requirements), f"ensures {ensures}\n{{"])
+                original = header(premises, goal)
+                failure = (f"cannot prove ensures contract for exit from {name} at statement",)
+                controls = [NegativeControl(original, header(premises, false_goal), failure)]
+                for i in range(len(premises)):
+                    controls.append(NegativeControl(original, header(premises[:i] + premises[i + 1:], goal), failure))
+                if name in ("lt_of_le_of_lt", "lt_of_lt_of_le", "ne_of_lt"):
+                    weak = [premise.replace(" < ", " <= ") for premise in premises]
+                    controls.append(NegativeControl(original, header(weak, goal), failure))
+                if name == "le_total":
+                    controls.append(NegativeControl("    transition { x <= y -> {}, _ -> {} }", "", failure))
+                axioms = ("propext",)
+                if prefix == "UInt" and name == "le_antisymm":
+                    axioms = ()
+                elif prefix == "Int" and name in ("ne_of_lt", "le_antisymm", "lt_of_le_of_ne"):
+                    axioms = ("propext", "Quot.sound")
+                carrier = f"{prefix}{width}"
+                declaration = f"{carrier}.{name}"
+                binders = " ".join(variables) + f" : {carrier}"
+                binders = f"({binders})" if name in ("le_refl", "le_total") else f"{{{binders}}}"
+                lean_type = f"∀ {binders}, " + " → ".join(lean_relation(clause) for clause in (*premises, goal))
+                yield Port(declaration, "FixedWidthOrder", declaration, controls, source_directory="FixedWidth.order",
+                           source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
 
 
 def integer_order_ports(theorem, relation, suffix):
@@ -1175,6 +1230,7 @@ PORTS = (
         "sub_succ'", "natSubSuccPrime",
         "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
+    *fixed_width_comparison_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
     Port(
@@ -1654,6 +1710,10 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         lean_reports[key] = lean_report
     lean_report = lean_reports[key]
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
+    if port.lean_type:
+        signature = f"OmegaProofs.{port.lean_theorem} : {port.lean_type}"
+        if not any(line.removeprefix("@") == signature for line in lean_report.splitlines()):
+            raise RuntimeError(f"Unexpected Lean type for {port.name}. Expected {signature}")
     text = source.read_text(encoding="utf-8")
     controls = port.controls
     if port.compiled_boolean_form:
