@@ -1,6 +1,7 @@
 import NeutralConversion
 import RecursiveDecision
 import ContextSubstitution
+import FunctionBodies
 
 namespace Omega.FormationTyping.RecursiveDecision
 open Omega.Dependent Omega.IndexTyping Declarative Contextual NeutralConversion
@@ -85,6 +86,57 @@ private theorem recordedArgument_present (t : Trace u Γ x y Q) (h : t.recordedA
   | identical | «variable» => rfl
   | heads | application => simpa [recordedArgument] using betaArgument_present _ h
   | etaLeft | etaRight | bothLambda => contradiction
+
+theorem recorded_argument_in_rules (tr : Trace u Γ x y Q) (h : tr.recordedArgument = true)
+    (a : DependentRules.Derivation u Γ (.typing x Q)) (b : DependentRules.Derivation u Γ (.typing y Q)) :
+    DependentRules.Derivation u Γ (.conversion x y Q) := by
+  cases tr with
+  | strict s => exact .strict (DependentRules.of_typing s) a b
+  | identical e => exact .coreEq a b (e ▸ .beta .refl)
+  | «variable» e => cases e; exact .coreEq a b (.beta .refl)
+  | heads l r child =>
+    have e := ((traceBeta child).get (betaArgument_present child h)).down
+    exact .coreEq a b (.beta ((ParamAgreement.run_compatible l).trans (e.trans (ParamAgreement.run_compatible r).symm)))
+  | application fn expose args fns =>
+    let tree := Trace.application (T := Q) fn expose args fns
+    exact .coreEq a b (.beta (((traceBeta tree).get (betaArgument_present tree h)).down))
+  | etaLeft | etaRight | bothLambda => contradiction
+
+-- Each native function checks under its own binder. The domain and
+-- codomain equalities transport the entire right body before using its
+-- recorded comparison in the context actually selected by the checker.
+theorem function_bodies_across_domains (l r : UnderBinder) (formed : Formed u Γ)
+    (f : Derives u Γ a (.pi A B)) (g : Derives u Γ b (.pi E C))
+    (domains : DependentRules.Derivation u Γ (.conversion A E (.univ kd i)))
+    (codomains : DependentRules.Derivation u (.ext Γ A) (.conversion B C (.univ kc j)))
+    (functions : DependentRules.Derivation u Γ (.conversion (.pi A B) (.pi E C) (.univ k t)))
+    (child : Trace u (.ext Γ A) (l.term a) (r.term b) B) (recorded : child.recordedArgument = true) :
+    DependentRules.Derivation u Γ (.conversion a b (.pi A B)) := by
+  have ⟨dom,otherDom⟩ := DependentRules.typed_sides domains
+  have cod := (DependentRules.typed_sides codomains).1
+  have lhs := DependentRules.of_typing (l.typed formed f)
+  have rhs := DependentRules.under_converted_domain domains otherDom (DependentRules.of_typing (r.typed formed g))
+  have bodies := recorded_argument_in_rules child recorded lhs (.convert rhs (.symm codomains) cod)
+  have aEta := DependentRules.eta_expansion (DependentRules.of_typing f) dom cod
+  have bEta := DependentRules.eta_expansion (.convert (DependentRules.of_typing g) (.symm functions)
+    (DependentRules.typed_sides functions).1) dom cod
+  have ⟨left,right⟩ := DependentRules.typed_sides bodies
+  have leftBeta := DependentRules.Derivation.coreEq (DependentRules.typed_sides aEta).2
+    (.lam dom cod left) (.beta (.lam .refl (l.beta a)))
+  have rightBeta := DependentRules.Derivation.coreEq (DependentRules.typed_sides bEta).2
+    (.lam dom cod right) (.beta (.lam .refl (r.beta b)))
+  exact .trans aEta (.trans leftBeta (.trans (.lambdaEq dom cod bodies) (.symm (.trans bEta rightBeta))))
+
+theorem function_bodies_at_pi_instances {Θ : Ctx m} {Γ : Ctx n} {σ τ : Sub m n}
+    (l r : UnderBinder) (formed : Formed u Γ) (telescope : Formed u Θ)
+    (env : Coherence.Environment u Θ Γ σ τ)
+    (dom : Derives u Θ A (.univ kd i)) (cod : Derives u (.ext Θ A) B (.univ kc j))
+    (f : Derives u Γ a (sub σ (.pi A B))) (g : Derives u Γ b (sub τ (.pi A B)))
+    (child : Trace u (.ext Γ (sub σ A)) (l.term a) (r.term b) (sub (upS σ) B))
+    (recorded : child.recordedArgument = true) :
+    DependentRules.Derivation u Γ (.conversion a b (sub σ (.pi A B))) := by
+  obtain ⟨domains,codomains,functions⟩ := DependentRules.pi_instantiations telescope env dom cod
+  exact function_bodies_across_domains l r formed f g domains codomains functions child recorded
 
 def recordedApplication {Γ : Ctx n} (c : Cursor u Γ f g) (fn : Derives u Γ f F)
     (expose : Head.run fuel F [] = some (.pi Q C,left)) (tr : Trace u Γ x y Q) :
@@ -225,4 +277,6 @@ def contextualApplication {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat
 
 #print axioms contextualApplication
 #print axioms recordedApplication_advances
+#print axioms function_bodies_across_domains
+#print axioms function_bodies_at_pi_instances
 end Omega.FormationTyping.RecursiveDecision

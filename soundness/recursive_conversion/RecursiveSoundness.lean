@@ -71,8 +71,21 @@ theorem judgeAt_proved_on_spine (formed : Formed u Γ) (ta : Derives u Γ a T) (
       .proved left ⟨ok,(run_trace formed ok).spine_sound formed ta tb shape⟩ :=
   proved_from_trace formed ta tb ok (.inr (by simp [shape])) ((run_trace formed ok).spine_sound formed ta tb shape)
 
+-- The source projection completed the comparison in the right-hand
+-- context. Its entire equality can be used after changing the binder,
+-- including when the two domains are equal only by strict proof irrelevance.
+theorem completed_spine_under_binder {Γ : Ctx n} (formed : Formed u (.ext Γ R))
+    (ta : Derives u (.ext Γ R) a T) (tb : Derives u (.ext Γ R) b T)
+    (ok : run u steps inferDepth depth (.ext Γ R) a b T fuel = some (true,left))
+    (shape : (run_trace formed ok).spineTelescope = some tip)
+    (domains : DependentRules.Derivation u Γ (.conversion L R (.univ k l))) :
+    DependentRules.Derivation u (.ext Γ L) (.conversion a b T) :=
+  DependentRules.under_converted_domain domains (DependentRules.typed_sides domains).2
+    (DependentRules.of_contextual ((run_trace formed ok).spine_sound formed ta tb shape))
+
 #print axioms judgeAt
 #print axioms judgeAt_unequal
 #print axioms judgeAt_proved_through_two
 #print axioms judgeAt_proved_on_spine
+#print axioms completed_spine_under_binder
 end Omega.FormationTyping.RecursiveDecision

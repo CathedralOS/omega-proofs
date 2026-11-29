@@ -433,6 +433,10 @@ REPORTS = {
         "+FunctionEta.fresh_substitute +FunctionEta.Converts.substitute +Contextual.Judgment.substitute +Contextual.Judgment.weakenTyping +Contextual.Judgment.weakenConversion +Contextual.Judgment.fresh +Contextual.Judgment.typedEta",
     ),
     "BinderTransport": ("BinderTransport.", "+native_identity_domain +contextual_identity +strict_fiber_binder"),
+    "DependentRules": (
+        "DependentRules.",
+        "of_contextual +substitute +under_converted_domain typed_sides +eta_expansion +pi_instantiations +strict_dependent_body",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
@@ -446,9 +450,15 @@ REPORTS = {
         "RecursiveDecision.",
         "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound +strictApplication +Trace.direct_sound *run_sound_through_two",
     ),
-    "ContextApplication": ("RecursiveDecision.", "*contextualApplication +recordedApplication_advances"),
+    "ContextApplication": (
+        "RecursiveDecision.",
+        "*contextualApplication +recordedApplication_advances +function_bodies_across_domains +function_bodies_at_pi_instances",
+    ),
     "TraceReplay": ("RecursiveDecision.", "*replayApplications +Trace.spine_sound"),
-    "RecursiveSoundness": ("RecursiveDecision.", "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine"),
+    "RecursiveSoundness": (
+        "RecursiveDecision.",
+        "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine *completed_spine_under_binder",
+    ),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -671,6 +681,21 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "PiEquality.pi_injective",
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
+    rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "InstantiateBothBodiesOnTheLeft",
+        replace(rules, "(opened_family τ)", "(opened_family σ)"),
+        "DependentRules.pi_instantiations",
+    )
+    run(
+        "DemandNativeSubstitutions",
+        replace(
+            rules,
+            "(h : Environment u Γ Δ σ) :\n    Derivation u Δ (c.substitute σ)",
+            "(h : TypedEnvironment u Γ Δ σ) :\n    Derivation u Δ (c.substitute σ)",
+        ),
+        "DependentRules.under_converted_domain",
+    )
     run(
         "OverrideCompletedRefusal",
         replace(

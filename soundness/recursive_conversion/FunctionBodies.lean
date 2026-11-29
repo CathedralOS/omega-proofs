@@ -1,4 +1,4 @@
-import ContextSubstitution
+import DependentRules
 import ApplicationAgreement
 
 namespace Omega.FormationTyping.RecursiveDecision
@@ -75,7 +75,7 @@ theorem fromFunctionBodies (l r : UnderBinder) (ctx : Formed u Γ)
 -- A lambda's recorded body is the beta contraction of its fresh application.
 -- This equation also holds when its annotation differs from the domain
 -- selected by the caller. Typing both sides is a separate requirement.
-private theorem UnderBinder.beta (side : UnderBinder) (f : Tm n) :
+theorem UnderBinder.beta (side : UnderBinder) (f : Tm n) :
     ParamAgreement.Beta (freshApp f) (side.term f) := by
   cases side with
   | applyFresh => exact .refl
