@@ -22,6 +22,7 @@ from soundness.strengthening.grant_consistency_check import (
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parent / "inference_cache"
 CASES = {
+    "leafcache": ("LEAF_SORT","SECOND_SORT","LEAF_SUCCESSOR","SEPARATE_SUCCESSOR","LEAF_ALIAS","LEAF_BODY"),
     "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
@@ -42,7 +43,7 @@ CASES = {
 
 
 def fixture(output):
-    physical_decls = {"names": [], "exposure": []}
+    physical_decls = {"names": [], "exposure": [], "leafcache": []}
     level = None
     budgets = None
     grants = None
@@ -124,6 +125,7 @@ def fixture(output):
         .read_text(encoding="utf8")
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
+        .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SIGNATURE_PROOF@@", (HERE / "SignatureExample.lean.in").read_text(encoding="utf8"))
         .replace("@@ROWS@@", "\n".join(declarations))
         .replace("@@GRANTS@@", str(grants))
@@ -139,6 +141,7 @@ def fixture(output):
         src = src.replace("@@PREFIX_" + label + "@@", value)
     return (
         src.replace("@@DECLS@@", "[" + ",".join(physical_decls["names"]) + "]")
+        .replace("@@LEAF_DECLS@@", "[" + ",".join(physical_decls["leafcache"]) + "]")
         .replace("@@EXPOSURE_DECLS@@", "[" + ",".join(physical_decls["exposure"]) + "]")
         .replace("@@SORT_LEVEL@@", str(level))
     )

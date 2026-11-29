@@ -1,0 +1,52 @@
+open CacheScope.Session Omega.DriverFlow.Handles SignatureInvocations in
+section
+private abbrev leafIds := leafcache.map Prod.fst
+private abbrev leafRead : Reader := fun k => leafcache.lookup k
+private abbrev leafView : View leafIds := (reindex leafRead leafIds).get (by decide)
+private abbrev leafPrefix : List DeclarationEntry := @@LEAF_DECLS@@
+private abbrev leafDs := (projectDeclarations leafView leafPrefix).get (by decide)
+private def leafRequest (h : Key) (annotation : Tm 0) (under : Bool) : Request Locals Key :=
+  ⟨if under then ⟨1,.ext .empty annotation⟩ else ⟨0,.empty⟩,h,true,if under then 1 else 0⟩
+
+private def leafOps : HeadMachine.Operations Unit :=
+  ⟨fun h s => (some h,s),fun _ _ _ => none,fun _ _ _ => none⟩
+private def leafCalls : Calls Unit :=
+  ⟨fun l s => if l = 1 then some (@@LEAF_SUCCESSOR@@,s) else none,
+   fun _ _ _ => (none,none),fun _ _ _ _ _ => (false,none)⟩
+
+private theorem physicalLeaf (pre : List DeclarationEntry) (ds : List (DeclRow (Fin leafIds.length)))
+    (packed : projectDeclarations leafView pre = some ds) (annotation : Tm 0) (h out : Key) (row : TermRow Key)
+    (observed : leafRead h = some row)
+    (returned : leaf leafOps leafCalls pre row 0 () = (some out,some (0,())))
+    (tracked : out ∈ leafIds)
+    (seen : ∀ under, RecordedRequest leafView ds 4294967295 (fun _ => none) (leafRequest h annotation under)) :
+    PhysicalTyping leafRead (signature (leafView.graph ds)) (leafRequest h annotation true).context h out := by
+  have prim : HeadMachine.PrimitiveReads leafRead leafOps := by
+    constructor
+    · intro _ _ _ _ hit; cases hit; rfl
+    · intro _ _ _ _ _ hit; cases hit
+    · intro _ _ _ _ _ hit; cases hit
+  have ins {l s k next} (hit : leafCalls.insertSort l s = some (k,next)) : leafRead k = some (.sort l) := by
+    by_cases one : l = 1
+    · subst l; cases hit; rfl
+    · simp [leafCalls,one] at hit
+  have effect := leaf_return prim ins returned
+  exact (leaf_miss_then_hit (v:=leafView) (ds:=ds) rfl packed (seen false) (seen true)
+    rfl observed tracked effect).choose_spec.2.2
+
+example : PhysicalTyping leafRead (signature (leafView.graph []))
+    (leafRequest @@LEAF_SORT@@ (.univ 0) true).context @@LEAF_SORT@@ @@LEAF_SUCCESSOR@@ := by
+  apply physicalLeaf [] [] rfl (.univ 0) _ _ (.sort 0) rfl rfl (by decide)
+  intro under
+  cases under <;> exact ⟨⟨leafIds.idxOf @@LEAF_SORT@@,by decide⟩,rfl,by rw [CacheScope.graphBound]; rfl,by decide⟩
+
+example : PhysicalTyping leafRead (signature (leafView.graph leafDs))
+    (leafRequest @@LEAF_ALIAS@@ (.const 1) true).context @@LEAF_ALIAS@@ @@LEAF_SORT@@ := by
+  apply physicalLeaf leafPrefix leafDs rfl (.const 1) _ _ (.constant 1) rfl rfl (by decide)
+  intro under
+  cases under <;> exact ⟨⟨leafIds.idxOf @@LEAF_ALIAS@@,by decide⟩,rfl,by rw [CacheScope.graphBound]; rfl,by decide⟩
+
+example : nameResult leafIds leafDs 1 @@LEAF_BODY@@ = false := by decide
+example : (leafRequest @@LEAF_SORT@@ (.univ 0) false).key ≠ (leafRequest @@SECOND_SORT@@ (.univ 0) true).key := by decide
+example : leaf leafOps leafCalls leafPrefix (.sort 0) 0 () ≠ (some @@SEPARATE_SUCCESSOR@@,some (0,())) := by decide
+end

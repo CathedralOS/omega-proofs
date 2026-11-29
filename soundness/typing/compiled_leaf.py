@@ -10,7 +10,7 @@ from soundness.typing.physical import operands
 def function(mir, pattern):
     return only(
         re.findall(
-            rf"^fn ({pattern}\([^\n]*?\) -> [^\n]+? \{{\n.*?^\}})$", mir, re.M | re.S
+            rf"^fn ({pattern}\([^\n]*?\) -> [^\n]+? \{{\n.*?^\}})$", mir, re.MULTILINE | re.DOTALL
         ),
         pattern,
     )
@@ -42,6 +42,52 @@ def returns(g, pattern):
         ),
         pattern,
     )
+
+
+def scheduled_leaf(drive):
+    scheduled = call(drive, "infer_leaf_type")
+    arena, context, node = arguments(drive, scheduled)
+    clone = re.fullmatch(r"<typing::Context as Clone>::clone\(move (_\d+)\)", context)
+    read = re.fullmatch(r"term::TermArena::get\(move (_\d+), move (_\d+)\)", node)
+    current = drive.binding("current")
+    require(
+        arena == "_1"
+        and clone
+        and drive.origin(clone[1]) == "_2"
+        and read
+        and drive.origin(read[1]) == arena
+        and drive.origin(read[2])
+        == f"(({current} as Infer).0: arena::Handle<term::Term>)",
+        "scheduled leaf did not read the current inference subject",
+    )
+    fetch_pc, fetched = only(
+        (
+            (pc, line.split(" = ", 1)[0])
+            for pc in drive.normal
+            for line in drive.blocks[pc]
+            if f" = {node} -> " in line
+        ),
+        "scheduled leaf row fetch",
+    )
+    dispatch = drive.edges[fetch_pc]["return"]
+    leaf_pc = only(
+        (pc for pc in drive.normal if scheduled[0] in drive.blocks[pc]),
+        "scheduled leaf call",
+    )
+    disc = only(
+        (
+            line.split(" = ", 1)[0]
+            for line in drive.blocks[dispatch]
+            if line.endswith(f" = discriminant({fetched});")
+        ),
+        "classification of the fetched leaf row",
+    )
+    require(
+        drive.blocks[dispatch][-1].startswith(f"switchInt(move {disc}) -> ")
+        and drive.edges[dispatch]["otherwise"] == leaf_pc,
+        "scheduled leaf did not receive the row selected by dispatch",
+    )
+    return scheduled
 
 
 def analyze(mir, typing, term):
@@ -200,14 +246,7 @@ def analyze(mir, typing, term):
         "public inference did not forward the actual leaf result",
     )
     drive = Graph(driver_body(mir))
-    scheduled = call(drive, "infer_leaf_type")
-    dargs = arguments(drive, scheduled)
-    require(
-        dargs[0] == "_1"
-        and dargs[1].startswith("<typing::Context as Clone>::clone(")
-        and dargs[2].startswith("term::TermArena::get("),
-        "leaf did not receive this driver's arena, context and term",
-    )
+    scheduled = scheduled_leaf(drive)
     tag = returns(
         drive,
         rf"(_\d+) = <Result<Handle<Term>, CoreError> as Try>::branch\(move {scheduled[1]}\) -> \[.*\];",
@@ -272,5 +311,30 @@ def check(mir, typing, term):
         )
     else:
         raise ValueError("compiled driver accepted the wrong binder distance")
+    body = driver_body(mir)
+    drive = Graph(body)
+    current = drive.binding("current")
+    field = f"(({current} as Infer).0: arena::Handle<term::Term>)"
+    original = drive.binding("operation")
+    require(
+        body.count("copy " + field + ";") == 1,
+        "expected one read of the current Infer payload",
+    )
+    wrong = body.replace(
+        "copy " + field + ";",
+        f"copy (({original} as Infer).0: arena::Handle<term::Term>);",
+    )
+    try:
+        scheduled_leaf(Graph(wrong))
+    except ValueError as error:
+        require(
+            "current inference subject" in str(error),
+            "unexpected scheduled subject mutation failure",
+        )
+    else:
+        raise ValueError("scheduled leaf accepted the original operation's payload")
     report["negative_control"] = "shift at distance zero"
+    report["scheduled_subject_control"] = (
+        "original operation in place of current inference"
+    )
     return report
