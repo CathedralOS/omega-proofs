@@ -82,6 +82,15 @@ def check_boolean_equation(port, report, source):
         raise RuntimeError(f"Omega statement or assumptions differ from Lean for {port.name}: {row}")
 
 
+def natural_product_port(name, lean_theorem, original, false_conclusion, citation, axioms=()):
+    diagnostic = (f"cannot prove ensures contract for `{name}`", "no available equality")
+    return Port(
+        f"Nat.{name}", "NatMultiplication", lean_theorem,
+        [NegativeControl(original, false_conclusion, diagnostic), NegativeControl(citation, "", diagnostic)],
+        source_directory="Nat.multiplication", axiom_dependencies=axioms, replay=False,
+    )
+
+
 PORTS = (
     *boolean_equation_ports(),
     Port(
@@ -277,7 +286,7 @@ PORTS = (
                 ("cannot prove ensures contract for `zero_add`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -292,7 +301,7 @@ PORTS = (
                 ("cannot prove ensures contract for `succ_add`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -307,7 +316,7 @@ PORTS = (
                 ("cannot prove ensures contract for `add_assoc`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -322,7 +331,7 @@ PORTS = (
                 ("cannot prove ensures contract for `add_left_comm`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -337,7 +346,7 @@ PORTS = (
                 ("cannot prove ensures contract for `add_right_comm`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -352,7 +361,7 @@ PORTS = (
                 ("cannot prove ensures contract for `add_add_add_comm`", "no available equality"),
             ),
         ],
-        source_directory="Nat.add_laws",
+        source_directory="Nat.multiplication",
         replay=False,
     ),
     Port(
@@ -375,7 +384,7 @@ PORTS = (
     Port(
         "Nat.mul_assoc", "NatMultiplication", "natMulAssoc",
         [
-            NegativeControl("mul(a, mul(b, c))", "mul(a, b)", (
+            NegativeControl("mul(mul(a, b), c), mul(a, mul(b, c))", "mul(mul(a, b), c), mul(a, b)", (
                 "cannot prove ensures contract for `mul_assoc` in the case `Nat::Zero`",
             )),
             NegativeControl("mul_assoc(a, b, prev);", "", (
@@ -446,7 +455,8 @@ PORTS = (
     Port(
         "Nat.mul_two", "NatMultiplication", "natMulTwo",
         [
-            NegativeControl("add(a, a))", "a)", (
+            NegativeControl("mul(a, Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } }), add(a, a))",
+                            "mul(a, Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } }), a)", (
                 "cannot prove ensures contract for `mul_two`",
             )),
             NegativeControl("mul_one(a);", "", (
@@ -454,6 +464,41 @@ PORTS = (
             )),
         ],
         source_directory="Nat.multiplication", replay=False,
+    ),
+    natural_product_port(
+        "succ_mul", "natSuccMul",
+        "mul(Nat::Succ { prev: a }, b), add(mul(a, b), b)",
+        "mul(Nat::Succ { prev: a }, b), add(mul(a, b), a)", "succ_mul(a, prev);",
+    ),
+    natural_product_port(
+        "mul_comm", "natMulComm",
+        "mul(a, b), mul(b, a))",
+        "mul(a, b), mul(b, b))", "succ_mul(prev, a);",
+    ),
+    natural_product_port(
+        "add_mul", "natAddMul",
+        "mul(add(a, b), c), add(mul(a, c), mul(b, c))",
+        "mul(add(a, b), c), add(mul(a, c), mul(b, b))", "mul_add(c, a, b);", axioms=("propext",),
+    ),
+    natural_product_port(
+        "two_mul", "natTwoMul",
+        "Nat::Zero } }, a), add(a, a))",
+        "Nat::Zero } }, a), a)", "one_mul(a);",
+    ),
+    natural_product_port(
+        "mul_left_comm", "natMulLeftComm",
+        "mul(a, mul(b, c)), mul(b, mul(a, c))",
+        "mul(a, mul(b, c)), mul(b, mul(b, c))", "mul_comm(a, b);", axioms=("propext",),
+    ),
+    natural_product_port(
+        "mul_right_comm", "natMulRightComm",
+        "mul(mul(a, b), c), mul(mul(a, c), b)",
+        "mul(mul(a, b), c), mul(mul(a, c), a)", "mul_comm(b, c);", axioms=("propext",),
+    ),
+    natural_product_port(
+        "mul_mul_mul_comm", "natMulMulMulComm",
+        "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, d))",
+        "mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, c))", "mul_left_comm(b, c, d);", axioms=("propext",),
     ),
     Port(
         "UInt64.le_trans", "UInt64LeTrans", "uint64LeTrans",

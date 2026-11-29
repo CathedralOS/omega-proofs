@@ -1,4 +1,4 @@
-import Init.Data.Nat.Basic
+import Init.Data.Nat.Lemmas
 
 theorem OmegaProofs.natMulAdd (a b c : Nat) : a * (b + c) = a * b + a * c :=
   Nat.mul_add a b c
@@ -27,3 +27,22 @@ theorem OmegaProofs.natMulOne (a : Nat) : a * 1 = a := Nat.mul_one a
 
 theorem OmegaProofs.natMulTwo (a : Nat) : a * 2 = a + a := Nat.mul_two a
 #print axioms OmegaProofs.natMulTwo
+
+theorem OmegaProofs.natSuccMul (a b : Nat) : a.succ * b = a * b + b := Nat.succ_mul a b
+theorem OmegaProofs.natMulComm (a b : Nat) : a * b = b * a := Nat.mul_comm a b
+theorem OmegaProofs.natAddMul (a b c : Nat) : (a + b) * c = a * c + b * c := Nat.add_mul a b c
+theorem OmegaProofs.natTwoMul (a : Nat) : 2 * a = a + a := Nat.two_mul a
+theorem OmegaProofs.natMulLeftComm (a b c : Nat) : a * (b * c) = b * (a * c) :=
+  Nat.mul_left_comm a b c
+theorem OmegaProofs.natMulRightComm (a b c : Nat) : (a * b) * c = (a * c) * b :=
+  Nat.mul_right_comm a b c
+theorem OmegaProofs.natMulMulMulComm (a b c d : Nat) : (a * b) * (c * d) = (a * c) * (b * d) :=
+  Nat.mul_mul_mul_comm a b c d
+
+#print axioms OmegaProofs.natSuccMul
+#print axioms OmegaProofs.natMulComm
+#print axioms OmegaProofs.natAddMul
+#print axioms OmegaProofs.natTwoMul
+#print axioms OmegaProofs.natMulLeftComm
+#print axioms OmegaProofs.natMulRightComm
+#print axioms OmegaProofs.natMulMulMulComm
