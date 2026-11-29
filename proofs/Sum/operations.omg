@@ -1,0 +1,23 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Sum<A, B> { case Inl(value: A); case Inr(value: B); }
+
+public let inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(value: A): Sum<A, B> =
+    Sum::Inl { value: value };
+
+public let inr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(value: B): Sum<A, B> =
+    Sum::Inr { value: value };
+
+public let swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: Sum<A, B>): Sum<B, A> =
+    match s {
+        Sum::Inl { value } -> Sum::Inr { value: value },
+        Sum::Inr { value } -> Sum::Inl { value: value }
+    };
+
+public let map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(f: A -> C, g: B -> D, s: Sum<A, B>): Sum<C, D> =
+    match s {
+        Sum::Inl { value } -> Sum::Inl { value: f(value) },
+        Sum::Inr { value } -> Sum::Inr { value: g(value) }
+    };
+
+public let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(g: B -> C, f: A -> B, a: A): C = g(f(a));
