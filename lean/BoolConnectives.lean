@@ -39,6 +39,11 @@ example (p q : Prop) [Decidable p] [Decidable q] :
 example (p : Prop) [Decidable p] :
     decide (¬p) = !decide p := by by_cases hp : p <;> simp [hp]
 
+-- For decidable propositions, the reverse implication may be proved by contraposition.
+example (p q : Prop) [Decidable p] [Decidable q] :
+    (p ↔ q) ↔ ((p → q) ∧ (¬p → ¬q)) := by
+  by_cases hp : p <;> by_cases hq : q <;> simp [hp, hq]
+
 -- Each supported proposition is decidable. Read the Boolean test for its truth.
 partial def omegaProp (e : Expr) (arity : Nat) : Option String := do
   match e with

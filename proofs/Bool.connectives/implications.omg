@@ -1,0 +1,135 @@
+public machine and_not_eq_right_iff_and_forward(b0: bool, b1: bool)
+requires ((b0 && (!b1)) == b1)
+ensures ((!b0) && (!b1))
+{}
+
+public machine and_not_eq_right_iff_and_backward(b0: bool, b1: bool)
+requires ((!b0) && (!b1))
+ensures ((b0 && (!b1)) == b1)
+{}
+
+public machine and_or_inj_left_iff_forward(b0: bool, b1: bool, b2: bool)
+requires (((b0 && b1) == (b0 && b2)) && ((b0 || b1) == (b0 || b2)))
+ensures (b1 == b2)
+{
+    transition (b1 == b2) { true -> {}, false -> {} }
+}
+
+public machine and_or_inj_left_iff_backward_contrapositive(b0: bool, b1: bool, b2: bool)
+requires (!(((b0 && b1) == (b0 && b2)) && ((b0 || b1) == (b0 || b2))))
+ensures (!(b1 == b2))
+{}
+
+public machine and_or_inj_right_iff_forward(b0: bool, b1: bool, b2: bool)
+requires (((b1 && b0) == (b2 && b0)) && ((b1 || b0) == (b2 || b0)))
+ensures (b1 == b2)
+{
+    transition (((b1 && b0) == (b2 && b0)) && ((b1 || b0) == (b2 || b0))) { true -> {}, false -> {} }
+}
+
+public machine and_or_inj_right_iff_backward_contrapositive(b0: bool, b1: bool, b2: bool)
+requires (!(((b1 && b0) == (b2 && b0)) && ((b1 || b0) == (b2 || b0))))
+ensures (!(b1 == b2))
+{}
+
+public machine eq_and_not_self_forward(b0: bool, b1: bool)
+requires (b1 == (b0 && (!b1)))
+ensures ((!b0) && (!b1))
+{}
+
+public machine eq_and_not_self_backward(b0: bool, b1: bool)
+requires ((!b0) && (!b1))
+ensures (b1 == (b0 && (!b1)))
+{}
+
+public machine eq_not_self_and_forward(b0: bool, b1: bool)
+requires (b0 == ((!b0) && b1))
+ensures ((!b0) && (!b1))
+{}
+
+public machine eq_not_self_and_backward(b0: bool, b1: bool)
+requires ((!b0) && (!b1))
+ensures (b0 == ((!b0) && b1))
+{}
+
+public machine eq_not_self_or_forward(b0: bool, b1: bool)
+requires (b0 == ((!b0) || b1))
+ensures (b0 && b1)
+{
+    transition b0 { true -> {}, false -> {} }
+}
+
+public machine eq_not_self_or_backward(b0: bool, b1: bool)
+requires (b0 && b1)
+ensures (b0 == ((!b0) || b1))
+{}
+
+public machine eq_or_not_self_forward(b0: bool, b1: bool)
+requires (b1 == (b0 || (!b1)))
+ensures (b0 && b1)
+{
+    transition b0 { true -> {}, false -> {} }
+}
+
+public machine eq_or_not_self_backward(b0: bool, b1: bool)
+requires (b0 && b1)
+ensures (b1 == (b0 || (!b1)))
+{}
+
+public machine eq_or_self_forward(b0: bool, b1: bool)
+requires (b1 == (b0 || b1))
+ensures ((!b0) || b1)
+{}
+
+public machine eq_or_self_backward(b0: bool, b1: bool)
+requires ((!b0) || b1)
+ensures (b1 == (b0 || b1))
+{
+    transition b1 { true -> {}, false -> {} }
+}
+
+public machine not_and_eq_left_iff_and_forward(b0: bool, b1: bool)
+requires (((!b0) && b1) == b0)
+ensures ((!b0) && (!b1))
+{}
+
+public machine not_and_eq_left_iff_and_backward(b0: bool, b1: bool)
+requires ((!b0) && (!b1))
+ensures (((!b0) && b1) == b0)
+{}
+
+public machine not_or_eq_left_iff_and_forward(b0: bool, b1: bool)
+requires (((!b0) || b1) == b0)
+ensures (b0 && b1)
+{
+    transition b0 { true -> {}, false -> {} }
+}
+
+public machine not_or_eq_left_iff_and_backward(b0: bool, b1: bool)
+requires (b0 && b1)
+ensures (((!b0) || b1) == b0)
+{}
+
+public machine or_eq_right_iff_imp_forward(b0: bool, b1: bool)
+requires ((b0 || b1) == b1)
+ensures ((!b0) || b1)
+{}
+
+public machine or_eq_right_iff_imp_backward(b0: bool, b1: bool)
+requires ((!b0) || b1)
+ensures ((b0 || b1) == b1)
+{
+    transition b1 { true -> {}, false -> {} }
+}
+
+public machine or_not_eq_right_iff_and_forward(b0: bool, b1: bool)
+requires ((b0 || (!b1)) == b1)
+ensures (b0 && b1)
+{
+    transition b0 { true -> {}, false -> {} }
+}
+
+public machine or_not_eq_right_iff_and_backward(b0: bool, b1: bool)
+requires (b0 && b1)
+ensures ((b0 || (!b1)) == b1)
+{}
