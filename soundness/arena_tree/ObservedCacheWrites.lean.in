@@ -1,0 +1,38 @@
+namespace Omega.Strengthening.Runtime.Example.ScopedCacheExample
+open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
+
+-- Reconstruct the table from the writes seen at RememberInference in this
+-- public call. Each write has its actual scope, input handle and returned type.
+private def observedWrites : List ((Nat × Key) × Key) := @@VARIABLE_WRITES@@
+private def observedTable : Table Key := observedWrites.foldl (fun t w => put t w.1 w.2) (fun _ => none)
+
+theorem observed_public_table :
+    PhysicalHistory localView [] (signature (localView.graph [])) 4294967295
+      (ScopeHistory.registry localView [] rustBase finalState.edges) localRead observedTable := by
+  have same : observedTable = parentTable := rfl
+  rw [same]
+  exact observed_public_parent.2.2.2.2
+
+#print axioms observed_public_table
+end Omega.Strengthening.Runtime.Example.ScopedCacheExample
+
+namespace Omega.Strengthening.Runtime.Example.RecursiveCacheExample
+open ArenaGrants StoredGraph CacheScope.Session Omega.DriverFlow.Handles
+
+private def observedWrites : List ((Nat × Key) × Key) := @@SHARED_WRITES@@
+private def afterWrites (writes : List ((Nat × Key) × Key)) : Table Key :=
+  writes.foldl (fun table entry => put table entry.1 entry.2) (fun _ => none)
+
+-- The body query hits the first write under an additional binder. The parent
+-- then stores its own type; both resulting entries have physical typing evidence.
+theorem observed_shared_hit :
+    afterWrites (observedWrites.take 1) @@HIT_KEY@@ = some @@HIT_RESULT@@ ∧
+    PhysicalHistory leafView [] (signature (leafView.graph [])) 4294967295
+      (fun _ => none) leafRead (afterWrites observedWrites) := by
+  refine ⟨rfl, ?_⟩
+  have same : afterWrites observedWrites = afterLambda := rfl
+  rw [same]
+  exact shared_lambda_from_empty.2
+
+#print axioms observed_shared_hit
+end Omega.Strengthening.Runtime.Example.RecursiveCacheExample
