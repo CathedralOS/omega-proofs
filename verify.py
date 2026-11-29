@@ -937,6 +937,64 @@ def integer_associated_port():
                 axiom_dependencies=("propext", "Classical.choice"), replay=False)
 
 
+def positive_coercion_ports():
+    module = "Mathlib.Tactic.PNatToNat"
+    zero, one = "|nat|::Nat::Zero", "|pnat|::one()"
+    def value(n):
+        return f"|pnat|::value({n})"
+    def sub(a, b):
+        return f"|difference|::sub({a}, {b})"
+    def eq(a, b):
+        return f"|proof|::Identity::<|nat|::Nat>({a}, {b})"
+    def control(machine, old, new):
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`",
+                                          "no available equality proves"))
+    def port(name, wrapper, controls, private=False, arithmetic=False):
+        upstream = f"{module}.{name}"
+        if private:
+            upstream = f"_private.{module}.0.{upstream}"
+        return Port(upstream, "MathlibPositiveCoercions", "PositiveCoercions." + wrapper, controls,
+                    source_directory="Nat.multiplication", source_name="positive_coercions.omg",
+                    source_dependencies=("law.omg", "subtraction.omg", "positive_naturals.omg"), mathlib_module=module,
+                    axiom_dependencies=("propext", "Classical.choice", "Quot.sound") if arithmetic else ("propext",),
+                    replay=False)
+
+    for rel, name in [("eq", "coe_inj"), ("le", "coe_le_coe"), ("lt", "coe_lt_coe")]:
+        a, b = value("a") if rel == "lt" else "a", "b"
+        index, cast = (a, b), (value(a), value(b))
+        if rel != "eq":
+            index, cast = (sub(*index), zero), (sub(*cast), zero)
+        controls = []
+        for suffix, premise, conclusion in [("cast", index, cast), ("of_cast", cast, index)]:
+            machine = f"{rel}_{suffix}"
+            requirement = "requires " + eq(*premise) + "\n"
+            result = "ensures " + eq(*conclusion)
+            controls.append(control(machine, requirement + result, result))
+            controls.append(control(machine, result, "ensures " + eq(conclusion[0], value(conclusion[1]))))
+        yield port(name, rel + "Iff", controls)
+        yield port(name + "._simp_1", rel + "Prop", controls)
+        if rel == "lt":
+            yield port("sub_coe._simp_1_1", "privateLt", controls, private=True)
+
+    difference = sub(value("a"), value("b"))
+    result = "ensures " + eq(f"clamp({difference})", value(sub(sub(value("a"), one), value("b"))))
+    yield port("sub_coe", "subCast", [
+        control("sub_cast", result, "ensures " + eq(f"clamp({difference})", difference)),
+        control("sub_cast", f"    pred_difference({value('a')}, {value('b')});", ""),
+    ], arithmetic=True)
+    adjusted = value(sub(sub("a", one), "b"))
+    for suffix, wrapper, machine, condition, left in [
+        ("2", "whenLt", "sub_when_lt", value("w"), sub("a", "b")),
+        ("3", "whenNotLt", "sub_when_not_lt", zero, one),
+    ]:
+        required = "requires " + eq(sub("a", "b"), condition) + "\n"
+        conclusion = "ensures " + eq(left, adjusted)
+        yield port("sub_coe._proof_1_" + suffix, wrapper, [
+            control(machine, required + conclusion, conclusion),
+            control(machine, conclusion, "ensures " + eq(left, value(adjusted))),
+        ], private=True, arithmetic=True)
+
+
 def positive_natural_ports():
     zero = "|nat|::Nat::Zero"
     def control(machine, old, new):
@@ -2138,6 +2196,7 @@ PORTS = (
     *integer_nat_abs_ports(),
     *first_prime_ports(),
     *positive_natural_ports(),
+    *positive_coercion_ports(),
     integer_associated_port(),
     *natural_equivalence_ports(),
     *natural_type_tag_ports(),

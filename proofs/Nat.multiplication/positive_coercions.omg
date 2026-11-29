@@ -1,0 +1,95 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use positive_naturals.omg as pnat;
+
+public machine eq_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(a, b)
+ensures |proof|::Identity::<|nat|::Nat>(|pnat|::value(a), |pnat|::value(b))
+{}
+
+public machine eq_of_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|pnat|::value(a), |pnat|::value(b))
+ensures |proof|::Identity::<|nat|::Nat>(a, b)
+{
+    |difference|::pred_succ(a);
+    |difference|::pred_succ(b);
+}
+
+public machine le_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(a), |pnat|::value(b)), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(a, b);
+}
+
+public machine le_of_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(a), |pnat|::value(b)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(a, b);
+}
+
+public machine lt_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(a), b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(|pnat|::value(a)), |pnat|::value(b)), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(|pnat|::value(a), b);
+}
+
+public machine lt_of_cast(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(|pnat|::value(a)), |pnat|::value(b)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|pnat|::value(a), b), |nat|::Nat::Zero)
+{
+    |difference|::succ_sub_succ(|pnat|::value(a), b);
+}
+
+machine clamp(d: |nat|::Nat) -> |nat|::Nat
+{
+    transition d {
+        |nat|::Nat::Zero -> (|pnat|::one()),
+        |nat|::Nat::Succ { prev } -> (|pnat|::value(prev))
+    }
+}
+
+machine clamp_eq(d: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(clamp(d), |pnat|::value(|difference|::pred(d)))
+{
+    transition d {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> {}
+    }
+}
+
+machine pred_difference(a: |nat|::Nat, b: |nat|::Nat)
+terminates by b
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::pred(|difference|::sub(a, b)), |difference|::sub(|difference|::pred(a), b))
+{
+    transition b {
+        |nat|::Nat::Zero -> {},
+        |nat|::Nat::Succ { prev } -> step(a, prev)
+    }
+    machine step(a: |nat|::Nat, k: |nat|::Nat) { pred_difference(a, k); }
+}
+
+public machine sub_cast(a: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(clamp(|difference|::sub(|pnat|::value(a), |pnat|::value(b))), |pnat|::value(|difference|::sub(|difference|::sub(|pnat|::value(a), |pnat|::one()), |pnat|::value(b))))
+{
+    clamp_eq(|difference|::sub(|pnat|::value(a), |pnat|::value(b)));
+    pred_difference(|pnat|::value(a), |pnat|::value(b));
+}
+
+public machine sub_when_lt(a: |nat|::Nat, b: |nat|::Nat, w: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |pnat|::value(w))
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |pnat|::value(|difference|::sub(|difference|::sub(a, |pnat|::one()), b)))
+{
+    pred_difference(a, b);
+    |difference|::pred_succ(w);
+}
+
+public machine sub_when_not_lt(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(|pnat|::one(), |pnat|::value(|difference|::sub(|difference|::sub(a, |pnat|::one()), b)))
+{
+    pred_difference(a, b);
+}
