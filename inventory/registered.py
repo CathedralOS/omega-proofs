@@ -27,7 +27,6 @@ def report(inventories):
     if len(targets) != len(PORTS):
         raise ValueError("The registry contains duplicate port names")
     requested = set(targets.values())
-    mathlib_modules = {targets[port.name]: port.mathlib_module for port in PORTS if port.mathlib_module}
     declarations = defaultdict(list)
     for path in inventories:
         with path.open(encoding="utf-8") as stream:
@@ -37,25 +36,31 @@ def report(inventories):
                     for name in requested.intersection(row[key]):
                         declarations[name].append((str(path), row["module"], key))
 
+    ports = []
     unresolved = []
-    for name in sorted(requested):
+    for port in sorted(PORTS, key=lambda entry: entry.name):
+        name = targets[port.name]
         locations = declarations[name]
+        if port.inventory_module:
+            locations = [row for row in locations if row[1] == port.inventory_module]
         if not locations:
             message = f"{name}: no matching theorem"
-            if name in mathlib_modules:
-                message += f" (supply the Mathlib inventory for the wrapper importing {mathlib_modules[name]})"
+            if port.inventory_module:
+                message += f" in {port.inventory_module}"
+            elif port.mathlib_module:
+                message += f" (supply the Mathlib inventory for the wrapper importing {port.mathlib_module})"
             unresolved.append(message)
-        elif len(locations) != 1:
+            continue
+        if len(locations) != 1:
             choices = ", ".join(f"{path} ({module})" for path, module, _ in locations)
             unresolved.append(f"{name}: ambiguous between {choices}")
+            continue
+        path, module, visibility = locations[0]
+        ports.append({"port": port.name, "inventory": path, "module": module,
+                      "upstream": name, "visibility": visibility, "specialization": port.name in SPECIALIZATIONS})
     if unresolved:
         raise ValueError("Cannot reconcile the registry:\n" + "\n".join(unresolved))
 
-    ports = []
-    for port, name in sorted(targets.items()):
-        path, module, visibility = declarations[name][0]
-        ports.append({"port": port, "inventory": path, "module": module,
-                      "upstream": name, "visibility": visibility, "specialization": port in SPECIALIZATIONS})
     counts = {key: len({port["upstream"] for port in ports if port["visibility"] == key})
               for key in ("exported", "private")}
     return {"registered_ports": len(ports),
