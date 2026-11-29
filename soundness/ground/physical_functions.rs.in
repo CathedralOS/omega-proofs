@@ -1,0 +1,57 @@
+// Each rule reads the witness from the receipt and the goal from the caller's
+// key. The named-call rule also requires its own declaration to be granted.
+spec fn function_request(w:Judgment,wanted:Judgment,grants:Set<u32>)->bool {
+    &&& match (abstraction_shape(w.term),product_shape(wanted.expected)) {
+        (Some(l),Some(p)) if direct_target(p)=>direct_rule(l,p),_=>true,
+    }
+    &&& match (lambda_application(w.term),atom_of(wanted.expected)) {
+        (Some(l),Some(t))=>lambda_rule(l,t),_=>true,
+    }
+    &&& match (call_shape(w.term),atom_of(wanted.expected)) {
+        (Some(c),Some(t)) if function_signature(wanted.signature)=>
+            application_rule(wanted.signature,c,t) && grants.contains(c.index),_=>true,
+    }
+    &&& match (product_shape(w.term),atom_of(wanted.expected)) {
+        (Some(p),Some(t))=>product_rule(p,t),_=>true,
+    }
+}
+
+proof fn accepted_function(w:Judgment,wanted:Judgment,grants:Set<u32>)
+    requires carrier(w)==wanted,wanted.context.len()==0,
+        derives(wanted.signature,wanted.arity,wanted.context,w.term,wanted.expected),
+        forall|i:u32| #[trigger] dependencies(w).contains(i) ==> grants.contains(i),
+    ensures function_request(w,wanted,grants),
+{
+    if let (Some(c),Some(t))=(call_shape(w.term),atom_of(wanted.expected)) {
+        if function_signature(wanted.signature) {
+            assert(application_rule(wanted.signature,c,t));
+            grant_walk::call_grant(w,c);
+            assert(dependencies(w).contains(c.index));
+            assert(grants.contains(c.index));
+        }
+    }
+}
+
+// No decoded statement or independent typing proof is supplied by the caller.
+fn read_function_request(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet<u32>,budget:&mut Budget)
+    ->(r:Result<DecodedCertificate,MathematicalProofActualError>)
+    requires wire_platform(),btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
+    ensures r matches Ok(d) ==> {
+        &&& read_certificate_bytes(d,key@,key.len() as int)
+        &&& requested(*actual,source@,parsed_judgment(d),grants@)
+        &&& match *actual {
+            ProofTerm::Mathematical{certificate,..}=> match physical_statement(certificate@) {
+                Some(w)=>function_request(w,parsed_judgment(d),grants@),
+                None=>false,
+            },_=>false,
+        }
+    },
+{
+    let d=read_verified_key(actual,source,key,grants,budget)?;
+    proof {if let ProofTerm::Mathematical{certificate,..}=actual {
+        let w=physical_statement(certificate@).unwrap();
+        let wanted=parsed_judgment(d);
+        accepted_function(w,wanted,grants@);
+    }}
+    Ok(d)
+}

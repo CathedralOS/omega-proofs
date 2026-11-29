@@ -421,12 +421,22 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
     return out
 
 
+def function_receiver(compiler, source):
+    from soundness.ground import application_driver, direct_lambda, lambda_driver, physical_substitution, products
+
+    products_checked = products.attach(source, compiler)
+    applications = application_driver.attach(products_checked, compiler)
+    lambdas = lambda_driver.attach(applications, compiler)
+    substituted = physical_substitution.attach(lambdas, compiler)
+    return substituted, direct_lambda.attach(substituted, compiler)
+
+
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
     from soundness.ground import application_driver, direct_lambda, lambda_driver, named, physical_substitution, products
     from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
-    from soundness.importing.physical_receiver import check as check_physical_receiver
+    from soundness.ground import physical_functions
 
     kernel = read(compiler)
     for fragment in (
@@ -448,14 +458,9 @@ def check(verus, compiler, out, receiver=None):
         receiver = concrete_program(compiler, sources, stored)
     composed = specialize(receiver, kernel, compiler)
     with_names = named.attach(composed, compiler)
-    check_physical_receiver(verus, compiler, out / "physical", with_names)
+    physical_functions.check(verus, compiler, out / "physical", with_names)
     with_keys = tiny_parse.attach(tiny_writer.attach(with_names, compiler))
-    with_keys = products.attach(with_keys, compiler)
-    with_keys = application_driver.attach(with_keys, compiler)
-    with_keys = lambda_driver.attach(with_keys, compiler)
-    with_keys = physical_substitution.attach(with_keys, compiler)
-    with_substitution = with_keys
-    with_keys = direct_lambda.attach(with_substitution, compiler)
+    with_substitution, with_keys = function_receiver(compiler, with_keys)
     verify_case(verus, out, "atomic_receiver", with_keys)
     physical_substitution.controls(verus,compiler,with_substitution,out/"substitution")
     direct_lambda.controls(verus,compiler,with_substitution,out/"direct-lambdas")
