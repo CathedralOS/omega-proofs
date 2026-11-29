@@ -28,6 +28,61 @@ def parse(text, grammar):
     return match.groupdict()
 
 
+LAMBDA_PAIR = "(Term::Lambda { body: lb, .. }, Term::Lambda { body: rb, .. })"
+LAMBDA_ETA = "(Term::Lambda { .. }, _) | (_, Term::Lambda { .. })"
+
+
+def lambda_rows(typing):
+    pair, other = LAMBDA_PAIR, LAMBDA_ETA
+    if typing.index(pair) >= typing.index(other):
+        raise ValueError(
+            "The two-lambda case must be resolved before the one-lambda case"
+        )
+
+    def row(pattern):
+        return one(typing, re.escape(pattern) + r" => (\{.*?^                \})")
+
+    stage = """{let ty=head(arena,context,@TARGET,budget,retained)?;match arena.get(ty){
+        Term::Pi{domain,codomain}=>{INPUTS
+        compare(terms(@FIRST,@SECOND).at(codomain,retained),None)}
+        _=>Step::Complete(false),}}"""
+    both = parse(row(pair), stage.replace("INPUTS", "context.bindings.push(domain);"))
+    single = parse(
+        row(other),
+        stage.replace(
+            "INPUTS",
+            """
+        let (body,other)=match (arena.get(left),arena.get(right)){
+        (Term::Lambda{body,..},_)=>(body,@L_SOURCE),
+        (_,Term::Lambda{body,..})=>(body,@R_SOURCE),
+        _=>unreachable!("one lambda is present"),};
+        context.bindings.push(domain);
+        let lifted=shift(arena,other,0,1);
+        let fresh=arena.insert(Term::Variable(0));
+        let applied=arena.insert(Term::Apply{function:@FUN,argument:@ARG,});""",
+        ),
+    )
+    stages = {
+        "BOTH_TARGET": {"shared_type": "T", "left": "a", "right": "b"}[both["TARGET"]],
+        "ETA_TARGET": {"shared_type": "T", "left": "a", "right": "b"}[single["TARGET"]],
+        "BOTH_FIRST": both["FIRST"],
+        "BOTH_SECOND": both["SECOND"],
+    }
+    for side, who, nodes in (
+        ("L", "lb", {"left": "_witness", "right": "g"}),
+        ("R", "rb", {"left": "f", "right": "_witness"}),
+    ):
+        other_operand = nodes[single[side + "_SOURCE"]]
+        args = {"lifted": "(wk " + other_operand + ")", "fresh": "(.var 0)"}
+        store = {
+            "body": who,
+            "applied": "(.app " + args[single["FUN"]] + " " + args[single["ARG"]] + ")",
+        }
+        stages[side + "_FIRST"] = store[single["FIRST"]]
+        stages[side + "_SECOND"] = store[single["SECOND"]]
+    return stages
+
+
 def generate(src):
     typing = src["typing.rs"]
     parse(
@@ -137,6 +192,7 @@ def generate(src):
         "domain": "A",
     }
     pieces = {key: names[value] for key, value in (entry | shared).items()}
+    pieces.update(lambda_rows(typing))
     pieces.update({key: {"left": "i", "right": "j"}[v] for key, v in variable.items()})
     pieces.update(
         {
@@ -164,6 +220,32 @@ def generate(src):
 # Each edit still parses and changes the projected Lean expression. Compiling
 # the full decision must fail in its proof of the matching input's trace.
 CONTROLS = [
+    (
+        "different_outer_body",
+        "typing.rs",
+        "terms(lb, rb).at(codomain, retained)",
+        "terms(lb, lb).at(codomain, retained)",
+    ),
+    (
+        "left_eta_self",
+        "typing.rs",
+        "(Term::Lambda { body, .. }, _) => (body, right),",
+        "(Term::Lambda { body, .. }, _) => (body, left),",
+    ),
+    (
+        "right_eta_self",
+        "typing.rs",
+        "(_, Term::Lambda { body, .. }) => (body, left),",
+        "(_, Term::Lambda { body, .. }) => (body, right),",
+    ),
+    ("eta_apply_right_variable", "typing.rs", "function: lifted,", "function: fresh,"),
+    ("eta_apply_lift_to_self", "typing.rs", "argument: fresh,", "argument: lifted,"),
+    (
+        "eta_compare_reverse",
+        "typing.rs",
+        "terms(body, applied).at(codomain, retained)",
+        "terms(applied, body).at(codomain, retained)",
+    ),
     (
         "project_input",
         "typing.rs",
@@ -245,6 +327,12 @@ CONTROLS = [
 ]
 
 EXPECTED_ERRORS = {
+    "different_outer_body": "Trace.bothLambda",
+    "left_eta_self": "Trace.etaLeft",
+    "right_eta_self": "Trace.etaRight",
+    "eta_apply_right_variable": "error: Type mismatch\n  Trace.eta",
+    "eta_apply_lift_to_self": "error: Type mismatch\n  Trace.eta",
+    "eta_compare_reverse": "error: Type mismatch\n  Trace.eta",
     "project_input": "in the application\n  Trace.strict",
     "strict_direction": "in the application\n  Trace.strict",
     "repeat_first_operand": "SpineInference.sameTerm a b = true",
@@ -337,6 +425,8 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
             "reduction_and_limits",
             "partial_outputs",
             "observation_closed",
+            "output_from_eta",
+            "fresh_scope_and_budget",
         ],
     )
     for label, filename, orig, edited in CONTROLS:
@@ -353,8 +443,65 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         compile_(
             label, replace(baseline, "else return .inl row.left", altered), failure=True
         )
+    frame_controls = [
+        (
+            "outer_domain_from_context",
+            "context.bindings.push(domain);\n                            let lifted =",
+            "context.bindings.push(shared_type);\n                            let lifted =",
+        ),
+        (
+            "eta_fresh_index",
+            "let fresh = arena.insert(Term::Variable(0));",
+            "let fresh = arena.insert(Term::Variable(1));",
+        ),
+        (
+            "eta_shift_cutoff",
+            "let lifted = shift(arena, other, 0, 1);",
+            "let lifted = shift(arena, other, 1, 1);",
+        ),
+        (
+            "eta_shift_amount",
+            "let lifted = shift(arena, other, 0, 1);",
+            "let lifted = shift(arena, other, 0, 0);",
+        ),
+        (
+            "eta_result_from_outer_type",
+            "terms(body, applied).at(codomain, retained)",
+            "terms(body, applied).at(shared_type, retained)",
+        ),
+    ]
+    for label, orig, edited in frame_controls:
+        altered = dict(src)
+        altered["typing.rs"] = replace(src["typing.rs"], orig, edited)
+        try:
+            generate(altered)
+        except ValueError as e:
+            if not str(e).startswith("Unsupported Rust arm:"):
+                raise
+            (out / (label + ".log")).write_text(str(e), encoding="utf-8")
+        else:
+            raise ValueError("Changed eta frame escaped the source guard: " + label)
+
+    # Moving the full generic lambda arm up lets it capture two-lambda inputs.
+    def at_match(pattern):
+        return one(
+            src["typing.rs"], re.escape(pattern) + r" => \{.*?^                \}"
+        )
+
+    first, last = at_match(LAMBDA_PAIR), at_match(LAMBDA_ETA)
+    row_source = replace(src["typing.rs"], last, "")
+    row_source = replace(row_source, first, last + "\n                " + first)
+    try:
+        generate(dict(src, **{"typing.rs": row_source}))
+    except ValueError as e:
+        if "two-lambda case must be resolved before" not in str(e):
+            raise
+        (out / "eta_match_order.log").write_text(str(e), encoding="utf-8")
+    else:
+        raise ValueError("The generic eta case absorbed the output of two lambdas")
     print(
-        f"Recursive conversion passed 14 observations, {len(CONTROLS)} source controls, and both refusal controls.",
+        f"Recursive conversion passed 22 observations, {len(CONTROLS)} input-derivation controls, "
+        f"{len(frame_controls) + 1} source guard controls, and both refusal controls.",
         flush=True,
     )
 

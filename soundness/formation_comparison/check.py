@@ -60,6 +60,24 @@ CASES = (
     "eta-specialized-relevant-reverse",
     "cert-specialized-strict",
     "cert-specialized-relevant",
+    "eta-both-reversed",
+    "eta-result-nested",
+    "eta-result-nested-reverse",
+    "eta-result-wrong-function",
+    "cert-eta-result-nested",
+    "cert-eta-result-wrong-function",
+    "eta-fiber-bodies-strict",
+    "eta-fiber-bodies-strict-reverse",
+    "eta-fiber-bodies-relevant",
+    "eta-fiber-bodies-relevant-reverse",
+    "eta-distinct-domains",
+    "eta-distinct-domains-reverse",
+    "eta-distinct-domains-other",
+    "eta-distinct-domains-other-reverse",
+    "cert-distinct-eta",
+    "cert-distinct-eta-other",
+    "eta-beta-domains",
+    "eta-beta-domains-reverse",
 )
 
 
@@ -200,7 +218,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
         )
     (out / "swapped-error.log").write_text(refusal, encoding="utf8")
     print(
-        "Lean and Rust agree on seven inference queries, eighteen closed certificates and twenty-three typed conversion comparisons.",
+        "Lean and Rust agree on seven inference queries, twenty-two closed certificates and thirty-seven typed conversion comparisons.",
         flush=True,
     )
 

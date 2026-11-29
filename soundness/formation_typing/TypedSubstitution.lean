@@ -61,6 +61,9 @@ theorem Judgment.substitute {Γ : Ctx m} (proof : Judgment u Γ claim) (σ : Sub
     exact .lam (Declarative.substitute dom _ _ env)
       (Declarative.substitute cod _ _ (env.under _)) (ih _ _ (env.under _))
   | known eq => exact .known (eq.substitute _ _ env)
+  | lambdaEq dom cod _ ih =>
+    exact .lambdaEq (Declarative.substitute dom _ _ env)
+      (Declarative.substitute cod _ _ (env.under _)) (ih _ _ (env.under _))
   | strict sort _ _ ih jh => exact .strict (Declarative.substitute sort _ _ env) (ih _ _ env) (jh _ _ env)
   | symm _ ih => exact .symm (ih _ _ env)
   | trans _ _ ih jh => exact .trans (ih _ _ env) (jh _ _ env)

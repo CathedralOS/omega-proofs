@@ -18,6 +18,9 @@ inductive Judgment (u : Nat) : {n : Nat} → Ctx n → Claim n → Prop where
   | lam : Derives u Γ A (.univ kd i) → Derives u (.ext Γ A) B (.univ kc j) →
       Judgment u (.ext Γ A) (.typing b B) → Judgment u Γ (.typing (.lam A b) (.pi A B))
   | known : Converts u Γ a b T → Judgment u Γ (.conversion a b T)
+  | lambdaEq : Derives u Γ A (.univ kd i) → Derives u (.ext Γ A) B (.univ kc j) →
+      Judgment u (.ext Γ A) (.conversion b c B) →
+      Judgment u Γ (.conversion (.lam A b) (.lam A c) (.pi A B))
   | strict : Derives u Γ P (.univ .strict l) → Judgment u Γ (.typing a P) →
       Judgment u Γ (.typing b P) → Judgment u Γ (.conversion a b P)
   | symm : Judgment u Γ (.conversion a b T) → Judgment u Γ (.conversion b a T)
@@ -43,6 +46,7 @@ private theorem valid (d : Judgment u Γ claim) : Valid u Γ claim := by
   | coreConvert _ _ t _ | convert _ _ t _ _ => exact fun _ => ⟨_,_,t⟩
   | lam a b _ _ => exact fun _ => ⟨_,_,.pi a b⟩
   | known eq => exact ⟨.base eq.typed.1,.base eq.typed.2⟩
+  | lambdaEq dom cod _ ih => exact ⟨.lam dom cod ih.1,.lam dom cod ih.2⟩
   | strict _ a b _ _ => exact ⟨a,b⟩
   | symm _ ih => exact ih.symm
   | trans _ _ l r => exact ⟨l.1,r.2⟩

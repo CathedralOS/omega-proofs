@@ -6,10 +6,12 @@ open Omega.Dependent Omega.IndexTyping Declarative Contextual NeutralConversion
 
 -- Rust visits arguments before functions. The finished trace lets the proof
 -- recover the functions' two native types before using the argument verdict.
+private abbrev Arguments (u : Nat) (Γ : Ctx n) (a b : Tm n) :=
+  (L R : Tm n) → Nat → Option { _left : Nat // ∀ {k l}, ArgEvidence u Γ a b L R k l }
+
 private structure Replay (u : Nat) (Γ : Ctx n) (a b : Tm n) where
   cursor : (F : Tm n) → Derives u Γ a F → Nat → Option (Cursor u Γ a b)
-  argument : (L R : Tm n) → (k : Kind) → (l : Level) → Nat →
-    Option { _left : Nat // ArgEvidence u Γ a b L R k l }
+  argument : Arguments u Γ a b
 
 private def identicalReplay (e : a = b) : Replay u Γ a b := by
   subst b
@@ -17,7 +19,7 @@ private def identicalReplay (e : a = b) : Replay u Γ a b := by
   · intro ctx _ _
     simp only [sub_vars]
     exact ⟨ctx,Coherence.identity _,regularity ctx typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
-  · exact fun _ _ _ _ budget => some ⟨budget,fun _ ta _ _ _ => .known (.core ta ta (.beta .refl))⟩
+  · exact fun _ _ budget => some ⟨budget,fun {_ _} _ ta _ _ _ => .known (.core ta ta (.beta .refl))⟩
 
 private theorem fromHeads (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.run mid b [] = some (j,left))
     (formed : Formed u Γ) (ta : Derives u Γ a L) (tb : Derives u Γ b R)
@@ -55,12 +57,105 @@ private def specialize (steps : Nat) (c : Cursor u Γ a b) : Cursor u Γ a b :=
     simp only [sub_vars]
     exact ⟨ctx,Coherence.identity _,⟨k,l,sorted⟩,native,.convert other sameType sorted,eq⟩⟩
 
+private abbrev At (u : Nat) (Γ : Ctx n) (a b T : Tm n) :=
+  Nat → Option { _left : Nat // Derives u Γ a T → Derives u Γ b T → Same u Γ a b T }
+
+private theorem binderDomain (formed : Formed u Γ) (sort : Sorted u Γ T)
+    (head : Head.run fuel T [] = some (.pi A B,left)) : Sorted u Γ A := by
+  obtain ⟨_,_,s⟩ := sort
+  exact (pi_parts (head_preserves formed s head)).1
+
+private def atBinders (l r : UnderBinder) (formed : Formed u Γ) (target : Sorted u Γ T)
+    (expose : Head.run fuel T [] = some (.pi A B,left))
+    (child : Replay u (.ext Γ A) (l.term a) (r.term b)) : At u Γ a b T := fun budget => do
+  let ⟨rest,body⟩ ← child.argument B B budget
+  return ⟨rest,fun ta tb => by
+    obtain ⟨_,_,dom⟩ := binderDomain formed target expose
+    have ctx := Formed.ext formed dom
+    have f := l.typed formed (at_exposed_type formed ta expose)
+    have g := r.typed formed (at_exposed_type formed tb expose)
+    obtain ⟨_,_,s⟩ := regularity ctx f
+    exact fromFunctionBodies l r formed ta tb expose (body ctx f g s (.known (.core s s (.beta .refl))))⟩
+
+-- The eta trace chose Q before opening either function. Reuse it whenever
+-- both native types reduce to Q. A cursor additionally needs the right
+-- function's native type, which the ordinary inference theorem supplies.
+private def atReplay {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat) (a b Q : Tm n)
+    (sorted : Sorted u Γ Q) (same : At u Γ a b Q) : Replay u Γ a b :=
+  ⟨fun F ta budget => do
+    match inf : Ordinary.engine u (ConversionDecision.decision steps) depth Γ b budget with
+    | none => none
+    | some (G,afterInfer) =>
+      let ⟨r₁,l⟩ ← ConversionDecision.termEquality steps F Q afterInfer
+      let ⟨r₂,r⟩ ← ConversionDecision.termEquality steps G Q r₁
+      let ⟨rest,rule⟩ ← same r₂
+      return ⟨_,Γ,Tm.var,Tm.var,Q,rest,by
+        intro ctx _ _
+        obtain ⟨k,i,s⟩ := sorted
+        have x := Derives.convert ta l s
+        have y := Derives.convert (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ formed inf).1 r s
+        simp only [sub_vars]
+        exact ⟨ctx,Coherence.identity _,⟨k,i,s⟩,x,y,rule x y⟩⟩,
+   fun L R budget => do
+     let ⟨r₁,l⟩ ← ConversionDecision.termEquality steps L Q budget
+     let ⟨r₂,r⟩ ← ConversionDecision.termEquality steps R Q r₁
+     let ⟨rest,rule⟩ ← same r₂
+     return ⟨rest,fun {_ _} _ ta tb dest _ => by
+       obtain ⟨_,_,s⟩ := sorted
+       exact .atType (rule (.convert ta l s) (.convert tb r s)) l.symm dest⟩⟩
+
+private abbrev AtNative (u : Nat) (Γ : Ctx n) (a b : Tm n) :=
+  Nat → Option { _left : Nat // ∀ {X Y}, Derives u Γ a X → Derives u Γ b Y →
+    Same u Γ a b X ∧ Same u Γ b a Y }
+
+-- The substitutions carried by a cursor also compare the types of its
+-- results. This recovers both orientations at their respective native
+-- types without requiring that the right body type-check at the left type.
+private def nativeBodies {Γ : Ctx n} (formed : Formed u Γ) (steps depth : Nat)
+    {a b : Tm n} (child : Replay u Γ a b) : AtNative u Γ a b := fun budget => do
+  match inf : Ordinary.engine u (ConversionDecision.decision steps) depth Γ a budget with
+  | none => none
+  | some (F,afterInfer) =>
+    let c ← child.cursor F (ConversionDecision.ordinary_engine_sound steps u depth _ _ _ formed inf).1 afterInfer
+    return ⟨c.fuel,fun {_ _} ta tb => by
+      obtain ⟨_,env,⟨_,_,sort⟩,la,rb,eq⟩ := c.sound formed ⟨_,ta⟩ ⟨_,tb⟩
+      have rightSort := Declarative.substitute sort _ Γ env.right
+      have rev := Judgment.transportEq (.symm eq) (env.terms sort) rightSort
+      obtain ⟨_,_,sl⟩ := regularity formed ta
+      obtain ⟨_,_,sr⟩ := regularity formed tb
+      exact ⟨.atType eq (type_unique la ta) sl,.atType rev (type_unique rb tb) sr⟩⟩
+
+private def exchange (pair : AtNative u Γ a b) : AtNative u Γ b a := fun fuel => do
+  let ⟨rest,body⟩ ← pair fuel
+  return ⟨rest,fun {_ _} tb ta => (body ta tb).symm⟩
+
+-- Rust opens the recorded domain A. Reconstruct the two dependent
+-- codomains under that binder from the original operand types.
+private def nativeArguments (l r : UnderBinder) (steps : Nat) (A : Tm n) {Γ : Ctx n} {a b : Tm n}
+    (domain : Sorted u Γ A) (body : AtNative u (.ext Γ A) (l.term a) (r.term b)) : Arguments u Γ a b := fun L R budget => do
+  match lh : Head.run budget L [] with
+  | some (.pi D B,r₁) =>
+    match rh : Head.run r₁ R [] with
+    | some (.pi E C,r₂) =>
+      let ⟨r₃,ld⟩ ← ConversionDecision.termEquality steps D A r₂
+      let ⟨r₄,rd⟩ ← ConversionDecision.termEquality steps E A r₃
+      let ⟨last,eq⟩ ← body r₄
+      return ⟨last,fun {_ _} ctx ta tb sort types => by
+        have f := atAlignedDomain ctx ta lh ld domain
+        have g := atAlignedDomain ctx tb rh rd domain
+        exact fromNativeBodies l r ctx ta tb f g sort types (eq (l.typed ctx f) (r.typed ctx g)).1⟩
+    | _ => none
+  | _ => none
+
+private def withNativeArguments (base : Replay u Γ a b) (native : Arguments u Γ a b) : Replay u Γ a b :=
+  { base with argument := fun L R fuel => (base.argument L R fuel).orElse fun _ => native L R fuel }
+
 private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a b Q) : Replay u Γ a b :=
   match tr with
   | @Trace.strict _ _ _ Q level a b strict =>
-    ⟨fun _ _ _ => none,fun L _ _ _ budget =>
+    ⟨fun _ _ _ => none,fun L _ budget =>
       if same : SpineInference.sameTerm Q L then
-        some ⟨budget,fun _ ta tb sort types => by
+        some ⟨budget,fun {_ _} _ ta tb sort types => by
           have eq := (SpineInference.term_equal _ _).mp same
           subst L
           exact .strict strict (.base ta) (.convert (.base tb) (.symm types) sort)⟩
@@ -70,20 +165,41 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
   | .heads lh rh child =>
     let sub := replay formed steps depth child
     ⟨fun F ta budget => (sub.cursor F (head_preserves formed ta lh) budget).map (headCursor lh rh),
-      fun L R k l budget => do
-        let ⟨left,childEq⟩ ← sub.argument L R k l budget
-        return ⟨left,fun ctx ta tb sort types => fromHeads lh rh ctx ta tb sort types
+      fun L R budget => do
+        let ⟨left,childEq⟩ ← sub.argument L R budget
+        return ⟨left,fun {_ _} ctx ta tb sort types => fromHeads lh rh ctx ta tb sort types
           (childEq ctx (head_preserves ctx ta lh) (head_preserves ctx tb rh) sort types)⟩⟩
+  | @Trace.etaLeft _ _ _ _ _ _ _ _ v g D expose sorted body =>
+    have domain := binderDomain formed sorted expose
+    have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
+    let child := replay ext steps depth body
+    let base := atReplay formed steps depth (.lam D v) g _ sorted (atBinders .body .applyFresh formed sorted expose child)
+    withNativeArguments base (nativeArguments .body .applyFresh steps _ domain (nativeBodies ext steps depth child))
+  | @Trace.etaRight _ _ _ _ _ _ _ _ w f E expose sorted body =>
+    have domain := binderDomain formed sorted expose
+    have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
+    let child := replay ext steps depth body
+    let base := atReplay formed steps depth _ _ _ sorted fun budget => do
+      let ⟨rest,rule⟩ ← atBinders (a := .lam E w) (b := f) .body .applyFresh formed sorted expose child budget
+      return ⟨rest,fun ta tb => .symm (rule tb ta)⟩
+    withNativeArguments base (nativeArguments .applyFresh .body steps _ domain (exchange (nativeBodies ext steps depth child)))
+  | @Trace.bothLambda _ _ _ _ _ _ _ _ v w D E expose sorted body =>
+    have domain := binderDomain formed sorted expose
+    have ext := domain.elim fun _ ⟨_,s⟩ => Formed.ext formed s
+    let child := replay ext steps depth body
+    let base := atReplay formed steps depth (.lam D v) (.lam E w) _ sorted (atBinders .body .body formed sorted expose child)
+    withNativeArguments base (nativeArguments .body .body steps _ domain (nativeBodies ext steps depth child))
   | @Trace.application _ _ _ f F _ _ _ _ x y g _ fn _ args fns =>
     let functions := replay formed steps depth fns
     let arguments := replay formed steps depth args
     let result := fun budget => do
       let c ← functions.cursor F fn budget
-      let next ← advanceWith u steps depth Γ f g x y c arguments.argument
+      let next ← advanceWith u steps depth Γ f g x y c (fun L R _ _ budget =>
+        (arguments.argument L R budget).map fun ev => ⟨ev.val,ev.property⟩)
       return specialize steps next
-    ⟨fun _ _ => result,fun _ _ _ _ budget => do
+    ⟨fun _ _ => result,fun _ _ budget => do
       let c ← result budget
-      return ⟨c.fuel,fun ctx ta tb sort _ => by
+      return ⟨c.fuel,fun {_ _} ctx ta tb sort _ => by
         obtain ⟨_,_,_,native,_,eq⟩ := c.sound ctx ⟨_,ta⟩ ⟨_,tb⟩
         exact .atType eq (type_unique native ta) sort⟩⟩
 
@@ -91,11 +207,10 @@ private def replay (formed : Formed u Γ) (steps depth : Nat) (tr : Trace u Γ a
 -- not change a single verdict or the remaining fuel of the recorded run.
 def replayApplications (formed : Formed u Γ) (steps depth budget : Nat) (tr : Trace u Γ a b T)
     (ta : Derives u Γ a T) (tb : Derives u Γ b T) : Option (PLift (Same u Γ a b T)) := do
-  let c ← (replay formed steps depth tr).cursor T ta budget
+  let ⟨_,rule⟩ ← (replay formed steps depth tr).argument T T budget
   return ⟨by
-    obtain ⟨_,_,_,native,_,eq⟩ := c.sound formed ⟨_,ta⟩ ⟨_,tb⟩
     obtain ⟨_,_,sort⟩ := regularity formed ta
-    exact .atType eq (type_unique native ta) sort⟩
+    exact rule formed ta tb sort (.known (.core sort sort (.beta .refl)))⟩
 
 #print axioms replayApplications
 end Omega.FormationTyping.RecursiveDecision

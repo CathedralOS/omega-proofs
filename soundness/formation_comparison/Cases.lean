@@ -168,7 +168,8 @@ private abbrev telescope (conclusion : Tm 4) : Tm 0 :=
 private abbrev statement (which : Fin 5) : Tm 0 := telescope (fiber which)
 private abbrev directFiber : Tm 4 := .app (.var 3) (.var 2)
 
-private def etaCertificate (name : String) (request attached : Tm 0) (want : Receipt) : IO Unit :=
+private def etaCertificate (name : String) (request attached : Tm 0) (want : Receipt) : IO Unit := do
+  projected name request attached projectEvidence want
   reportCertificate name request attached projectEvidence
     (FunctionEtaCertificate.receive 32 32 32 32 request attached projectEvidence 256) want
 
@@ -435,6 +436,7 @@ private theorem formed : Declarative.Formed 0 Γ :=
 
 private inductive Shape where
   | strict | identical | variable | heads (child : Shape) | app (argument function : Shape)
+  | etaLeft (child : Shape) | etaRight (child : Shape) | bothLambda (child : Shape)
   deriving BEq, Repr
 
 private def shape : Trace u Δ a b T → Shape
@@ -443,6 +445,9 @@ private def shape : Trace u Δ a b T → Shape
   | .variable _ => .variable
   | .heads _ _ child => .heads (shape child)
   | .application _ _ argument function => .app (shape argument) (shape function)
+  | .etaLeft _ _ child => .etaLeft (shape child)
+  | .etaRight _ _ child => .etaRight (shape child)
+  | .bothLambda _ _ child => .bothLambda (shape child)
 
 -- h p p and h q q have two distinct strict-argument comparisons, at
 -- different application depths. The final function child is the shared h.
@@ -549,6 +554,200 @@ def certificates : IO Unit := do
 
 end Specialized
 
+namespace ProjectedEta
+private abbrev familyFn : Tm n := .pi U (.pi (.var 0) (.var 1))
+private abbrev g₁ : Ctx 1 := .ext .empty U
+private abbrev g₂ : Ctx 2 := .ext g₁ familyFn
+private abbrev g₃ : Ctx 3 := .ext g₂ familyFn
+private abbrev Γ : Ctx 4 := .ext g₃ (.pi U (.pi (.pi (.var 0) (.var 1)) U))
+private abbrev hx : Tm 4 := .app (.var 0) (.var 3)
+private abbrev result : Tm 4 := .app (.var 2) (.var 3)
+private abbrev expandResult (idx : Fin 5) : Tm 4 :=
+  .lam (.var 3) (.app (.app (.var idx) (.var 4)) (.var 0))
+private abbrev plain : Tm 4 := .app hx result
+private abbrev wrapped : Tm 4 := .app hx (expandResult 3)
+private abbrev other : Tm 4 := .app hx (expandResult 2)
+-- Requiring the precise trace distinguishes absence of a source decision
+-- from completed inequality, and pins which lambda supplied the first body.
+private def traceCase (name : String) (Δ : Ctx n) (a b T : Tm n)
+    (want : Option ExactTrace.Shape) : IO Unit := do
+  let some ⟨formed⟩ := DependentFibers.formContext Δ | throw (IO.userError s!"{name}: bad context")
+  let typed := fun (t : Tm n) => do
+    match q : Certificate.checkType 0 32 32 32 Δ t T 256 with
+    | none => none
+    | some left => return PLift.up (Certificate.check_sound 0 32 32 32 Δ t T 256 left formed q).1
+  let some ⟨ta⟩ := typed a | throw (IO.userError s!"{name}: ill-typed left")
+  let some ⟨tb⟩ := typed b | throw (IO.userError s!"{name}: ill-typed right")
+  let some (equal,remaining) := RecursiveDecision.run 0 32 32 32 Δ a b T 256
+    | throw (IO.userError s!"{name}: no projected decision")
+  unless equal == want.isSome do throw (IO.userError s!"{name}: wrong projected decision")
+  match RecursiveDecision.judgeAt formed 32 32 32 a b T 256 ta tb with
+  | .proved last _ => unless equal && last == remaining do throw (IO.userError s!"{name}: wrong projected proof")
+  | .unequal last _ => unless !equal && last == remaining do throw (IO.userError s!"{name}: wrong projected refusal")
+  | .missingEvidence => throw (IO.userError s!"{name}: missing projected evidence")
+  match RecursiveDecision.acceptedTrace formed 32 32 32 a b T 256,want with
+  | some (left,tr),some tree =>
+    unless left == remaining && ExactTrace.shape tr == tree do
+      throw (IO.userError s!"{name}: unexpected eta trace {repr (ExactTrace.shape tr)} with fuel {left}")
+  | none,none => pure ()
+  | _,_ => throw (IO.userError s!"{name}: wrong accepted trace")
+
+private abbrev leaf := ExactTrace.Shape.identical
+private abbrev exposed (s : ExactTrace.Shape) := ExactTrace.Shape.heads s
+private abbrev etaLeft (s : ExactTrace.Shape) := exposed (.etaLeft s)
+private abbrev etaRight (s : ExactTrace.Shape) := exposed (.etaRight s)
+private abbrev both (s : ExactTrace.Shape) := exposed (.bothLambda s)
+
+def check : IO Unit := do
+  let f : Tm 2 := .var 1
+  let oneLambda : Tm 2 := .lam V (.app (.var 2) (.var 0))
+  traceCase "eta-left" functions (expanded 3) f dependentFn (some (etaLeft (etaLeft leaf)))
+  traceCase "eta-right" functions f (expanded 3) dependentFn (some (etaRight (etaLeft leaf)))
+  traceCase "eta-other-left" functions (expanded 2) f dependentFn none
+  traceCase "eta-other-right" functions f (expanded 2) dependentFn none
+  traceCase "eta-under-lambda" functions oneLambda (expanded 3) dependentFn (some (both (etaRight leaf)))
+  traceCase "eta-both-reversed" functions (expanded 3) oneLambda dependentFn (some (both (etaLeft leaf)))
+  emitEta "eta-both-reversed" functions (expanded 3) oneLambda dependentFn .equal
+  let expected := fun (arg : ExactTrace.Shape) => some (exposed (.app arg leaf))
+  traceCase "eta-result-nested" Γ plain wrapped U (expected (etaRight leaf))
+  traceCase "eta-result-nested-reverse" Γ wrapped plain U (expected (etaLeft leaf))
+  traceCase "eta-result-wrong-function" Γ plain other U none
+  emitEta "eta-result-nested" Γ plain wrapped U .equal
+  emitEta "eta-result-nested-reverse" Γ wrapped plain U .equal
+  emitEta "eta-result-wrong-function" Γ plain other U .different
+
+private def nestedReceipt (name : String) (goal : Tm 4) (want : Receipt) : IO Unit := do
+  let request := DependentFibers.close (@Tm.pi) Γ (.pi plain (wk goal))
+  let witness := DependentFibers.close (@Tm.lam) Γ (.lam plain (.var 0))
+  unless (asSort (infer 0 .empty request)).isSome do throw (IO.userError s!"{name}: unformed statement")
+  let decision := FunctionEtaCertificate.receiveWith .projected 32 32 32 32 request request witness 256
+  reportCertificate name request request witness decision want
+
+def certificates : IO Unit := do
+  nestedReceipt "cert-eta-result-nested" wrapped .accepted
+  nestedReceipt "cert-eta-result-wrong-function" other (.wrongType (wk other) (wk plain))
+
+-- Under z : G p, the left body uses z, whereas the right body retains
+-- y : G q. Opening the binder must preserve both of these operand types.
+private abbrev domain : Tm 7 := .app (.var 5) (.var 4)
+private abbrev bodyLeft : Tm 8 := .app (.app (.var 3) (.var 5)) (.var 0)
+private abbrev lambdaLeft : Tm 7 := .lam domain bodyLeft
+private abbrev lambdaRight : Tm 7 := .lam domain (wk DependentFibers.right)
+private abbrev atBinder : Tm 7 := .pi domain U
+
+private def needsBodyReplay : RecursiveDecision.Trace u Δ a b T → Bool
+  | .heads _ _ child => needsBodyReplay child
+  | .bothLambda _ _ body => body.analyze.covered.isNone
+  | _ => false
+
+private def binderResult (name : String) (k : Kind) (a b : Tm 7) (equal : Bool) : IO Unit := do
+  let Δ := DependentFibers.locals k
+  let some ⟨formed⟩ := DependentFibers.formContext Δ | throw (IO.userError s!"{name}: bad context")
+  let derivation := fun (t : Tm 7) => do
+    match ok : Certificate.checkType 0 32 32 32 Δ t atBinder 256 with
+    | none => none
+    | some left => return PLift.up (Certificate.check_sound 0 32 32 32 Δ t atBinder 256 left formed ok).1
+  let some ⟨ta⟩ := derivation a | throw (IO.userError s!"{name}: ill-typed left")
+  let some ⟨tb⟩ := derivation b | throw (IO.userError s!"{name}: ill-typed right")
+  match RecursiveDecision.acceptedTrace formed 32 32 32 a b atBinder 256 with
+  | some (_,tree) =>
+    unless equal && needsBodyReplay tree && tree.analyze.covered.isNone &&
+        (RecursiveDecision.replayApplications formed 32 32 256 tree ta tb).isSome do
+      throw (IO.userError s!"{name}: missing replay under the lambda")
+  | none => if equal then throw (IO.userError s!"{name}: missing strict trace")
+  match RecursiveDecision.judgeAt formed 32 32 32 a b atBinder 256 ta tb with
+  | .proved _ _ => unless equal do throw (IO.userError s!"{name}: unexpected equality")
+  | .unequal _ _ => if equal then throw (IO.userError s!"{name}: unexpected inequality")
+  | .missingEvidence => throw (IO.userError s!"{name}: unfinished projected judgment")
+  IO.println (String.intercalate "\t" [name,"0",String.intercalate "|" (context Δ),term a,term b,term (atBinder : Tm 7),if equal then "equal" else "different"])
+
+def binderCases : IO Unit := do
+  binderResult "eta-fiber-bodies-strict" .strict lambdaLeft lambdaRight true
+  binderResult "eta-fiber-bodies-strict-reverse" .strict lambdaRight lambdaLeft true
+  binderResult "eta-fiber-bodies-relevant" .relevant lambdaLeft lambdaRight false
+  binderResult "eta-fiber-bodies-relevant-reverse" .relevant lambdaRight lambdaLeft false
+
+end ProjectedEta
+
+namespace DifferentEtaDomains
+
+private abbrev g₁ : Ctx 1 := .ext .empty (.univ .strict (.lit 0))
+private abbrev g₃ : Ctx 3 := .ext (.ext g₁ (.var 0)) (.var 1)
+private abbrev g₅ : Ctx 5 := .ext (.ext g₃ U) (.pi (.var 3) U)
+-- The written domain in the second pair mentions the proof and reduces to Z.
+private abbrev domain (reduce : Bool) (P Z r : Tm n) : Tm n :=
+  if reduce then .app (.lam P (wk Z)) r else Z
+private abbrev kType (reduce : Bool) : Tm 5 :=
+  .pi (.var 4) (.pi (domain reduce (.var 5) (.var 2) (.var 0)) (.app (.var 2) (.var 1)))
+private abbrev g₇ (reduce : Bool) : Ctx 7 := .ext (.ext g₅ (kType reduce)) (wk (kType reduce))
+private abbrev hType (reduce : Bool) : Tm 7 :=
+  .pi (.var 6) (.pi (.pi (domain reduce (.var 7) (.var 4) (.var 0)) (.app (.var 4) (.var 1))) U)
+private abbrev locals (reduce : Bool) : Ctx 8 := .ext (g₇ reduce) (hType reduce)
+private abbrev leftArg (reduce : Bool) : Tm 8 :=
+  .lam (domain reduce (.var 7) (.var 4) (.var 6)) (.app (.app (.var 3) (.var 7)) (.var 0))
+private abbrev rightArg (fn : Fin 8) : Tm 8 := .app (.var fn) (.var 5)
+private abbrev lhs (reduce : Bool) : Tm 8 := .app (.app (.var 0) (.var 6)) (leftArg reduce)
+private abbrev rhs (fn : Fin 8) : Tm 8 := .app (.app (.var 0) (.var 5)) (rightArg fn)
+private abbrev arrow (reduce : Bool) (idx : Fin 8) : Tm 8 :=
+  .pi (domain reduce (.var 7) (.var 4) (.var idx)) (wk (.app (.var 3) (.var idx)))
+private theorem formed (reduce : Bool) : Declarative.Formed 0 (locals reduce) := by
+  cases reduce <;> exact ((DependentFibers.formContext _).get (by rfl)).down
+
+-- The inferred arrows retain the written domain and the relevant family index.
+private theorem argumentTypes (reduce : Bool) :
+    (infer 0 (locals reduce) (leftArg reduce)).map Prod.fst = some (arrow reduce 6) ∧
+    (infer 0 (locals reduce) (rightArg 2)).map Prod.fst = some (arrow reduce 5) ∧
+    (infer 0 (locals reduce) (rightArg 1)).map Prod.fst = some (arrow reduce 5) := by
+  cases reduce <;> exact ⟨rfl,rfl,rfl⟩
+
+private def checkCase (reduce : Bool) (name : String) (a b : Tm 8) (equal : Bool) : IO Unit := do
+  let Γ := locals reduce
+  let formed := formed reduce
+  let getTyped := fun (t : Tm 8) => do
+    match obs : infer 0 Γ t with
+    | none => none
+    | some (T,_) =>
+      if eq : SpineInference.sameTerm T U then
+        let typed := (ConversionDecision.ordinary_engine_sound 32 0 32 Γ t 256 formed obs).1
+        some (PLift.up (show Declarative.Derives 0 Γ t U from (SpineInference.term_equal _ _).mp eq ▸ typed))
+      else none
+  let some ⟨ta⟩ := getTyped a | throw (IO.userError "ill-typed left")
+  let some ⟨tb⟩ := getTyped b | throw (IO.userError "ill-typed right")
+  unless RecursiveDecision.run 0 32 32 32 Γ a b U 256 == some (equal,256) do
+    throw (IO.userError s!"{name}: wrong raw result")
+  match RecursiveDecision.acceptedTrace formed 32 32 32 a b U 256 with
+  | some (left,tr) =>
+    unless equal && left == 256 && tr.analyze.covered.isNone &&
+        (RecursiveDecision.replayApplications formed 32 32 256 tr ta tb).isSome do
+      throw (IO.userError s!"{name}: failed eta replay across related types")
+  | none => if equal then throw (IO.userError s!"{name}: missing accepted trace")
+  match RecursiveDecision.judgeAt formed 32 32 32 a b U 256 ta tb with
+  | .proved left _ => unless equal && left == 256 do throw (IO.userError s!"{name}: unexpected proof")
+  | .unequal left _ => unless !equal && left == 256 do throw (IO.userError s!"{name}: unexpected refusal")
+  | .missingEvidence => throw (IO.userError s!"{name}: missing heterogeneous eta evidence")
+  IO.println (String.intercalate "\t" [name,"0",String.intercalate "|" (context Γ),term a,term b,term (U : Tm 8),if equal then "equal" else "different"])
+
+private def receipt (name : String) (b : Tm 8) (want : Receipt) : IO Unit := do
+  let Γ := locals false
+  let request := DependentFibers.close (@Tm.pi) Γ (.pi (lhs false) (wk b))
+  let witness := DependentFibers.close (@Tm.lam) Γ (.lam (lhs false) (.var 0))
+  let direct := DependentFibers.close (@Tm.pi) Γ (.pi (lhs false) (wk (lhs false)))
+  unless ((infer 0 .empty witness).map (fun v => SpineInference.sameTerm v.1 direct)) == some true &&
+      (asSort (infer 0 .empty request)).isSome do throw (IO.userError s!"{name}: ill-formed closed terms")
+  let verdict := FunctionEtaCertificate.receiveWith .projected 32 32 32 32 request request witness 256
+  reportCertificate name request request witness verdict want
+
+def run : IO Unit := do
+  checkCase false "eta-distinct-domains" (lhs false) (rhs 2) true
+  checkCase false "eta-distinct-domains-reverse" (rhs 2) (lhs false) true
+  checkCase false "eta-distinct-domains-other" (lhs false) (rhs 1) false
+  checkCase false "eta-distinct-domains-other-reverse" (rhs 1) (lhs false) false
+  receipt "cert-distinct-eta" (rhs 2) .accepted
+  receipt "cert-distinct-eta-other" (rhs 1) (.wrongType (wk (rhs 1)) (wk (lhs false)))
+  checkCase true "eta-beta-domains" (lhs true) (rhs 2) true
+  checkCase true "eta-beta-domains-reverse" (rhs 2) (lhs true) true
+end DifferentEtaDomains
+
 end Omega.FormationComparison
 
 #eval Omega.FormationComparison.fixtures
@@ -578,3 +777,11 @@ end Omega.FormationComparison
 #eval Omega.FormationComparison.Specialized.run
 
 #eval Omega.FormationComparison.Specialized.certificates
+
+#eval Omega.FormationComparison.ProjectedEta.check
+
+#eval Omega.FormationComparison.ProjectedEta.certificates
+
+#eval Omega.FormationComparison.ProjectedEta.binderCases
+
+#eval Omega.FormationComparison.DifferentEtaDomains.run

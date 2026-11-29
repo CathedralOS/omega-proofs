@@ -305,6 +305,10 @@ REPORTS = {
         "RecursiveDecision.",
         "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted",
     ),
+    "FunctionBodies": (
+        "RecursiveDecision.",
+        "+atAlignedDomain +fromNativeBodies +fromFunctionBodies",
+    ),
     "TraceAnalysis": (
         "RecursiveDecision.",
         "+Trace.ordinary *Trace.typed_or_transport *Trace.sound *run_sound",
@@ -431,7 +435,12 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
             name: (HERE.parent / "recursive_conversion" / (name + ".lean")).read_text(
                 encoding="utf8"
             )
-            for name in ("TraceAnalysis", "TraceReplay", "RecursiveSoundness")
+            for name in (
+                "FunctionBodies",
+                "TraceAnalysis",
+                "TraceReplay",
+                "RecursiveSoundness",
+            )
         },
     }
     for name in REPORTS:
@@ -538,6 +547,20 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "RecursiveDecision.replayApplications",
     )
     run(
+        "UseOldBinderForBothSides",
+        replace(
+            generated["FunctionBodies"],
+            "(.pi same (.beta .refl))",
+            "(.pi (.beta .refl) (.beta .refl))",
+        ),
+        "RecursiveDecision.atAlignedDomain",
+    )
+    run(
+        "CloseRightLambdaAtReversedTypes",
+        replace(generated["FunctionBodies"], "(.symm types) sortL", "types sortL"),
+        "RecursiveDecision.fromNativeBodies",
+    )
+    run(
         "ReverseProofTransport",
         replace(
             generated["TraceReplay"],
@@ -565,7 +588,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
         "infer_trace",
     )
     print(
-        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Fourteen targeted changes failed their named proofs.",
+        "Verified dependent inference, typed conversion, and closed certificates through the caller's key. Sixteen targeted changes failed their named proofs.",
         flush=True,
     )
 

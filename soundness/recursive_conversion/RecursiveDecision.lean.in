@@ -1,10 +1,11 @@
 import ConversionDecision
 import SpineInference
+import TypedEta
 
 namespace Omega.FormationTyping.RecursiveDecision
 open Omega.Dependent Omega.IndexTyping Declarative
 
-inductive Trace (u : Nat) (Γ : Ctx n) : Tm n → Tm n → Tm n → Type where
+inductive Trace (u : Nat) : {n : Nat} → Ctx n → Tm n → Tm n → Tm n → Type where
   | strict : Derives u Γ T (.univ .strict l) → Trace u Γ a b T
   | identical : a = b → Trace u Γ a b T
   | heads : Head.run fuel a [] = some (h,mid) → Head.run mid b [] = some (j,left) →
@@ -12,6 +13,12 @@ inductive Trace (u : Nat) (Γ : Ctx n) : Tm n → Tm n → Tm n → Type where
   | variable : i = j → Trace u Γ (.var i) (.var j) T
   | application : Derives u Γ f F → Head.run fuel F [] = some (.pi A B,left) →
       Trace u Γ x y A → Trace u Γ f g F → Trace u Γ (.app f x) (.app g y) T
+  | bothLambda : Head.run fuel T [] = some (.pi A B,left) → Sorted u Γ T → Trace u (.ext Γ A) v w B →
+      Trace u Γ (.lam D v) (.lam E w) T
+  | etaLeft : Head.run fuel T [] = some (.pi A B,left) → Sorted u Γ T → Trace u (.ext Γ A) v (FunctionEta.freshApp g) B →
+      Trace u Γ (.lam D v) g T
+  | etaRight : Head.run fuel T [] = some (.pi A B,left) → Sorted u Γ T → Trace u (.ext Γ A) w (FunctionEta.freshApp f) B →
+      Trace u Γ f (.lam E w) T
 
 private structure Answer (u : Nat) (Γ : Ctx n) (a b T : Tm n) where
   equal : Bool
@@ -27,9 +34,31 @@ private def reject (left : Nat) : Answer u Γ a b T :=
 private abbrev Recurse (u : Nat) := {n : Nat} → (Γ : Ctx n) → (a b T : Tm n) →
   Nat → Option (Answer u Γ a b T)
 
+private def atSourcePi (rec : Recurse u) (Γ : Ctx n) (outcome : Tm n) (fuel : Nat)
+    (sorted : Formed u Γ → Sorted u Γ outcome) (v w : Tm (n+1))
+    (finish : ∀ {A B left}, Head.run fuel outcome [] = some (.pi A B,left) → Sorted u Γ outcome →
+      Trace u (.ext Γ A) v w B → Trace u Γ a b T) : Option (Answer u Γ a b T) := do
+  match norm : Head.run fuel outcome [] with
+  | some (.pi A B,afterPi) => do
+    let child ← rec (.ext Γ A) v w B afterPi
+    return ⟨child.equal,child.left,fun formed ok => by
+      have piType : Sorted u Γ (.pi A B) := by
+        obtain ⟨k,l,state⟩ := sorted formed
+        exact ⟨k,l,head_preserves formed state norm⟩
+      have next : Formed u (.ext Γ A) := by
+        obtain ⟨_,_,state⟩ := piType
+        obtain ⟨_,_,base⟩ := (pi_parts state).1
+        exact .ext formed base
+      exact finish norm (sorted formed) (child.trace next ok)⟩
+  | some (_,left) => some (reject left)
+  | none => none
+
 private def enter (u steps inferDepth : Nat) (rec : Recurse u)
-    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat) : Option (Answer u Γ a b T) :=
+    (Γ : Ctx n) (a b T : Tm n) (fuel : Nat)
+    (sorted : Formed u Γ → Sorted u Γ T) : Option (Answer u Γ a b T) :=
   match a,b with
+  | .lam _ lb,.lam _ rb =>
+    atSourcePi @rec Γ @@BOTH_TARGET@@ fuel sorted @@BOTH_FIRST@@ @@BOTH_SECOND@@ Trace.bothLambda
   | .var i,.var j =>
     if same : @@VAR_LEFT@@ = @@VAR_RIGHT@@ then some (accept fuel fun _ => .variable same)
     else some (reject fuel)
@@ -48,6 +77,10 @@ private def enter (u steps inferDepth : Nat) (rec : Recurse u)
         else some (reject args.left)
       | some (_,left) => some (@@NON_PI@@ left)
       | none => none
+  | _witness@(.lam _ lb),g =>
+    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@L_FIRST@@ @@L_SECOND@@ Trace.etaLeft
+  | f,_witness@(.lam _ rb) =>
+    atSourcePi @rec Γ @@ETA_TARGET@@ fuel sorted @@R_FIRST@@ @@R_SECOND@@ Trace.etaRight
   | _,_ => none
 
 private instance : DecidableEq Kind := fun a b => by
@@ -75,6 +108,7 @@ private def shared (u steps inferDepth : Nat) (rec : Recurse u)
             return accept afterHeads fun _ => .heads lh rh (.identical ((SpineInference.term_equal _ _).mp eq))
           else do
             let sub ← enter u steps inferDepth @rec Γ @@ENTER_LEFT@@ @@ENTER_RIGHT@@ T afterHeads
+              (fun ctx => ⟨k,l,(sort_correct (ConversionDecision.ordinary_engine_sound steps u inferDepth Γ _ _ ctx) sort).1⟩)
             return ⟨sub.equal,sub.left,fun ctx ok => .heads lh rh (sub.trace ctx ok)⟩
 
 private def decideAt (u steps inferDepth : Nat) : Nat → Recurse u

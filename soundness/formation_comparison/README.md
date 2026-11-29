@@ -1,6 +1,6 @@
 # Comparing inference, closed certificates and function eta in Lean and Omega
 
-The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises eighteen closed certificate decisions and twenty-three typed conversion comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
+The executable Lean engine and the public Rust kernel agree on the complete inferred type for four binder terms and refuse three ill-typed terms. The comparison also exercises twenty-two closed certificate decisions and thirty-seven typed conversion comparisons. All cases use the common syntax of variables, universes, dependent functions, lambdas and application.
 
 ## Inference
 
@@ -111,4 +111,22 @@ Both accepted traces require `replayApplications`; `analyze.covered` supplies no
 
 The closed certificate binds the same seven variables and then evidence `t` at the left operand. The witness returns `t` at the requested right operand. The projected Lean receiver and the public Rust receiver accept the strict instance. Changing only the sort of the family `G` rejects the relevant twin. The Rust verifier reports `TypeMismatch` with the shifted right application as expected and the shifted left application as actual.
 
+## Eta in the source-derived receiver
+
+The fixture runs `receiveWith .projected` for the closed proof from `F f` to `F (λ x, f x)`, its changed caller key and the matching false goal using `g`. This mode requires the source-derived comparator to supply the equality for the positive certificate.
+
+For a single lambda, the accepted trace records which side was the lambda and then compares its body first. With a double eta expansion, the child of either outer orientation therefore uses the left-lambda rule. For two lambdas the trace instead enters the both-lambda branch. Comparing a partial expansion to a full expansion uses right eta inside that branch, and reversing the operands uses left eta. Comparisons against the expansion of a neighboring function return a completed false decision.
+
+For the dependent nested case take `u, v : Π A : Type 0, A → A` and `h : Π A : Type 0, (A → A) → Type 0`. Compare `h X (u X)` with `h X (λ x : X, u X x)`. The trace must use eta in the argument child of the outer application and identify the common function child `h X`. The public Rust comparison accepts both orientations and reports unequal when only the expanded function changes to `v X`. A closed witness returning evidence at the first type also checks at the expanded type. Substituting `v X` in its requested result produces `Kernel(TypeMismatch)` with the changed result as expected and the original as actual. Both certificates use independently imported caller keys, empty signatures and empty grants.
+
+For a direct check of replay beneath a lambda, compare `λ (z : G p), (h p) z` and `λ (_ : G p), (h q) y` with `y : G q`. The first body uses the new variable; the second uses a variable from the outer context. With strict fibers, both orientations produce an accepted two-lambda trace. Neither the body nor its parent has evidence from `analyze.covered`. Calling `replayApplications` on the whole trace succeeds, the projected judge returns a proof, and public Rust returns `Ok(true)`. Switching only the result sort of `G` to `Type 0` yields a completed unequal decision in Lean and `Ok(false)` in Rust in both orientations.
+
+## Eta between arguments with different dependent function types
+
+Let `P : Strict 0`, `p q : P`, `Z : Type 0`, and `F : P → Type 0`. Here the fibers `F p` and `F q` are relevant. Give `k` and a distinct `k′` type `Π r : P, Z → F r`, and give `h` type `Π r : P, (Z → F r) → Type 0`. Compare `(h p) (λ z : Z, (k p) z)` with `(h q) (k q)`. The lambda has type `Z → F p`; its counterpart has type `Z → F q`. Public Rust checks that the two inferred type trees differ structurally and are convertible. The Lean fixture verifies both inferred type trees by computation.
+
+In both orders Rust returns equal, and Lean replays the accepted trace with all 256 units of fuel remaining. The positive cases require replay because `analyze.covered` supplies no equality for either trace. Replacing only the right-hand `k` with `k′` leaves its type unchanged and yields unequal in both orders. A separate closed witness returns evidence at the original left application and requests the right application as its conclusion. The projected Lean receiver accepts the matching function and rejects the twin. Public Rust accepts the matching function and reports `Kernel(TypeMismatch)` with the changed goal as expected and the original left-hand type as actual for the `k′` twin.
+
 The integration entry is `check(lean, compiler, out, substitution, index_typing, levels, formation_typing)`, after the formation typing suite. It checks the tool pins, runs Lean with warnings as errors, builds and lints through `mbx`, and writes `observations.tsv`, `rust.log`, and the changed-codomain and swapped-operands controls to the output directory.
+
+A second pair gives the arrows the written domain `D r = (λ (_ : P), Z) r`. The fixture checks that Rust infers the distinct syntax `D p` and `D q` and that each reduces to `Z`. Both public Rust comparisons return equal. In both orders the projected Lean judge replays the accepted trace without simple coverage and returns a proof with all 256 units of comparison fuel remaining.
