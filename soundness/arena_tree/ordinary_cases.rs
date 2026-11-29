@@ -36,6 +36,18 @@ fn emit(arena: &TermArena, h: TermHandle, seen: &mut Vec<TermHandle>) {
     seen.push(h);
 }
 
+fn emit_declarations(rows: &[Declaration]) {
+    for d in rows {
+        let ordinary = u32::from(matches!(d.kind, DeclarationKind::Ordinary));
+        let body = d.body.map(key).unwrap_or_else(|| "-".to_owned());
+        println!(
+            "physical declaration {ordinary} {} {} {body}",
+            d.level_arity,
+            key(d.ty)
+        );
+    }
+}
+
 fn declaration_case() {
     let mut arena = TermArena::new();
     let sort = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
@@ -121,15 +133,7 @@ fn declaration_case() {
     ] {
         emit(&arena, h, &mut seen);
     }
-    for d in &rows {
-        let ordinary = u32::from(matches!(d.kind, DeclarationKind::Ordinary));
-        let body = d.body.map(key).unwrap_or_else(|| "-".to_owned());
-        println!(
-            "physical declaration {ordinary} {} {} {body}",
-            d.level_arity,
-            key(d.ty)
-        );
-    }
+    emit_declarations(&rows);
     println!("physical roots {} {}", key(alias), key(goal));
     // A declaration body cannot use itself or a later assumption of the same type.
     for (ordinal, handle) in [(2, alias), (3, goal_argument)] {
@@ -190,8 +194,87 @@ fn root_checks() {
     );
 }
 
+fn sort_case() {
+    use mathematical_kernel::{infer_sort, weak_head_normalize};
+
+    let mut arena = TermArena::new();
+    let u2 = arena.insert(Term::Sort(Sort::Type(Level::Constant(2))));
+    let u3 = arena.insert(Term::Sort(Sort::Type(Level::Constant(3))));
+    let variable = arena.insert(Term::Variable(0));
+    let lambda = arena.insert(Term::Lambda {
+        domain: u3,
+        body: variable,
+    });
+    let beta = arena.insert(Term::Apply {
+        function: lambda,
+        argument: u2,
+    });
+    let [alias, subject, non_type] = [0, 1, 2].map(|declaration| {
+        arena.insert(Term::Constant {
+            declaration,
+            levels: vec![],
+        })
+    });
+    let rows = [
+        Declaration::definition(0, u3, beta),
+        Declaration::assumption(0, alias),
+        Declaration::assumption(0, subject),
+    ];
+    let signature = check_signature(&mut arena, &rows, &mut Budget::default()).unwrap();
+    let context = Context::empty().with_signature(signature.clone());
+    let inferred = infer_type(&mut arena, &context, subject, &mut Budget::default()).unwrap();
+    let head =
+        weak_head_normalize(&mut arena, &signature, inferred, &mut Budget::default()).unwrap();
+    let Sort::Type(Level::Constant(level)) =
+        infer_sort(&mut arena, &context, subject, &mut Budget::default()).unwrap()
+    else {
+        panic!("expected a relevant literal universe");
+    };
+    assert_eq!(level, 2);
+    let requested = arena.insert(Term::Sort(Sort::Type(Level::Constant(2))));
+    assert_ne!(head, requested);
+    mathematical_kernel::check_type(
+        &mut arena,
+        &context,
+        subject,
+        requested,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        mathematical_kernel::check_type(&mut arena, &context, subject, u3, &mut Budget::default()),
+        Err(CoreError::TypeMismatch { expected, .. }) if expected == u3
+    ));
+    assert!(
+        matches!(infer_sort(&mut arena, &context, non_type, &mut Budget::default()),
+        Err(CoreError::NotASort { term, actual_type }) if term == non_type && actual_type == subject)
+    );
+    println!("physical case exposure");
+    println!("physical level {level}");
+    let mut seen = Vec::new();
+    for h in [
+        u3, beta, alias, subject, non_type, inferred, head, requested,
+    ] {
+        emit(&arena, h, &mut seen);
+    }
+    emit_declarations(&rows);
+    println!(
+        "physical roots {} {} {} {} {} {} {} {} {}",
+        key(subject),
+        key(inferred),
+        key(head),
+        key(beta),
+        key(lambda),
+        key(u2),
+        key(u3),
+        key(variable),
+        key(requested)
+    );
+}
+
 fn main() {
     root_checks();
+    sort_case();
     declaration_case();
     let mut arena = TermArena::new();
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));

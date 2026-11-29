@@ -111,7 +111,7 @@ theorem signature_readback (ok : reindex read ids = some v) (actual : List Decla
     rw [List.getElem?_eq_getElem bound,e,Option.bind_some] at slot
     simp [signature,rows,List.getElem?_eq_getElem bound,declaration_readback ok ds record slot d]
 
-private theorem physical_declaration (ok : reindex read ids = some v)
+theorem physical_declaration (ok : reindex read ids = some v)
     (numbered : projectDeclarations v actual = some ds) (hit : actual[i]? = some entry) :
     ∃ d, signature (v.graph ds) i = some d ∧ DeclReads read entry d := by
   have ⟨m,formed⟩ := projected_declarations numbered

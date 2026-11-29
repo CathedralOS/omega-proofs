@@ -25,6 +25,8 @@ def check_module(run, module, reports, directory=HERE):
     if status or "sorryAx" in report:
         raise RuntimeError(report)
     for theorem, expected in reports.items():
+        if not expected and report.splitlines().count(f"'{theorem}' does not depend on any axioms") == 1:
+            continue
         lists = re.findall(
             rf"^'{re.escape(theorem)}' depends on axioms: \[([^\]]*)\]$",
             report,
@@ -86,6 +88,10 @@ def module_runner(lean, out, module_dirs):
             "SignatureProgram",
             "RuntimeSignatureLoop",
             "RuntimeCheck",
+            "RuntimeHeadCheck",
+            "SortProgram",
+            "RuntimeHeadReduction",
+            "RuntimeSortCallback",
             "RuntimeGrantPaths",
             "ApplicationMap",
             "ApplicationWrites",
