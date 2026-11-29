@@ -129,6 +129,12 @@ def check(run, compiler, directory, mir):
         ns + "typed": ("propext", "Classical.choice", "Quot.sound"),
         **{ns + f: ("propext", "Quot.sound") for f in ("observed", "refused_domain", "refused_codomain", "refused_body_child")},
     }, directory)
+    recursive = check_module(run, "RecursiveBinder", {
+        "Omega.Strengthening.Runtime.RecursiveBinder." + name: ("propext", "Quot.sound")
+        for name in ("returned", "observed")
+    }, directory)
+    reject_in_theorem(run, recursive, "LoseBinderEffects", "some (.ok k ⟨hs,some last⟩)",
+                      "some (.ok k ⟨hs,some initial⟩)", "returned")
     reject_in_theorem(run, source, "RestoreBeforeRefusal", "⟨hs ++ [a],final⟩", "⟨hs,final⟩", "refused_codomain")
 
     # Redirect the actual codomain callback's Err arm to its Ok continuation.

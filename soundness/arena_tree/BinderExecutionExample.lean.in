@@ -71,4 +71,6 @@ example : BinderProgram.run binderIds binderRead calls @@BINDER_PI@@ ⟨[],some 
     some (.error .head ⟨[littleIndex],none⟩) := by rfl
 example : BinderProgram.run binderIds binderRead calls @@BINDER_BAD_PI@@ ⟨[],some (1,())⟩ =
     some (.error (.notSort @@BINDER_ANNOTATION@@ @@BINDER_SMALL@@) ⟨[littleIndex],some (0,())⟩) := by rfl
+@@RECURSIVE_BINDER@@
+
 end
