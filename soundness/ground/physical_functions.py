@@ -33,8 +33,6 @@ def attach(compiler, receiver):
         code = code[:start] + contract + code[end:]
     rules = (HERE / "physical_functions.rs.in").read_text(encoding="utf8")
     code = physical_builder.attach(code + "\nverus! {\n" + rules + "\n}\n", compiler)
-
-
     return physical_leaves.attach(code, compiler)
 
 
@@ -42,7 +40,7 @@ def check(verus, compiler, out, receiver):
     code = attach(compiler, receiver)
     physical_receiver.check_projected(verus, out, code)
     physical_builder.controls(verus,compiler,code,out/"recursor-builder")
-    physical_leaves.controls(verus, compiler, code, out / "ordinary-leaves")
+    physical_leaves.check(verus, compiler, code, out / "ordinary-leaves")
     physical_prefix.controls(verus, compiler, code, out / "native-block-prefix")
     switched = replace_once(
         code,
