@@ -1,0 +1,14 @@
+namespace Omega.DriverFlow.PiProgram
+
+inductive Script (H L : Type) where
+  | infer (scope : List H) (term : H) (next : H → Script H L)
+  | sort (scope : List H) (term inferred : H) (failed : Script H L) (next : L → Script H L)
+  | insert (sort : L) (next : H → Script H L)
+  | compare (scope : List H) (left right shared : H) (onFalse onTrue : Script H L)
+  | failed
+  | done (answer : Bool)
+
+def run {H L : Type} (ctx : List H) (ld lc rd rc : H) : Script H L :=
+-- COMPILED
+
+end Omega.DriverFlow.PiProgram

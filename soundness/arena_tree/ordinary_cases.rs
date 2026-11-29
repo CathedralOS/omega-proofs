@@ -478,8 +478,11 @@ fn open_comparison_case() {
     );
 }
 
+mod pi_comparison;
+
 fn main() {
     variable_writer_case();
+    pi_comparison::run();
     open_comparison_case();
     open_beta_case();
     root_checks();
