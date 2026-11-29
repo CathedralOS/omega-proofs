@@ -13,6 +13,11 @@ from soundness.arena.check import (
 )
 from soundness.arena.check_arity import check as check_parameter_arity
 from soundness.batch.check import check as check_batch
+from soundness.batch_import.check import check as check_batch_import
+from soundness.application_typed.check import check as check_application_typed
+from soundness.compiler_source.check import check as check_compiler_source
+from soundness.level_bounds.check import check as check_level_bounds
+from soundness.telescope.check import check as check_telescope
 from soundness.binders.check_level import check as check_level_scope, check_summaries
 from soundness.certificate.check import check as check_certificate
 from soundness.context.check import check as check_context_lookup
@@ -121,9 +126,11 @@ def checks():
     check_remap_leaves(lean, verus, verify.COMPILER, out / "remap-leaves")
     check_term_shift(verus, verify.COMPILER, out / "term-shift")
     check_term_substitution(lean, verus, verify.COMPILER, out / "term-substitution")
+    check_telescope(lean, verus, verify.COMPILER, out / "telescope", out / "term-substitution")
     check_structural(verus, verify.COMPILER, out / "structural-rust")
     check_conversion(verus, verify.COMPILER, out / "conversion")
     check_application(verus, verify.COMPILER, out / "application")
+    check_application_typed(lean, verus, verify.COMPILER, out / "application-typed")
     check_inference_cache(verus, verify.COMPILER, out / "inference-cache", lean)
     check_context_lookup(verus, verify.COMPILER, out / "context-lookup-rust")
     check_leaf_typing(verus, verify.COMPILER, out / "leaf-typing-rust")
@@ -131,6 +138,7 @@ def checks():
     check_certificate(verus, verify.COMPILER, out / "certificate-rust")
     check_signature(verus, out / "signature")
     check_batch(verus, out / "batch")
+    check_batch_import(verus, verify.COMPILER, out / "batch-import")
     print("Universe-level equality passed its Lean proofs and compiled Rust comparison.", flush=True)
     checked_admission(lean, omega, out / "admission")
     check_receiver(verus, verify.COMPILER, out / "receiver")
@@ -141,6 +149,8 @@ def checks():
     check_key_binding(lean, verus, verify.COMPILER, out / "carrier-key-binding", out / "carrier-key-table")
     check_strengthening(lean, out / "strengthening")
     check_inductive(verus, verify.COMPILER, out / "inductive")
+    check_level_bounds(verus, verify.COMPILER, out / "universe-bounds")
+    check_compiler_source(verify.COMPILER, out / "compiler-source")
     check_import(verus, verify.COMPILER, out / "certificate-import")
     checked_closure(lean, out / "closure")
 

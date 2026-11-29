@@ -1,0 +1,340 @@
+verus! {
+// Count just the successor tags on the most deeply shifted path. A maximum chooses one path.
+spec fn shift_depth(l:&Level)->nat
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => 0,
+        Level::Successor(child) => 1 + shift_depth(child),
+        Level::Maximum(left,right) => nat_max(shift_depth(left),shift_depth(right)),
+    }
+}
+proof fn zero_floor(l:&Level)
+    ensures denotation(l,zero()) <= u32::MAX as nat + shift_depth(l),
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => {},
+        Level::Successor(child) => zero_floor(child),
+        Level::Maximum(left,right) => {zero_floor(left);zero_floor(right);}
+    }
+}
+
+proof fn depth_in_wire(l:&Level)
+    ensures shift_depth(l) < wire(l).len(),
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => {},
+        Level::Successor(child) => depth_in_wire(child),
+        Level::Maximum(left,right) => {depth_in_wire(left);depth_in_wire(right);}
+    }
+}
+proof fn wire_bound(l:&Level,certificate_len:nat)
+    requires wire(l).len() <= certificate_len, certificate_len<=isize::MAX,
+    ensures denotation(l,zero())<=u64::MAX,
+{
+    zero_floor(l);
+    depth_in_wire(l);
+    assert(isize::MAX as int <= i64::MAX as int);
+    assert(i64::MAX as int + u32::MAX as int <= u64::MAX as int);
+}
+
+proof fn argument_contains(xs:Seq<Level>,i:int)
+    requires 0<=i<xs.len(),
+    ensures wire(&xs[i]).len()<=argument_bytes(xs).len(),
+    decreases xs.len(),
+{
+    if i>0 {
+        argument_contains(xs.skip(1),i-1);
+        assert(xs.skip(1)[i-1]==xs[i]);
+    } else {
+        assert(xs.first()==xs[i]);
+    }
+}
+
+// A valid Rust byte slice names a single allocation of at most isize::MAX bytes.
+#[verifier::external_body]
+proof fn valid_byte_slice(bytes:&[u8])
+    ensures bytes.len()<=isize::MAX,
+{}
+
+spec fn sublevel(root:&Level,wanted:Level)->bool
+    decreases root,
+{
+    *root==wanted || match root {
+        Level::Constant(_) | Level::Parameter(_) => false,
+        Level::Successor(child) => sublevel(child,wanted),
+        Level::Maximum(a,b) => sublevel(a,wanted) || sublevel(b,wanted),
+    }
+}
+proof fn subtree_size(root:&Level,wanted:Level)
+    requires sublevel(root,wanted),
+    ensures wire(&wanted).len()<=wire(root).len(),
+    decreases root,
+{
+    if *root!=wanted {
+        match root {
+            Level::Constant(_) | Level::Parameter(_) => {},
+            Level::Successor(k) => subtree_size(k,wanted),
+            Level::Maximum(a,b) => {
+                if sublevel(a,wanted) {subtree_size(a,wanted);} else {subtree_size(b,wanted);}
+            },
+        }
+    }
+}
+
+// A sort contains one level. A constant contains its ordered vector of universe arguments.
+spec fn level_in_row(t:Term,l:Level)->bool {
+    match t {
+        Term::Sort(s)=>sublevel(&sort_level(s),l),
+        Term::Constant{levels,..}=>exists|i:int| 0<=i<levels.len() && sublevel(#[trigger] &levels@[i],l),
+    }
+}
+proof fn row_bound(t:Term,l:Level,certificate_len:nat)
+    requires level_in_row(t,l), row(t).len()<=certificate_len, certificate_len<=isize::MAX,
+    ensures denotation(&l,zero())<=u64::MAX,
+{
+    match t {
+      Term::Sort(s)=>subtree_size(&sort_level(s),l),
+      Term::Constant{levels,..}=>{
+        let i=choose|i:int| 0<=i<levels.len() && sublevel(#[trigger] &levels@[i],l);
+        subtree_size(&levels@[i],l);
+        argument_contains(levels@,i);
+      },
+    }
+    wire_bound(&l,certificate_len);
+}
+
+// Both caller-selected levels occur in complete rows of real certificate byte buffers.
+fn compare_encoded(left:&Level,right:&Level,left_bytes:&[u8],right_bytes:&[u8],
+    Ghost(lrow):Ghost<Term>,Ghost(rrow):Ghost<Term>,
+    Ghost(lo):Ghost<nat>,Ghost(ro):Ghost<nat>,Ghost(p):Ghost<Assignment>) -> (yes:bool)
+    requires level_in_row(lrow,*left),level_in_row(rrow,*right),
+        lo+row(lrow).len()<=left_bytes.len(),ro+row(rrow).len()<=right_bytes.len(),
+        left_bytes@.subrange(lo as int,(lo+row(lrow).len()) as int)==row(lrow),
+        right_bytes@.subrange(ro as int,(ro+row(rrow).len()) as int)==row(rrow),
+    ensures yes ==> denotation(left,p)==denotation(right,p),
+{
+    proof {
+        valid_byte_slice(left_bytes); valid_byte_slice(right_bytes);
+        row_bound(lrow,*left,left_bytes.len() as nat);
+        row_bound(rrow,*right,right_bytes.len() as nat);
+    }
+    levels_equal(left,right,Ghost(p))
+}
+
+// This path uses the shipped decoder and immediately passes its output to the shipped normalizer.
+fn normalize_decoded(reader:&mut Reader,Ghost(expected):Ghost<Level>,Ghost(tail):Ghost<Seq<u8>>,
+    Ghost(p):Ghost<Assignment>,Ghost(bound):Ghost<nat>) -> (r:Result<NormalLevel,CodecError>)
+    requires old(reader).offset<=old(reader).bytes.len(),
+        unread(old(reader))==wire(&expected)+tail,
+    ensures r.is_ok(), form_under(&r.unwrap(),p,bound)==(denotation(&expected,p)<=bound),
+        unread(final(reader))==tail,
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    proof {valid_byte_slice(reader.bytes);read_prefix(reader.bytes@,reader.offset as int,wire(&expected),tail);
+        wire_bound(&expected,reader.bytes.len() as nat);}
+    let level=decode_level(reader,Ghost(expected),Ghost(tail))?;
+    Ok(normal_form(&level,Ghost(p),Ghost(bound)))
+}
+fn decode_bounded_row(reader:&mut Reader,Ghost(expected):Ghost<Term>,Ghost(tail):Ghost<Seq<u8>>)
+    ->(r:Result<Term,CodecError>)
+    requires old(reader).offset<=old(reader).bytes.len(), fits_wire(expected), unread(old(reader))==row(expected)+tail,
+    ensures r.is_ok(), same_row(r.unwrap(),expected), unread(final(reader))==tail,
+        forall|l:Level| #[trigger] level_in_row(r.unwrap(),l) ==> denotation(&l,zero())<=u64::MAX,
+{
+    proof {
+        valid_byte_slice(reader.bytes);
+        read_prefix(reader.bytes@,reader.offset as int,row(expected),tail);
+    }
+    let result=decode_row(reader,Ghost(expected),Ghost(tail))?;
+    assert forall|l:Level| #[trigger] level_in_row(result,l) implies denotation(&l,zero())<=u64::MAX by {
+        match (&result,&expected) {
+            (Term::Sort(_),Term::Sort(_))=>{},
+            (Term::Constant{levels,..},Term::Constant{..})=>{
+                let i=choose|i:int| 0<=i<levels.len() && sublevel(#[trigger] &levels@[i],l);
+                assert(sublevel(&expected->Constant_levels@[i],l));
+            },
+            _=>{},
+        }
+        row_bound(expected,l,reader.bytes.len() as nat);
+    }
+    Ok(result)
+}
+
+// Each owned child Box has a distinct path from the root. Its address is supplied by the allocator projection.
+type Address = spec_fn(Seq<bool>)->usize;
+spec fn sites(l:&Level,path:Seq<bool>,address:Address)->Seq<usize>
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => seq![],
+        Level::Successor(k) => {
+            let next=path.push(false);
+            seq![address(next)] + sites(k,next,address)
+        },
+        Level::Maximum(a,b) => {
+            let left=path.push(false);
+            let right=path.push(true);
+            seq![address(left),address(right)] + sites(a,left,address) + sites(b,right,address)
+        },
+    }
+}
+proof fn owned_depth(l:&Level,path:Seq<bool>,address:Address)
+    ensures shift_depth(l)<=sites(l,path,address).len(), sites(l,path,address).len()+1==nodes(l),
+    decreases l,
+{
+    match l {
+        Level::Constant(_) | Level::Parameter(_) => {},
+        Level::Successor(k) => owned_depth(k,path.push(false),address),
+        Level::Maximum(a,b) => {
+            owned_depth(a,path.push(false),address);
+            owned_depth(b,path.push(true),address);
+        },
+    }
+}
+
+spec fn insert_addr(x:usize,xs:Seq<usize>)->Seq<usize>
+    decreases xs.len(),
+{
+    if xs.len()==0 || x<=xs.first() {seq![x]+xs}
+    else {seq![xs.first()]+insert_addr(x,xs.skip(1))}
+}
+spec fn order_sites(xs:Seq<usize>)->Seq<usize>
+    decreases xs.len(),
+{
+    if xs.len()==0 {seq![]} else {insert_addr(xs.first(),order_sites(xs.skip(1)))}
+}
+proof fn inserted_len(x:usize,xs:Seq<usize>)
+    ensures insert_addr(x,xs).len()==xs.len()+1,
+    decreases xs.len(),
+{
+    if xs.len()!=0 && x>xs.first() {inserted_len(x,xs.skip(1));}
+}
+proof fn roster_len(xs:Seq<usize>)
+    ensures order_sites(xs).len()==xs.len(),
+    decreases xs.len(),
+{
+    if xs.len()>0 {
+        roster_len(xs.skip(1));
+        inserted_len(xs.first(),order_sites(xs.skip(1)));
+    }
+}
+
+// Distinct live nonzero-sized Level allocations occupy at least two bytes on the hosted targets.
+// In address order, the start of the next allocation lies past the occupied prefix of the previous one.
+spec fn separated(sorted:Seq<usize>)->bool {
+    forall|i:int| 0<i<sorted.len() ==> sorted[i-1] as int+2<=#[trigger] sorted[i]
+}
+proof fn packed_address(sorted:Seq<usize>,i:nat)
+    requires separated(sorted), i<sorted.len(),
+    ensures 2*i<=sorted[i as int],
+    decreases i,
+{
+    if i>0 {
+        packed_address(sorted,(i-1) as nat);
+        assert(sorted[i as int-1] as int+2<=sorted[i as int]);
+    }
+}
+
+proof fn owned_bound(l:&Level,address:Address)
+    requires separated(order_sites(sites(l,seq![],address))),
+    ensures denotation(l,zero())<=u64::MAX,
+{
+    let owners=sites(l,seq![],address);
+    let sorted=order_sites(owners);
+    owned_depth(l,seq![],address);
+    zero_floor(l);
+    roster_len(owners);
+    if sorted.len()>0 {
+        let last=(sorted.len()-1) as nat;
+        packed_address(sorted,last);
+        assert(sorted[last as int] as int<=usize::MAX as int);
+        assert(usize::MAX as int<=u64::MAX as int);
+    }
+}
+
+fn compare_owned(left:&Level,right:&Level,Ghost(laddr):Ghost<Address>,Ghost(raddr):Ghost<Address>,
+    Ghost(p):Ghost<Assignment>)->(yes:bool)
+    requires separated(order_sites(sites(left,seq![],laddr))),separated(order_sites(sites(right,seq![],raddr))),
+    ensures yes ==> denotation(left,p)==denotation(right,p),
+{
+    proof {owned_bound(left,laddr);owned_bound(right,raddr);}
+    levels_equal(left,right,Ghost(p))
+}
+fn order_owned(left:&Level,right:&Level,Ghost(laddr):Ghost<Address>,Ghost(raddr):Ghost<Address>,
+    Ghost(p):Ghost<Assignment>)->(yes:bool)
+    requires separated(order_sites(sites(left,seq![],laddr))),separated(order_sites(sites(right,seq![],raddr))),
+    ensures yes ==> denotation(left,p)<=denotation(right,p),
+{
+    proof {owned_bound(left,laddr);owned_bound(right,raddr);}
+    level_leq(left,right,Ghost(p))
+}
+
+fn order_encoded(left:&Level,right:&Level,left_bytes:&[u8],right_bytes:&[u8],
+    Ghost(lrow):Ghost<Term>,Ghost(rrow):Ghost<Term>,
+    Ghost(lo):Ghost<nat>,Ghost(ro):Ghost<nat>,Ghost(p):Ghost<Assignment>) -> (yes:bool)
+    requires level_in_row(lrow,*left),level_in_row(rrow,*right),
+        lo+row(lrow).len()<=left_bytes.len(),ro+row(rrow).len()<=right_bytes.len(),
+        left_bytes@.subrange(lo as int,(lo+row(lrow).len()) as int)==row(lrow),
+        right_bytes@.subrange(ro as int,(ro+row(rrow).len()) as int)==row(rrow),
+    ensures yes ==> denotation(left,p)<=denotation(right,p),
+{
+    proof {
+        valid_byte_slice(left_bytes); valid_byte_slice(right_bytes);
+        row_bound(lrow,*left,left_bytes.len() as nat);
+        row_bound(rrow,*right,right_bytes.len() as nat);
+    }
+    level_leq(left,right,Ghost(p))
+}
+
+// Substitution can duplicate a large argument. A single evaluation path enters at most one argument.
+proof fn substitution_floor(l:&Level,args:Seq<Level>,cap:nat)
+    requires u32::MAX<=cap, forall|i:int| 0<=i<args.len() ==> denotation(#[trigger] &args[i],zero())<=cap,
+    ensures mapped(l,|i:u32| argument(args,i)) matches Ok(v) ==> denotation(&v,zero())<=shift_depth(l)+cap,
+    decreases l,
+{
+    let f=|i:u32| argument(args,i);
+    match l {
+        Level::Constant(_)=>{},
+        Level::Parameter(i)=>{ if *i<args.len() {assert(denotation(&args[*i as int],zero())<=cap);} },
+        Level::Successor(child)=>{ substitution_floor(child,args,cap); match mapped(child,f) {_=>{}} },
+        Level::Maximum(left,right)=>{
+            substitution_floor(left,args,cap); substitution_floor(right,args,cap);
+            match (mapped(left,f),mapped(right,f)) { (Ok(x),Ok(y))=>{},_=>{} }
+        },
+    }
+}
+
+fn normalize_instantiated(template:&Level,args:&[Level],input:&[u8],Ghost(t):Ghost<nat>,Ghost(a):Ghost<nat>,
+    Ghost(p):Ghost<Assignment>,Ghost(bound):Ghost<nat>)->(r:Result<NormalLevel,u32>)
+    requires t+wire(template).len()<=input.len(),a+argument_bytes(args@).len()<=input.len(),
+        t+wire(template).len()<=a || a+argument_bytes(args@).len()<=t,
+        input@.subrange(t as int,(t+wire(template).len()) as int)==wire(template),
+        input@.subrange(a as int,(a+argument_bytes(args@).len()) as int)==argument_bytes(args@),
+    ensures match mapped(template,|i:u32| argument(args@,i)) {
+        Ok(v)=>r.is_ok() && form_under(&r.unwrap(),p,bound)==(denotation(&v,p)<=bound),
+        Err(i)=>r==Err(i),
+    },
+{
+    let rebuilt=instantiate_level(template,args)?;
+    proof {
+        valid_byte_slice(input);
+        let cap=u32::MAX as nat+argument_bytes(args@).len();
+        assert forall|i:int| 0<=i<args.len() implies denotation(#[trigger] &args@[i],zero())<=cap by {
+            argument_contains(args@,i);
+            depth_in_wire(&args@[i]); zero_floor(&args@[i]);
+        }
+        substitution_floor(template,args@,cap);
+        depth_in_wire(template);
+        assert(isize::MAX as int<=i64::MAX);
+        assert(denotation(&rebuilt,zero())<=u64::MAX);
+    }
+    Ok(normal_form(&rebuilt,Ghost(p),Ghost(bound)))
+}
+// A wide parameter valuation is still admissible when the normalized offsets are machine integers.
+proof fn parameter_values_remain_unbounded()
+    ensures denotation(&Level::Parameter(0),|_i:u32| u64::MAX as nat+1)>u64::MAX,
+{}
+}

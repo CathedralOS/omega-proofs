@@ -1,0 +1,151 @@
+// The tree tag and edge layout distinguish constructors. Sorts are leaves.
+spec fn binary(tag:nat,b:nat,x:Tree,y:Tree)->Tree {
+    Tree::Node(tag,seq![(0nat,x),(b,y)])
+}
+spec fn pi(a:Tree,b:Tree)->Tree {binary(1,@@Pi@@,a,b)}
+spec fn lambda(a:Tree,b:Tree)->Tree {binary(2,@@Lambda@@,a,b)}
+spec fn application(f:Tree,a:Tree)->Tree {binary(3,@@Apply@@,f,a)}
+spec fn sigma(a:Tree,b:Tree)->Tree {binary(5,@@Sigma@@,a,b)}
+spec fn pair(x:Tree,y:Tree)->Tree {binary(6,@@Pair@@,x,y)}
+spec fn sort_at(i:nat)->Tree {Tree::Node(4*i,seq![])}
+spec fn universe(i:Sort)->Tree {sort_at(i as nat)}
+uninterp spec fn context_meaning(g:u64)->Seq<Tree>;
+
+struct Redex {domain:Tree, family:Tree, arg:Tree, i:nat, j:nat}
+spec fn red(r:Redex)->Tree {application(lambda(r.domain,r.family),r.arg)}
+spec fn contract(r:Redex)->Tree {replace(r.family,0,r.arg)}
+spec fn from_type(r:Redex,down:bool)->Tree {if down {red(r)} else {contract(r)}}
+spec fn to_type(r:Redex,down:bool)->Tree {if down {contract(r)} else {red(r)}}
+
+enum Derivation {
+    Var(nat), Sort(nat),
+    Form(bool,Tree,Tree,nat,nat,Box<Derivation>,Box<Derivation>),
+    Lambda(Tree,Tree,Tree,nat,nat,Box<Derivation>,Box<Derivation>,Box<Derivation>),
+    Apply(Tree,Tree,Tree,Tree,Box<Derivation>,Box<Derivation>),
+    Pair(Tree,Tree,Tree,Tree,nat,nat,Box<Derivation>,Box<Derivation>,Box<Derivation>,Box<Derivation>),
+    Convert(Redex,bool,Box<Derivation>,Box<Derivation>,Box<Derivation>,Box<Derivation>),
+}
+spec fn derives(p:Derivation,g:Seq<Tree>,t:Tree,ty:Tree)->bool decreases p {
+    match p {
+        Derivation::Var(i)=>i<g.len() && t==Tree::Var(i) &&
+            ty==lift(g[g.len()-1-i],0,i+1),
+        Derivation::Sort(i)=>t==sort_at(i) && ty==sort_at(i+1),
+        Derivation::Form(is_pi,a,b,i,j,da,db)=>
+            t==(if is_pi {pi(a,b)} else {sigma(a,b)}) && ty==sort_at(if i<j {j} else {i}) &&
+            derives(*da,g,a,sort_at(i)) && derives(*db,g.push(a),b,sort_at(j)),
+        Derivation::Lambda(a,b,body,i,j,da,db,dt)=>t==lambda(a,body) && ty==pi(a,b) &&
+            derives(*da,g,a,sort_at(i)) && derives(*db,g.push(a),b,sort_at(j)) &&
+            derives(*dt,g.push(a),body,b),
+        Derivation::Apply(f,x,a,b,pf,px)=>t==application(f,x) && ty==replace(b,0,x) &&
+            derives(*pf,g,f,pi(a,b)) && derives(*px,g,x,a),
+        Derivation::Pair(x,y,a,b,i,j,da,db,dx,dy)=>t==pair(x,y) && ty==sigma(a,b) &&
+            derives(*da,g,a,sort_at(i)) && derives(*db,g.push(a),b,sort_at(j)) &&
+            derives(*dx,g,x,a) && derives(*dy,g,y,replace(b,0,x)),
+        Derivation::Convert(r,down,da,db,dx,src)=>ty==to_type(r,down) &&
+            derives(*da,g,r.domain,sort_at(r.i)) && derives(*db,g.push(r.domain),r.family,sort_at(r.j)) &&
+            derives(*dx,g,r.arg,r.domain) && derives(*src,g,t,from_type(r,down)),
+    }
+}
+spec fn typed(g:u64,t:Tree,ty:Tree)->bool {
+    exists|p:Derivation| #[trigger] derives(p,context_meaning(g),t,ty)
+}
+enum TypePath {
+    Same,
+    Link(Redex,bool,Derivation,Derivation,Derivation,Box<TypePath>),
+}
+spec fn connects(p:TypePath,g:Seq<Tree>,a:Tree,b:Tree)->bool decreases p {
+    match p {
+        TypePath::Same=>a==b,
+        TypePath::Link(r,down,da,db,dx,rest)=>a==from_type(r,down) &&
+            derives(da,g,r.domain,sort_at(r.i)) && derives(db,g.push(r.domain),r.family,sort_at(r.j)) &&
+            derives(dx,g,r.arg,r.domain) && connects(*rest,g,to_type(r,down),b),
+    }
+}
+spec fn convertible(g:u64,a:Tree,b:Tree)->bool {
+    exists|p:TypePath| #[trigger] connects(p,context_meaning(g),a,b)
+}
+proof fn follow(g:Seq<Tree>,t:Tree,a:Tree,b:Tree,src:Derivation,p:TypePath)->(out:Derivation)
+    requires derives(src,g,t,a),connects(p,g,a,b),
+    ensures derives(out,g,t,b),
+    decreases p,
+{
+    match p {
+        TypePath::Same=>src,
+        TypePath::Link(r,down,da,db,dx,rest)=>{
+            let step=Derivation::Convert(r,down,Box::new(da),Box::new(db),Box::new(dx),Box::new(src));
+            assert(derives(step,g,t,to_type(r,down)));
+            follow(g,t,to_type(r,down),b,step,*rest)
+        }
+    }
+}
+proof fn transport(g:u64,t:Tree,a:Tree,b:Tree)
+    requires typed(g,t,a),convertible(g,a,b),
+    ensures typed(g,t,b),
+{
+    let ctx=context_meaning(g);
+    let src=choose|p:Derivation| #[trigger] derives(p,ctx,t,a);
+    let path=choose|p:TypePath| #[trigger] connects(p,ctx,a,b);
+    let out=follow(ctx,t,a,b,src,path);
+    assert(derives(out,ctx,t,b));
+}
+proof fn application_intro(g:u64,f:Tree,x:Tree,a:Tree,b:Tree)
+    requires typed(g,f,pi(a,b)),typed(g,x,a),
+    ensures typed(g,application(f,x),replace(b,0,x)),
+{
+    let ctx=context_meaning(g);
+    let pf=choose|p:Derivation| #[trigger] derives(p,ctx,f,pi(a,b));
+    let px=choose|p:Derivation| #[trigger] derives(p,ctx,x,a);
+    let out=Derivation::Apply(f,x,a,b,Box::new(pf),Box::new(px));
+    assert(derives(out,ctx,application(f,x),replace(b,0,x)));
+}
+
+// The second component's type is the term supplied in the first component.
+proof fn dependent_pair_example()->(witness:Derivation)
+    ensures derives(witness,seq![],pair(sort_at(1),sort_at(0)),sigma(sort_at(2),Tree::Var(0))),
+{
+    let a=sort_at(2);
+    let b=Tree::Var(0);
+    assert(closed(a,0));
+    closed_lift(a,0,1,0);
+    zero_shift(sort_at(1),0);
+    let g=Seq::<Tree>::empty();
+    assert(derives(Derivation::Var(0),g.push(a),b,sort_at(2)));
+    assert(derives(Derivation::Sort(2),g,a,sort_at(3)));
+    assert(derives(Derivation::Sort(1),g,sort_at(1),a));
+    assert(replace(b,0,sort_at(1))==sort_at(1));
+    assert(derives(Derivation::Sort(0),g,sort_at(0),replace(b,0,sort_at(1))));
+    Derivation::Pair(sort_at(1),sort_at(0),a,b,3,2,
+        Box::new(Derivation::Sort(2)),Box::new(Derivation::Var(0)),
+        Box::new(Derivation::Sort(1)),Box::new(Derivation::Sort(0)))
+}
+
+struct PairPremises {
+    domain:Tree, family:Tree, i:nat, j:nat,
+    domain_sort:Derivation, family_sort:Derivation, first:Derivation, second:Derivation,
+}
+spec fn checks_components(p:PairPremises,g:u64,x:Tree,y:Tree,expected:Tree)->bool {
+    let ctx=context_meaning(g);
+    derives(p.domain_sort,ctx,p.domain,sort_at(p.i)) &&
+    derives(p.family_sort,ctx.push(p.domain),p.family,sort_at(p.j)) &&
+    derives(p.first,ctx,x,p.domain) && derives(p.second,ctx,y,replace(p.family,0,x)) &&
+    convertible(g,sigma(p.domain,p.family),expected)
+}
+spec fn pair_children(g:u64,h:TermHandle,expected:TermHandle)->bool {
+    match application_node(h) {
+        AppTerm::Pair{first:x,second:y}=>exists|p:PairPremises|
+            #[trigger] checks_components(p,g,meaning(x),meaning(y),meaning(expected)),
+        _=>false,
+    }
+}
+proof fn introduce_pair(g:u64,h:TermHandle,x:TermHandle,y:TermHandle,d:TermHandle)
+    requires application_node(h)==(AppTerm::Pair{first:x,second:y}),
+        meaning(h)==pair(meaning(x),meaning(y)),pair_children(g,h,d),
+    ensures typed(g,meaning(h),meaning(d)),
+{
+    let p=choose|p:PairPremises| #[trigger] checks_components(p,g,meaning(x),meaning(y),meaning(d));
+    let sig=sigma(p.domain,p.family);
+    let both=Derivation::Pair(meaning(x),meaning(y),p.domain,p.family,p.i,p.j,
+        Box::new(p.domain_sort),Box::new(p.family_sort),Box::new(p.first),Box::new(p.second));
+    assert(derives(both,context_meaning(g),meaning(h),sig));
+    transport(g,meaning(h),sig,meaning(d));
+}

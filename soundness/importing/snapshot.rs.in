@@ -21,7 +21,7 @@ fn snapshot(initial:u64,mut pending:Vec<H>)->(r:Result<Vec<Option<u32>>,()>)
 }
 #[verifier::loop_isolation(false)]
 fn share(initial:u64,c:&Certificate)->(r:Result<Certificate,()>)
-    requires u32::MAX < usize::MAX,obeys_key_model::<H>(),
+    requires u32::MAX < usize::MAX,obeys_key_model::<H>(),syntax_key_laws(),
     ensures r matches Ok(result) ==> view(&result,|h:H|dest(h))==view(c,|h:H|foreign(initial,h)),
 {
     broadcast use group_hash_axioms;
@@ -37,6 +37,7 @@ fn share(initial:u64,c:&Certificate)->(r:Result<Certificate,()>)
     let s=Source::Destination(Ghost(initial),&generations);
     assert(authenticated(s));
     let mut by_syntax=Intern::new();
+    proof { reveal(vstd::std_specs::hash::hash_map_deep_view_impl); assert(by_syntax.deep_view() =~= Map::empty()); }
     let result=certificate_from(s,c,&mut by_syntax)?;
     assert((|h:H|origin(s,h)) =~= (|h:H|foreign(initial,h)));
     Ok(result)

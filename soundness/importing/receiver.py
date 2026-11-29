@@ -32,7 +32,7 @@ def compose(compiler, kernel):
     body = body[:start] + body[end:]
     body = body.replace(
         "requires btree_set_wf(granted_assumptions)\n    ensures r is Ok ==> authorized",
-        "requires btree_set_wf(granted_assumptions), u32::MAX<usize::MAX, obeys_key_model::<H>(),\n    ensures r is Ok ==> authorized",
+        "requires btree_set_wf(granted_assumptions), u32::MAX<usize::MAX, obeys_key_model::<H>(),syntax_key_laws(),\n    ensures r is Ok ==> authorized",
     )
     # The arena token here represents the original immutable interpretation;
     # allocation/caching inside primitive calls is abstract in this projection.

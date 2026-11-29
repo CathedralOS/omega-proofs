@@ -140,7 +140,7 @@ def composed_entry(compiler, code):
         + frame[signature:entry]
         + """
 fn verify_mathematical_certificate(arena:&mut TermArena,certificate:&Certificate,budget:&mut Budget)->(r:Result<(),CoreError>)
-    requires u32::MAX<usize::MAX,obeys_key_model::<H>(),
+    requires u32::MAX<usize::MAX,obeys_key_model::<H>(),syntax_key_laws(),
     ensures r.is_ok() ==> {
         let j=view(certificate,|h:H|foreign(old(arena).initial,h));
         &&& formed_signature(j.signature)
@@ -228,6 +228,23 @@ def check(verus, compiler, out):
         ),
         "precondition not satisfied",
     )
+    for name, before, after in (
+        (
+            "drop_constructor_payload",
+            "(n.tag.clone(),children)",
+            "(Vec::new(),children)",
+        ),
+        ("repeat_first_child", "children.push(kids[i]);", "children.push(kids[0]);"),
+    ):
+        verify_case(
+            verus,
+            out,
+            name,
+            replace_once(code, before, after),
+            "postcondition not satisfied"
+            if name == "drop_constructor_payload"
+            else "assertion failed",
+        )
     controls = [
         (
             "read_proof_as_expected",

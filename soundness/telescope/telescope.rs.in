@@ -1,0 +1,53 @@
+verus! {
+// arguments are stored outermost first. Removing the last element consumes
+// the most recent binder while the earlier ones still surround the argument.
+spec fn instantiate_tree(body:Tree,args:Seq<TermHandle>)->Tree
+    decreases args.len(),
+{
+    if args.len()==0 {body}
+    else {
+        let outer=(args.len()-1) as nat;
+        instantiate_tree(replace(body,0,lift(meaning(args.last()),0,outer)),args.drop_last())
+    }
+}
+spec fn fits_telescope(body:Tree,args:Seq<TermHandle>)->bool
+    decreases args.len(),
+{
+    if args.len()==0 {true}
+    else {
+        let outer=(args.len()-1) as nat;
+        let a=meaning(args.last());
+        let lifted=lift(a,0,outer);
+        &&& outer<=u32::MAX
+        &&& (outer==0 || fits(a,0,outer))
+        &&& forall|h:TermHandle| #[trigger] meaning(h)==lifted ==> sub_fits(body,0,h)
+        &&& fits_telescope(replace(body,0,lifted),args.drop_last())
+    }
+}
+#[verifier::loop_isolation(false)]
+fn instantiate(term:TermHandle,arguments:&[TermHandle])->(out:TermHandle)
+    requires arena_shape(),obeys_key_model::<Key>(),fits_telescope(meaning(term),arguments@),
+    ensures meaning(out)==instantiate_tree(meaning(term),arguments@),
+{
+    let ghost original=meaning(term);
+    let mut term=term;
+    let mut count=arguments.len();
+    assert(arguments@.take(count as int) =~= arguments@);
+    while count>0
+        invariant count<=arguments.len(),fits_telescope(meaning(term),arguments@.take(count as int)),
+            instantiate_tree(meaning(term),arguments@.take(count as int))==instantiate_tree(original,arguments@),
+        decreases count,
+    {
+        let ghost previous=arguments@.take(count as int);
+        count-=1;
+        let argument=arguments[@@INDEX@@];
+        assert(previous.last()==arguments@[count as int]);
+        assert(previous.drop_last() =~= arguments@.take(count as int));
+        let outer=u32::try_from(count).expect("a telescope fits the variable index width");
+        let lifted=shift(@@SHIFT@@);
+        term=substitute(@@SUBSTITUTE@@);
+    }
+    assert(arguments@.take(0) =~= Seq::<TermHandle>::empty());
+    term
+}
+}

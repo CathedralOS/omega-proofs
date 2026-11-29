@@ -32,7 +32,7 @@ proof fn exact_request(actual:ProofTerm, source:Seq<char>, key:Seq<u8>, wanted:J
 // The raw-key entry retains independent caller intent: the supplied bytes read as the intended statement.
 fn verify_requested(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32>,budget:&mut Budget,
     Ghost(wanted):Ghost<Judgment>)->(r:Result<(),MathematicalProofActualError>)
-    requires btree_set_wf(grants),obeys_key_model::<H>(),u32::MAX<usize::MAX,
+    requires btree_set_wf(grants),obeys_key_model::<H>(),syntax_key_laws(),u32::MAX<usize::MAX,
         structural_read(key@)==Some(wanted),
     ensures r.is_ok() ==> requested(*actual,source@,wanted,grants@),
 {
@@ -44,7 +44,7 @@ fn verify_requested(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<u32
 // A receiver with a chosen certificate can generate its key and propagate any encoding failure.
 fn verify_for_certificate(actual:&ProofTerm,source:&str,arena:&TermArena,expected:&Certificate,
     grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
-    requires btree_set_wf(grants),obeys_key_model::<H>(),u32::MAX<usize::MAX,
+    requires btree_set_wf(grants),obeys_key_model::<H>(),syntax_key_laws(),u32::MAX<usize::MAX,
     ensures r.is_ok() ==> requested(*actual,source@,carrier(judgment(*arena,*expected)),grants@),
 {
     let key=mathematical_carrier_key(arena,expected).map_err(|e|MathematicalProofActualError::Wire(e))?;
