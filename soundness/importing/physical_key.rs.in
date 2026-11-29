@@ -38,7 +38,8 @@ fn verify_physical_key(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<
     ensures r.is_ok() ==> match *actual {
         ProofTerm::Other=>false,
         ProofTerm::Mathematical{certificate,..}=>match (physical_statement(certificate@),physical_statement(key@)) {
-            (Some(received),Some(wanted))=>carrier(received)==wanted && requested(*actual,source@,wanted,grants@),
+            (Some(received),Some(wanted))=>carrier(received)==wanted && requested(*actual,source@,wanted,grants@) &&
+                grant_walk::sibling_dependencies(received).subset_of(grants@),
             _=>false,
         }
     },
@@ -48,6 +49,8 @@ fn verify_physical_key(actual:&ProofTerm,source:&str,key:&[u8],grants:&BTreeSet<
         let j=physical_statement(certificate@).unwrap();
         assert(physical_statement(key@)==Some(carrier(j)));
         exact_request(*actual,source@,key@,carrier(j),grants@);
+        grant_walk::sibling_dependencies_exact(j);
+        assert(dependencies(j).subset_of(grants@));
     }}
     Ok(())
 }
@@ -61,6 +64,8 @@ fn read_verified_key(actual:&ProofTerm,source:&str,key:&Vec<u8>,grants:&BTreeSet
         &&& read_certificate_bytes(d,key@,key.len() as int)
         &&& d.arena.terms.valid_metadata() && fields_in(&d.certificate,syntax_set(&d.arena.terms))
         &&& requested(*actual,source@,parsed_judgment(d),grants@)
+        &&& *actual matches ProofTerm::Mathematical{certificate,..} &&
+                grant_walk::sibling_dependencies(physical_statement(certificate@).unwrap()).subset_of(grants@)
     },
 {
     verify_physical_key(actual,source,key.as_slice(),grants,budget)?;

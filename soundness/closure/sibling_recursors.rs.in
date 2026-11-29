@@ -1,0 +1,180 @@
+// A finite type tree mentions an ordinal exactly when a global node anywhere
+// below its root uses that ordinal. Universe arguments carry no declarations.
+spec fn mentions(t:Tree,i:u32)->bool decreases t {
+    (t->Node_label matches Label::Global(n,_) && n==i) ||
+        exists|k:int| 0<=k<t->Node_children.len() && mentions(#[trigger] t->Node_children[k],i)
+}
+pub(super) closed spec fn type_references(t:Option<Tree>)->ISet<u32> {
+    ISet::new(|i:u32| t matches Some(tree) && mentions(tree,i))
+}
+pub(super) open spec fn native_recursor(j:Judgment,i:u32)->bool {
+    (i as int)<j.signature.len() && j.signature[i as int].kind is Recursor &&
+        j.signature[i as int].body.is_none()
+}
+spec fn recursor_edge(j:Judgment,from:Syntax,to:Syntax)->bool {
+    match (from,to) {
+        (Syntax::Decl(a),Syntax::Decl(b))=>native_recursor(j,a) && native_recursor(j,b) &&
+            type_references(j.signature[b as int].ty).subset_of(type_references(j.signature[a as int].ty)),
+        _=>false,
+    }
+}
+// The normal edges come from the production grant walk. The extra edge
+// represents selecting a sibling recursor during computation.
+pub(super) closed spec fn sibling_path(j:Judgment,p:Seq<Syntax>)->bool decreases p.len() {
+    if p.len()<=1 {syntax_path(j,p)} else {
+        let a=p[p.len()-2]; let b=p.last();
+        sibling_path(j,p.drop_last()) && (next(j,a,b) || recursor_edge(j,a,b))
+    }
+}
+pub(super) proof fn equal_references_step(j:Judgment,p:Seq<Syntax>,a:u32,b:u32)
+    requires sibling_path(j,p),p.len()>0,p.last()==Syntax::Decl(a),
+        native_recursor(j,a),native_recursor(j,b),
+        type_references(j.signature[a as int].ty)==type_references(j.signature[b as int].ty),
+    ensures sibling_path(j,p.push(Syntax::Decl(b))),
+{
+    assert(p.push(Syntax::Decl(b)).drop_last() =~= p);
+}
+pub(super) closed spec fn sibling_dependencies(j:Judgment)->Set<u32> {
+    Seq::new(j.signature.len(),|n:int| n as u32).to_set().filter(|i:u32| opaque(j,i) && exists|p:Seq<Syntax>|
+        #[trigger] sibling_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i))
+}
+
+pub(super) proof fn grant_for_sibling_path(j:Judgment,p:Seq<Syntax>,i:u32,grants:Set<u32>)
+    requires sibling_dependencies(j).subset_of(grants),sibling_path(j,p),p.len()>0,p.last()==Syntax::Decl(i),
+        (i as int)<j.signature.len(),j.signature[i as int].kind is Ordinary,j.signature[i as int].body.is_none(),
+    ensures grants.contains(i),
+{
+    let ids=Seq::new(j.signature.len(),|n:int|n as u32);
+    assert(ids[i as int]==i); assert(ids.contains(i));
+    assert(sibling_dependencies(j).contains(i));
+}
+
+proof fn push_edge(j:Judgment,p:Seq<Syntax>,v:Syntax)
+    requires syntax_path(j,p),p.len()>0,next(j,p.last(),v),
+    ensures syntax_path(j,p.push(v)),
+{
+    assert(p.push(v).drop_last() =~= p);
+}
+
+// Following an occurrence in an ordinary reachable term yields an ordinary
+// path to its declaration, regardless of the number or order of its siblings.
+proof fn named_occurrence(j:Judgment,p:Seq<Syntax>,t:Tree,i:u32)
+    requires syntax_path(j,p),p.len()>0,p.last()==Syntax::Term(Some(t)),mentions(t,i),
+    ensures named(j,i),
+    decreases t,
+{
+    if t->Node_label matches Label::Global(n,_) && n==i {
+        let d=Syntax::Decl(i);
+        push_edge(j,p,d);
+        assert(p.push(d).last()==d);
+    } else {
+        let k=choose|k:int| 0<=k<t->Node_children.len() && mentions(#[trigger] t->Node_children[k],i);
+        let child=t->Node_children[k];
+        let v=Syntax::Term(Some(child));
+        assert(t->Node_children.contains(child));
+        push_edge(j,p,v);
+        named_occurrence(j,p.push(v),child,i);
+    }
+}
+
+spec fn accounted_term(j:Judgment,t:Option<Tree>)->bool {
+    forall|i:u32| #[trigger] type_references(t).contains(i) ==> named(j,i)
+}
+spec fn accounted(j:Judgment,v:Syntax)->bool {
+    match v {
+        Syntax::Term(t)=>accounted_term(j,t),
+        Syntax::Decl(i)=>named(j,i) || (native_recursor(j,i) && accounted_term(j,j.signature[i as int].ty)),
+    }
+}
+proof fn ordinary_term(j:Judgment,p:Seq<Syntax>,t:Option<Tree>)
+    requires syntax_path(j,p),p.len()>0,p.last()==Syntax::Term(t),
+    ensures accounted_term(j,t),
+{
+    assert forall|i:u32| #[trigger] type_references(t).contains(i) implies named(j,i) by {
+        named_occurrence(j,p,t.unwrap(),i);
+    }
+}
+
+proof fn named_field(j:Judgment,i:u32,t:Option<Tree>)
+    requires named(j,i),next(j,Syntax::Decl(i),Syntax::Term(t)),
+    ensures accounted_term(j,t),
+{
+    let p=choose|p:Seq<Syntax>| #[trigger] syntax_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i);
+    push_edge(j,p,Syntax::Term(t));
+    ordinary_term(j,p.push(Syntax::Term(t)),t);
+}
+
+proof fn accounted_edge(j:Judgment,a:Syntax,b:Syntax)
+    requires accounted(j,a),next(j,a,b) || recursor_edge(j,a,b),
+    ensures accounted(j,b),
+{
+    match (a,b) {
+        (Syntax::Term(Some(t)),Syntax::Term(Some(child)))=>{
+            let k=choose|k:int| 0<=k<t->Node_children.len() && t->Node_children[k]==child;
+            assert forall|i:u32| #[trigger] type_references(Some(child)).contains(i) implies named(j,i) by {
+                assert(mentions(t->Node_children[k],i));
+                assert(type_references(Some(t)).contains(i));
+            }
+        },
+        (Syntax::Term(Some(t)),Syntax::Decl(i))=>{
+            assert(type_references(Some(t)).contains(i));
+        },
+        (Syntax::Decl(i),Syntax::Term(t))=>{
+            if named(j,i) {named_field(j,i,t);}
+        },
+        (Syntax::Decl(i),Syntax::Decl(k))=>{
+            let source=j.signature[i as int].ty; let target=j.signature[k as int].ty;
+            if named(j,i) {named_field(j,i,source);}
+            assert(accounted_term(j,source));
+            assert forall|n:u32| #[trigger] type_references(target).contains(n) implies named(j,n) by {
+                assert(type_references(source).contains(n));
+            }
+        },
+        _=>{},
+    }
+}
+proof fn accounted_path(j:Judgment,p:Seq<Syntax>)
+    requires sibling_path(j,p),p.len()>0,
+    ensures accounted(j,p.last()),
+    decreases p.len(),
+{
+    if p.len()==1 {
+        match p.last() {
+            Syntax::Term(t)=>ordinary_term(j,p,t),
+            _=>{},
+        }
+    } else {
+        let prev=p.drop_last();
+        assert(prev.last()==p[p.len()-2]);
+        accounted_path(j,prev);
+        accounted_edge(j,prev.last(),p.last());
+    }
+}
+proof fn lift_path(j:Judgment,p:Seq<Syntax>)
+    requires syntax_path(j,p),
+    ensures sibling_path(j,p),
+    decreases p.len(),
+{
+    if p.len()>1 {lift_path(j,p.drop_last());}
+}
+
+pub(super) proof fn sibling_dependencies_exact(j:Judgment)
+    ensures sibling_dependencies(j)==dependencies(j),
+{
+    assert(sibling_dependencies(j) =~= dependencies(j)) by {
+        assert forall|i:u32| #[trigger] sibling_dependencies(j).contains(i) == dependencies(j).contains(i) by {
+            if sibling_dependencies(j).contains(i) {
+                let p=choose|p:Seq<Syntax>| #[trigger] sibling_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i);
+                accounted_path(j,p);
+                assert(named(j,i));
+                let ids=Seq::new(j.signature.len(),|k:int|k as u32);
+                assert(ids[i as int]==i); assert(ids.contains(i));
+            }
+            if dependencies(j).contains(i) {
+                let p=choose|p:Seq<Syntax>| #[trigger] syntax_path(j,p) && p.len()>0 && p.last()==Syntax::Decl(i);
+                lift_path(j,p);
+                assert(sibling_dependencies(j).contains(i));
+            }
+        }
+    }
+}
