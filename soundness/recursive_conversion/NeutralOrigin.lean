@@ -266,6 +266,72 @@ theorem normalized_application (formed : Formed u Γ) (typed : Derives u Γ t T)
       obtain ⟨⟨_,_,d⟩,⟨_,_,c⟩⟩ := pi_parts fn
       exact False.elim (different_heads (type_unique (.pi d c) fn))
 
+-- A stopped raw application has no lambda at its head. This syntactic
+-- fact also applies to a right operand typed by contextual transport.
+inductive Inert : Tm n → Prop where
+  | var (i : Fin n) : Inert (.var i)
+  | univ : Inert (.univ k l)
+  | pi : Inert (.pi A B)
+  | app : Inert f → Inert (.app f x)
+
+private theorem inert_fold (xs : List (Tm n)) (h : Inert t) : Inert (xs.foldl Tm.app t) := by
+  induction xs generalizing t with
+  | nil => exact h
+  | cons x xs ih => exact ih (.app h)
+
+theorem normalized_inert (h : Head.run fuel t [] = some (.app f x,left)) : Inert (.app f x) := by
+  obtain ⟨q,args,out,simple,idle⟩ := stopped h
+  cases args with
+  | nil => simp only [List.foldl_nil] at out; subst q; contradiction
+  | cons z zs =>
+    rw [out]
+    cases q with
+    | var i => exact inert_fold _ (.var i)
+    | univ => exact inert_fold _ .univ
+    | pi => exact inert_fold _ .pi
+    | lam | app => contradiction
+
+private theorem inert_focus {t : Tm n} (h : Inert t) (xs : List (Tm n)) :
+    Head.contract (Head.focus t xs).1 (Head.focus t xs).2 = none := by
+  induction h generalizing xs with
+  | app _ ih => exact ih (_ :: xs)
+  | var | univ | pi => rfl
+
+theorem Inert.stable (h : Inert t) (fuel : Nat) : Head.run fuel t [] = some (t,fuel) := by
+  cases fuel <;> unfold Head.run <;> simp only [inert_focus h,Head.focus_term,List.foldl_nil]
+
+theorem Inert.at_pi (h : Inert f) (ctx : Formed u Γ) (fPi : Derives u Γ f (.pi A B)) : Neutral f := by
+  cases h with
+  | var i => exact .var i
+  | app fn => exact normalized_application ctx fPi ((Inert.app fn).stable 0)
+  | univ => exact False.elim (different_heads (type_unique (.sort (fPi.scope ctx.scope).1) fPi))
+  | pi =>
+    obtain ⟨⟨_,_,a⟩,⟨_,_,b⟩⟩ := pi_parts fPi
+    exact False.elim (different_heads (type_unique (.pi a b) fPi))
+
+theorem route_with_inert_right (tr : Trace u Γ a b T) (na : Neutral a) (ib : Inert b) :
+    Route u Γ a b T (stopsStrict tr) := by
+  induction tr with
+  | strict h => exact .strict h
+  | identical h => exact .shared h
+  | «variable» h => exact .shared (congrArg Tm.var h)
+  | heads l r child ih =>
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj ((neutral_stable na _).symm.trans l))
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj ((ib.stable _).symm.trans r))
+    exact ih na ib
+  | application fn e args fns _ ih =>
+    cases na with | app n =>
+     cases ib with | app j => exact .app fn e args (ih n j)
+  | bothLambda | etaLeft => cases na
+  | etaRight => cases ib
+
+theorem Route.right_neutral (route : Route u Γ a b T false) (na : Neutral a) : Neutral b := by
+  generalize stop : false = k at route
+  induction route with
+  | shared e => exact e ▸ na
+  | strict => contradiction
+  | app _ _ _ _ ih => cases na with | app n => exact .app (ih n stop)
+
 theorem run_exposed_spine (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b U)
     (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left))
     (lh : Head.run f₀ a [] = some (.app f x,mid)) (rh : Head.run mid b [] = some (.app g y,last))

@@ -53,6 +53,8 @@ def Trace.startsWithApplication : Trace u Γ a b T → Bool
 -- reaches an application, its trace first records both head reductions.
 def Trace.framedArguments : Trace u Γ a b T → Bool
   | .heads _ _ child => child.framedArguments
+  | .bothLambda _ _ child | .etaLeft _ _ child | .etaRight _ _ child =>
+    !child.startsWithApplication && child.framedArguments
   | .application _ _ arg fn => !arg.startsWithApplication && (arg.framedArguments && fn.framedArguments)
   | _ => true
 
@@ -283,6 +285,9 @@ private theorem recorded_framed (t : Trace u Γ a b T) (h : t.recorded start = t
     obtain ⟨pre,b⟩ := Bool.and_eq_true_iff.mp h
     obtain ⟨_,a⟩ := Bool.and_eq_true_iff.mp pre
     simp [Trace.framedArguments,recorded_start args a,ia a,ib b]
+  | bothLambda _ _ child ih | etaLeft _ _ child ih | etaRight _ _ child ih =>
+    have body : child.recorded true = true := (Bool.and_eq_true_iff.mp h).2
+    simp [Trace.framedArguments,recorded_start child body,ih body]
   | _ => rfl
 
 theorem run_framed_arguments (formed : Formed u Γ)

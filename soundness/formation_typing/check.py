@@ -448,6 +448,7 @@ REPORTS = {
         "DependentRules.",
         "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
     ),
+    "ContextualReduction": ("ContextualReduction.", "+reduce_step +reduce_head"),
     "UniverseSeparation": (
         "UniverseSeparation.",
         "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
@@ -494,6 +495,7 @@ REPORTS = {
         "NeutralTransport.",
         "+recover_prefix *run_neutral_sound *run_sound_from_products_and_bodies +common_head_distinct_native_types",
     ),
+    "ContextualTrace": ("ContextualTrace.", "*run_sound_of_product_inversion"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -630,6 +632,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 "RecursiveSoundness",
                 "RecursiveResidual",
                 "NeutralTransport",
+                "ContextualTrace",
                 "SubstitutionExposure",
             )
         },
@@ -722,6 +725,11 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "SwapEtaOperandsUnderFreshBinder",
+        replace(generated["ContextualTrace"], "st child b a", "st child a b"),
+        "ContextualTrace.run_sound_of_product_inversion",
+    )
     run(
         "SubstituteLeftArgumentIntoBothResults",
         replace(generated["NeutralTransport"],
