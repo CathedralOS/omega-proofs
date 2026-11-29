@@ -1,0 +1,55 @@
+use {omega}/language/core/foundation.omg as proof;
+use definitions.omg as opt;
+
+let elim_prime<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    fallback: B, f: A -> B, x: |opt|::Option<A>): B =
+    match x {
+        |opt|::Option::None -> fallback,
+        |opt|::Option::Some { value } -> f(value)
+    };
+
+let elim<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: |opt|::Option<A>, fallback: B, f: A -> B): B =
+    match x {
+        |opt|::Option::None -> fallback,
+        |opt|::Option::Some { value } -> f(value)
+    };
+
+let apply_some<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: |opt|::Option<A> -> B, a: A): B = f(|opt|::some::<A>(a));
+
+let none_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(): |proof|::Type<max(u, v)> =
+    (fallback: B) -> (f: A -> B) -> |proof|::Identity::<B>(
+        elim_prime::<A, B>(fallback, f, |opt|::none::<A>()), fallback);
+
+public machine elim_none<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>()
+ensures none_statement::<A, B>() {}
+
+let some_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<max(u, v)> =
+    (fallback: B) -> (f: A -> B) -> |proof|::Identity::<B>(
+        elim_prime::<A, B>(fallback, f, |opt|::some::<A>(a)), f(a));
+
+public machine elim_some<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures some_statement::<A, B>(a) {}
+
+let rebuild_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: |opt|::Option<A>): |proof|::Type<max(u, v)> =
+    (f: |opt|::Option<A> -> B) -> |proof|::Identity::<B>(
+        elim_prime::<A, B>(f(|opt|::none::<A>()), apply_some::<A, B>(f), x), f(x));
+
+public machine elim_none_some<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures rebuild_statement::<A, B>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}
+
+let eq_elim_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    x: |opt|::Option<A>): |proof|::Type<max(u, v)> =
+    (fallback: B) -> (f: A -> B) -> |proof|::Identity::<B>(
+        elim_prime::<A, B>(fallback, f, x), elim::<A, B>(x, fallback, f));
+
+public machine elim_eq_elim<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(x [erased]: |opt|::Option<A>)
+ensures eq_elim_statement::<A, B>(x)
+{
+    transition x { |opt|::Option::None -> {}, |opt|::Option::Some { value } -> {} }
+}

@@ -111,6 +111,38 @@ def product_projection_ports():
         ], source_directory="Prod", source_name="projections.omg", source_dependencies=("operations.omg",), replay=False)
 
 
+def mathlib_option_eliminator_ports():
+    def port(name, wrapper, machine, changes, axioms=()):
+        reason = "no available equality proves the stated Identity"
+        return Port(f"Option.elim'_{name}", "MathlibOptionEliminators", f"OptionEliminators.{wrapper}",
+                    [NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+                     for old, new in changes], source_name="eliminators.omg", source_directory="Option.map_equations",
+                    source_dependencies=("definitions.omg",), mathlib_module="Mathlib.Data.Option.Defs",
+                    axiom_dependencies=axioms, replay=False)
+
+    bind = "(fallback: B) -> (f: A -> B) -> |proof|::Identity::<B>(\n        "
+    none = "elim_prime::<A, B>(fallback, f, |opt|::none::<A>()), fallback)"
+    yield port("none", "atNone", "elim_none", [
+        (bind + none, "(other: B) -> " + bind + none.replace(", fallback)", ", other)")),
+    ])
+    some = "elim_prime::<A, B>(fallback, f, |opt|::some::<A>(a)), f(a))"
+    yield port("some", "atSome", "elim_some", [
+        (some, some.replace(", f(a))", ", fallback)")),
+        (bind + some, "(other: A -> B) -> " + bind + some.replace(", f(a))", ", other(a))")),
+    ])
+    fbind = "(f: |opt|::Option<A> -> B) -> |proof|::Identity::<B>(\n        "
+    rebuilt = "elim_prime::<A, B>(f(|opt|::none::<A>()), apply_some::<A, B>(f), x), f(x))"
+    yield port("none_some", "noneSome", "elim_none_some", [
+        (rebuilt, rebuilt.replace(", f(x))", ", f(|opt|::none::<A>()))")),
+        (fbind + rebuilt, "(other: B) -> " + fbind + rebuilt.replace("f(|opt|::none::<A>())", "other")),
+    ], ("Quot.sound",))
+    same = "elim_prime::<A, B>(fallback, f, x), elim::<A, B>(x, fallback, f))"
+    yield port("eq_elim", "eqElim", "elim_eq_elim", [
+        (same, same.replace(", elim::<A, B>(x, fallback, f))", ", fallback)")),
+        (bind + same, "(other: B) -> " + bind + same.replace("x, fallback, f)", "x, other, f)")),
+    ])
+
+
 def option_consumer_ports():
     def equation(name, group, original, replacement, *, case=None, axioms=()):
         diagnostic = f"cannot prove ensures contract for `{name}`"
@@ -1175,6 +1207,7 @@ PORTS = (
         ],
     ),
     *option_consumer_ports(),
+    *mathlib_option_eliminator_ports(),
     *sum_ports(),
     *sum_getter_ports(),
     *sum_observer_ports(),
