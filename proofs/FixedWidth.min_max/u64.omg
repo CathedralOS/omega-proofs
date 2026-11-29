@@ -1,0 +1,47 @@
+public machine min_def(a: u64, b: u64) -> u64
+ensures (!(a <= b) || result == a), ((a <= b) || result == b)
+{
+    transition { a <= b -> { a }, _ -> { b } }
+}
+
+public machine max_def(a: u64, b: u64) -> u64
+ensures (!(a <= b) || result == b), ((a <= b) || result == a)
+{
+    transition { a <= b -> { b }, _ -> { a } }
+}
+
+machine expect_equal(actual: u64, expected: u64)
+requires actual == expected
+{}
+
+machine check_increasing(a: u64, b: u64)
+requires a < b
+{
+    let low: u64 = min_def(a, b);
+    expect_equal(low, a);
+    let high: u64 = max_def(a, b);
+    expect_equal(high, b);
+}
+
+machine check_decreasing(a: u64, b: u64)
+requires a < b
+{
+    let low: u64 = min_def(b, a);
+    expect_equal(low, a);
+    let high: u64 = max_def(b, a);
+    expect_equal(high, b);
+}
+
+machine check_tie(a: u64)
+{
+    let low: u64 = min_def(a, a);
+    expect_equal(low, a);
+    let high: u64 = max_def(a, a);
+    expect_equal(high, a);
+}
+
+machine main() {
+    check_increasing(0u64, 18446744073709551615u64);
+    check_decreasing(0u64, 18446744073709551615u64);
+    check_tie(0u64);
+}

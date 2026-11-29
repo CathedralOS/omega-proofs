@@ -1,0 +1,11 @@
+public machine min_def(a: i64, b: i64) -> i64
+ensures (!(a <= b) || result == a), ((a <= b) || result == b)
+{
+    transition { a <= b -> { a }, _ -> { b } }
+}
+
+public machine max_def(a: i64, b: i64) -> i64
+ensures (!(a <= b) || result == b), ((a <= b) || result == a)
+{
+    transition { a <= b -> { b }, _ -> { a } }
+}

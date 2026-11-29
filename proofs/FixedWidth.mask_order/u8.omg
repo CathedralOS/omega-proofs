@@ -1,0 +1,53 @@
+machine successor_below_max(x: u8)
+requires x <= 254u8
+ensures x < (x +% 1u8)
+{}
+
+machine all_ones()
+ensures (0u8 -% 1u8) == 255u8
+{}
+
+machine below_max(x: u8)
+requires x != 255u8
+ensures x <= 254u8
+{}
+
+machine transitive(x: u8, y: u8, z: u8)
+requires x <= y
+requires y < z
+ensures x < z
+{}
+
+public machine and_le_left(x0: u8, x1: u8)
+ensures ((x0 & x1) <= x0)
+{}
+
+public machine and_le_right(x0: u8, x1: u8)
+ensures ((x0 & x1) <= x1)
+{}
+
+public machine left_le_or(x0: u8, x1: u8)
+ensures (x0 <= (x0 | x1))
+{}
+
+public machine right_le_or(x0: u8, x1: u8)
+ensures (x1 <= (x0 | x1))
+{}
+
+public machine lt_add_one(x0: u8)
+requires (x0 != (0u8 -% 1u8))
+ensures (x0 < (x0 +% 1u8))
+{
+    all_ones();
+    below_max(x0);
+    successor_below_max(x0);
+}
+
+public machine and_lt_add_one(x0: u8, x1: u8)
+requires (x1 != (0u8 -% 1u8))
+ensures ((x0 & x1) < (x1 +% 1u8))
+{
+    and_le_right(x0, x1);
+    lt_add_one(x1);
+    transitive(x0 & x1, x1, x1 +% 1u8);
+}

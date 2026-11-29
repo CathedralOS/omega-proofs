@@ -16,13 +16,13 @@ fn ty(strict: bool, n: u32) -> Term {
         Sort::Type(level)
     })
 }
-fn read(
+fn read_error(
     domain: Term,
     body: Term,
     argument: Term,
     expected: Term,
     requested: Term,
-) -> Result<(), Error> {
+) -> Option<Error> {
     let mut arena = TermArena::new();
     let domain = arena.insert(domain);
     let body = arena.insert(body);
@@ -46,98 +46,99 @@ fn read(
         &BTreeSet::new(),
         &mut Budget::default(),
     )
+    .err()
 }
 
 fn main() {
     for value in [Term::TwoZero, Term::TwoOne] {
         assert!(
-            read(
+            read_error(
                 Term::Two,
                 Term::Variable(0),
                 value.clone(),
                 Term::Two,
                 Term::Two
             )
-            .is_ok()
+            .is_none()
         );
         assert!(matches!(
-            read(
+            read_error(
                 Term::Two,
                 Term::Variable(0),
                 value.clone(),
                 Term::Empty,
                 Term::Empty
             ),
-            Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+            Some(Error::Kernel(CoreError::TypeMismatch { .. }))
         ));
         assert!(matches!(
-            read(
+            read_error(
                 Term::Two,
                 Term::Variable(0),
                 value.clone(),
                 Term::Two,
                 Term::Empty
             ),
-            Err(Error::KernelCarrierMismatch)
+            Some(Error::KernelCarrierMismatch)
         ));
-        assert!(read(Term::Two, Term::Empty, value, ty(true, 0), ty(true, 0)).is_ok());
+        assert!(read_error(Term::Two, Term::Empty, value, ty(true, 0), ty(true, 0)).is_none());
     }
     for n in [0, 3, 19] {
         for strict in [false, true] {
             assert!(
-                read(
+                read_error(
                     ty(false, n + 1),
                     Term::Variable(0),
                     ty(strict, n),
                     ty(false, n + 1),
                     ty(false, n + 1)
                 )
-                .is_ok()
+                .is_none()
             );
             assert!(matches!(
-                read(
+                read_error(
                     ty(false, n + 1),
                     Term::Variable(0),
                     ty(strict, n),
                     ty(strict, n),
                     ty(strict, n)
                 ),
-                Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+                Some(Error::Kernel(CoreError::TypeMismatch { .. }))
             ));
         }
     }
     assert!(matches!(
-        read(
+        read_error(
             Term::Two,
             Term::Variable(1),
             Term::TwoZero,
             Term::Two,
             Term::Two
         ),
-        Err(Error::Kernel(CoreError::UnboundVariable {
+        Some(Error::Kernel(CoreError::UnboundVariable {
             index: 1,
             context_depth: 1
         }))
     ));
     assert!(matches!(
-        read(
+        read_error(
             Term::Two,
             Term::Variable(0),
             Term::Two,
             Term::Two,
             Term::Two
         ),
-        Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
+        Some(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
     ));
     assert!(matches!(
-        read(
+        read_error(
             Term::TwoZero,
             Term::Variable(0),
             Term::TwoZero,
             Term::Two,
             Term::Two
         ),
-        Err(Error::Kernel(CoreError::NotASort { .. }))
+        Some(Error::Kernel(CoreError::NotASort { .. }))
     ));
     println!("Lambda-headed applications: 23 public receiver decisions matched.");
 }
