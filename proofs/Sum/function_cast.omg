@@ -1,0 +1,32 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public let pointwise<u: |proof|::Level, v: |proof|::Level, N: |proof|::Type<0>, I: |proof|::Type<u>>(
+    fiber: I -> |proof|::Type<v>, cast_at: (i: I) -> N -> fiber(i), n: N, i: I
+): fiber(i) = cast_at(i, n);
+
+public let cast_apply<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<u>>(
+    fiber: I -> |proof|::Type<v>, cast_at: (i: I) -> N -> fiber(i), n: N, i: I,
+    eq: fiber(i) -> fiber(i) -> |proof|::Strict<w>, refl: (x: fiber(i)) -> eq(x, x)
+): eq(pointwise::<u,v,N,I>(fiber, cast_at, n, i), cast_at(i, n)) = refl(cast_at(i, n));
+
+// The right-hand side of the function equality maps each index to the cast in its own fiber.
+let by_index<u: |proof|::Level, v: |proof|::Level, N: |proof|::Type<0>, I: |proof|::Type<u>>(
+    fiber: I -> |proof|::Type<v>, values: (i: I) -> N -> fiber(i), n: N, i: I
+): fiber(i) = values(i, n);
+
+public let cast_function<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<u>>(
+    fiber: I -> |proof|::Type<v>, cast_at: (i: I) -> N -> fiber(i), n: N,
+    eq: ((i: I) -> fiber(i)) -> ((i: I) -> fiber(i)) -> |proof|::Strict<w>,
+    refl: (f: (i: I) -> fiber(i)) -> eq(f, f)
+): eq(pointwise::<u,v,N,I>(fiber, cast_at, n), by_index::<u,v,N,I>(fiber, cast_at, n)) =
+    refl(by_index::<u,v,N,I>(fiber, cast_at, n));
+
+public let cast_function_reverse<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    N: |proof|::Type<0>, I: |proof|::Type<u>>(
+    fiber: I -> |proof|::Type<v>, cast_at: (i: I) -> N -> fiber(i), n: N,
+    eq: ((i: I) -> fiber(i)) -> ((i: I) -> fiber(i)) -> |proof|::Strict<w>,
+    refl: (f: (i: I) -> fiber(i)) -> eq(f, f)
+): eq(by_index::<u,v,N,I>(fiber, cast_at, n), pointwise::<u,v,N,I>(fiber, cast_at, n)) =
+    refl(pointwise::<u,v,N,I>(fiber, cast_at, n));

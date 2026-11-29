@@ -1947,6 +1947,42 @@ def nonzero_natural_cast_ports():
                    axiom_dependencies=axioms, replay=False)
 
 
+def dependent_function_cast_ports():
+    def wrong_argument(machine, before, after):
+        return NegativeControl(before, after, (f"mathematical declaration `{machine}`", "TypeMismatch"))
+    point = ("n: N, i: I,\n    eq: fiber(i) -> fiber(i) -> |proof|::Strict<w>, "
+             "refl: (x: fiber(i)) -> eq(x, x)\n"
+             "): eq(pointwise::<u,v,N,I>(fiber, cast_at, n, i), cast_at(i, n))")
+    apply = wrong_argument("cast_apply", point, point.replace("n: N,", "n: N, other: N,").replace(
+        ", cast_at(i, n))", ", cast_at(i, other))"))
+    def whole(machine, lhs, rhs):
+        arguments = ("n: N,\n    eq: ((i: I) -> fiber(i)) -> ((i: I) -> fiber(i)) -> |proof|::Strict<w>,\n"
+                     "    refl: (f: (i: I) -> fiber(i)) -> eq(f, f)\n")
+        result = f"): eq({lhs}::<u,v,N,I>(fiber, cast_at, n), {rhs}::<u,v,N,I>(fiber, cast_at, n))"
+        changed = result.replace(f"{rhs}::<u,v,N,I>(fiber, cast_at, n)", f"{rhs}::<u,v,N,I>(fiber, cast_at, other)")
+        return wrong_argument(machine, arguments + result, arguments.replace("n: N,", "n: N, other: N,") + changed)
+    def branch(case, carrier):
+        before = (f"c: C, x: {carrier}):\n    "
+                  f"eq(joined::<A,B,C>(c, |sum|::{case}::<A,B>(x)), c) = refl(c)")
+        return wrong_argument(case + "_agrees", before, before.replace("c: C,", "c: C, other: C,").replace(
+            "(x)), c) =", "(x)), other) ="))
+    for module_type, cast in [("Nat", "natCast"), ("Int", "intCast")]:
+        module = f"Mathlib.Data.{module_type}.Cast.Pi"
+        wrapper = module_type + "FunctionCast"
+        for name, theorem, controls in [
+            ("Pi." + cast + "_apply", "applyCast", [apply]),
+            ("Pi." + cast + "_def", "definition", [whole("cast_function", "pointwise", "by_index")]),
+            ("Pi." + cast + "_def._simp_1", "reverseDefinition", [whole("cast_function_reverse", "by_index", "pointwise")]),
+            (f"Sum.elim_{cast}_{cast}", "sumCast", [branch("inl", "A"), branch("inr", "B")]),
+        ]:
+            sum_elim = theorem == "sumCast"
+            yield Port(name, "Mathlib" + wrapper, wrapper + "." + theorem, controls,
+                       mathlib_module=module, source_directory="Sum",
+                       source_name="cast_eliminator.omg" if sum_elim else "function_cast.omg",
+                       source_dependencies=("operations.omg", "eliminators.omg") if sum_elim else (),
+                       axiom_dependencies=("Quot.sound",) if sum_elim else (), replay=False)
+
+
 def boolean_set_ports():
     module = "Mathlib.Data.Bool.Set"
     def scalar(machine, old, new):
@@ -3177,6 +3213,7 @@ PORTS = (
     *product_integer_cast_ports(),
     *product_natural_cast_ports(),
     *nonzero_natural_cast_ports(),
+    *dependent_function_cast_ports(),
     *boolean_set_ports(),
     *natural_type_tag_ports(),
     natural_subtraction_port(
