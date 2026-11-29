@@ -7,6 +7,7 @@ use mathematical_kernel::{
 };
 
 include!("ordinary_row.rs");
+include!("binder_writes.rs");
 
 fn key(handle: TermHandle) -> String {
     format!("{} {}", handle.arena_index(), handle.generation())
@@ -598,6 +599,7 @@ fn main() {
     open_beta_case();
     root_checks();
     sort_case();
+    binder_writes();
     declaration_case();
     let mut arena = TermArena::new();
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));

@@ -81,6 +81,7 @@ def module_runner(lean, out, module_dirs):
             "SessionCache",
             "SessionBindings",
             "VariableWrites",
+            "PhysicalBinderWrites",
             "VariableLift",
             "BinderWrites",
             "RuntimeTree",
