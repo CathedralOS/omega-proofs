@@ -12,6 +12,7 @@ from soundness.driver_flow.cache import check_cache
 from soundness.driver_flow.certify import lean_rules, rules
 from soundness.driver_flow.comparison_callbacks import callback_summary, summarize
 from soundness.driver_flow.envelope import require
+from soundness.driver_flow.handle_values import check_values
 from soundness.driver_flow.handoffs import handoffs
 from soundness.driver_flow.mir import Graph, compile_mir, driver_body, only
 from soundness.driver_flow.schedule import Schedule
@@ -181,6 +182,9 @@ def check_mir(lean, out, typing, term, mir):
     for name in ("Scheduler", "Scopes"):
         run_lean(lean, out, name, (HERE / (name + ".lean")).read_text(encoding="utf8"))
     log = run_lean(lean, out, "Compiled", source)
+    report["inference_handles"] = check_values(
+        lean, out, s, body, typing, term, mir, run_lean, change_block
+    )
     for theorem in (
         "DriverFlow.Compiled.returned",
         "DriverFlow.Compiled.resumed",

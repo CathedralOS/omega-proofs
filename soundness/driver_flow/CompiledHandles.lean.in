@@ -1,0 +1,73 @@
+import Compiled
+import InferredHandles
+
+namespace Omega.DriverFlow.Handles.Compiled
+open Omega.DriverFlow.Compiled (program)
+
+set_option maxRecDepth 16000
+set_option maxHeartbeats 4000000
+
+def operands : Wiring := ⟨@HIT@, @STORE@, @FORWARD@⟩
+private theorem exactOperands : operands = identityWiring := by decide
+private theorem protocol : program.all cacheProtocol = true := by decide
+
+theorem control_flow [DecidableEq H] {s t : State C H} (r : Run operands program s t hist) :
+    DriverFlow.Run program s.erase t.erase :=
+  erase_run (List.all_eq_true.mp protocol) r
+
+-- Expose both the immediate cache hit and the complete fresh computation for
+-- every caller stack, including a caller nested under another pending miss.
+theorem returned_to_caller [DecidableEq H] {q : Request C H}
+    (r : Invocation operands program caller q initial ⟨.inferred h,caller,final⟩ hist) :
+    final q.key = some h ∧
+    ((initial q.key = some h ∧ final = initial ∧ hist = []) ∨
+     (initial q.key = none ∧ ∃ older, hist = ⟨q,h⟩ :: older)) :=
+  first_return (exactOperands ▸ r)
+
+theorem returned_handle [DecidableEq H] {q : Request C H}
+    (r : Run operands program ⟨.infer q,[],initial⟩ ⟨.inferred h,[],final⟩ hist) :
+    final q.key = some h ∧ replay initial q.key hist = some h :=
+  ⟨returned_lookup (exactOperands ▸ r),newest_child (exactOperands ▸ r)⟩
+
+theorem all_entries [DecidableEq H] {s t : State C H} (r : Run operands program s t hist) :
+    ∀ key, t.table key = replay s.table key hist := cache_history (exactOperands ▸ r)
+
+theorem sound_reuse [DecidableEq H] {q : Request C H} (laws : Reuse seen valid ground)
+    (wanted : seen q) (r : Run operands program ⟨.infer q,[],initial⟩ ⟨.inferred h,[],final⟩ hist)
+    (entry : ∀ v, initial q.key = some v → valid q.context q.term v)
+    (fresh : ∀ w ∈ hist, seen w.request ∧ valid w.request.context w.request.term w.child) :
+    valid q.context q.term h := returned_valid laws wanted (exactOperands ▸ r) entry fresh
+
+theorem decoded_reuse [DecidableEq H] {q : Request C H} (transfer : Transports seen valid)
+    (wanted : seen q) (r : Run operands program ⟨.infer q,[],initial⟩ ⟨.inferred h,[],final⟩ hist)
+    (entry : ∀ v, initial q.key = some v → valid q.context q.term v)
+    (fresh : ∀ w ∈ hist, seen w.request ∧ valid w.request.context w.request.term w.child) :
+    valid q.context q.term h := replay_valid transfer wanted entry fresh (returned_handle r).2
+
+private def hitRule : Rule := ⟨.op "Infer" .inferred,[],.delivered .inferred⟩
+private def leafRule : Rule := ⟨.op "Infer" .inferred,[remember],.delivered .inferred⟩
+private def parentRule : Rule := ⟨.frame remember,[],.delivered .inferred⟩
+
+-- Both outcomes are inhabited for the exact compiled rule list, with an
+-- arbitrary result handle, original cache and caller stack.
+theorem hit_path [DecidableEq H] {q : Request C H} (found : initial q.key = some h) :
+    Run operands program ⟨.infer q,tail,initial⟩ ⟨.inferred h,tail,initial⟩ [] :=
+  .next .start (.hit hitRule (by decide) rfl rfl found)
+
+theorem miss_path [DecidableEq H] {q : Request C H} (absent : initial q.key = none) (child : H) :
+    Run operands program ⟨.infer q,tail,initial⟩
+        ⟨.inferred child,tail,put initial q.key child⟩ [⟨q, child⟩] := by
+  have started : Run operands program ⟨.infer q,tail,initial⟩
+      ⟨.inferred child,.memo q :: tail,initial⟩ [] :=
+    .next .start (.miss leafRule (by decide) rfl (fs := []) rfl absent rfl)
+  exact .next started (.record parentRule (by decide) rfl)
+
+#print axioms returned_to_caller
+#print axioms returned_handle
+#print axioms all_entries
+#print axioms sound_reuse
+#print axioms decoded_reuse
+#print axioms control_flow
+#print axioms hit_path
+#print axioms miss_path
+end Omega.DriverFlow.Handles.Compiled
