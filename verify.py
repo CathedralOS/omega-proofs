@@ -336,6 +336,23 @@ PORTS = (
         source_directory="Mathlib.mul_left_comm", mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
     ),
     Port(
+        "mul_left_comm.Bool", "MathlibSemigroup", "andMulLeftComm",
+        [
+            NegativeControl("use and.omg as instance;", "use left_projection.omg as instance;", (
+                "cannot prove ensures contract for exit from BoolProduct::mul_comm",
+                "no available equality proves the stated Identity",
+            )),
+            NegativeControl("|instance|::BoolProduct::mul($a, $c)))",
+                            "|instance|::BoolProduct::mul($b, $c)))", (
+                "cannot prove ensures contract for exit from use_left_comm",
+                "no available equality proves the stated Identity",
+            )),
+        ],
+        source_directory="Mathlib.mul_left_comm", source_name="boolean.omg",
+        source_dependencies=("law.omg", "and.omg", "left_projection.omg"),
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+    ),
+    Port(
         "mul_right_comm", "MathlibSemigroup", "mulRightComm",
         [NegativeControl("Ops::mul(Ops::mul($a, $c), $b))", "Ops::mul(Ops::mul($a, $c), $a))", (
             "cannot prove ensures contract for exit from mul_right_comm at statement", "no available equality",

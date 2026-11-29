@@ -19,6 +19,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
 | [Semigroup associativity (mathlib)](lean/MathlibSemigroup.lean) | [Use the supplied associativity law for an arbitrary multiplication operation](proofs/Mathlib.mul_assoc/law.omg) | Omega checks the supplied law during compilation |
 | [Multiplication in a commutative semigroup (mathlib)](lean/MathlibSemigroup.lean) | [Swap the first two factors of a three-factor product for any commutative semigroup](proofs/Mathlib.mul_left_comm/law.omg) | Omega checks the three law citations during compilation |
+| [Left commutativity of Boolean conjunction](lean/MathlibSemigroup.lean) | [The generic theorem applied to the actual AND operation](proofs/Mathlib.mul_left_comm/boolean.omg) | Omega checks both operation laws and refuses first projection at commutativity |
 | [Four factor-rearrangement laws (mathlib)](lean/MathlibSemigroup.lean) | [Swap or rotate arbitrary factors, including inside a four-factor product](proofs/Mathlib.mul_left_comm/permutations.omg) | Omega checks each source and refuses a conclusion with one factor changed |
 | [List.replicate_add (mathlib)](lean/MathlibListReplicateAdd.lean) | [Repeating an arbitrary value m + n times equals appending m copies to n copies](proofs/Mathlib.List.replicate_add/law.omg) | Omega checks the induction over unbounded natural numbers during compilation |
 | [Natural-number list intervals (mathlib)](lean/MathlibListIntervals.lean) | [The length of `[n, m)`, the empty interval `[n, n)`, and the singleton `[n, n + 1)`](proofs/Mathlib.List.Ico/law.omg) | Lean checks the range and subtraction definitions against Mathlib. Omega proves each identity for unbounded endpoints and checks its supporting induction. |
@@ -126,6 +127,17 @@ conjunction through an inline conformance, Omega refused the inherited
 equality contract on the concrete commutativity method at both
 `67cc23a6d86e` and `023c2f7760a9`. That concrete use remains open.
 [mathlib associativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Semigroup.lean#L166-L167) · [mathlib left commutativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Basic.lean#L117-L118)
+
+**Boolean conjunction as a semigroup.** Lean applies the same mathlib theorem
+to a local commutative semigroup whose multiplication is Boolean AND. In
+Omega, the operation evaluates `a && b` and returns the corresponding
+Boolean literal. Its postconditions say that a true right input returns
+the left input, and a false right input returns false. The two operation laws
+use these guarantees to establish equality before the concrete caller cites
+the generic theorem. Substituting first projection preserves associativity
+but fails the commutativity guarantee. On `false, true`, swapping the inputs
+changes the projection from false to true. The verifier also refuses the
+concrete caller with one factor changed. [Conjunction implementation](proofs/Mathlib.mul_left_comm/and.omg) · [Rejected projection](proofs/Mathlib.mul_left_comm/left_projection.omg)
 
 **Splitting a repeated list.** Mathlib proves that making `m + n` copies
 of a value gives the same list as appending `m` copies to `n` copies.

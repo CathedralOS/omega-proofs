@@ -13,6 +13,7 @@ from verify import PORTS
 # These entries in verify.py name Omega specializations or groups of callers.
 # Their Lean wrappers directly reference the upstream theorem on the right.
 SPECIALIZATIONS = {
+    "mul_left_comm.Bool": "mul_left_comm",
     "Eq.symm.Bool": "Eq.symm",
     "Eq.trans.Bool": "Eq.trans",
     "List.length_append.Bool": "List.length_append",

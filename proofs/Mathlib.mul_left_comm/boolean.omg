@@ -1,0 +1,10 @@
+use law.omg as semigroup;
+use {omega}/language/core/foundation.omg as proof;
+use and.omg as instance;
+
+public machine use_left_comm(a: @bool, b: @bool, c: @bool)
+ensures |proof|::Identity::<bool>(|instance|::BoolProduct::mul($a, |instance|::BoolProduct::mul($b, $c)),
+    |instance|::BoolProduct::mul($b, |instance|::BoolProduct::mul($a, $c)))
+{
+    |semigroup|::mul_left_comm::<bool, |instance|::BoolProduct>(a, b, c);
+}
