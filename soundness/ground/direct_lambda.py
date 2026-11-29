@@ -210,6 +210,17 @@ def source_controls(verus, compiler, base, out):
             module="checked_abstraction",
             function="check",
         )
+    program = attach(base, compiler)
+    before = "if let (Some(l),Some(p))=(observe_bare(arena,term),observe_product(arena,expected)) {"
+    after = "if let (Some(l),Some(p))=(None::<BareLambda>,observe_product(arena,expected)) {"
+    verify_case(
+        verus,
+        out,
+        "skip_direct_lambda",
+        change(program, before, after),
+        "abstraction_shape(tree_at(&arena.terms,term)).is_none()",
+        function="selected_context",
+    )
 
 
 def controls(verus, compiler, base, out):

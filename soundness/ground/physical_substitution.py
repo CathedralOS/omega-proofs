@@ -134,6 +134,6 @@ def controls(verus, compiler, program, out):
         out,
         "mark_compounds_closed",
         change(program, before, "required=0;"),
-        "bounded_children(self,children@,i as int,required)",
+        "s.1 as int<=required as int+b",
         function="TermArena::row_bound",
     )
