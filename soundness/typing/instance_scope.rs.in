@@ -1,0 +1,42 @@
+pub(super) open spec fn label_scoped(l:Label,bound:u32)->bool {
+    match l {
+        Label::Universe(Sort::Type(v))|Label::Universe(Sort::Strict(v))=>scoped(&v,bound),
+        Label::Global(_,ls)=>arguments_scoped(ls,bound),
+        _=>true,
+    }
+}
+pub(super) open spec fn tree_scoped(t:Tree,bound:u32)->bool decreases t {
+    label_scoped(t->Node_label,bound) &&
+    forall|i:int|0<=i<t->Node_children.len() ==> tree_scoped(#[trigger] t->Node_children[i],bound)
+}
+proof fn level_scope(l:&Level,args:Seq<Level>,arity:u32,caller:u32)
+    requires args.len()==arity,arguments_scoped(args,caller),scoped(l,arity)
+    ensures scoped(&cloned_universes::replacement(l,args),caller)
+    decreases l
+{
+    match l {
+        Level::Parameter(i)=>{assert(scoped(&args[*i as int],caller));},
+        Level::Successor(x)=>level_scope(x,args,arity,caller),
+        Level::Maximum(a,b)=>{level_scope(a,args,arity,caller);level_scope(b,args,arity,caller);},
+        _=>{},
+    }
+}
+pub(super) proof fn instance_scope(t:Tree,args:Seq<Level>,arity:u32,caller:u32)
+    requires args.len()==arity,arguments_scoped(args,caller),tree_scoped(t,arity)
+    ensures tree_scoped(instance(t,args),caller)
+    decreases t
+{
+    match t->Node_label {
+        Label::Universe(Sort::Type(v))|Label::Universe(Sort::Strict(v))=>level_scope(&v,args,arity,caller),
+        Label::Global(i,ls)=>{
+            let xs=ls.map_values(|v:Level|cloned_universes::replacement(&v,args));
+            assert forall|i:int|0<=i<xs.len() implies scoped(&#[trigger] xs[i],caller) by {
+                assert(scoped(&ls[i],arity));level_scope(&ls[i],args,arity,caller);
+            }
+        },_=>{},
+    }
+    let cs=instance(t,args)->Node_children;
+    assert forall|i:int|0<=i<cs.len() implies tree_scoped(#[trigger] cs[i],caller) by {
+        assert(tree_scoped(t->Node_children[i],arity));instance_scope(t->Node_children[i],args,arity,caller);
+    }
+}

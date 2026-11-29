@@ -17,14 +17,14 @@ def attach(code):
     code = post(
         code,
         "fn insert_with_summaries(",
-        "variable_bounds(old(self)) && full_bound(old(self),&term,required) ==> variable_bounds(final(self))",
+        "variable_bounds(old(self)) && full_bound(old(self),&term,required) && parameter_summary(old(self),&term,has_level_params) ==> variable_bounds(final(self))",
     )
     i = code.index("fn insert_with_summaries(")
     j = code.index("        handle\n", i)
     code = (
         code[:j]
-        + """        proof {if variable_bounds(&before) && full_bound(&before,&term,required) {
-            bounds_after_insert(&before,self,handle,term,required);
+        + """        proof {if variable_bounds(&before) && full_bound(&before,&term,required) && parameter_summary(&before,&term,has_level_params) {
+            bounds_after_insert(&before,self,handle,term,required,has_level_params);
         }}
 """
         + code[j:]
@@ -32,7 +32,7 @@ def attach(code):
     code = post(
         code,
         "fn represented_insert(",
-        "variable_bounds(old(self)) && full_bound(old(self),&r,required) ==> variable_bounds(final(self))",
+        "variable_bounds(old(self)) && full_bound(old(self),&r,required) && parameter_summary(old(self),&r,flag) ==> variable_bounds(final(self))",
     )
     code = change(
         code,
@@ -56,6 +56,21 @@ def attach(code):
                 let (h,b)=#[trigger] children@[j];self.entry(h) matches Some(s) && s.1 as int<=required as int+b
             } by {if j<i {assert(bounded_children(self,children@,i as int,previous));}}""",
     )
+    code = code[:start] + body + code[stop:]
+    start = code.index("fn row_parameters(")
+    stop = code.index("Some(has)", start)
+    body = code[start:stop]
+    body = change(body, "->Option<bool> {",
+        "->(r:Option<bool>) ensures parameter_summary(self,row,r) { proof {reveal(edges);}")
+    body = change(body, "for i in 0..levels.len() {",
+        "for i in 0..levels.len() invariant forall|j:int|0<=j<i ==> scoped(&#[trigger] levels@[j],0), {")
+    body = change(body, "for i in 0..children.len() {",
+        "for i in 0..children.len() invariant has==false ==> parameter_children(self,children@,i as int), {")
+    body = change(body, "has=has || self.has_level_params(child)?;",
+        """has=has || self.has_level_params(child)?;
+        assert forall|j:int|0<=j<=i && has==false implies (self.entry((#[trigger] children@[j]).0) matches Some(x) && !x.2) by {
+            if j<i {assert(parameter_children(self,children@,i as int));}
+        }""")
     code = code[:start] + body + code[stop:]
     code = post(
         code,
@@ -120,6 +135,7 @@ def attach(code):
     return (
         code
         + "\nverus! {\n"
+        + (HERE.parent / "typing/parameter_flags.rs.in").read_text(encoding="utf8")
         + (HERE / "variable_bounds.rs.in").read_text(encoding="utf8")
         + "\n}\n"
     )

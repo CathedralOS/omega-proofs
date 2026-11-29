@@ -1,0 +1,25 @@
+spec fn parameter_free(l:Label)->bool {
+    match l {
+        Label::Universe(Sort::Type(v))|Label::Universe(Sort::Strict(v))=>scoped(&v,0),
+        Label::Global(_,ls)=>forall|j:int|0<=j<ls.len() ==> scoped(&#[trigger] ls[j],0),
+        _=>true,
+    }
+}
+spec fn parameter_children(s:&TermArena,es:Seq<Edge>,n:int)->bool {
+    forall|i:int|0<=i<n ==> (s.entry((#[trigger] es[i]).0) matches Some(x) && !x.2)
+}
+spec fn parameter_summary(s:&TermArena,t:&Term,flag:Option<bool>)->bool {
+    flag==Some(false) ==> parameter_free(label(t)) && parameter_children(s,edges(t),edges(t).len() as int)
+}
+proof fn keep_parameter_flags(before:&TermArena,after:&TermArena,t:Term,flag:bool)
+    requires parameter_summary(before,&t,Some(flag)),
+        forall|h:Handle| #[trigger] before.terms.live(h) ==> after.entry(h)==before.entry(h)
+    ensures parameter_summary(after,&t,Some(flag))
+{
+    if !flag {
+        let es=edges(&t);
+        assert forall|i:int|0<=i<es.len() implies (after.entry((#[trigger] es[i]).0) matches Some(x) && !x.2) by {
+            assert(before.entry(es[i].0).is_some());assert(before.terms.live(es[i].0));
+        }
+    }
+}

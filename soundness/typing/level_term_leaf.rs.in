@@ -1,0 +1,44 @@
+#[verifier::loop_isolation(false)]
+fn leaf(s:&mut TermArena,h:Handle,scope:u32,op:&[Level])->(r:Result<Value,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,h),
+        edges(&read(&old(s).terms,h).unwrap()).len()==0
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        forall|k:Handle| #[trigger] old(s).terms.live(k) ==> final(s).entry(k)==old(s).entry(k),
+        r matches Ok(v) ==> backed(&final(s).terms,v) && v.tree@==wanted(&old(s).terms,h,scope as nat,op@)
+{
+    let ghost before=s.terms;let ghost t=view(&before,h);let ghost expected=instance(t,op@);
+    proof {root_equation(&before,h);reveal(edges);assert(t->Node_children =~= seq![]);
+        assert(expected->Node_children =~= seq![]);assert(t->Node_binders =~= seq![]);}
+    let row=s.represented_row(h);
+    let fresh=match row {
+        Term::Sort(sort)=>{
+            let old_level=match sort {Sort::Type(x)|Sort::Strict(x)=>x.clone()};
+            if old_level.parameter_arity(Ghost(0))==0 {
+                proof {cloned_universes::closed_replacement(&old_level,op@);}
+                return Ok(Value{h,tree:Ghost(t)});
+            }
+            let level=cloned_universes::apply(&old_level,op).map_err(|_|())?;
+            match sort {Sort::Type(_)=>Term::Sort(Sort::Type(level)),Sort::Strict(_)=>Term::Sort(Sort::Strict(level))}
+        }
+        Term::Constant{declaration,levels}=>{
+            let mut i=0usize;
+            while i<levels.len() invariant i<=levels.len(),forall|j:int|0<=j<i ==> scoped(&#[trigger] levels@[j],0),decreases levels.len()-i {
+                if levels[i].parameter_arity(Ghost(0))>0 {break;} i+=1;
+            }
+            if i==levels.len(){proof {closed_label(label(row),op@);} return Ok(Value{h,tree:Ghost(t)});}
+            let mut mapped=Vec::new();
+            for j in 0..levels.len() invariant mapped.len()==j,
+                forall|k:int|0<=k<j ==> #[trigger] mapped@[k]==cloned_universes::replacement(&levels@[k],op@),
+            {
+                let x=cloned_universes::apply(&levels[j],op).map_err(|_|())?;mapped.push(x);
+            }
+            proof {assert(mapped@ =~= levels@.map_values(|v:Level|cloned_universes::replacement(&v,op@)));}
+            Term::Constant{declaration:*declaration,levels:mapped}
+        }
+        _=>{return Ok(Value{h,tree:Ghost(t)});}
+    };
+    proof {assert(label(&fresh)==expected->Node_label);assert(associated(&before,edges(&fresh)) =~= seq![]);
+        assert(edges(&fresh).map_values(|e:Edge|e.1) =~= seq![]);}
+    let result=physical_remap::insert(s,fresh)?;
+    Ok(Value{h:result,tree:Ghost(expected)})
+}
