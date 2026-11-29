@@ -54,3 +54,18 @@ The Lean reference checks both the general theorem and its UInt64 instance;
 Lean reports `propext` (propositional extensionality) for both. Omega's saved
 Psi carries the list type; its compiler checks the plain-data law before
 publication. [Lean reverse definitions](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L546-L567) · [Lean reversal proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2478-L2485) · [Omega publication contract](https://github.com/CathedralOS/Omega/blob/dba5c228665f74e5358e3c9ff85dbce2fef5be4c/source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/publication/mathematics.rs#L1-L12)
+
+### Remaining generic list check
+
+The upstream list theorem permits any element type. The pinned compiler
+refuses even the following simpler specialization when reading the instantiated
+`reflexive` signature. It reports `contract Identity changed its authored type
+application`. This is the first check to revisit before counting a generic
+list-reversal port.
+
+```omega
+use {omega}/language/core/foundation.omg as proof;
+data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
+machine reflexive<T>(xs: List<T>) ensures |proof|::Identity::<List<T>>(xs, xs) {}
+machine demand(xs: List<u64>) { reflexive::<u64>(xs); }
+```
