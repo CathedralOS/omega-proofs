@@ -315,9 +315,11 @@ def check(verus, compiler, out):
         canonical_mutants,
         source_controls,
     )
+    from soundness.importing.canonical_store import check_store
     from soundness.importing.postorder import check_postorder
 
     check_arena_order(verus, compiler, out / "concrete-arena")
+    check_store(verus, compiler, raw, out / "concrete-store")
     source_controls(raw)
     base = certificate_code(raw, source["signature.rs"], term_code(raw))
     check_postorder(verus, out, raw, lambda fragment: base + "\n" + fragment)

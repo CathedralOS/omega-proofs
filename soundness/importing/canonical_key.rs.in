@@ -1,0 +1,65 @@
+verus! {
+spec fn pending_equal(p:Seq<(&Level,&Level)>)->bool decreases p.len() {
+    p.len()==0 || (*p.last().0==*p.last().1 && pending_equal(p.drop_last()))
+}
+impl Level {
+    #[verifier::exec_allows_no_decreases_clause]
+    fn same_level(&self, other:&Self)->(equal:bool)
+        ensures equal==(*self==*other),
+    {
+        @@LEVEL_BODY@@
+    }
+}
+
+fn same_levels(a:&Vec<Level>,b:&Vec<Level>)->(equal:bool)
+    ensures equal==(a@==b@),
+{
+    if a.len()!=b.len() {return false;}
+    for i in next: 0..a.len()
+        invariant a.len()==b.len(), forall|j:int| 0<=j<next.index() ==> #[trigger] a@[j]==b@[j],
+    {
+        if !@@VECTOR_EQUAL@@ {return false;}
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+impl Handle {
+    fn same_handle(&self,other:&Self)->(equal:bool)
+        ensures equal==(*self==*other),
+    { @@HANDLE_BODY@@ }
+}
+impl Sort {
+    fn kind(&self)->(k:u8) ensures k==if *self is Type {0u8} else {1u8},
+    {match self {Self::Type(_)=>0,Self::Strict(_)=>1}}
+    fn same_sort(&self,other:&Self)->(equal:bool)
+        ensures equal==(*self==*other),
+    { @@SORT_BODY@@ }
+}
+impl Term {
+    fn kind(&self)->(k:u8) ensures k==match self {@@TAGS@@},
+    {match self {@@TAGS@@}}
+    fn same_key(&self,other:&Self)->(equal:bool)
+        ensures equal==(label(self)==label(other) && edges(self)==edges(other)),
+    {
+        proof {reveal(edges);}
+        let equal=@@TERM_BODY@@;
+        proof {
+            match (self,other) {@@PROOF_ARMS@@ _=>{}}
+        }
+        equal
+    }
+}
+
+// A successful production key comparison permits reuse of the stored handle.
+fn matching_handle(a:&TermArena,candidate:&Term,stored:Handle)->(equal:bool)
+    requires known(&a.terms,stored),
+    ensures equal ==> witness(&a.terms,stored).0==node(candidate,associated(&a.terms,edges(candidate))),
+        equal ==> entry_matches(&a.terms,stored,candidate,edges(candidate).map_values(|e:Edge|e.0)),
+{
+    let row=a.represented_row(stored);
+    let equal=candidate.same_key(row);
+    proof {root_equation(&a.terms,stored);}
+    equal
+}
+}

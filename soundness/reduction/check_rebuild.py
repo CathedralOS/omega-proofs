@@ -32,7 +32,7 @@ def inline_copy_adapter(body, slots_needed):
     return body.replace(get, "*" + get)
 
 
-def check(verus, compiler, out):
+def rebuild_body(compiler, layout):
     env = dict(os.environ, RUSTC_BOOTSTRAP="1", RUSTUP_TOOLCHAIN=RUST)
     expanded = subprocess.check_output(
         ["mbx", "rustc", "-p", "mathematical-kernel", "--lib", "--", "-Zunpretty=expanded"],
@@ -49,11 +49,15 @@ def check(verus, compiler, out):
                        '} } } }; };')
     if not separator or " ".join(prefix.split()) != debug_assertion:
         raise ValueError("Unsupported initializer before the child rebuilder")
+    return inline_copy_adapter(separator + match, sum(map(len, layout.values())))
+
+
+def check(verus, compiler, out):
     enum, layout = term_layout(compiler)
     tags = "\n".join(f"Term::{kind} {{ .. }} => {i}," for i, kind in enumerate(layout, 1))
     code = (HERE / "rebuild.rs.in").read_text(encoding="utf-8")
     for key, value in [("@@TERM@@", enum), ("@@TAGS@@", tags), ("@@SLOTS@@", slots(layout)),
-                       ("@@BODY@@", inline_copy_adapter(separator + match, sum(map(len, layout.values()))))]:
+                       ("@@BODY@@", rebuild_body(compiler, layout))]:
         code = replace_once(code, key, value)
     verify_case(verus, out, "rebuild", code)
     old = 'first: *next.next().expect("one child per term slot"),\n                        second:'

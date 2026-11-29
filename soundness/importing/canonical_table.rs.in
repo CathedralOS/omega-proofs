@@ -1,0 +1,86 @@
+use std::collections::HashMap;
+use vstd::std_specs::hash::{hash_map_inv,group_hash_axioms,obeys_key_model};
+verus! {
+type Key=(Label,Seq<Edge>);
+
+impl DeepView for Handle {
+    type V=Handle;
+    open spec fn deep_view(&self)->Handle {*self}
+}
+impl DeepView for Term {
+    type V=Key;
+    closed spec fn deep_view(&self)->Key {(label(self),edges(self))}
+}
+impl vstd::std_specs::cmp::PartialEqSpecImpl for Term {
+    open spec fn obeys_eq_spec()->bool {true}
+    open spec fn eq_spec(&self,other:&Self)->bool {self.deep_view()==other.deep_view()}
+}
+impl PartialEq for Term {
+    fn eq(&self,other:&Self)->(r:bool)
+        ensures r==(self.deep_view()==other.deep_view()),
+    {self.same_key(other)}
+}
+impl Eq for Term {}
+
+// The HashMap contract covers bucket selection. Verification calls the checked
+// PartialEq above and assumes the Rust hash implementation respects equality.
+#[verifier::external]
+impl std::hash::Hash for Term {
+    fn hash<H:std::hash::Hasher>(&self,_state:&mut H) {unimplemented!()}
+}
+type Table=HashMap<Term,Handle>;
+spec fn table_ok(a:&Arena,m:Map<Key,Handle>)->bool {
+    forall|key:Key| m.contains_key(key) ==> {
+        let h=#[trigger] m[key]; let row=read(a,h).unwrap();
+        known(a,h) && (label(&row),edges(&row))==key
+    }
+}
+spec fn prepared(key:&Term,row:&Term,children:Seq<Handle>)->bool {
+    label(key)==label(row) && edges(key).len()==children.len() &&
+    forall|i:int| 0<=i<children.len() ==> #[trigger] edges(key)[i]==(children[i],edges(row)[i].1)
+}
+// Entry is projected into lookup followed by insertion on a miss. At every return
+// each key in the table still names a concrete row with that exact key.
+fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,children:&[Handle],
+              required:Option<u32>,flag:Option<bool>)->(h:Handle)
+    requires old(a).terms.valid_metadata(),old(a).terms.active_count<usize::MAX,
+        old(a).terms.items.len()+2<=usize::MAX,
+        old(a).terms.metadata.free_indices.len()==0 ==> old(a).terms.items.len()<u32::MAX,
+        old(a).terms.metadata.free_indices.len()>0 ==> old(a).terms.rewrite_revision<u64::MAX,
+        known(&old(a).terms,original),
+        replacements(&old(a).terms,&read(&old(a).terms,original).unwrap(),children@),
+        prepared(&key,&read(&old(a).terms,original).unwrap(),children@),
+        hash_map_inv(old(table)), obeys_key_model::<Term>(), vstd::laws_eq::obeys_deep_eq::<Term>(),
+        table_ok(&old(a).terms,old(table).deep_view()),
+    ensures final(a).terms.valid_metadata(),final(a).terms.keeps(&old(a).terms),
+        known(&final(a).terms,h),witness(&final(a).terms,h).0==witness(&old(a).terms,original).0,
+        hash_map_inv(final(table)),table_ok(&final(a).terms,final(table).deep_view()),
+        final(table).deep_view().contains_key(key.deep_view()),final(table).deep_view()[key.deep_view()]==h,
+{
+    broadcast use group_hash_axioms;
+    let ghost before=a.terms;
+    let ghost entries=table.deep_view();
+    let hit=table.get(&key).copied();
+    proof {
+        if let Some(h)=hit {
+            assert(entries.contains_key(key.deep_view()) && entries[key.deep_view()]==h);
+            let found=read(&before,h).unwrap();
+            assert(edges(&found)==edges(&key));
+        }
+    }
+    let h=a.share_row(original,children,hit,required,flag);
+    proof {
+        assert forall|k:Key| entries.contains_key(k) implies {
+            let v=#[trigger] entries[k]; let r=read(&a.terms,v).unwrap();
+            known(&a.terms,v) && (label(&r),edges(&r))==k
+        } by {
+            let v=entries[k]; known_is_live(&before,v);
+            assert(read(&a.terms,v)==read(&before,v));
+        }
+        let r=read(&a.terms,h).unwrap();
+        assert(edges(&r) =~= edges(&key));
+    }
+    if hit.is_none() {table.insert(key,h);}
+    h
+}
+}

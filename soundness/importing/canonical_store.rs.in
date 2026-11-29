@@ -1,0 +1,87 @@
+verus! {
+impl Term {
+    fn rebuilt(&self, children:&[Handle])->(r:Term)
+        requires children.len()>0, children.len()==edges(self).len(),
+        ensures label(&r)==label(self), !(r is Dummy), edges(&r).len()==children.len(),
+            forall|i:int| 0<=i<children.len() ==> #[trigger] edges(&r)[i]==(children@[i],edges(self)[i].1),
+    {
+        proof {reveal(edges);}
+        @@BODY@@
+    }
+}
+
+// The sharing loop replaces each child by a handle for the same finite tree.
+spec fn replacements(a:&Arena,r:&Term,children:Seq<Handle>)->bool {
+    children.len()==edges(r).len() &&
+    forall|i:int| 0<=i<children.len() ==> #[trigger] known(a,children[i]) &&
+        witness(a,children[i]).0==witness(a,edges(r)[i].0).0
+}
+
+// The table may return any handle whose stored row compares equal to the key.
+spec fn entry_matches(a:&Arena,h:Handle,original:&Term,children:Seq<Handle>)->bool {
+    let entry=read(a,h).unwrap();
+    known(a,h) && label(&entry)==label(original) &&
+        edges(&entry).len()==children.len() &&
+        forall|i:int| 0<=i<children.len() ==> #[trigger] edges(&entry)[i]==(children[i],edges(original)[i].1)
+}
+
+impl TermArena {
+    fn share_row(&mut self, original:Handle, children:&[Handle], hit:Option<Handle>,
+                 required:Option<u32>,flag:Option<bool>)->(h:Handle)
+        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
+            old(self).terms.items.len()+2<=usize::MAX,
+            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
+            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+            known(&old(self).terms,original),
+            replacements(&old(self).terms,&read(&old(self).terms,original).unwrap(),children@),
+            hit matches Some(h) ==> entry_matches(&old(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
+        ensures final(self).terms.valid_metadata(),final(self).terms.keeps(&old(self).terms),known(&final(self).terms,h),
+            hit matches Some(v) ==> h==v,
+            entry_matches(&final(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
+            witness(&final(self).terms,h).0==witness(&old(self).terms,original).0,
+            forall|k:Handle| #[trigger] known(&old(self).terms,k) ==> known(&final(self).terms,k) &&
+                witness(&final(self).terms,k).0==witness(&old(self).terms,k).0,
+    {
+        let ghost a=self.terms;
+        let row=self.represented_row(original);
+        let slots=row.ordered_edges();
+        let mut changed=false;
+        for i in upto: 0..children.len()
+            invariant slots.len()==children.len(),changed ==> upto.index()>0,
+                !changed ==> forall|j:int| 0<=j<upto.index() ==> (#[trigger] slots@[j]).0==children@[j],
+        {
+            changed |= !children[i].same_handle(&slots[i].0);
+        }
+        proof {root_equation(&a,original);}
+        if let Some(stored)=hit {
+            proof {
+                root_equation(&a,stored);
+                let found=read(&a,stored).unwrap();
+                assert forall|i:int| 0<=i<children.len() implies
+                    #[trigger] associated(&a,edges(&found))[i]==associated(&a,edges(row))[i] by {
+                    assert(edges(&found)[i].0==children@[i]);assert(known(&a,children@[i]));
+                }
+                assert(associated(&a,edges(&found)) =~= associated(&a,edges(row)));
+                assert(edges(&found).map_values(|e:Edge|e.1) =~= edges(row).map_values(|e:Edge|e.1));
+            }
+            return stored;
+        }
+        if !changed {return original;}
+        assert(children.len()>0);
+        let rebuilt=row.rebuilt(children);
+        proof {
+            assert forall|i:int| 0<=i<edges(&rebuilt).len() implies #[trigger] known(&a,edges(&rebuilt)[i].0) by {
+                assert(edges(&rebuilt)[i].0==children@[i]);
+            }
+            assert forall|i:int| 0<=i<children.len() implies
+                #[trigger] associated(&a,edges(&rebuilt))[i]==associated(&a,edges(row))[i] by {
+                assert(edges(&rebuilt)[i].0==children@[i]);
+                assert(known(&a,children@[i]));
+            }
+            assert(associated(&a,edges(&rebuilt)) =~= associated(&a,edges(row)));
+            assert(edges(&rebuilt).map_values(|e:Edge|e.1) =~= edges(row).map_values(|e:Edge|e.1));
+        }
+        self.represented_insert(rebuilt,required,flag)
+    }
+}
+}

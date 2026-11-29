@@ -25,6 +25,37 @@ fn read(lookup: &impl Fn(TermHandle) -> Option<Term>, handle: TermHandle) -> Opt
     }
 }
 
+// Use the same key type and Entry interface as certificate sharing.
+fn check_sharing_keys(original: TermHandle, replacement: TermHandle) {
+    let mut table = std::collections::HashMap::new();
+    let mut intern = |term: Term| {
+        let next = table.len();
+        *table.entry(term).or_insert(next)
+    };
+    let pair = |child| Term::Pair {
+        first: original,
+        second: child,
+    };
+    assert_eq!(intern(pair(original)), 0);
+    assert_eq!(intern(pair(original)), 0);
+    assert_eq!(intern(pair(replacement)), 1);
+
+    let constant = |right, second| Term::Constant {
+        declaration: 3,
+        levels: vec![
+            Level::Maximum(
+                Box::new(Level::Parameter(0)),
+                Box::new(Level::Constant(right)),
+            ),
+            Level::Parameter(second),
+        ],
+    };
+    assert_eq!(intern(constant(1, 2)), 2);
+    assert_eq!(intern(constant(1, 2)), 2);
+    assert_eq!(intern(constant(3, 2)), 3);
+    assert_eq!(intern(constant(1, 3)), 4);
+}
+
 fn main() {
     let mut kernel = TermArena::new();
     let local = kernel.insert(Term::Variable(0));
@@ -93,6 +124,7 @@ fn main() {
     let replacement = raw.insert(Term::Variable(77));
     assert_eq!(replacement.arena_index(), live.arena_index());
     assert_ne!(replacement.generation(), live.generation());
+    check_sharing_keys(live, replacement);
     assert!(raw.try_get(parent).is_some());
     assert!(read(&|h| raw.try_get(h).cloned(), parent).is_none());
     assert!(raw.try_get(TermHandle::invalid()).is_none());

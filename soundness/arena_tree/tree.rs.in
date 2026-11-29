@@ -259,7 +259,8 @@ impl TermArena {
             old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
             old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
             !(r is Dummy), forall|i:int| 0<=i<edges(&r).len() ==> #[trigger] known(&old(self).terms,edges(&r)[i].0),
-        ensures final(self).terms.valid_metadata(),!old(self).terms.live(h),final(self).terms.live(h),
+        ensures final(self).terms.valid_metadata(),final(self).terms.keeps(&old(self).terms),
+            read(&final(self).terms,h)==Some(r),!old(self).terms.live(h),final(self).terms.live(h),
             known(&final(self).terms,h),witness(&final(self).terms,h).0==node(&r,associated(&old(self).terms,edges(&r))),
             forall|k:Handle| #[trigger] known(&old(self).terms,k) ==> known(&final(self).terms,k) &&
                 witness(&final(self).terms,k).0==witness(&old(self).terms,k).0,
