@@ -8,6 +8,7 @@ use terminal_wire::{
     MathematicalProofActualError as Error, encode_mathematical_certificate,
     mathematical_carrier_key, verify_mathematical_proof_actual,
 };
+mod ordered;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 enum Change {
@@ -331,6 +332,7 @@ fn receive(request: Built, submission: Built) -> Decision {
     }
 }
 fn main() {
+    ordered::check();
     for change in [
         Change::None,
         Change::FieldEvidence,
