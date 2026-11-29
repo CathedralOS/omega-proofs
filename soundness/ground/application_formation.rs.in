@@ -1,0 +1,20 @@
+pub(super) fn formation_sort(s:&mut Storage,ctx:&super::Context,root:super::H,p:super::ProductInput)->(r:Result<super::Atom,()>)
+    requires ctx.bindings.len()==0,super::allocation_ready(&old(s).terms),super::variable_bounds(old(s)),super::supplied(&old(s).terms,root,p)
+    ensures final(s).terms.keeps(&old(s).terms),super::allocation_ready(&final(s).terms),super::variable_bounds(final(s)),
+        r matches Ok(t) ==> t is Universe && super::product_rule(p.shape,t)
+{
+    let o=Ghost(Origin{arena:s.terms,term:root,product:p,checked_bounds:true});
+    let h=Handle{identity:root,row:Row::Complex(Extra::Product(p))};
+    let mut cache=Cache::new();
+    let mut pending=Vec::new();let mut bindings=Vec::new();
+    let scope=if s.required_bindings(super::unpack(root))==Some(0) {0usize} else {cache.scope(&[])};
+    assert(!cache.entries@.contains_key((scope,root)));
+    if let Some(_hit)=cache.get((scope,h)) {unreachable!();}
+    pending.push(Pending::RememberInference{scope,term:h});
+    let inferred=infer_leaf(s,o,h,&mut cache,&mut pending,&mut bindings)?;
+    let Some(Pending::RememberInference{scope:saved,term})=pending.pop() else {unreachable!()};
+    cache.insert((saved,term),inferred);
+    match formed_sort(inferred)? {
+        Row::Universe(k,n)=>Ok(super::Atom::Universe(k,n)),_=>unreachable!(),
+    }
+}

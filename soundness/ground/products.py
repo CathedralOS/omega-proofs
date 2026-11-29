@@ -170,11 +170,17 @@ def check_controls(verus, compiler, code, out):
             None,
         ),
     ):
+        if module == "product_driver":
+            start = code.index("mod product_driver {")
+            stop = matching(code, code.index("{", start))
+            mutant = code[:start] + change(code[start:stop], before, after) + code[stop:]
+        else:
+            mutant = change(code, before, after)
         verify_case(
             verus,
             out,
             label,
-            change(code, before, after),
+            mutant,
             diagnostic,
             function=function,
             module=module,

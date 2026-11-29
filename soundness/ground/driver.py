@@ -415,7 +415,7 @@ fn store(_s:&mut Storage,_origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
 
 def check(verus, compiler, out, receiver=None):
     from soundness.ground.concrete import specialize
-    from soundness.ground import named, products
+    from soundness.ground import application_driver, named, products
     from soundness.key_binding import tiny_parse, tiny_writer
     from soundness.ground.declarations import check_controls as declaration_controls
 
@@ -441,7 +441,9 @@ def check(verus, compiler, out, receiver=None):
     with_names = named.attach(composed, compiler)
     with_keys = tiny_parse.attach(tiny_writer.attach(with_names, compiler))
     with_keys = products.attach(with_keys, compiler)
+    with_keys = application_driver.attach(with_keys, compiler)
     verify_case(verus, out, "atomic_receiver", with_keys)
+    application_driver.check_controls(verus, compiler, with_keys, out / "applications")
     products.check_controls(verus, compiler, with_keys, out / "products")
     tiny_parse.check_controls(verus, with_keys, out / "wire")
     tiny_writer.check_controls(verus, compiler, with_keys, out / "keys")

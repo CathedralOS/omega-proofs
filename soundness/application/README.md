@@ -26,4 +26,8 @@ This establishes partial correctness on the two application continuations. The r
 
 ## Running the checks
 
+The concrete certificate checker also derives the result of a closed application whose callee directly names an ordinary bodyless function declaration. This covers arbitrary nonempty signatures of such functions with literal domains and literal or variable codomains. The callee takes no universe arguments and must have zero universe parameters. The argument and requested type are literals. For a declaration `f : Π (A : Type₁), A`, passing `Type₀` returns the argument handle `Type₀`, while passing `Strict₀` returns `Strict₀`. Acceptance requires the caller's grants to contain the ordinal of that particular declaration.
+
+For this fragment, the receiver checks declaration formation in order, infers the argument, compares it with the declared domain and substitutes into the callee's own codomain. The proof follows the generation-checked free-variable bound from decoding through sharing and allocation. This rules out treating the bound variable as closed when substituting. The result applies to this family of named functions. Higher-order arguments, lambda-headed applications and compound codomains still need proofs in the concrete receiver.
+
 Run `python -B soundness/application/check.py` with the pinned Omega checkout and Verus installation. Set `VERUS` to the pinned executable when it is outside the usual local cache. The runner requires all 14 isolated changes to the source arms to fail verification, runs the two targeted kernel tests through `mbx`, then runs the argument-dependent Rust client against the public kernel API.

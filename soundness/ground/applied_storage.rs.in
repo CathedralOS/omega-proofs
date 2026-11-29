@@ -1,0 +1,61 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Extra { Apply(super::Applied),Function(super::Applied),Pi(super::Applied) }
+spec fn lower(row:Row)->Option<super::Atom> {
+    match row {Row::Two=>Some(super::Atom::Two),Row::TwoZero=>Some(super::Atom::TwoZero),
+      Row::TwoOne=>Some(super::Atom::TwoOne),Row::Empty=>Some(super::Atom::Empty),
+      Row::Universe(k,n)=>Some(super::Atom::Universe(k,n)),_=>None}
+}
+type Storage=super::TermArena;
+struct Origin {arena:super::Arena, input:super::Applied, signature:Seq<super::Declaration>}
+spec fn special(o:Origin,h:super::H)->bool {h==o.input.call.root || h==o.input.call.function || h==o.input.annotation}
+spec fn world(s:&Storage,o:Origin)->Rows {
+    IMap::new(|h:super::H|special(o,h)||super::atom_of(super::tree_at(&s.terms,h)).is_some(),
+        |h:super::H|if h==o.input.call.root {Row::Complex(Extra::Apply(o.input))}
+            else if h==o.input.call.function {Row::Complex(Extra::Function(o.input))}
+            else if h==o.input.annotation {Row::Complex(Extra::Pi(o.input))}
+            else {lift(super::atom_of(super::tree_at(&s.terms,h)).unwrap())})
+}
+spec fn stable(s:&Storage,o:Origin)->bool {
+    let a=o.input;
+    &&& super::allocation_ready(&s.terms) && s.terms.keeps(&o.arena) && super::variable_bounds(s)
+    &&& super::call_data(&o.arena,a.call) && super::supplied(&o.arena,a.annotation,a.pi)
+    &&& !a.pi.shape.sigma && (a.pi.shape.fiber matches super::Fiber::Variable(i) ==> i==0)
+    &&& (a.call.syntax.index as int)<o.signature.len()
+    &&& o.signature[a.call.syntax.index as int].ty==a.annotation
+    &&& o.signature[a.call.syntax.index as int].level_arity==a.arity
+}
+proof fn saved(s:&Storage,o:Origin)
+    requires stable(s,o)
+    ensures super::call_data(&s.terms,o.input.call),super::supplied(&s.terms,o.input.annotation,o.input.pi),
+        backed(world(s,o),Handle{identity:o.input.call.function,row:Row::Complex(Extra::Function(o.input))}),
+        backed(world(s,o),Handle{identity:o.input.annotation,row:Row::Complex(Extra::Pi(o.input))})
+{
+    let i=o.input;
+    super::old_witness(&o.arena,&s.terms,super::physical(i.call.root));
+    super::old_witness(&o.arena,&s.terms,super::physical(i.call.function));
+    super::old_witness(&o.arena,&s.terms,super::physical(i.call.argument));
+    super::old_witness(&o.arena,&s.terms,super::physical(i.annotation));
+    super::old_witness(&o.arena,&s.terms,super::physical(i.pi.domain));
+    super::old_witness(&o.arena,&s.terms,super::physical(i.pi.codomain));
+}
+proof fn literal_backed(s:&Storage,o:Origin,h:super::H,t:super::Atom)
+    requires stable(s,o),super::atom_of(super::tree_at(&s.terms,h))==Some(t)
+    ensures backed(world(s,o),Handle{identity:h,row:lift(t)})
+{saved(s,o);}
+fn store(s:&mut Storage,o:Ghost<Origin>,row:Row)->(r:Result<Handle,()>)
+    requires stable(old(s),o@)
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),
+        r matches Ok(h) ==> h.row==row && backed(world(final(s),o@),h)
+{
+    let orig=match row {Row::Two=>super::Atom::Two,Row::TwoZero=>super::Atom::TwoZero,Row::TwoOne=>super::Atom::TwoOne,
+        Row::Empty=>super::Atom::Empty,Row::Universe(k,n)=>super::Atom::Universe(k,n),_=>return Err(())};
+    let ghost before=s.terms;let ghost prev=world(s,o@);
+    let result=super::atomic_driver::allocate_value(s,Ghost(before),orig);
+    proof {
+        super::keeps_transitive(&o@.arena,&before,&s.terms);
+        assert forall|k:super::H| #[trigger] prev.contains_key(k) implies world(s,o@).contains_key(k) &&
+            world(s,o@)[k]==prev[k] by {if !special(o@,k) {super::old_witness(&before,&s.terms,super::physical(k));}}
+    }
+    let id=result?;proof {literal_backed(s,o@,id,orig);}
+    Ok(Handle{identity:id,row})
+}

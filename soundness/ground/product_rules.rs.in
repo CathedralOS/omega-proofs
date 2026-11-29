@@ -51,6 +51,9 @@ fn observe_fiber(a:&TermArena,h:H)->(r:Option<Fiber>)
     },_=>None}
 }
 spec fn supplied(a:&Arena,h:H,p:ProductInput)->bool {
+    read(a,physical(h))==Some(if p.shape.sigma {
+        Term::Sigma{domain:physical(p.domain),codomain:physical(p.codomain)}
+    } else {Term::Pi{domain:physical(p.domain),codomain:physical(p.codomain)}}) &&
     product_shape(tree_at(a,h))==Some(p.shape) && known(a,physical(p.domain)) &&
         known(a,physical(p.codomain)) && atom_of(tree_at(a,p.domain))==Some(p.shape.domain) &&
         fiber_of(tree_at(a,p.codomain))==Some(p.shape.fiber)

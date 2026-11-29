@@ -1,0 +1,146 @@
+proof fn transitive(a:Rows,b:Rows,c:Rows) requires preserves(a,b),preserves(b,c) ensures preserves(a,c) {}
+fn cached_atom(s:&mut Storage,o:Ghost<Origin>,h:Handle,cache:&mut Cache,pending:&mut Vec<Pending>)->(r:Result<Handle,()>)
+    requires stable(old(s),o@),backed(world(old(s),o@),h),!(h.row is Complex),old(cache).valid(world(old(s),o@))
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r matches Ok(v) ==> final(pending)@==old(pending)@ && proves_row(h.row,v.row) &&
+            !(v.row is Complex) && backed(world(final(s),o@),v)
+{
+    let scope=if s.required_bindings(super::unpack(h.identity))==Some(0) {0usize} else {cache.scope(&[])};
+    if let Some(ty)=cache.get((scope,h)) {
+        proof {let prev=cache.entries@[(scope,h.identity)].0;assert(proves_row(prev.row,ty.row));assert(prev.row==h.row);}
+        return Ok(ty);
+    }
+    pending.push(Pending::RememberInference{scope,term:h});
+    let ghost before=world(s,o@);
+    let result=store(s,o,infer_atom(h.row)?);
+    proof {retain(before,world(s,o@),Seq::empty(),cache);}
+    let ty=result?;
+    let Some(Pending::RememberInference{scope:saved,term})=pending.pop() else {unreachable!()};
+    cache.insert((saved,term),ty);
+    Ok(ty)
+}
+fn instantiate_pi(s:&Storage,id:super::H,a:super::Applied)->(r:Result<super::H,()>)
+    requires id==a.annotation,super::supplied(&s.terms,id,a.pi),!a.pi.shape.sigma
+    ensures r==Ok(id)
+{
+    if s.has_level_params(super::unpack(id))==Some(false) {return Ok(id);}
+    let domain=super::literal_instantiation(s,a.pi.domain,a.pi.shape.domain)?;
+    let codomain=match a.pi.shape.fiber {
+        super::Fiber::Literal(t)=>super::literal_instantiation(s,a.pi.codomain,t)?,
+        super::Fiber::Variable(_)=>a.pi.codomain,
+    };
+    assert(domain==a.pi.domain && codomain==a.pi.codomain);
+    Ok(id)
+}
+fn infer_callee(s:&Storage,o:Ghost<Origin>,a:super::Applied,h:Handle,sig:&[super::Declaration],cache:&mut Cache,pending:&mut Vec<Pending>)
+    ->(r:Result<Handle,()>)
+    requires stable(s,o@),a==o@.input,sig@==o@.signature,h.identity==a.call.function,h.row==Row::Complex(Extra::Function(a)),old(cache).valid(world(s,o@))
+    ensures final(cache).valid(world(s,o@)),r matches Ok(v) ==> final(pending)@==old(pending)@ &&
+        a.arity==0 && v.identity==a.annotation && v.row==Row::Complex(Extra::Pi(a)) && backed(world(s,o@),v)
+{
+    proof {saved(s,o@);}
+    let scope=if s.required_bindings(super::unpack(h.identity))==Some(0) {0usize} else {cache.scope(&[])};
+    if let Some(v)=cache.get((scope,h)) {
+        proof {
+            let prev=cache.entries@[(scope,h.identity)].0;
+            assert(prev.row==h.row);assert(proves_row(prev.row,v.row));
+            if !special(o@,v.identity) {assert(!(lift(super::atom_of(super::tree_at(&s.terms,v.identity)).unwrap()) is Complex));}
+        }
+        return Ok(v);
+    }
+    pending.push(Pending::RememberInference{scope,term:h});
+    let Some(d)=sig.get(a.call.syntax.index as usize) else {return Err(());};
+    if d.level_arity!=0 {return Err(());}
+    let identity=instantiate_pi(s,d.ty,a)?;
+    let v=Handle{identity,row:Row::Complex(Extra::Pi(a))};
+    let Some(Pending::RememberInference{scope:saved,term})=pending.pop() else {unreachable!()};
+    cache.insert((saved,term),v);Ok(v)
+}
+fn substitute_fiber(s:&Storage,o:Ghost<Origin>,a:super::Applied,codomain:super::H,x:Handle)->(r:Handle)
+    requires stable(s,o@),a==o@.input,codomain==a.pi.codomain,x.identity==a.call.argument,x.row==lift(a.call.syntax.argument)
+    ensures backed(world(s,o@),r),match a.pi.shape.fiber {
+        super::Fiber::Variable(_)=>r==x,super::Fiber::Literal(t)=>r.identity==a.pi.codomain && r.row==lift(t)
+    }
+{
+    proof {saved(s,o@);literal_backed(s,o@,x.identity,a.call.syntax.argument);}
+    // The receiver proved the generation-checked bound on every variable
+    // during decoding. A stored zero can only take the shortcut for a literal.
+    let closed=s.required_bindings(super::unpack(codomain))==Some(0);
+    match a.pi.shape.fiber {
+        super::Fiber::Literal(t)=>{
+            proof {literal_backed(s,o@,a.pi.codomain,t);}
+            Handle{identity:codomain,row:literal(t)}
+        },
+        super::Fiber::Variable(i)=>{
+            let ghost h=super::physical(codomain);
+            proof {
+                super::root_equation(&s.terms,h);reveal(super::edges);
+                assert(super::read(&s.terms,h)==Some(super::Term::Variable(i)));
+                assert(super::variable_entry(s,h));
+            }
+            if closed {unreachable!();}
+            // scope == 0 here. The equal-index arm shifts the argument by zero.
+            assert(i==0);x
+        },
+    }
+}
+fn infer_leaf(s:&mut Storage,o:Ghost<Origin>,h:Handle,cache:&mut Cache,pending:&mut Vec<Pending>,bindings:&mut Vec<super::H>,sig:&[super::Declaration])->(r:Result<Handle,()>)
+    requires old(bindings).len()==0,stable(old(s),o@),backed(world(old(s),o@),h),old(cache).valid(world(old(s),o@)),sig@==o@.signature
+    ensures stable(final(s),o@),preserves(world(old(s),o@),world(final(s),o@)),final(cache).valid(world(final(s),o@)),
+        r.is_ok() ==> final(pending)@==old(pending)@ && final(bindings)@==old(bindings)@,
+        r matches Ok(v) ==> proves_row(h.row,v.row) && backed(world(final(s),o@),v) && !(v.row is Complex)
+{
+    let ghost before=world(s,o@);
+    let Row::Complex(e)=h.row else {
+        let result=store(s,o,infer_atom(h.row)?);proof {retain(before,world(s,o@),Seq::empty(),cache);}return result;
+    };
+    let Extra::Apply(a)=e else {return Err(());};
+    proof {
+        if !special(o@,h.identity) {assert(!(lift(super::atom_of(super::tree_at(&s.terms,h.identity)).unwrap()) is Complex));}
+        assert(a==o@.input);saved(s,o@);literal_backed(s,o@,a.call.argument,a.call.syntax.argument);
+    }
+    let function=Handle{identity:a.call.function,row:Row::Complex(Extra::Function(a))};
+    let argument=Handle{identity:a.call.argument,row:literal(a.call.syntax.argument)};
+    let current;
+    @@ENTRY@@
+    let ft=infer_callee(s,o,a,current,sig,cache,pending)?;
+    let Some(Pending::ApplyFunction{function,argument})=pending.pop() else {unreachable!()};
+    // A Pi is already a weak-head normal form; its physical child handles
+    // are the annotation returned by the declaration lookup above.
+    let normalized=normal(ft)?;
+    let head=s.represented_row(super::unpack(normalized.identity));
+    let super::Term::Pi{domain,codomain}=head else {return Err(());};
+    let dh=super::pack(*domain);let ch=super::pack(*codomain);
+    let d=Handle{identity:dh,row:literal(a.pi.shape.domain)};
+    proof {literal_backed(s,o@,dh,a.pi.shape.domain);}
+    let domain=d;let codomain=ch;let current;
+    @@ORDINARY@@
+    let inferred=cached_atom(s,o,current,cache,pending)?;
+    let Some(Pending::ApplyArgument{domain,codomain,argument})=pending.pop() else {unreachable!()};
+    let current;
+    @@ARGUMENT@@
+    let ghost after_arg=world(s,o@);
+    let result=cached_atom(s,o,current,cache,pending);
+    proof {transitive(before,after_arg,world(s,o@));}
+    let dt=result?;
+    let Some(Pending::ApplyDomain{domain,codomain,argument,argument_type})=pending.pop() else {unreachable!()};
+    let sort=formed_sort(dt)?;
+    let ghost after_domain=world(s,o@);
+    let shared=store(s,o,sort);
+    proof {retain(after_domain,world(s,o@),Seq::empty(),cache);transitive(before,after_domain,world(s,o@));}
+    let shared_type=shared?;
+    @@QUERY@@
+    pending.push(Pending::ConversionScope{prefix:bindings.len()});
+    pending.push(Pending::Conversion(Work::SharedSort(q)));
+    let ghost prior=world(s,o@);
+    let result=cached_atom(s,o,q.shared_type,cache,pending);
+    proof {transitive(before,prior,world(s,o@));}
+    let inferred=result?;
+    let Some(Pending::Conversion(work))=pending.pop() else {unreachable!()};
+    let Step::Complete(equal)=resume(work,JudgmentValue::Inferred(inferred),Ghost(world(s,o@)))?;
+    let Some(Pending::ConversionScope{prefix})=pending.pop() else {unreachable!()};
+    bindings.truncate(prefix);
+    let Some(Pending::ComparedArgument{domain,codomain,argument,argument_type})=pending.pop() else {unreachable!()};
+    @@COMPARED@@
+    assert(super::proves_atom(a.call.syntax.argument,a.pi.shape.domain));Ok(r)
+}

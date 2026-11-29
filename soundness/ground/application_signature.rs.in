@@ -1,0 +1,68 @@
+spec fn function_row(d:DeclView)->bool {
+    d.kind is Ordinary && d.body.is_none() && match product_shape(d.ty) {Some(p)=>!p.sigma,None=>false}
+}
+spec fn function_signature(sig:Seq<DeclView>)->bool {
+    sig.len()>0 && forall|k:int|0<=k<sig.len() ==> function_row(#[trigger] sig[k])
+}
+spec fn formed_function(d:DeclView)->bool {
+    exists|t:Atom| t is Universe && #[trigger] product_rule(product_shape(d.ty).unwrap(),t)
+}
+spec fn formed_functions(sig:Seq<DeclView>,n:int)->bool {
+    forall|k:int|0<=k<n ==> formed_function(#[trigger] sig[k])
+}
+spec fn known_types(a:&Arena,ds:Seq<Declaration>)->bool {
+    forall|k:int|0<=k<ds.len() ==> known(a,physical((#[trigger] ds[k]).ty))
+}
+#[verifier::loop_isolation(false)]
+fn select_functions(a:&TermArena,ds:&[Declaration])->(r:bool)
+    requires known_types(&a.terms,ds@)
+    ensures r==function_signature(signatures(&a.terms,ds@))
+{
+    if ds.is_empty(){return false;}
+    let ghost sig=signatures(&a.terms,ds@);
+    for i in it:0..ds.len() invariant forall|k:int|0<=k<i ==> function_row(#[trigger] sig[k]), {
+        let d=&ds[i];
+        assert(sig[i as int]==declaration(*d,|h:H|tree_at(&a.terms,h)));
+        if !matches!(d.kind,DeclarationKind::Ordinary) || d.body.is_some(){return false;}
+        let Some(p)=observe_product(a,d.ty) else {return false;};
+        if p.shape.sigma {return false;}
+    }
+    true
+}
+proof fn distinct_functions(ds:Seq<DeclView>)
+    requires function_signature(ds) ensures !ordinary_value_signature(ds)
+{assert(function_row(ds[0]));}
+#[verifier::loop_isolation(false)]
+fn check_functions(a:&mut TermArena,rows:&[Declaration])->(r:Result<Signature,()>)
+    requires allocation_ready(&old(a).terms),variable_bounds(old(a)),
+        function_signature(signatures(&old(a).terms,rows@)),known_types(&old(a).terms,rows@)
+    ensures final(a).terms.keeps(&old(a).terms),allocation_ready(&final(a).terms),variable_bounds(final(a)),
+        r matches Ok(s) ==> s.declarations@==signatures(&old(a).terms,rows@) && formed_signature(s.declarations@)
+{
+    let ghost first=a.terms;
+    let ghost ds=signatures(&first,rows@);
+    proof {distinct_functions(ds);}
+    let mut result=Signature{declarations:Ghost(Seq::empty())};
+    assert(ds.take(0) =~= seq![]);
+    for i in iter:0..rows.len()
+        invariant a.terms.keeps(&first),allocation_ready(&a.terms),variable_bounds(a),
+            result.declarations@==ds.take(i as int),formed_functions(ds,i as int),
+    {
+        let row=&rows[i];
+        let ghost before=a.terms;
+        proof {
+            old_witness(&first,&before,physical(row.ty));
+            assert(ds[i as int]==declaration(*row,|h:H|tree_at(&first,h)));
+        }
+        let p=observe_product(a,row.ty).unwrap();
+        let ctx=Context::with_level_arity(row.level_arity).with_signature(Signature{declarations:result.declarations});
+        let sort=product_driver::formation_sort(a,&ctx,row.ty,p);
+        proof {keeps_transitive(&first,&before,&a.terms);}
+        let s=sort?;
+        assert(product_rule(product_shape(ds[i as int].ty).unwrap(),s));
+        result.declarations=Ghost(result.declarations@.push(ds[i as int]));
+        assert(result.declarations@ =~= ds.take(i+1));
+    }
+    assert(ds.take(rows.len() as int) =~= ds);
+    Ok(result)
+}

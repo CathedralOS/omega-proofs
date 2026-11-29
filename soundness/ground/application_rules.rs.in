@@ -1,0 +1,76 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct CallShape { index:u32, argument:Atom }
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct CallInput { root:H, function:H, argument:H, syntax:CallShape }
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+struct Applied { call:CallInput, annotation:H, arity:u32, pi:ProductInput }
+
+spec fn call_shape(t:Option<Tree>)->Option<CallShape> {
+    let a=t.unwrap();
+    if t.is_some() && a->Node_label==Label::Compound(2) &&
+       a->Node_children.len()==2 && a->Node_binders==seq![0u32,0] {
+        match (name_of(Some(a->Node_children[0])),atom_of(Some(a->Node_children[1]))) {
+            (Some(i),Some(arg))=>Some(CallShape{index:i,argument:arg}),_=>None,
+        }
+    } else {None}
+}
+spec fn application_result(p:ProductShape,arg:Atom,target:Atom)->bool {
+    !p.sigma && proves_atom(arg,p.domain) && match p.fiber {
+        Fiber::Variable(i)=>i==0 && target==arg,Fiber::Literal(t)=>target==t,
+    }
+}
+spec fn application_rule(sig:Seq<DeclView>,c:CallShape,target:Atom)->bool {
+    let i=c.index as int;
+    i<sig.len() && sig[i].arity==0 && function_row(sig[i]) &&
+        application_result(product_shape(sig[i].ty).unwrap(),c.argument,target)
+}
+spec fn call_data(a:&Arena,c:CallInput)->bool {
+    known(a,physical(c.root)) && call_shape(tree_at(a,c.root))==Some(c.syntax) &&
+    read(a,physical(c.root))==Some(Term::Apply{function:physical(c.function),argument:physical(c.argument)}) &&
+    name_of(tree_at(a,c.function))==Some(c.syntax.index) && atom_of(tree_at(a,c.argument))==Some(c.syntax.argument)
+}
+fn observe_call(a:&TermArena,h:H)->(r:Option<CallInput>)
+    requires known(&a.terms,physical(h))
+    ensures r matches Some(c) ==> c.root==h && call_data(&a.terms,c),
+        r.is_some()==call_shape(tree_at(&a.terms,h)).is_some()
+{
+    let row=a.represented_row(unpack(h));
+    proof {root_equation(&a.terms,physical(h));reveal(edges);}
+    let Term::Apply{function,argument}=row else {return None;};
+    proof {
+        assert(edges(row) =~= seq![(*function,0u32),(*argument,0u32)]);
+        assert(known(&a.terms,*function));assert(known(&a.terms,*argument));
+        assert(node(row,associated(&a.terms,edges(row)))->Node_binders =~= seq![0u32,0]);
+    }
+    let f=pack(*function);let x=pack(*argument);
+    let index=observe_name(a,f)?;let argument=observe(a,x)?;
+    Some(CallInput{root:h,function:f,argument:x,syntax:CallShape{index,argument}})
+}
+proof fn well_applied_fiber(p:ProductShape,d:DeclView)
+    requires product_shape(d.ty)==Some(p),formed_function(d)
+    ensures p.fiber matches Fiber::Variable(i) ==> i==0
+{
+    let out=choose|s:Atom|s is Universe && #[trigger] product_rule(p,s);
+    let (dom,cod)=choose|ds:Atom,cs:Atom|product_premises(p,ds,cs) &&
+        match (ds,cs,out) {(Atom::Universe(d,l),Atom::Universe(c,n),Atom::Universe(r,m))=>
+            r==(c && (!p.sigma || d)) && m==(if l>=n {l} else {n}),_=>false};
+}
+fn check_application(a:&mut TermArena,ds:&[Declaration],c:CallInput,goal:H,expected:Atom)->(r:Result<(),()>)
+    requires allocation_ready(&old(a).terms),variable_bounds(old(a)),call_data(&old(a).terms,c),
+        atom_of(tree_at(&old(a).terms,goal))==Some(expected),
+        function_signature(signatures(&old(a).terms,ds@)),formed_signature(signatures(&old(a).terms,ds@))
+    ensures final(a).terms.keeps(&old(a).terms), r.is_ok() ==> application_rule(signatures(&old(a).terms,ds@),c.syntax,expected)
+{
+    let Some(d)=ds.get(c.syntax.index as usize) else {return Err(());};
+    let ghost sig=signatures(&a.terms,ds@);
+    let ghost value=sig[c.syntax.index as int];
+    proof {
+        distinct_functions(sig);
+        assert(value==declaration(*d,|h:H|tree_at(&a.terms,h)));
+        assert(function_row(value));assert(formed_function(value));
+    }
+    let p=observe_product(a,d.ty).unwrap();
+    proof {well_applied_fiber(p.shape,value);}
+    let input=Applied{call:c,annotation:d.ty,arity:d.level_arity,pi:p};
+    application_driver::check(a,ds,input,goal,expected)
+}
