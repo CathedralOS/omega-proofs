@@ -1,0 +1,63 @@
+type Rewrite=Seq<Level>;
+pub(super) open spec fn label_instance(l:Label,args:Seq<Level>)->Label {
+    match l {
+        Label::Universe(Sort::Type(v))=>Label::Universe(Sort::Type(cloned_universes::replacement(&v,args))),
+        Label::Universe(Sort::Strict(v))=>Label::Universe(Sort::Strict(cloned_universes::replacement(&v,args))),
+        Label::Global(i,ls)=>Label::Global(i,ls.map_values(|v:Level|cloned_universes::replacement(&v,args))),
+        _=>l,
+    }
+}
+pub(super) open spec fn instance(t:Tree,args:Seq<Level>)->Tree
+    decreases t
+{
+    Tree::Node{label:label_instance(t->Node_label,args),binders:t->Node_binders,
+        children:Seq::new(t->Node_children.len(),|i:int|if 0<=i<t->Node_children.len() {instance(t->Node_children[i],args)} else {arbitrary()})}
+}
+proof fn closed_label(l:Label,args:Seq<Level>) requires parameter_free(l) ensures label_instance(l,args)==l {
+    match l {
+        Label::Universe(Sort::Type(v))|Label::Universe(Sort::Strict(v))=>cloned_universes::closed_replacement(&v,args),
+        Label::Global(i,ls)=>{
+            assert(ls.map_values(|v:Level|cloned_universes::replacement(&v,args)) =~= ls) by {
+                assert forall|j:int|0<=j<ls.len() implies cloned_universes::replacement(&#[trigger] ls[j],args)==ls[j] by {
+                    cloned_universes::closed_replacement(&ls[j],args);
+                }
+            }
+        },_=>{},
+    }
+}
+proof fn parameter_skip(s:&TermArena,h:Handle,t:Tree,depth:nat,args:Seq<Level>)
+    requires variable_bounds(s),denotes(&s.terms,h,t,depth),s.entry(h) matches Some(x) && !x.2
+    ensures instance(t,args)==t
+    decreases depth
+{
+    unfold(&s.terms,h,t,depth);assert(variable_entry(s,h));
+    let row=read(&s.terms,h).unwrap();let xs=edges(&row);
+    assert(parameter_children(s,xs,xs.len() as int));closed_label(label(&row),args);
+    assert(instance(t,args)->Node_children =~= t->Node_children) by {
+        assert forall|i:int|0<=i<t->Node_children.len() implies instance(#[trigger] t->Node_children[i],args)==t->Node_children[i] by {
+            let e=xs[i];assert(s.entry(e.0) matches Some(entry) && !entry.2);
+            parameter_skip(s,e.0,t->Node_children[i],(depth-1) as nat,args);
+        }
+    }
+}
+spec fn wanted(a:&Arena,h:Handle,d:nat,x:Rewrite)->Tree { instance(view(a,h),x) }
+spec fn meaning(a:&Arena,args:&[Level])->Rewrite {args@}
+spec fn operation_ready(a:&Arena,args:&[Level])->bool {true}
+proof fn keep_operation(a:&Arena,b:&Arena,args:&[Level]) ensures meaning(a,args)==meaning(b,args) {}
+spec fn leaf_identity(s:&TermArena,h:Handle,d:u32,op:&[Level])->Option<Handle>{None}
+fn permits_skip(s:&TermArena,h:Handle,d:u32,Ghost(args):Ghost<Rewrite>)->(r:bool)
+    requires variable_bounds(s),known(&s.terms,h)
+    ensures r==(s.entry(h) matches Some(e) && !e.2),r ==> wanted(&s.terms,h,d as nat,args)==view(&s.terms,h)
+{
+    let r=s.has_level_params(h)==Some(@@SKIP_FLAG@@);
+    proof {if r {witness_valid(&s.terms,h);let w=witness(&s.terms,h);parameter_skip(s,h,w.0,w.1,args);}}
+    r
+}
+proof fn constructor(a:&Arena,h:Handle,d:nat,x:Rewrite)
+    requires known(a,h),edges(&read(a,h).unwrap()).len()>0
+    ensures wanted(a,h,d,x)==node(&read(a,h).unwrap(),parts(a,h,d,x))
+{
+    root_equation(a,h);let t=view(a,h);let row=read(a,h).unwrap();let es=edges(&row);
+    assert(label_instance(label(&row),x)==label(&row)) by {reveal(edges);match row {_=>{}}}
+    assert(instance(t,x)->Node_children =~= parts(a,h,d,x));
+}

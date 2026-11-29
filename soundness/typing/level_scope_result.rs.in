@@ -1,0 +1,22 @@
+pub(super) open spec fn arguments_scoped(args:Seq<Level>,bound:u32)->bool {
+    forall|i:int|0<=i<args.len() ==> scoped(&#[trigger] args[i],bound)
+}
+
+#[verifier::loop_isolation(false)]
+pub(super) fn instantiate(s:&mut TermArena,root:Handle,args:&[Level],arity:u32)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,root),args.len()<=u32::MAX
+    ensures allocation_ready(&final(s).terms),variable_bounds(final(s)),final(s).terms.keeps(&old(s).terms),
+        r matches Ok(h) ==> arguments_scoped(args@,arity) && known(&final(s).terms,h) &&
+            view(&final(s).terms,h)==instance(view(&old(s).terms,root),args@) &&
+            (tree_scoped(view(&old(s).terms,root),args.len() as u32) ==> tree_scoped(view(&final(s).terms,h),arity))
+{
+    for i in 0..args.len()
+        invariant forall|j:int|0<=j<i ==> scoped(&#[trigger] args@[j],arity),
+    {
+        check_level(arity,&args[i]).map_err(|_|())?;
+    }
+    proof {if tree_scoped(view(&s.terms,root),args.len() as u32) {
+        instance_scope(view(&s.terms,root),args@,args.len() as u32,arity);
+    }}
+    walk(s,root,0,args)
+}

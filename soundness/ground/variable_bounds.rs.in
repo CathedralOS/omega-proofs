@@ -12,7 +12,7 @@ spec fn full_bound(a:&TermArena,t:&Term,r:Option<u32>)->bool {
 }
 spec fn variable_entry(a:&TermArena,h:Handle)->bool {
     match (read(&a.terms,h),a.entry(h)) {
-        (Some(t),Some(s))=>full_bound(a,&t,Some(s.1)),_=>true
+        (Some(t),Some(s))=>full_bound(a,&t,Some(s.1)) && parameter_summary(a,&t,Some(s.2)),_=>true
     }
 }
 spec fn variable_bounds(a:&TermArena)->bool {forall|h:Handle| #[trigger] variable_entry(a,h)}
@@ -26,20 +26,20 @@ proof fn keep_child_bounds(before:&TermArena,after:&TermArena,t:Term,d:u32)
         let (h,b)=#[trigger] e[j];after.entry(h) matches Some(s) && s.1 as int <= d as int+b
     } by {assert(before.entry(e[j].0).is_some());assert(before.terms.live(e[j].0));}
 }
-proof fn bounds_after_insert(before:&TermArena,after:&TermArena,new:Handle,t:Term,r:Option<u32>)
-    requires variable_bounds(before),full_bound(before,&t,r),after.terms.keeps(&before.terms),
-        read(&after.terms,new)==Some(t),after.entry(new) matches Some(s) ==> r==Some(s.1),
+proof fn bounds_after_insert(before:&TermArena,after:&TermArena,new:Handle,t:Term,r:Option<u32>,flag:Option<bool>)
+    requires variable_bounds(before),full_bound(before,&t,r),parameter_summary(before,&t,flag),after.terms.keeps(&before.terms),
+        read(&after.terms,new)==Some(t),after.entry(new) matches Some(s) ==> r==Some(s.1) && flag==Some(s.2),
         forall|h:Handle| #[trigger] after.terms.live(h) ==> h==new || before.terms.live(h),
         forall|h:Handle| #[trigger] before.terms.live(h) ==> after.entry(h)==before.entry(h)
     ensures variable_bounds(after)
 {
     assert forall|h:Handle| #[trigger] variable_entry(after,h) by {
         if h==new {
-            if let Some(s)=after.entry(h) {keep_child_bounds(before,after,t,s.1);}
+            if let Some(s)=after.entry(h) {keep_child_bounds(before,after,t,s.1);keep_parameter_flags(before,after,t,s.2);}
         } else if after.terms.live(h) {
             assert(before.terms.live(h));assert(read(&before.terms,h)==read(&after.terms,h));
             assert(variable_entry(before,h));
-            if let (Some(row),Some(s))=(read(&before.terms,h),before.entry(h)) {keep_child_bounds(before,after,row,s.1);}
+            if let (Some(row),Some(s))=(read(&before.terms,h),before.entry(h)) {keep_child_bounds(before,after,row,s.1);keep_parameter_flags(before,after,row,s.2);}
         }
     }
 }

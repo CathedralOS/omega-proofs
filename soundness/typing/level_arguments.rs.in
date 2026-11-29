@@ -1,0 +1,41 @@
+pub(super) open spec fn replacement(l:&Level,args:Seq<Level>)->Level decreases l {
+    match l {
+        Level::Constant(n)=>Level::Constant(*n),
+        Level::Parameter(i)=>if *i<args.len() {args[*i as int]} else {*l},
+        Level::Successor(x)=>Level::Successor(Box::new(replacement(x,args))),
+        Level::Maximum(a,b)=>Level::Maximum(Box::new(replacement(a,args)),Box::new(replacement(b,args))),
+    }
+}
+spec fn arguments_at(args:Seq<Level>)->Mapping<u32> {
+    |i:u32| if i<args.len() {Ok(args[i as int])} else {Err(i)}
+}
+pub(super) open spec fn supplied(l:&Level,count:nat)->bool decreases l {
+    match l {
+        Level::Constant(_)=>true,Level::Parameter(i)=>*i<count,
+        Level::Successor(x)=>supplied(x,count),Level::Maximum(x,y)=>supplied(x,count) && supplied(y,count),
+    }
+}
+proof fn lookup_meaning(l:&Level,args:Seq<Level>)
+    ensures mapped(l,arguments_at(args)).is_ok()==supplied(l,args.len()),
+        mapped(l,arguments_at(args)) matches Ok(v) ==> v==replacement(l,args),
+        super::scoped(l,0) ==> mapped(l,arguments_at(args))==Ok(*l) && replacement(l,args)==*l
+    decreases l
+{match l {Level::Successor(x)=>lookup_meaning(x,args),Level::Maximum(a,b)=>{lookup_meaning(a,args);lookup_meaning(b,args);},_=>{}}}
+
+pub(super) proof fn closed_replacement(l:&Level,args:Seq<Level>)
+    requires super::scoped(l,0) ensures replacement(l,args)==*l
+{lookup_meaning(l,args);}
+
+pub(super) fn apply(l:&Level,args:&[Level])->(r:Result<Level,u32>)
+    requires u32::MAX < usize::MAX
+    ensures r.is_ok()==supplied(l,args.len() as nat),r matches Ok(v) ==> v==replacement(l,args@)
+{
+    proof {lookup_meaning(l,args@);}
+    map_parameters(l,&|i:u32|->(r:Result<Level,u32>)
+        ensures r==arguments_at(args@)(i)
+    {
+        match args.get(usize::try_from(@@LOOKUP@@).unwrap_or(usize::MAX)) {
+            Some(x)=>Ok(x.clone()),None=>Err(i),
+        }
+    },Ghost(arguments_at(args@)))
+}

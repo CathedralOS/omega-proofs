@@ -6,6 +6,7 @@ from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL
 from soundness.ground.product_frames import exact
 from soundness.receiver.example import run_example
+from soundness.typing import polymorphic
 from soundness.verus_run import verify_case
 
 HERE = Path(__file__).resolve().parent
@@ -28,13 +29,13 @@ def operands(typing, term):
     return distance, shift, successor, "*declaration" if ordinal == "index" else "0"
 
 
-def leaf_code(values):
+def leaf_code(values, caller="arity"):
     code = template("physical_leaf")
     for field, value in zip(
         ("DISTANCE", "SHIFT", "SUCCESSOR", "ORDINAL"), values, strict=True
     ):
         code = change(code, "@@" + field + "@@", value)
-    return code
+    return change(code, "@@CALLER@@", caller)
 
 
 def attach(program, compiler):
@@ -75,11 +76,11 @@ def attach(program, compiler):
         template("empty_levels") + "\nimpl Clone for Level {",
     )
     return (
-        program
+        polymorphic.attach(program, compiler)
         + "\nmod physical_leaves {use super::*;verus! {\n"
         + template("monomorphic_walk")
         + "\n"
-        + leaf_code(operands(typing, term))
+        + leaf_code(operands(typing, term), polymorphic.caller_operand(typing))
         + "\n}}\n"
     )
 
@@ -130,3 +131,5 @@ def check(verus, compiler, program, out):
         )
 
     run_example(compiler, out, "ordinary_leaf_types")
+    polymorphic.controls(verus, compiler, program, out / "universe-arguments")
+    run_example(compiler, out, "polymorphic_constant_type")

@@ -21,6 +21,7 @@ from soundness.driver_flow.scopes import lean_scopes
 from soundness.ground.declarations import KERNEL
 from soundness.typing.compiled_binders import check as compiled_binders
 from soundness.typing.compiled_leaf import check as compiled_leaves
+from soundness.typing.compiled_universes import check as compiled_universes
 
 HERE = Path(__file__).resolve().parent
 
@@ -203,6 +204,7 @@ def check_mir(lean, out, typing, term, mir):
             "unexpected axioms",
         )
     report["ordinary_leaf_handles"] = compiled_leaves(mir, typing, term)
+    report["universe_argument_handles"] = compiled_universes(mir)
     report["ordinary_binder_handles"] = compiled_binders(mir, typing, term, s)
     report["comparison_callbacks"] = callback.counts
     report["comparison_binding_writes"] = callback.branches
