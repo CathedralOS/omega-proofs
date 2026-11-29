@@ -30,7 +30,7 @@ fn certificate(a: &mut TermArena, ordinal: u32, empty_goal: bool) -> Mathematica
     )
 }
 
-fn check(i: u32, sent_empty: bool, wanted_empty: bool, grants: &[u32]) -> Result<(), Error> {
+fn rejection(i: u32, sent_empty: bool, wanted_empty: bool, grants: &[u32]) -> Option<Error> {
     let mut arena = TermArena::new();
     let sent = certificate(&mut arena, i, sent_empty);
     let actual = ProofTerm::Mathematical {
@@ -48,36 +48,37 @@ fn check(i: u32, sent_empty: bool, wanted_empty: bool, grants: &[u32]) -> Result
         &grants.iter().copied().collect(),
         &mut Budget::default(),
     )
+    .err()
 }
 
 fn main() {
-    check(0, true, true, &[0]).unwrap();
+    assert!(rejection(0, true, true, &[0]).is_none());
     assert!(
-        matches!(check(0, true, true, &[3]), Err(Error::UngrantedAssumptions(g)) if g == BTreeSet::from([0]))
+        matches!(rejection(0, true, true, &[3]), Some(Error::UngrantedAssumptions(g)) if g == BTreeSet::from([0]))
     );
-    check(1, false, false, &[]).unwrap();
+    assert!(rejection(1, false, false, &[]).is_none());
     assert!(matches!(
-        check(1, true, true, &[1]),
-        Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+        rejection(1, true, true, &[1]),
+        Some(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     assert!(matches!(
-        check(2, false, false, &[2]),
-        Err(Error::Kernel(CoreError::DeclarationArityMismatch {
+        rejection(2, false, false, &[2]),
+        Some(Error::Kernel(CoreError::DeclarationArityMismatch {
             declaration: 2,
             expected: 2,
             supplied: 0,
         }))
     ));
     assert!(matches!(
-        check(4, false, false, &[]),
-        Err(Error::Kernel(CoreError::UnknownDeclaration {
+        rejection(4, false, false, &[]),
+        Some(Error::Kernel(CoreError::UnknownDeclaration {
             declaration: 4,
             signature_len: 4,
         }))
     ));
     assert!(matches!(
-        check(0, true, false, &[0]),
-        Err(Error::KernelCarrierMismatch)
+        rejection(0, true, false, &[0]),
+        Some(Error::KernelCarrierMismatch)
     ));
     println!("Named atomic witnesses: seven receiver decisions matched.");
 }
