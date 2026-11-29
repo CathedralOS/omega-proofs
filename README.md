@@ -132,6 +132,8 @@ the tail. Omega refuses this case if the hypothesis is removed or if the
 second argument to append is changed to the original list. Lean checks that
 the latter claim fails for a singleton. [Lean proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L612-L616)
 
+**Boolean observations of a sum.** The two constructor tests distinguish left and right payloads at independent universes. Swapping a sum exchanges the tests. Omega checks both swap branches and refuses the reversed Boolean claims. [Lean theorems](lean/SumObservers.lean) · [Omega proofs](proofs/Sum/is_laws.omg)
+
 **Associativity of concatenation.** Omega proves the law by induction on the
 first list, with all three lists and their element type left arbitrary. The
 empty case follows from the definition of append. The nonempty case uses the

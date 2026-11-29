@@ -279,6 +279,28 @@ def sum_ports():
               case_parameters="A, B, C, D, E, F")
 
 
+def sum_observer_ports():
+    for side, other in (("left", "right"), ("right", "left")):
+        for case, var in (("inl", "a"), ("inr", "b"), ("swap", "s")):
+            name = f"is_{side}_{case}"
+            if case == "swap":
+                observed = f"|obs|::is_{side}::<B, A>(|sum|::swap::<A, B>(s))"
+                expected = f"|obs|::is_{other}::<A, B>(s)"
+                wrong = f"|obs|::is_{side}::<A, B>(s)"
+            else:
+                observed = f"|obs|::is_{side}::<A, B>(|sum|::{case}::<A, B>({var}))"
+                expected, wrong = (("true", "false") if (side == "left") == (case == "inl")
+                                   else ("false", "true"))
+            controls = [NegativeControl(f"{observed}, {expected}", f"{observed}, {wrong}",
+                                        (f"cannot prove ensures contract for `{name}`",
+                                         "no available equality proves the stated Identity"))]
+            if case == "swap":
+                controls.extend(missing_sum_cases(name, "A, B"))
+            yield Port(f"Sum.is{side.title()}_{case}", "SumObservers", f"SumObservers.{side}{case.title()}",
+                       controls, source_directory="Sum", source_name="is_laws.omg",
+                       source_dependencies=("observations.omg", "operations.omg"), replay=False)
+
+
 def sum_getter_ports():
     for side, opposite, output, other, level, other_level in [
         ("left", "right", "A", "B", "u", "v"), ("right", "left", "B", "A", "v", "u"),
@@ -1104,6 +1126,7 @@ PORTS = (
     *option_consumer_ports(),
     *sum_ports(),
     *sum_getter_ports(),
+    *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
     *product_projection_ports(),

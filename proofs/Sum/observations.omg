@@ -14,6 +14,18 @@ public let get_right<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, 
         |sum|::Sum::Inr { value } -> |opt|::Optional::Some { value: value }
     };
 
+public let is_left<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): bool =
+    match s {
+        |sum|::Sum::Inl { value } -> true,
+        |sum|::Sum::Inr { value } -> false
+    };
+
+public let is_right<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: |sum|::Sum<A, B>): bool =
+    match s {
+        |sum|::Sum::Inl { value } -> false,
+        |sum|::Sum::Inr { value } -> true
+    };
+
 public let some<u: |proof|::Level, A: |proof|::Type<u>>(a: A): |opt|::Optional<A> = |opt|::Optional::Some { value: a };
 
 public let none<u: |proof|::Level, A: |proof|::Type<u>>(): |opt|::Optional<A> = |opt|::Optional::None;
