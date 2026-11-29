@@ -2,11 +2,15 @@
 
 This repository checks ports of upstream Lean theorems with a pinned Omega
 compiler. Each port pairs a valid theorem with a small source change that Omega
-must refuse. For four ports, a separate receiver also checks the proof saved in
+must refuse. For five ports, a separate receiver also checks the proof saved in
 Psi, Omega's portable program format.
 
 | Lean reference | Statement checked in Omega | Saved Psi proof |
 | --- | --- | --- |
+| [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
+| [List.length_append on Bool](lean/ListLengthAppend.lean) | [The length of two concatenated Boolean lists equals the sum of their lengths](proofs/List.length_append.Bool/law.omg) | Omega checks the induction during compilation |
+| [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
+| [Nat.mul_assoc](lean/NatMultiplication.lean) | [Regrouping three natural-number factors preserves the product](proofs/Nat.multiplication/law.omg) | Omega checks the induction and its use of distributivity during compilation |
 | [UInt64.le_trans](lean/UInt64LeTrans.lean) | [If x ≤ y and y ≤ z, then x ≤ z for unsigned 64-bit integers](proofs/UInt64.le_trans/law.omg) | Replayed with both premises and five integer-theory assumptions |
 | [Nat.add_comm](lean/NatAddComm.lean) | [Swapping the operands of addition preserves the sum for all natural numbers](proofs/Nat.add_comm/law.omg) | Omega checks the induction during compilation |
 | [Bool.and_comm](lean/BoolAndComm.lean) | [Swapping two Boolean operands preserves AND](proofs/Bool.and_comm/law.omg) | Replayed |
@@ -33,6 +37,23 @@ and applicable Psi files and replay logs under a fresh `.out/verification-*/`
 directory. Each theorem's negative test runs on a separate copy of its source.
 
 ## What the tests distinguish
+
+**Equality symmetry.** The Boolean source reverses the two sides of the
+assumed equality. Psi stores both orders as the same equality. The receiver
+checks its two endpoints and its premise, then asks the kernel to check the
+saved proof against disequality. The kernel rejects it. [Lean equality symmetry](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L372-L373)
+
+**Length after concatenation.** Both input lists can have any finite length.
+Adding one to the claimed result fails on the empty-list case. Deleting the
+recursive proof call fails on the nonempty case. The port also checks what
+happens when each case loses the arithmetic lemma it needs. [Lean list length proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L622-L625)
+
+**Multiplication of natural numbers.** The associativity proof uses the
+distributive law in its successor case. Removing that citation makes Omega
+reject associativity at the successor case even though the distributive law
+itself still checks. Changing the distributive law to the false claim
+`a * (b + c) = a * b + c` makes Omega reject both the changed theorem and
+the proof that depends on it. [Lean multiplication proofs](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/Nat/Basic.lean#L224-L242)
 
 **Integer order.** Removing either premise, reversing the conclusion or
 changing it to a strict inequality makes Omega refuse the theorem. The

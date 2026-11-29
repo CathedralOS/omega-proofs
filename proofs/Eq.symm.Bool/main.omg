@@ -1,0 +1,15 @@
+use law.omg as law;
+data Symmetry = machine(x: bool, y: bool)
+    requires x == y
+    ensures y == x;
+
+machine use_law<Law: Symmetry>(x: bool, y: bool)
+requires x == y
+ensures y == x
+{
+    Law(x, y);
+}
+machine main() {
+    use_law::<|law|::eq_symm>(false, false);
+    use_law::<|law|::eq_symm>(true, true);
+}

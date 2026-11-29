@@ -7,6 +7,7 @@ use crate::Result;
 pub(crate) enum Port {
     AndComm,
     AndAssoc,
+    EqSymm,
     EqTrans,
     UInt64LeTrans,
 }
@@ -23,6 +24,7 @@ impl Port {
         match id {
             "Bool.and_comm" => Ok(Self::AndComm),
             "Bool.and_assoc" => Ok(Self::AndAssoc),
+            "Eq.symm.Bool" => Ok(Self::EqSymm),
             "Eq.trans.Bool" => Ok(Self::EqTrans),
             "UInt64.le_trans" => Ok(Self::UInt64LeTrans),
             _ => Err(format!("unknown theorem {id:?}").into()),
@@ -33,6 +35,7 @@ impl Port {
         match self {
             Self::AndComm => "Bool.and_comm",
             Self::AndAssoc => "Bool.and_assoc",
+            Self::EqSymm => "Eq.symm.Bool",
             Self::EqTrans => "Eq.trans.Bool",
             Self::UInt64LeTrans => "UInt64.le_trans",
         }
@@ -41,14 +44,14 @@ impl Port {
     pub(crate) fn negative(self) -> &'static str {
         match self {
             Self::AndComm | Self::AndAssoc => "the OR goal",
-            Self::EqTrans => "the disequality goal",
+            Self::EqSymm | Self::EqTrans => "the disequality goal",
             Self::UInt64LeTrans => "the reversed-order goal",
         }
     }
 
     pub(crate) fn contract(self) -> Result<Contract> {
         let arity = match self {
-            Self::AndComm => 2,
+            Self::AndComm | Self::EqSymm => 2,
             Self::AndAssoc | Self::EqTrans | Self::UInt64LeTrans => 3,
         };
         let ty = match self {
@@ -76,6 +79,15 @@ impl Port {
                     le(x, z),
                     le(z, x),
                 )
+            }
+            Self::EqSymm => {
+                let [x, y] = values.as_slice() else {
+                    unreachable!()
+                };
+                let premise = equal(x.clone(), y.clone())?;
+                let goal = equal(y.clone(), x.clone())?;
+                let false_goal = implies(goal.clone(), Proposition::Falsehood);
+                (vec![premise], goal, false_goal)
             }
             Self::EqTrans => {
                 let [x, y, z] = values.as_slice() else {
@@ -148,6 +160,12 @@ impl Port {
                     && premises.iter().any(|p| le(p, x, y))
                     && premises.iter().any(|p| le(p, y, z))
                     && le(goal, x, z)
+            }
+            Self::EqSymm => {
+                let ([x, y], [premise]) = (vals.as_slice(), premises) else {
+                    return false;
+                };
+                equates(premise, x, y) && equates(goal, y, x)
             }
             Self::EqTrans => {
                 let [x, y, z] = vals.as_slice() else {

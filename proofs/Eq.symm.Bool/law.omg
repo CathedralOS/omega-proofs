@@ -1,0 +1,3 @@
+public machine eq_symm(x: bool, y: bool)
+requires x == y
+ensures y == x {}

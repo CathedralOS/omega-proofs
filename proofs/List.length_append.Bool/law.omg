@@ -1,0 +1,79 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+// Lean's Nat.add recurses on its second argument.
+machine add(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> (a),
+        Nat::Succ { prev } -> Nat::Succ { prev: add(a, prev) }
+    }
+}
+
+machine zero_add(b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Zero, b), b)
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(prev)
+    }
+    machine done() {}
+    machine step(prev: Nat) { zero_add(prev); }
+}
+
+machine succ_add(a: Nat, b: Nat)
+terminates by b
+ensures |proof|::Identity::<Nat>(add(Nat::Succ { prev: a }, b), Nat::Succ { prev: add(a, b) })
+{
+    transition b {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> step(a, prev)
+    }
+    machine done() {}
+    machine step(a: Nat, prev: Nat) { succ_add(a, prev); }
+}
+
+// The element type is Bool. List and Nat both allow arbitrary finite depth.
+public data List {
+    case Nil;
+    case Cons(head: bool, tail: List);
+}
+
+machine append(xs: List, ys: List) -> List
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append(tail, ys) }
+    }
+}
+
+machine length(xs: List) -> Nat
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (Nat::Zero),
+        List::Cons { head, tail } -> Nat::Succ { prev: length(tail) }
+    }
+}
+
+public machine length_append(xs: List, ys: List)
+terminates by xs
+ensures |proof|::Identity::<Nat>(length(append(xs, ys)), add(length(xs), length(ys)))
+{
+    transition xs {
+        List::Nil -> base(ys),
+        List::Cons { head, tail } -> step(tail, ys)
+    }
+    machine base(ys: List) { zero_add(length(ys)); }
+    machine step(tail: List, ys: List) {
+        length_append(tail, ys);
+        succ_add(length(tail), length(ys));
+    }
+}

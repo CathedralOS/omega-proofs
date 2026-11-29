@@ -1,0 +1,66 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Nat {
+    case Zero;
+    case Succ(prev: Nat);
+}
+
+machine add(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> (a),
+        Nat::Succ { prev } -> Nat::Succ { prev: add(a, prev) }
+    }
+}
+
+machine mul(a: Nat, b: Nat) -> Nat
+terminates by b
+{
+    transition b {
+        Nat::Zero -> Nat::Zero,
+        Nat::Succ { prev } -> (add(mul(a, prev), a))
+    }
+}
+
+machine add_assoc(a: Nat, b: Nat, c: Nat)
+terminates by c
+ensures |proof|::Identity::<Nat>(add(add(a, b), c), add(a, add(b, c)))
+{
+    transition c {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(a, b, prev)
+    }
+    machine base() {}
+    machine step(a: Nat, b: Nat, prev: Nat) { add_assoc(a, b, prev); }
+}
+
+public machine mul_add(a: Nat, b: Nat, c: Nat)
+terminates by c
+ensures |proof|::Identity::<Nat>(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))
+{
+    transition c {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(a, b, prev)
+    }
+    machine base() {}
+    machine step(a: Nat, b: Nat, prev: Nat) {
+        mul_add(a, b, prev);
+        add_assoc(mul(a, b), mul(a, prev), a);
+    }
+}
+
+public machine mul_assoc(a: Nat, b: Nat, c: Nat)
+terminates by c
+ensures |proof|::Identity::<Nat>(mul(mul(a, b), c), mul(a, mul(b, c)))
+{
+    transition c {
+        Nat::Zero -> base(),
+        Nat::Succ { prev } -> step(a, b, prev)
+    }
+    machine base() {}
+    machine step(a: Nat, b: Nat, prev: Nat) {
+        mul_assoc(a, b, prev);
+        mul_add(a, mul(b, prev), b);
+    }
+}

@@ -31,9 +31,75 @@ class Port:
     source_name: str = "law.omg"
     axiom_dependencies: tuple[str, ...] = ()
     replay: bool = True
+    source_directory: str = ""
 
 
 PORTS = (
+    Port(
+        "Eq.symm.Bool", "EqSymm", "eqSymmBool",
+        [
+            NegativeControl("ensures y == x", "ensures y != x", (
+                "cannot prove ensures contract for exit from eq_symm", "y != x",
+            )),
+            NegativeControl("requires x == y", "", (
+                "cannot prove ensures contract for exit from eq_symm", "y == x",
+            )),
+        ],
+    ),
+    Port(
+        "List.length_append.Bool", "ListLengthAppend", "listLengthAppendBool",
+        [
+            NegativeControl(
+                "add(length(xs), length(ys)))", "Nat::Succ { prev: add(length(xs), length(ys)) })",
+                ("cannot prove ensures contract for `length_append` in the case `List::Nil`",),
+            ),
+            NegativeControl("zero_add(length(ys));", "", (
+                "cannot prove ensures contract for `length_append` in the case `List::Nil`",
+            )),
+            NegativeControl("length_append(tail, ys);", "", (
+                "cannot prove ensures contract for `length_append` in the case `List::Cons`",
+            )),
+            NegativeControl("succ_add(length(tail), length(ys));", "", (
+                "cannot prove ensures contract for `length_append` in the case `List::Cons`",
+            )),
+        ],
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
+    Port(
+        "Nat.mul_add", "NatMultiplication", "natMulAdd",
+        [
+            NegativeControl("add(mul(a, b), mul(a, c))", "add(mul(a, b), c)", (
+                "cannot prove ensures contract for `mul_add` in the case `Nat::Succ`",
+                "cannot prove ensures contract for `mul_assoc` in the case `Nat::Succ`",
+            )),
+            NegativeControl("mul_add(a, b, prev);", "", (
+                "cannot prove ensures contract for `mul_add` in the case `Nat::Succ`",
+            )),
+            NegativeControl("add_assoc(mul(a, b), mul(a, prev), a);", "", (
+                "cannot prove ensures contract for `mul_add` in the case `Nat::Succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication",
+        replay=False,
+    ),
+    Port(
+        "Nat.mul_assoc", "NatMultiplication", "natMulAssoc",
+        [
+            NegativeControl("mul(a, mul(b, c))", "mul(a, b)", (
+                "cannot prove ensures contract for `mul_assoc` in the case `Nat::Zero`",
+            )),
+            NegativeControl("mul_assoc(a, b, prev);", "", (
+                "cannot prove ensures contract for `mul_assoc` in the case `Nat::Succ`",
+            )),
+            NegativeControl("mul_add(a, mul(b, prev), b);", "", (
+                "cannot prove ensures contract for `mul_assoc` in the case `Nat::Succ`",
+            )),
+        ],
+        source_directory="Nat.multiplication",
+        axiom_dependencies=("propext",),
+        replay=False,
+    ),
     Port(
         "UInt64.le_trans", "UInt64LeTrans", "uint64LeTrans",
         [
@@ -194,7 +260,7 @@ def prepare_compiler():
 
 
 def verify_port(port, lean, version, omega, out):
-    source = ROOT / "proofs" / port.name / port.source_name
+    source = ROOT / "proofs" / (port.source_directory or port.name) / port.source_name
     lean_report = run([lean, ROOT / "lean" / f"{port.lean_file}.lean"])
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
     dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
