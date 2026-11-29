@@ -170,6 +170,45 @@ def check(lean, compiler, out, modules):
         "Reads read k x → Reads read k x",
         "named_result",
     )
+    paths = check_module(
+        run,
+        "RuntimeGrantPaths",
+        {
+            **dict.fromkeys(
+                (
+                    ns + name
+                    for name in (
+                        "physical_edges",
+                        "physical_opaque",
+                        "lift_key_path",
+                        "lower_dense_path",
+                        "key_declaration_paths",
+                        "key_report_iff",
+                        "authorized_key_result",
+                    )
+                ),
+                usual,
+            ),
+            ns + "completed_physical_report": ("propext", "Quot.sound"),
+        },
+        CACHE,
+    )
+    reject_in_theorem(
+        run,
+        paths,
+        "LosePathDeclarationIdentity",
+        "roots (.declaration i) := by",
+        "roots (.declaration (i + 1)) := by",
+        "key_declaration_paths",
+    )
+    reject_in_theorem(
+        run,
+        paths,
+        "ForgetRequestedTypeKey",
+        "heapRoots [] q.term ids[e.val]",
+        "heapRoots [] q.term q.term",
+        "authorized_key_result",
+    )
     application_map.check(run)
     app = check_module(
         run,
