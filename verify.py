@@ -726,6 +726,10 @@ def fixed_width_comparison_ports():
         ("lt_of_lt_of_le", "xyz", ("x < y", "y <= z"), "x < z", "z < x"),
         ("lt_of_le_of_ne", "xy", ("x <= y", "x != y"), "x < y", "y < x"),
         ("le_total", "xy", (), "x <= y || y <= x", "x < y || y < x"),
+        ("lt_or_lt_of_ne", "xy", ("x != y",), "x < y || y < x", "x < y || x == y"),
+        ("lt_or_le", "xy", (), "x < y || y <= x", "x < y || y < x"),
+        ("le_or_lt", "xy", (), "x <= y || y < x", "x < y || y < x"),
+        ("lt_or_eq_of_le", "xy", ("x <= y",), "x < y || x == y", "x < y || y < x"),
     )
     def lean_relation(clause):
         if clause.startswith("!(") and clause.endswith(")"):
@@ -755,12 +759,16 @@ def fixed_width_comparison_ports():
                 axioms = ("propext",)
                 if prefix == "UInt" and name == "le_antisymm":
                     axioms = ()
-                elif prefix == "Int" and name in ("ne_of_lt", "le_antisymm", "lt_of_le_of_ne"):
+                elif name in ("lt_or_le", "le_or_lt") or (
+                    prefix == "Int" and name in ("ne_of_lt", "le_antisymm", "lt_of_le_of_ne", "lt_or_lt_of_ne")
+                ):
                     axioms = ("propext", "Quot.sound")
+                elif prefix == "Int" and name == "lt_or_eq_of_le":
+                    axioms = ("propext", "Classical.choice", "Quot.sound")
                 carrier = f"{prefix}{width}"
                 declaration = f"{carrier}.{name}"
                 binders = " ".join(variables) + f" : {carrier}"
-                binders = f"({binders})" if name in ("le_refl", "le_total") else f"{{{binders}}}"
+                binders = f"({binders})" if name in ("le_refl", "le_total", "lt_or_le", "le_or_lt") else f"{{{binders}}}"
                 lean_type = f"∀ {binders}, " + " → ".join(lean_relation(clause) for clause in (*premises, goal))
                 yield Port(declaration, "FixedWidthOrder", declaration, controls, source_directory="FixedWidth.order",
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
