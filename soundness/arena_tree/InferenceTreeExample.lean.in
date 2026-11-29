@@ -24,40 +24,6 @@ private def calls : Omega.DriverFlow.PiProgram.Calls (Root.ComparisonState Unit)
   sort := fun _ _ _ _ _ _ => False
   insert := fun _ _ _ _ => False
 private abbrev st : Root.ComparisonState Unit := some (0,())
-private abbrev q : Omega.DriverFlow.Application.Operands Key := ⟨@@TREE_A@@,@@TREE_A@@,@@TREE_VAR@@,@@TREE_A@@⟩
-
-private def appReturn : ApplicationReturn reader v pre ds [a] q @@TREE_PI@@ @@TREE_S@@ @@TREE_A@@ where
-  State := Unit
-  Levels := Nat
-  ops := ops
-  primitives := prim
-  budget := 0
-  initial := ()
-  head := @@TREE_PI@@
-  remaining := 0
-  last := ()
-  exposed := by decide
-  product := rfl
-  domainBudget := 1
-  beforeDomain := ()
-  domainHead := @@TREE_U0@@
-  domainLeft := 0
-  afterDomain := ()
-  domainLevel := 0
-  exposedDomain := by decide
-  domainRow := rfl
-  insertSort := fun l s => if l = 0 then some (@@TREE_CARRIER@@,s) else none
-  carrier := @@TREE_CARRIER@@
-  afterInsert := ()
-  allocated := rfl
-  insertedRow := rfl
-  sort := sort
-  calls := calls
-  depth := 1
-  finish := st
-  comparedTypes := ⟨@@TREE_CARRIER_TYPE@@,st,0,(),0,(),.complete true,⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,rfl⟩
-  substituted := BetaReadback.Event.at_session (B:=.const 1) (x:=.var 0) (by decide)
-
 private theorem annotation (hs) : obs hs @@TREE_A@@ @@TREE_S@@ :=
   .name (ordinal:=1) (e:=pre[1]) rfl rfl
 
@@ -65,8 +31,63 @@ private theorem variableResult : obs [a] @@TREE_VAR@@ @@TREE_A@@ :=
   .var x a (n:=0) (stored:=@@TREE_A@@) rfl (by decide) rfl
     ⟨reader,reader,.const 1,fun _ _ ok => ok,fun _ _ ok => ok,by decide⟩
 
+private def applicationCalls : Application.Calls Unit where
+  infer s h :=
+    if h = @@TREE_F@@ then some (@@TREE_PI@@,s)
+    else if h = @@TREE_VAR@@ then some (@@TREE_A@@,s)
+    else if h = @@TREE_A@@ then some (@@TREE_S@@,s) else none
+  insert l s := if l = 0 then some (@@TREE_CARRIER@@,s) else none
+  compare s x d c :=
+    if s = (0,()) ∧ x = @@TREE_A@@ ∧ d = @@TREE_A@@ ∧ c = @@TREE_CARRIER@@ then some (true,s) else none
+  replace B arg s := if B = @@TREE_A@@ ∧ arg = @@TREE_VAR@@ then some (@@TREE_A@@,s) else none
+
+private def contracts : Application.Contracts reader v pre ds [a] ops applicationCalls where
+  primitives := prim
+  Levels := Nat
+  sortCall := sort
+  compared := calls
+  infer s h k out ok := by
+    dsimp [applicationCalls] at ok
+    split at ok
+    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
+      subst h
+      exact .name (ordinal:=2) (e:=pre[2]) rfl rfl
+    split at ok
+    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
+      subst h
+      exact variableResult
+    split at ok
+    · obtain ⟨rfl,rfl⟩ := Option.some.inj ok
+      subst h
+      exact annotation [a]
+    contradiction
+  insert l _ k _ ok := by
+    dsimp [applicationCalls] at ok
+    split at ok
+    · subst l
+      cases ok
+      rfl
+    contradiction
+  compare s x d c out ok := by
+    dsimp [applicationCalls] at ok
+    split at ok
+    · rename_i hit
+      obtain ⟨rfl,rfl,rfl,rfl⟩ := hit
+      cases ok
+      exact ⟨1,@@TREE_CARRIER_TYPE@@,st,0,(),0,(),.complete true,⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,rfl⟩
+    contradiction
+  replace B arg s k out ok := by
+    dsimp [applicationCalls] at ok
+    split at ok
+    · rename_i hit
+      obtain ⟨rfl,rfl⟩ := hit
+      cases ok
+      exact BetaReadback.Event.at_session (B:=.const 1) (x:=.var 0) (by decide)
+    contradiction
+
 private theorem application : obs [a] @@TREE_APP@@ @@TREE_A@@ :=
-  .apply q rfl (.name (ordinal:=2) (e:=pre[2]) rfl rfl) variableResult (annotation [a]) appReturn
+  Application.observed contracts (by decide :
+    Application.runAt reader ids pre ops applicationCalls (1,()) @@TREE_APP@@ = some (.returned @@TREE_A@@,(0,())))
 
 private def domainSort : PhysicalBinderWrites.SortReturn reader ids pre @@TREE_S@@ 0 :=
   ⟨Unit,ops,prim,1,(),@@TREE_U0@@,0,(),by decide,rfl⟩

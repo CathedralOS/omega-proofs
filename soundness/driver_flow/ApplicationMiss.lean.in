@@ -1,0 +1,23 @@
+namespace Omega.DriverFlow.ApplicationMiss
+
+inductive Outcome (H : Type)
+  | returned (result : H)
+  | notFunction (callee inferredHead : H)
+  | pairCheck (pair domain codomain : H)
+  | mismatch (expected actual : H)
+deriving DecidableEq, Repr
+
+structure Operations (S H : Type) where
+  infer : S → H → Option (H × S)
+  head : S → H → Option (H × S)
+  product : H → Option (Option (H × H))
+  pair : H → Option Bool
+  sort : S → H → H → Option (Nat × S)
+  insert : S → Nat → Option (H × S)
+  compare : S → H → H → H → Option (Bool × S)
+  replace : S → H → H → Option (H × S)
+
+def run (ops : Operations S H) (state : S) (function argument : H) : Option (Outcome H × S) :=
+-- COMPILED
+
+end Omega.DriverFlow.ApplicationMiss

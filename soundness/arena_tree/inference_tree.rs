@@ -76,6 +76,23 @@ pub(super) fn run() {
         arena.get(pi_result),
         Term::Sort(Sort::Type(Level::Constant(0)))
     ));
+    let unbound = arena.insert(Term::Variable(99));
+    let bad_callee = arena.insert(Term::Apply {
+        function: a,
+        argument: unbound,
+    });
+    assert!(matches!(
+        infer_type(&mut arena, &inside, bad_callee, &mut Budget::default()),
+        Err(CoreError::NotAFunction {function,actual_type}) if function == a && actual_type == u0
+    ));
+    let bad_argument = arena.insert(Term::Apply {
+        function: f,
+        argument: f,
+    });
+    assert!(matches!(
+        infer_type(&mut arena, &inside, bad_argument, &mut Budget::default()),
+        Err(CoreError::ArgumentTypeMismatch {expected,actual}) if expected == a && actual == function_type
+    ));
     println!("physical case inferenceTree");
     let mut seen = Vec::new();
     for h in [

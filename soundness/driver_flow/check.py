@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from soundness.driver_flow import compare_heads, head_program, pi_comparison, strict_public
+from soundness.driver_flow import application_miss, compare_heads, head_program, pi_comparison, strict_public
 from soundness.driver_flow.application_values import check_application
 from soundness.driver_flow.cache import check_cache
 from soundness.driver_flow.certify import lean_rules, rules
@@ -191,6 +191,7 @@ def check_mir(lean, out, typing, term, mir):
     report["application_operands"] = check_application(
         lean, out, s, body, typing, term, run_lean, change_block
     )
+    report["application_miss"] = application_miss.check(lean, out, s, body, typing, term, run_lean, change_block)
     report["inference_handles"] = check_values(
         lean, out, s, body, typing, term, mir, run_lean, change_block
     )
