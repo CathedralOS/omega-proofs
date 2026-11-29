@@ -267,7 +267,7 @@ spec fn checked_indices(c:&Certificate,m:Map<H,u32>,hs:Seq<Handle>)->bool {
 spec fn checked_table(nodes:&Vec<u8>,arena:&Arena,m:&IndexTable,count:u32,c:&Certificate,
     hs:Seq<Handle>,positions:Seq<int>)->bool {
     &&& hs.len()==count && table_bytes(arena,hs,positions,nodes@,0,nodes.len() as int)
-    &&& nodes.len()<=usize::MAX-18 && all_known(arena)
+    &&& all_known(arena)
     &&& forall|i:int| 0<=i<hs.len() ==> #[trigger] known(arena,hs[i])
     &&& c.signature.len()<=u32::MAX && c.context.len()<=u32::MAX
     &&& obeys_key_model::<H>() && hash_map_inv(m) && checked_indices(c,m@,hs)

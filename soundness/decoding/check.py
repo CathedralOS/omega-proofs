@@ -399,9 +399,12 @@ def check(verus, compiler, out, base):
 
     from soundness.decoding.writer_rows import check as check_writer
 
+    from soundness.decoding.general_writer import check as check_general_writer
+
     check_writer(verus, compiler, out / "writer", complete)
 
     check_for_written_rows(verus, compiler, out / "read-written", complete)
+    check_general_writer(verus, compiler, out / "general-writer", complete)
 
 
 if __name__ == "__main__":

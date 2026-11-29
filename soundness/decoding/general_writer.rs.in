@@ -1,0 +1,30 @@
+fn encode_general_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u8>,CodecError>)
+    requires fields_in(c,syntax_set(&a.terms)),a.terms.items.len()<=u32::MAX,
+        u32::MAX as int+2<=usize::MAX,
+        obeys_key_model::<H>(),obeys_key_model::<Vec<u8>>(),vstd::laws_eq::obeys_deep_eq::<Vec<u8>>(),
+    ensures r matches Ok(b) ==> {
+        &&& physical_statement(b@)==Some(parsed_judgment(DecodedCertificate{arena:*a,certificate:*c}))
+        &&& exists|d:DecodedCertificate| #[trigger] read_certificate_bytes(d,b@,b.len() as int)
+    },
+{
+    let s=construct_term_table(a,c)?;
+    // The wire writer checks these two counts before writing their sequences.
+    // The projection combines the checks because it publishes no partial bytes.
+    if c.signature.len()>u32::MAX as usize || c.context.len()>u32::MAX as usize {
+        return Err(CodecError{});
+    }
+    let ghost plan=(s.owners@,s.rows@,s.bounds@);
+    proof {
+        assert forall|i:int| 0<=i<s.count implies #[trigger] plan_slot(s.nodes@,plan,i) by {
+            assert(slot_ok(&a.terms,s.nodes@,s.owners@,s.rows@,s.bounds@,i));
+        }
+        assert forall|i:int| 0<=i<s.count implies #[trigger] owner_term_agrees(&a.terms,plan,i) by {
+            assert(slot_ok(&a.terms,s.nodes@,s.owners@,s.rows@,s.bounds@,i));
+        }
+        assert forall|h:H| s.by_handle@.contains_key(h) implies
+            #[trigger] owner_key_agrees(&a.terms,s.by_handle@,plan.0,h) by {
+            assert(mapped_tree(&a.terms,s.by_handle@,s.owners@,h));
+        }
+    }
+    Ok(write_from_owner_rows(&s.nodes,a,c,&s.by_handle,s.count,Ghost(plan)))
+}
