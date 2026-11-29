@@ -13,6 +13,7 @@ checker itself and records the remaining proof obligations. Run it with
 | --- | --- | --- |
 | [Eq.symm](lean/EqSymm.lean) | [Identity is symmetric for borrowed values of generic type T](proofs/Eq.symm/generic.omg) | Omega checks the generic source. A named citation could not resolve the generic callable type. |
 | [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
+| [List.append_nil](lean/ListAppendNil.lean) | [Appending an empty list on the right preserves the list](proofs/List.append_nil/law.omg) | Omega checks the induction during compilation |
 | [List.append_assoc](lean/ListAppendAssoc.lean) | [Regrouping three finite lists preserves their concatenation for any element type](proofs/List.append_assoc/law.omg) | Omega checks the induction during compilation |
 | [List.length_append](lean/ListLengthAppend.lean) | [The length of two concatenated lists equals the sum of their lengths for any element type](proofs/List.length_append/law.omg) | Omega checks the induction during compilation |
 | [List.length_append on Bool](lean/ListLengthAppend.lean) | [The length of two concatenated Boolean lists equals the sum of their lengths](proofs/List.length_append.Bool/law.omg) | Omega checks the induction during compilation |
@@ -24,6 +25,8 @@ checker itself and records the remaining proof obligations. Run it with
 | [Bool.and_assoc](lean/BoolAndAssoc.lean) | [Regrouping three Boolean operands preserves AND](proofs/Bool.and_assoc/law.omg) | Replayed |
 | [Eq.trans](lean/EqTrans.lean) | [Identity composes on borrowed values of generic type T](proofs/Eq.trans/generic.omg) | Named citation could not resolve the generic callable type |
 | [Eq.trans on Bool](lean/EqTrans.lean) | [From x = y and y = z, derive x = z](proofs/Eq.trans.Bool/law.omg) | Replayed with both premises |
+| [List.length_reverse](lean/ListLengthReverse.lean) | [Reversal preserves the length of a list of any element type](proofs/List.length_reverse/law.omg) | Omega checks the induction during compilation |
+| [List.reverse_append](lean/ListReverseAppend.lean) | [Reversing two concatenated lists gives the reversed second list followed by the reversed first](proofs/List.reverse_append/law.omg) | Omega checks the induction during compilation |
 | [List.reverse_reverse for any element type](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of elements of an arbitrary type](proofs/List.reverse_reverse/law.omg) | Omega checks the proof with its element type left arbitrary during compilation |
 | [List.reverse_reverse on UInt64](lean/ListReverseReverse.lean) | [Reversing twice restores every finite list of u64 values](proofs/List.reverse_reverse.UInt64/law.omg) | Omega checks this law during compilation and publishes its list type |
 | [List.reverse_reverse on Bool and UInt64](lean/ListReverseReverse.lean) | [Two callers use the same generic proof on Boolean and u64 lists](proofs/List.reverse_reverse.instances/law.omg) | Both callers and their guarantees are checked during compilation |
@@ -52,6 +55,11 @@ the generic proof fail. For the Boolean specialization, Psi stores both
 orders as the same equality. The receiver
 checks its two endpoints and its premise, then asks the kernel to check the
 saved proof against disequality. The kernel rejects it. [Lean equality symmetry](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L372-L373)
+
+**Appending an empty list.** The nonempty case uses the induction hypothesis on
+the tail. Omega refuses this case if the hypothesis is removed or if the
+second argument to append is changed to the original list. Lean checks that
+the latter claim fails for a singleton. [Lean proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Basic.lean#L612-L616)
 
 **Associativity of concatenation.** Omega proves the law by induction on the
 first list, with all three lists and their element type left arbitrary. The
@@ -105,6 +113,15 @@ receiver reconstructs the exact two equality premises and their endpoints.
 Changing the conclusion to `x ≠ z` keeps both premises and makes the saved
 proof fail kernel type checking. The Lean and Omega checks of the Boolean
 proof report zero axioms. [Lean transitivity](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L388-L389)
+
+**Length and order under reversal.** Moving the head of a list into the
+accumulator preserves their combined length. Omega checks that invariant
+for arbitrary lists, then uses it with an empty accumulator to prove that
+reversal preserves length. For concatenation, two helper laws describe how
+reversal processes the two inputs and how it preserves a suffix already in
+the accumulator. Omitting either helper leaves the final equality unproved.
+Reversing both inputs while leaving them in their original order also fails.
+[Lean length proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2431-L2434) · [Lean reverse-append proof](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Data/List/Lemmas.lean#L2540-L2541)
 
 **List reversal.** The Omega port follows Lean's accumulator proof. It proves
 the helper law by induction on the input list, then applies it with an empty
