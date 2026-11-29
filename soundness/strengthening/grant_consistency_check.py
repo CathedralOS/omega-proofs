@@ -81,6 +81,7 @@ def module_runner(lean, out, module_dirs):
             "Framing",
             "OrdinaryWire",
             "GrantComparison",
+            "BinderWorld",
             "ArgumentSynthesis",
         )
         artifact = ["-o", name + ".olean"] if name in compiled else []
@@ -181,6 +182,11 @@ def check_proof(lean, out, module_dirs):
             "Omega.Strengthening.GrantExample.ordinary_check_refuses_eta": ("propext",),
         },
     )
+    binder = check_module(run, "BinderWorld", {"Omega.Consistency.BinderWorld.ordinary_engine": usual})
+    reject_in_theorem(
+        run, binder, "ReturnSubjectAsItsType", "Inferred u Γ t T :=",
+        "Inferred u Γ t t :=", "ordinary_engine",
+    )
     namespace = "Omega.Strengthening.ArgumentSynthesis."
     synthesis = check_module(
         run, "ArgumentSynthesis",
@@ -199,6 +205,12 @@ def check_proof(lean, out, module_dirs):
         {
             namespace + "Example.equal_universes_do_not_imply_membership": usual,
             namespace + "Example.level_representations": usual,
+            namespace + "Example.eta_beneath_eta_annotation": usual,
+            namespace + "Example.lambda_with_eta_body": usual,
+            namespace + "Example.lambda_over_eta_annotation": usual,
+            namespace + "Example.pi_over_eta_annotation": usual,
+            namespace + "Example.no_ordinary_formation": ("propext", "Quot.sound"),
+            namespace + "Example.no_ordinary_binder_context": ("propext", "Quot.sound"),
             namespace + "Example.nested_typed": usual,
             namespace + "Example.different_function_refused": usual,
             namespace + "Example.ordinary_inference_stops": ("propext",),
@@ -227,6 +239,7 @@ def check(lean, compiler, out, module_dirs):
         "Universal grants: both literal levels matched all receiver decisions.",
         "Granted type families: both eta directions and both controls matched.",
         "Nested applications: both eta conversions passed and the distinct function failed at its argument.",
+        "Binder annotations: the eta-indexed type passed and the wrong argument was refused.",
     }
     if not expected.issubset(report.splitlines()):
         raise RuntimeError(report)
