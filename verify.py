@@ -34,7 +34,7 @@ class Port:
     replay: bool = True
     source_directory: str = ""
     mathlib_module: str = ""
-    compiled_bool_equation: bool = False
+    compiled_boolean_form: str = ""
     source_dependencies: tuple[str, ...] = ()
 
 
@@ -42,7 +42,7 @@ def boolean_parameters(arity):
     return ", ".join(f"b{i}: bool" for i in range(arity))
 
 
-def boolean_equation_ports():
+def boolean_ports():
     names_by_arity = (
         (0, "not_false not_true"),
         (1, "and_false and_not_self and_self and_true false_and false_or not_and_self not_not "
@@ -86,21 +86,53 @@ def boolean_equation_ports():
                     axioms = ()
                 yield Port(
                     f"Bool.{name}", "BoolConnectives", name, controls, source_directory="Bool.connectives",
-                    source_name=source, compiled_bool_equation=True, replay=False,
+                    source_name=source, compiled_boolean_form="equation", replay=False,
                     axiom_dependencies=axioms,
                 )
 
+    for form, names in (
+        ("implications", "and_not_eq_right_iff_and eq_and_not_self eq_not_self_and eq_not_self_or "
+                         "eq_or_not_self eq_or_self not_and_eq_left_iff_and not_or_eq_left_iff_and "
+                         "or_eq_right_iff_imp or_not_eq_right_iff_and"),
+        ("contrapositive", "and_or_inj_left_iff and_or_inj_right_iff"),
+    ):
+        for name in names.split():
+            yield Port(f"Bool.{name}", "BoolConnectives", name, [], source_directory="Bool.connectives",
+                       source_name="implications.omg", compiled_boolean_form=form, replay=False)
 
-def check_boolean_equation(port, report, source):
+
+def check_boolean_statement(port, report, source):
     rows = [json.loads(line) for line in report.splitlines()]
     matches = [row for row in rows if row["name"] == port.name]
     if len(matches) != 1:
-        raise RuntimeError(f"Expected one compiled Lean equation for {port.name}")
+        raise RuntimeError(f"Expected one compiled Lean statement for {port.name}")
     row = matches[0]
+    if tuple(row["axioms"]) != port.axiom_dependencies:
+        raise RuntimeError(f"Lean assumptions differ for {port.name}: {row}")
     parameters = boolean_parameters(row["arity"])
-    header = f"public machine {port.lean_theorem}({parameters})\nensures ({row['left']} == {row['right']})"
-    if source.count(header + "\n{") != 1 or tuple(row["axioms"]) != port.axiom_dependencies:
-        raise RuntimeError(f"Omega statement or assumptions differ from Lean for {port.name}: {row}")
+    left, right = row["left"], row["right"]
+    if port.compiled_boolean_form == "equation":
+        header = f"public machine {port.lean_theorem}({parameters})\nensures ({left} == {right})"
+        if source.count(header + "\n{") != 1:
+            raise RuntimeError(f"Omega statement differs from Lean for {port.name}: {row}")
+        return port.controls
+
+    if port.compiled_boolean_form == "implications":
+        backward = ("backward", right, left)
+    elif port.compiled_boolean_form == "contrapositive":
+        backward = ("backward_contrapositive", f"(!{left})", f"(!{right})")
+    else:
+        raise RuntimeError(f"Unknown Boolean statement form: {port.compiled_boolean_form}")
+    controls = []
+    for direction, premise, conclusion in (("forward", left, right), backward):
+        machine = f"{port.lean_theorem}_{direction}"
+        signature = f"public machine {machine}({parameters})\nrequires {premise}\nensures "
+        header = signature + conclusion
+        if source.count(header + "\n{") != 1:
+            raise RuntimeError(f"Omega {direction} implication differs from Lean for {port.name}: {row}")
+        controls.append(NegativeControl(header, signature + f"(!{conclusion})",
+                                        (f"cannot prove ensures contract for exit from {machine} at statement",)))
+    return controls
 
 
 def natural_product_port(name, lean_theorem, original, false_conclusion, citation, axioms=()):
@@ -139,7 +171,7 @@ def integer_order_ports():
 
 
 PORTS = (
-    *boolean_equation_ports(),
+    *boolean_ports(),
     Port(
         "Eq.symm", "EqSymm", "eqSymm",
         [
@@ -985,8 +1017,9 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
     lean_report = lean_reports[key]
     (out / "lean.log").write_text(f"{version}\n{lean_report}", encoding="utf-8")
     text = source.read_text(encoding="utf-8")
-    if port.compiled_bool_equation:
-        check_boolean_equation(port, lean_report, text)
+    controls = port.controls
+    if port.compiled_boolean_form:
+        controls = check_boolean_statement(port, lean_report, text)
     else:
         dependencies = ("depends on axioms: [" + ", ".join(port.axiom_dependencies) + "]"
                         if port.axiom_dependencies else "does not depend on any axioms")
@@ -999,7 +1032,7 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
 
     report = compiler("--check", source.name)
     (out / "omega-check.log").write_text(report, encoding="utf-8")
-    for index, control in enumerate(port.controls, 1):
+    for index, control in enumerate(controls, 1):
         if text.count(control.original) != 1:
             raise RuntimeError(f"Expected one occurrence of {control.original!r} in {source}.")
         negative = out / f"negative-{index}"
