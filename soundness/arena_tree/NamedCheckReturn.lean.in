@@ -26,19 +26,12 @@ private structure Ordered (es : List ScopeSession.Event) where
 -- heap and budget in both the raw and finite-state executions.
 theorem captured :
     Nonempty (PhysicalCheckReturn.Return rd view pre ds source initial.witness initial.goal entry finish) := by
-  obtain ⟨journal,ran,events,scopes⟩ := NamedCheckDriver.physical_check
-  have closed : RecordedScopes.calls journal.events = [] := by rw [events]; rfl
-  let cap : CheckTranscript.Capture rd view pre ds invocation.ops initial.witness initial.goal := {
-    host := NamedCheckDriver.host
-    log := journal
-    finalTable := tableAt 18
-    writes := NamedCheckDriver.writes
-    steps := ran
-    edges := []
-    scopeReturns := scopes
-    arenaCalls := closed ▸ NamedCheckHistory.evidence (events:=[]) (@compared []) }
+  have scopes : PhysicalScopeReadback.Returns [] [] (PhysicalScopeReadback.requests NamedCheckDriver.result.events) [] := .done
+  obtain ⟨cap, events, _, _, _, _⟩ := SchedulerCapture.of_accepted
+    (read:=rd) (v:=view) (pre:=pre) (ds:=ds) (p:=invocation.ops) NamedCheckDriver.accepted_result scopes
+    (NamedCheckHistory.evidence (events:=[]) (@compared []))
+  have closed : RecordedScopes.calls cap.journal = [] := by rw [events]; rfl
   have parsed : CallNesting.callForest (fun _ => none) cap.journal = some NamedCheckAlignment.forest := by
-    change CallNesting.callForest _ journal.events = _
     rw [events]
     exact NamedCheckAlignment.driver_forest
   have supp : CheckTranscript.Supported cap NamedCheckAlignment.forest records := by

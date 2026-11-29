@@ -130,21 +130,24 @@ def frame_literal(name):
     return f"⟨{json.dumps(name)}, {inp}, .{out}⟩"
 
 
+def rule_literal(row):
+    source, pushed, dest, tag = row
+    if source.startswith("op."):
+        op = source[3:]
+        src = f".op {json.dumps(op)} .{OPS[op]}"
+    else:
+        src = ".frame " + frame_literal(source)
+    frames = ", ".join(frame_literal(f) for f in pushed)
+    point = (
+        f".run {json.dumps(tag)} .{OPS[tag]}"
+        if dest == "run"
+        else ".delivered ." + tag.lower()
+    )
+    return f"⟨{src}, [{frames}], {point}⟩"
+
+
 def lean_rules(rows):
-    lines = []
-    for source, pushed, dest, tag in rows:
-        if source.startswith("op."):
-            op = source[3:]
-            src = f".op {json.dumps(op)} .{OPS[op]}"
-        else:
-            src = ".frame " + frame_literal(source)
-        frames = ", ".join(frame_literal(f) for f in pushed)
-        point = (
-            f".run {json.dumps(tag)} .{OPS[tag]}"
-            if dest == "run"
-            else ".delivered ." + tag.lower()
-        )
-        lines.append(f"  ⟨{src}, [{frames}], {point}⟩")
+    lines = ["  " + rule_literal(row) for row in rows]
     return (
         """import Scheduler
 namespace Omega.DriverFlow.Compiled

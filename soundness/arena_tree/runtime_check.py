@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from soundness.inference_cache import transcript_check
-from soundness.arena_tree import named_check_grant, scope_observer
+from soundness.arena_tree import named_check_grant, scheduler_trace, scope_observer
 from soundness.driver_flow import arena_cache_access
 from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
@@ -16,6 +16,7 @@ from soundness.driver_flow import (
     leaf_cache,
     shared_cache,
     variable_write,
+    paired_routes,
     public_entries,
     signature_check,
     sort_calls,
@@ -559,16 +560,40 @@ def check(lean, compiler, out, modules):
     reject_in_theorem(run, checked, "AuthorizeIgnoringCallerGoal",
         "ids[e.val] middle = (true,finish)", "ids[h.val] middle = (true,finish)", "authorized")
     transcript_check.check(run, compiler, out)
+    handle = "Omega.DriverFlow.ObservedHandleStep."
+    check_module(run, "ObservedHandleStep", {
+        **{handle + name: exact for name in ("single_sound", "single_frames", "advance_sound")},
+        **{handle + "Examples." + name: ("propext",) for name in
+           ("compiled_child_store", "wrong_return_or_pop", "compiled_hit")},
+    }, driver)
+    check_module(run, "ObservedInvocation", {
+        "Omega.DriverFlow.ObservedInvocation." + name: exact for name in
+        ("cut_sound", "cut_cache", "fresh_leaf_segment")
+    }, driver)
+    check_module(run, "ObservedScopeStep", {
+        "Omega.DriverScope.ObservedScopeStep." + name: usual for name in
+        ("advanceRule_sound", "Example.saved_prefix_checked", "Example.guarded_frames_checked")
+    }, driver)
+    check_module(run, "RecordedScheduler", {
+        "Omega.DriverFlow.RecordedScheduler.accepts_sound": usual
+    }, driver)
+    pairs = paired_routes.project(check_schedule, mir)
+    status, log = run("PairedRoutes", paired_routes.render(pairs))
+    if status or "sorryAx" in log:
+        raise RuntimeError(log)
+    check_module(run, "SchedulerCapture", {ns + "SchedulerCapture.of_accepted": usual}, CACHE)
     output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs", "inference_tree.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
     if "lambda certificate: converted the written domain, allocated no Pi during check, refused the wrong body" not in output.splitlines():
         raise RuntimeError(output)
-    example = fixture(output) + "\n" + scope_observer.run(compiler, out, output)
+    scope_fixture, scheduler_runs = scope_observer.run(compiler, out, output)
+    example = fixture(output) + "\n" + scope_fixture
     example += "\n" + (HERE / "AlignedInferenceExample.lean.in").read_text(encoding="utf8")
     example += "\n" + (HERE / "PhysicalScopeDriverExample.lean.in").read_text(encoding="utf8")
-    for module in ("Logged", "History", "Compared", "Driver", "Alignment", "Return"):
+    for module in ("Logged", "History", "Driver", "Compared", "Alignment", "Return"):
         example += "\n" + (HERE / f"NamedCheck{module}.lean.in").read_text(encoding="utf8")
+    example = example.replace("@@MEASURED_RUNS@@", scheduler_trace.render(scheduler_runs, pairs))
     example += "\n" + named_check_grant.run(compiler, out, output)
     status, log = run("RuntimeExample", example)
     if status or "sorryAx" in log:
@@ -588,11 +613,15 @@ def check(lean, compiler, out, modules):
         "NamedCheckLogged.inference_observed": usual,
         "NamedCheckLogged.wrong_previous_table": ("propext",),
         "NamedCheckLogged.compared": usual,
+        "NamedCheckLogged.measured_carrier_returns": usual,
         "NamedCheckHistory.all_insertions": usual,
         "NamedCheckHistory.physical": usual,
-        **{"NamedCheckDriver." + name: exact for name in ("compiled_check", "physical_check", "cache_stamps",
-            "public_question", "changed_store_refused")},
-        **{"NamedCheckAlignment." + name: exact for name in ("driver_forest", "direct", "direct_ordered")},
+        **{"NamedCheckDriver." + name: usual for name in ("compiled_check", "physical_check", "cache_stamps",
+            "wrong_check_refused", "changed_verdict_refused", "changed_store_refused")},
+        "NamedCheckDriver.public_question": exact,
+        "NamedCheckDriver.measured_runs": (),
+        "NamedCheckAlignment.driver_forest": usual,
+        **{"NamedCheckAlignment." + name: exact for name in ("direct", "direct_ordered")},
         "NamedCheckReturn.replay_of_acceptance": usual,
         "NamedCheckReturn.actual_check": exact,
         "NamedCheckReturn.captured": usual,
