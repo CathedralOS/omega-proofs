@@ -152,23 +152,32 @@ ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
     impossible_successor(|nat|::add(d, e));
 }
 
+// A square inside the interval for m must be its first element.
+machine square_remainder(m: |nat|::Nat, r: |nat|::Nat, t: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|sqrt|::root(|nat|::add(|nat|::mul(m, m), r)), m),
+        |proof|::Identity::<|nat|::Nat>(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r))
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, r)
+{
+    |sqrt|::root_of_product(t);
+    |sqrt|::root_at_equal(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r));
+    |order|::chain(t, |sqrt|::root(|nat|::mul(t, t)), |sqrt|::root(|nat|::add(|nat|::mul(m, m), r)));
+    |order|::chain(t, |sqrt|::root(|nat|::add(|nat|::mul(m, m), r)), m);
+    |order|::equal_squares(t, m);
+    |order|::chain(|nat|::mul(m, m), |nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), r));
+    |bounds|::same_subtract(|nat|::mul(m, m), |nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m));
+    |difference|::sub_self(|nat|::mul(m, m));
+    |difference|::add_sub_cancel_left(|nat|::mul(m, m), r);
+    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::mul(m, m), |nat|::mul(m, m)), |difference|::sub(|nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m)));
+    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::add(|nat|::mul(m, m), r), |nat|::mul(m, m)), r);
+}
+
 public machine no_square_between(m: |nat|::Nat, q: |nat|::Nat, g: |nat|::Nat, t: |nat|::Nat)
 requires |proof|::Identity::<|nat|::Nat>(|sqrt|::twice(m), |nat|::add(g, |sqrt|::next(q))),
         |proof|::Identity::<|nat|::Nat>(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)))
 ensures |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |sqrt|::one())
 {
     |bounds|::after_product(m, |sqrt|::next(q), g);
-    |sqrt|::root_of_product(t);
-    |sqrt|::root_at_equal(|nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)));
-    |order|::chain(t, |sqrt|::root(|nat|::mul(t, t)), |sqrt|::root(|nat|::add(|nat|::mul(m, m), |sqrt|::next(q))));
-    |order|::chain(t, |sqrt|::root(|nat|::add(|nat|::mul(m, m), |sqrt|::next(q))), m);
-    |order|::equal_squares(t, m);
-    |order|::chain(|nat|::mul(m, m), |nat|::mul(t, t), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)));
-    |bounds|::same_subtract(|nat|::mul(m, m), |nat|::add(|nat|::mul(m, m), |sqrt|::next(q)), |nat|::mul(m, m));
-    |difference|::sub_self(|nat|::mul(m, m));
-    |difference|::add_sub_cancel_left(|nat|::mul(m, m), |sqrt|::next(q));
-    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::mul(m, m), |nat|::mul(m, m)), |difference|::sub(|nat|::add(|nat|::mul(m, m), |sqrt|::next(q)), |nat|::mul(m, m)));
-    |order|::chain(|nat|::Nat::Zero, |difference|::sub(|nat|::add(|nat|::mul(m, m), |sqrt|::next(q)), |nat|::mul(m, m)), |sqrt|::next(q));
+    square_remainder(m, |sqrt|::next(q), t);
     impossible_successor(q);
 }
 
