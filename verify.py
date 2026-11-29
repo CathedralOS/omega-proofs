@@ -1327,6 +1327,40 @@ def fixed_width_comparison_ports():
                            source_name=f"{scalar}.omg", axiom_dependencies=axioms, lean_type=lean_type, replay=False)
 
 
+def fixed_width_order_equivalences():
+    # Each false conclusion tests an endpoint or direction of the equivalence.
+    shapes = (
+        ("lt_iff_le_and_ne", "(x < y) == (x <= y && x != y)",
+         "(x <= y) == (x <= y && x != y)", "(x < y) == (x <= y && x == y)",
+         "x < y ↔ x ≤ y ∧ x ≠ y"),
+        ("le_iff_lt_or_eq", "(x <= y) == (x < y || x == y)",
+         "(x < y) == (x < y || x == y)", "(x <= y) == (y < x || x == y)",
+         "x ≤ y ↔ x < y ∨ x = y"),
+        ("le_antisymm_iff", "(x == y) == (x <= y && y <= x)",
+         "(x != y) == (x <= y && y <= x)", "(x == y) == (x <= y && x <= y)",
+         "x = y ↔ x ≤ y ∧ y ≤ x"),
+    )
+    for prefix, primitive in (("UInt", "u"), ("Int", "i")):
+        for width in INTEGER_WIDTHS:
+            carrier, scalar = f"{prefix}{width}", f"{primitive}{width}"
+            for name, goal, false_left, false_right, statement in shapes:
+                declaration = f"{carrier}.{name}"
+                header = f"public machine {name}(x: {scalar}, y: {scalar})\nensures "
+                diagnostic = (f"cannot prove ensures contract for exit from {name}",)
+                controls = [NegativeControl(header + goal, header + wrong, diagnostic)
+                            for wrong in (false_left, false_right)]
+                if prefix == "UInt":
+                    axioms = () if name == "le_antisymm_iff" else ("propext",)
+                elif name == "le_iff_lt_or_eq":
+                    axioms = ("propext", "Classical.choice", "Quot.sound")
+                else:
+                    axioms = ("propext", "Quot.sound")
+                yield Port(declaration, "FixedWidthOrder", declaration, controls,
+                           source_directory="FixedWidth.order", source_name=f"{scalar}.omg",
+                           axiom_dependencies=axioms, lean_type=f"∀ {{x y : {carrier}}}, {statement}",
+                           replay=False)
+
+
 def fixed_width_bound_ports():
     # The Lean file checks each signed minimum and maximum against its decimal literal.
     for width in INTEGER_WIDTHS:
@@ -2045,6 +2079,7 @@ PORTS = (
         "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
     *fixed_width_comparison_ports(),
+    *fixed_width_order_equivalences(),
     *fixed_width_bound_ports(),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),

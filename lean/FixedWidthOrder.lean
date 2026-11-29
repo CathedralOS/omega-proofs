@@ -32,6 +32,9 @@ local macro "check_order " c:ident : command =>
       order_theorem $c / lt_or_le : ∀ (x y : $c), x < y ∨ y ≤ x
       order_theorem $c / le_or_lt : ∀ (x y : $c), x ≤ y ∨ y < x
       order_theorem $c / lt_or_eq_of_le : ∀ {x y : $c}, x ≤ y → x < y ∨ x = y
+      order_theorem $c / lt_iff_le_and_ne : ∀ {x y : $c}, x < y ↔ x ≤ y ∧ x ≠ y
+      order_theorem $c / le_iff_lt_or_eq : ∀ {x y : $c}, x ≤ y ↔ x < y ∨ x = y
+      order_theorem $c / le_antisymm_iff : ∀ {x y : $c}, x = y ↔ x ≤ y ∧ y ≤ x
     end)
 
 check_order UInt8
