@@ -1,0 +1,71 @@
+#[derive(Copy,Clone,PartialEq,Eq,Structural)]
+enum Atom { Two, TwoZero, TwoOne, Empty, Universe(bool,u32), Named(super::H,u32,super::H,super::Atom) }
+
+spec fn lift(t:super::Atom)->Atom {
+    match t {super::Atom::Two=>Atom::Two,super::Atom::TwoZero=>Atom::TwoZero,
+        super::Atom::TwoOne=>Atom::TwoOne,super::Atom::Empty=>Atom::Empty,
+        super::Atom::Universe(k,l)=>Atom::Universe(k,l)}
+}
+fn literal(t:super::Atom)->(r:Atom) ensures r==lift(t) {
+    match t {super::Atom::Two=>Atom::Two,super::Atom::TwoZero=>Atom::TwoZero,
+        super::Atom::TwoOne=>Atom::TwoOne,super::Atom::Empty=>Atom::Empty,
+        super::Atom::Universe(k,l)=>Atom::Universe(k,l)}
+}
+spec fn proves_atom(t:Atom,a:Atom)->bool {
+    match t {
+        Atom::Two=>a==Atom::Universe(false,0),
+        Atom::TwoZero|Atom::TwoOne=>a==Atom::Two,
+        Atom::Empty=>a==Atom::Universe(true,0),
+        Atom::Universe(_,n)=>match a {Atom::Universe(false,m)=>m as nat==n as nat+1,_=>false},
+        Atom::Named(_,_,_,ty)=>a==lift(ty),
+    }
+}
+
+@@TYPES@@
+type Storage=super::TermArena;
+struct Origin { arena:super::Arena, term:super::H, ordinal:u32, ty:super::H, value:super::Atom,
+    signature:Seq<super::Declaration> }
+spec fn world(s:&Storage,o:Origin)->Rows {
+    IMap::new(|h:super::H| h==o.term || super::atom_of(super::tree_at(&s.terms,h)).is_some(),
+        |h:super::H| if h==o.term {Atom::Named(o.term,o.ordinal,o.ty,o.value)}
+                     else {lift(super::atom_of(super::tree_at(&s.terms,h)).unwrap())})
+}
+spec fn stable(s:&Storage,o:Origin)->bool {
+    super::allocation_ready(&s.terms) && s.terms.keeps(&o.arena) &&
+        super::name_of(super::tree_at(&o.arena,o.term))==Some(o.ordinal) &&
+        super::atom_of(super::tree_at(&o.arena,o.ty))==Some(o.value) &&
+        (o.ordinal as int)<o.signature.len() && o.signature[o.ordinal as int].ty==o.ty &&
+        o.signature[o.ordinal as int].level_arity==0
+}
+proof fn backed_type(s:&Storage,o:Origin)
+    requires stable(s,o)
+    ensures world(s,o).contains_key(o.ty),world(s,o)[o.ty]==lift(o.value)
+{
+    super::old_witness(&o.arena,&s.terms,super::physical(o.ty));
+    super::name_is_not_atom(super::tree_at(&o.arena,o.term));
+}
+fn store(s:&mut Storage,origin:Ghost<Origin>,row:Atom)->(r:Result<Handle,()>)
+    requires stable(old(s),origin@)
+    ensures stable(final(s),origin@),preserves(world(old(s),origin@),world(final(s),origin@)),
+        r matches Ok(h) ==> h.row==row && backed(world(final(s),origin@),h)
+{
+    let orig=match row {Atom::Two=>super::Atom::Two,Atom::TwoZero=>super::Atom::TwoZero,
+        Atom::TwoOne=>super::Atom::TwoOne,Atom::Empty=>super::Atom::Empty,
+        Atom::Universe(k,l)=>super::Atom::Universe(k,l),Atom::Named(..)=>return Err(())};
+    let ghost before=s.terms;
+    let ghost prev=world(s,origin@);
+    let result=super::atomic_driver::allocate_value(s,Ghost(before),orig);
+    proof {
+        super::keeps_transitive(&origin@.arena,&before,&s.terms);
+        assert forall|k:super::H| #[trigger] prev.contains_key(k) implies
+            world(s,origin@).contains_key(k) && prev[k]==world(s,origin@)[k] by {
+            if k!=origin@.term {super::old_witness(&before,&s.terms,super::physical(k));}
+        }
+    }
+    let id=result?;
+    proof {
+        super::old_witness(&origin@.arena,&s.terms,super::physical(origin@.term));
+        super::name_is_not_atom(super::tree_at(&s.terms,origin@.term));
+    }
+    Ok(Handle{identity:id,row})
+}

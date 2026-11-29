@@ -1,0 +1,26 @@
+pub(super) fn check(storage:&mut Storage,sig:&[super::Declaration],term:super::H,index:u32,
+        expected:super::H,target:super::Atom)->(r:Result<(),()>)
+    requires super::allocation_ready(&old(storage).terms),
+        super::name_of(super::tree_at(&old(storage).terms,term))==Some(index),
+        super::atom_of(super::tree_at(&old(storage).terms,expected))==Some(target),
+        super::atomic_signature(super::signatures(&old(storage).terms,sig@))
+    ensures final(storage).terms.keeps(&old(storage).terms),
+        r.is_ok() ==> super::named_derivation(super::signatures(&old(storage).terms,sig@),
+            super::tree_at(&old(storage).terms,term),super::tree_at(&old(storage).terms,expected))
+{
+    let Some(d)=sig.get(index as usize) else {return Err(());};
+    if d.level_arity!=0 {return Err(());}
+    let ghost rows=super::signatures(&storage.terms,sig@);
+    assert(rows[index as int]==super::declaration(*d,|h:super::H|super::tree_at(&storage.terms,h)));
+    let ty=super::observe(storage,d.ty).unwrap();
+    let origin=Ghost(Origin{arena:storage.terms,term,ordinal:index,ty:d.ty,value:ty,signature:sig@});
+    let left=Handle{identity:term,row:Atom::Named(term,index,d.ty,ty)};
+    let right=Handle{identity:expected,row:literal(target)};
+    proof {super::name_is_not_atom(super::tree_at(&storage.terms,term));}
+    let mut cache=Cache{entries:Ghost(Map::empty())};
+    drive(storage,origin,left,right,&mut cache,sig)?;
+    proof {match (ty,target) {
+        (super::Atom::Universe(_, _),super::Atom::Universe(_, _))=>{},_=>{}
+    }}
+    Ok(())
+}

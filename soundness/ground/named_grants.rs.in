@@ -1,0 +1,29 @@
+proof fn requested_named_witness(actual:ProofTerm,source:Seq<char>,wanted:Judgment,grants:Set<u32>)
+    requires requested(actual,source,wanted,grants)
+    ensures match actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=>match structural_read(certificate@) {
+            None=>false,Some(j)=>
+                named_profile(wanted.signature,j.term,wanted.expected) ==> {
+                    let i=name_of(j.term).unwrap();
+                    let row=wanted.signature[i as int];
+                    &&& named_derivation(wanted.signature,j.term,wanted.expected)
+                    &&& atomic_prefix_formed(wanted.signature,wanted.signature.len() as int)
+                    &&& row.body.is_none() ==> grants.contains(i)
+                },
+        }
+    }
+{
+    if let ProofTerm::Mathematical{certificate,..}=actual {
+        let j=structural_read(certificate@).unwrap();
+        if named_profile(wanted.signature,j.term,wanted.expected) {
+            let i=name_of(j.term).unwrap();
+            requested_atomic_formation(actual,source,wanted,grants);
+            if wanted.signature[i as int].body.is_none() {
+                grant_walk::direct_opaque_name(j,i);
+                assert(dependencies(j).contains(i));
+                assert(grants.contains(i));
+            }
+        }
+    }
+}
