@@ -49,7 +49,81 @@ spec fn chain_valid(active:Seq<(Handle,Scope)>,paths:Seq<Path>)->bool {
         parent(active,i)<paths.len() && paths[active[i].1 as int] ==
                 paths[parent(active,i) as int].push(active[i].0)
 }
-struct Interner {scopes:Edges,active_bindings:Vec<(Handle,Scope)>,paths:Ghost<Seq<Path>>}
+// The sequence is the inverse of the actual map lookup at ID i+1.
+// Each entry's parent must already exist when this identifier is assigned.
+spec fn indexed(edges:Edges, order:Seq<Key>)->bool {
+    &&& order.len()==edges.count
+    &&& forall|i:int| 0<=i<order.len() ==> #[trigger] order[i].0 <= i
+        && edges.entries@.contains_key(order[i]) && edges.entries@[order[i]]==i+1
+    &&& forall|k:Key| #[trigger] edges.entries@.contains_key(k) ==>
+        0<edges.entries@[k]<=order.len() && order[edges.entries@[k] as int-1]==k
+}
+spec fn active_edges(edges:Edges,active:Seq<(Handle,Scope)>)->bool {
+    forall|i:int| 0<=i<active.len() ==> #[trigger] edges.entries@.contains_key((parent(active,i),active[i].0))
+        && edges.entries@[(parent(active,i),active[i].0)]==active[i].1
+}
+spec fn keeps_edges(before:Edges,after:Edges)->bool {
+    forall|k:Key| #[trigger] before.entries@.contains_key(k) ==>
+        after.entries@.contains_key(k) && after.entries@[k]==before.entries@[k]
+}
+// Equal ghost paths and equal cardinality alone would admit losing an edge.
+proof fn lost_mapping_changes_snapshot() {
+    let edge:Key=(0usize,1u64);
+    let paths=seq![Seq::<Handle>::empty(),seq![edge.1]];
+    let before=Edges {entries:Ghost(Map::<Key,Scope>::empty().insert(edge,1usize)),count:1usize};
+    let lost=Edges {entries:Ghost(Map::<Key,Scope>::empty()),count:1usize};
+    assert(paths[0].push(edge.1)=~=paths[1]);
+    assert(edges_valid(before,paths) && edges_valid(lost,paths));
+    assert(before.entries@.contains_key(edge));
+    assert(!lost.entries@.contains_key(edge));
+    assert(!keeps_edges(before,lost));
+}
+spec fn bindings_match(active:Seq<(Handle,Scope)>,bindings:Seq<Handle>)->bool {
+    active.len()==bindings.len() && forall|i:int| 0<=i<active.len() ==> #[trigger] active[i].0==bindings[i]
+}
+spec fn active_key(active:Seq<(Handle,Scope)>,j:int)->Key { (parent(active,j),active[j].0) }
+spec fn new_edges_used(old_count:usize,order:Seq<Key>,active:Seq<(Handle,Scope)>)->bool {
+    forall|i:int| old_count<=i<order.len() ==> exists|j:int| 0<=j<active.len() &&
+        #[trigger] active_key(active,j)==#[trigger] order[i]
+}
+// A consumer can reconstruct the ordered sequence using only the map and
+// its count. The two directions of indexed give existence and uniqueness.
+spec fn entry_for_id(m:Map<Key,Scope>, id:int)->Key {
+    choose|k:Key| m.contains_key(k) && #[trigger] m[k]==id
+}
+spec fn snapshot(edges:Edges)->Seq<Key> {
+    Seq::new(edges.count as nat, |i:int| entry_for_id(edges.entries@,i+1))
+}
+proof fn snapshot_exact(edges:Edges,order:Seq<Key>)
+    requires indexed(edges,order)
+    ensures snapshot(edges)==order
+{
+    assert forall|i:int| 0<=i<order.len() implies #[trigger] snapshot(edges)[i]==order[i] by {
+        assert(order[i].0<=i);
+        assert(exists|k:Key| edges.entries@.contains_key(k) && #[trigger] edges.entries@[k]==i+1);
+        let k=entry_for_id(edges.entries@,i+1);
+        assert(edges.entries@.contains_key(k) && edges.entries@[k]==i+1);
+    }
+    assert(snapshot(edges)=~=order);
+}
+// These are the ordered-parent and path recurrence premises needed by
+// Lean's ScopeHistory.opened_from_scope for an observed HashMap snapshot.
+proof fn scope_paths(edges:Edges,order:Seq<Key>,paths:Seq<Path>)
+    requires indexed(edges,order),edges_valid(edges,paths)
+    ensures paths[0]==Seq::<Handle>::empty(), paths.len()==snapshot(edges).len()+1,
+        forall|i:int| 0<=i<snapshot(edges).len() ==> #[trigger] snapshot(edges)[i].0<=i &&
+            paths[i+1]==paths[snapshot(edges)[i].0 as int].push(snapshot(edges)[i].1)
+{
+    snapshot_exact(edges,order);
+    assert forall|i:int| 0<=i<order.len() implies #[trigger] order[i].0<=i &&
+        paths[i+1]==paths[order[i].0 as int].push(order[i].1) by {
+        assert(order[i].0<=i);
+        assert(edges.entries@.contains_key(order[i]));
+    }
+}
+struct Interner {
+    scopes:Edges,active_bindings:Vec<(Handle,Scope)>,paths:Ghost<Seq<Path>>,order:Ghost<Seq<Key>>
+}
 proof fn distinct_suffixes_get_distinct_scopes(paths:Seq<Path>,a:Scope,b:Scope,p:Path,q:Path)
     requires a<paths.len(),b<paths.len(),paths[a as int]==p,paths[b as int]==q,p!=q
     ensures a!=b
@@ -57,10 +131,15 @@ proof fn distinct_suffixes_get_distinct_scopes(paths:Seq<Path>,a:Scope,b:Scope,p
 impl Interner {
     spec fn valid(&self)->bool {
         edges_valid(self.scopes,self.paths@) && chain_valid(self.active_bindings@,self.paths@)
+            && indexed(self.scopes,self.order@) && active_edges(self.scopes,self.active_bindings@)
     }
     fn intern(&mut self,scope:Scope,binding:Handle)->(result:Scope)
         requires old(self).valid(),scope<old(self).paths@.len(),old(self).scopes.count<usize::MAX
         ensures final(self).valid(),final(self).active_bindings@==old(self).active_bindings@,
+            keeps_edges(old(self).scopes,final(self).scopes),
+            final(self).scopes.entries@.contains_key((scope,binding)),final(self).scopes.entries@[(scope,binding)]==result,
+            final(self).order@==if old(self).scopes.entries@.contains_key((scope,binding)) {old(self).order@}
+                else {old(self).order@.push((scope,binding))},
             final(self).paths@.take(old(self).paths@.len() as int)==old(self).paths@,
             old(self).paths@.len()<=final(self).paths@.len(), final(self).scopes.count<=old(self).scopes.count+1,
             result<final(self).paths@.len(),
@@ -71,6 +150,16 @@ impl Interner {
         proof {
             if !before.scopes.entries@.contains_key((scope,binding)) {
                 self.paths=Ghost(before.paths@.push(before.paths@[scope as int].push(binding)));
+                self.order=Ghost(before.order@.push((scope,binding)));
+                assert forall|i:int| 0<=i<self.order@.len() implies #[trigger] self.order@[i].0 <= i
+                    && self.scopes.entries@.contains_key(self.order@[i]) && self.scopes.entries@[self.order@[i]]==i+1 by {
+                    if i<before.order@.len() { assert(before.order@[i].0<=i); }
+                }
+            }
+            assert forall|i:int| 0<=i<self.active_bindings@.len() implies
+                #[trigger] self.scopes.entries@.contains_key((parent(self.active_bindings@,i),self.active_bindings@[i].0))
+                && self.scopes.entries@[(parent(self.active_bindings@,i),self.active_bindings@[i].0)]==self.active_bindings@[i].1 by {
+                assert(before.scopes.entries@.contains_key((parent(before.active_bindings@,i),before.active_bindings@[i].0)));
             }
             assert forall|k:Key| #[trigger] self.scopes.entries@.contains_key(k) implies
                 k.0<self.paths@.len() && self.scopes.entries@[k]<self.paths@.len() &&
@@ -87,12 +176,23 @@ impl Interner {
     fn scope(&mut self,bindings:&[Handle])->(out:Scope)
         requires old(self).valid(),old(self).scopes.count+bindings.len()<usize::MAX
         ensures final(self).valid(),out<final(self).paths@.len(),final(self).paths@[out as int]==bindings@,
+            keeps_edges(old(self).scopes,final(self).scopes),
+            final(self).order@.len()>=old(self).order@.len(),
+            final(self).order@.take(old(self).order@.len() as int)==old(self).order@,
+            snapshot(final(self).scopes).take(old(self).scopes.count as int)==snapshot(old(self).scopes),
+            new_edges_used(old(self).scopes.count,snapshot(final(self).scopes),final(self).active_bindings@),
+            bindings_match(final(self).active_bindings@,bindings@),
+            parent(final(self).active_bindings@,bindings.len() as int)==out,
             old(self).paths@.len()<=final(self).paths@.len(),
             final(self).paths@.take(old(self).paths@.len() as int)==old(self).paths@
     {
         let ghost initial_paths=self.paths@;
+        let ghost initial_order=self.order@;
+        let ghost initial_edges=self.scopes;
         @@COMMON_START@@
-            invariant self.valid(),0<=common<=self.active_bindings.len(),common<=bindings.len(),
+            invariant self.valid(),
+                forall|i:int| 0<=i<common ==> #[trigger] self.active_bindings@[i].0==bindings@[i],
+                0<=common<=self.active_bindings.len(),common<=bindings.len(),
                 parent(self.active_bindings@,common as int)<self.paths@.len(),
                 self.paths@[parent(self.active_bindings@,common as int) as int]==bindings@.take(common as int)
             decreases bindings.len()-common
@@ -103,10 +203,20 @@ impl Interner {
         let ghost old_active=self.active_bindings@;
         @@TRUNCATE@@
         assert(self.active_bindings@=~=old_active.take(common as int));
+        assert forall|i:int| 0<=i<common implies
+            #[trigger] self.scopes.entries@.contains_key((parent(self.active_bindings@,i),self.active_bindings@[i].0)) &&
+            self.scopes.entries@[(parent(self.active_bindings@,i),self.active_bindings@[i].0)]==self.active_bindings@[i].1 by {
+            assert(parent(self.active_bindings@,i)==parent(old_active,i));
+            assert(self.scopes.entries@.contains_key((parent(old_active,i),old_active[i].0)));
+        }
         @@LAST@@
         let mut position=common;
         while position<bindings.len()
-            invariant self.valid(),scope<self.paths@.len(),self.paths@[scope as int]==bindings@.take(position as int),
+            invariant self.valid(),keeps_edges(initial_edges,self.scopes),
+                new_edges_used(initial_edges.count,self.order@,self.active_bindings@),
+                self.order@.len()>=initial_order.len(),self.order@.take(initial_order.len() as int)==initial_order,
+                forall|i:int| 0<=i<position ==> #[trigger] self.active_bindings@[i].0==bindings@[i],
+                scope<self.paths@.len(),self.paths@[scope as int]==bindings@.take(position as int),
                 parent(self.active_bindings@,position as int)==scope,self.active_bindings.len()==position,
                 position<=bindings.len(),self.scopes.count+bindings.len()-position<usize::MAX,
                 initial_paths.len()<=self.paths@.len(),self.paths@.take(initial_paths.len() as int)==initial_paths
@@ -118,6 +228,31 @@ impl Interner {
             scope=self.intern(scope,binding);
             @@PUSH@@
             proof {
+                assert(self.order@.take(initial_order.len() as int)=~=initial_order);
+                assert forall|i:int| initial_edges.count<=i<self.order@.len() implies
+                    exists|j:int| 0<=j<self.active_bindings@.len() &&
+                        #[trigger] active_key(self.active_bindings@,j)==#[trigger] self.order@[i] by {
+                    if i<before.order@.len() {
+                        let j=choose|j:int| 0<=j<before.active_bindings@.len()
+                            && #[trigger] active_key(before.active_bindings@,j)==before.order@[i];
+                        assert(active_key(self.active_bindings@,j)==active_key(before.active_bindings@,j));
+                    } else {
+                        assert(i==before.order@.len());
+                        assert(active_key(self.active_bindings@,position as int)==self.order@[i]);
+                    }
+                }
+                assert forall|k:Key| #[trigger] initial_edges.entries@.contains_key(k) implies
+                    self.scopes.entries@.contains_key(k) && self.scopes.entries@[k]==initial_edges.entries@[k] by {
+                    assert(before.scopes.entries@.contains_key(k));
+                }
+                assert forall|i:int| 0<=i<self.active_bindings@.len() implies
+                    #[trigger] self.scopes.entries@.contains_key((parent(self.active_bindings@,i),self.active_bindings@[i].0))
+                    && self.scopes.entries@[(parent(self.active_bindings@,i),self.active_bindings@[i].0)]==self.active_bindings@[i].1 by {
+                    if i<position {
+                        assert(parent(self.active_bindings@,i)==parent(before.active_bindings@,i));
+                        assert(before.scopes.entries@.contains_key((parent(before.active_bindings@,i),before.active_bindings@[i].0)));
+                    } else { assert(i==position); assert(parent(self.active_bindings@,i)==previous); }
+                }
                 assert(self.paths@.take(initial_paths.len() as int)=~=initial_paths);
                 assert(bindings@.take(position as int+1)=~=bindings@.take(position as int).push(binding));
                 assert forall|i:int| 0<=i<self.active_bindings@.len() implies
@@ -131,6 +266,10 @@ impl Interner {
             position+=1;
         }
         assert(bindings@.take(position as int)=~=bindings@);
+        proof {
+            snapshot_exact(old(self).scopes,initial_order);
+            snapshot_exact(self.scopes,self.order@);
+        }
         @@END@@
     }
 }
@@ -156,7 +295,7 @@ fn initialize(context:&Context)->(res:(usize,Interner,Types,Ghost<World>))
     let initial_bindings=@@INITIAL@@;
     let ghost root_paths: Seq<Path> = seq![Seq::<Handle>::empty()];
     let table=Interner {scopes:Edges{count:0,entries:Ghost(Map::empty())},
-        active_bindings:Vec::new(),paths:Ghost(root_paths)};
+        active_bindings:Vec::new(),paths:Ghost(root_paths),order:Ghost(Seq::empty())};
     let world=Ghost(World{signature:context.signature as int,level_arity:context.level_arity,
         initial_bindings:context.bindings@});
     assert(context.bindings@.take(context.bindings@.len() as int)=~=context.bindings@);
@@ -232,6 +371,10 @@ fn required_bindings(t:Handle)->(r:Option<u32>) ensures r==bound(t) {unimplement
 spec fn correct_scope(t:Handle,scope:Scope,bindings:Path,paths:Seq<Path>)->bool {
     scope<paths.len() && (if bound(t)==Some(0u32) { scope==0 } else { paths[scope as int]==bindings })
 }
+spec fn selected_at(t:Handle,scope:Scope,bindings:Path,i:Interner)->bool {
+    if bound(t)==Some(0u32) {scope==0}
+    else {bindings_match(i.active_bindings@,bindings) && parent(i.active_bindings@,bindings.len() as int)==scope}
+}
 proof fn suspended_request_stays_valid(term:Handle,scope:Scope,request:Path,before:Seq<Path>,after:Seq<Path>)
     requires correct_scope(term,scope,request,before),before.len()<=after.len(),after.take(before.len() as int)==before
     ensures correct_scope(term,scope,request,after)
@@ -241,18 +384,23 @@ fn lookup(interner:&mut Interner,types:&Types,bindings:&[Handle],op:Operation,Gh
         admissible(w,bindings@),admissible(w,Seq::<Handle>::empty()),
         old(interner).scopes.count+bindings.len()<usize::MAX
     ensures final(interner).valid(),cache_valid(*types,w,final(interner).paths@),
+        keeps_edges(old(interner).scopes,final(interner).scopes),
+        snapshot(final(interner).scopes).take(old(interner).scopes.count as int)==snapshot(old(interner).scopes),
         match (op,result) {
             (Operation::Infer(t),Action::ReusedInference(ty))=>typed(w,bindings@,t,ty) &&
                 exists|s:Scope| #[trigger] correct_scope(t,s,bindings@,final(interner).paths@)
+                    && selected_at(t,s,bindings@,*final(interner))
                     && types.entries@.contains_key((s,t)) && types.entries@[(s,t)]==ty,
             (Operation::Infer(t),Action::RememberInference{scope,term})=>term==t &&
-                correct_scope(t,scope,bindings@,final(interner).paths@) && !types.entries@.contains_key((scope,t)),
+                correct_scope(t,scope,bindings@,final(interner).paths@) && selected_at(t,scope,bindings@,*final(interner))
+                    && !types.entries@.contains_key((scope,t)),
             (Operation::ReusedInference(_),Action::Other) | (Operation::Convert{..},Action::Other)
             | (Operation::CheckConversion{..},Action::Other) | (Operation::Other,Action::Other)=>true,
             _=>false
         }
 {
     let ghost original=interner.paths@;
+    assert(snapshot(interner.scopes).take(interner.scopes.count as int)=~=snapshot(interner.scopes));
     @@LOOKUP@@
 }
 
@@ -264,9 +412,14 @@ fn lookup_current(context:&Context,initial:usize,interner:&mut Interner,types:&T
         admissible(w,context.bindings@.skip(initial as int)),admissible(w,Seq::<Handle>::empty()),
         old(interner).scopes.count + context.bindings.len() - initial < usize::MAX
     ensures final(interner).valid(),cache_valid(*types,w,final(interner).paths@),
+        keeps_edges(old(interner).scopes,final(interner).scopes),
+        snapshot(final(interner).scopes).take(old(interner).scopes.count as int)==snapshot(old(interner).scopes),
         match result {
-            Action::ReusedInference(y)=>typed(w,context.bindings@.skip(initial as int),term,y),
+            Action::ReusedInference(y)=>typed(w,context.bindings@.skip(initial as int),term,y) &&
+                exists|s:Scope| #[trigger] selected_at(term,s,context.bindings@.skip(initial as int),*final(interner)) &&
+                    types.entries@.contains_key((s,term)) && types.entries@[(s,term)]==y,
             Action::RememberInference{scope,term:t}=>t==term &&
+                selected_at(term,scope,context.bindings@.skip(initial as int),*final(interner)) &&
                 correct_scope(term,scope,context.bindings@.skip(initial as int),final(interner).paths@),
             Action::Other=>false
         }
