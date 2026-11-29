@@ -25,6 +25,8 @@ equality implies equal child counts, which makes the two sides of the zip
 equally long. The proof also checks that a constant's declaration and complete
 ordered level vector participate in equality. [Extraction and controls](check.py)
 
+For Omega’s six ordinary term forms, the Lean receiver compares physical rows even when the terms mention local binders. A checked postorder table gives each root a unique tree. For any two covered handles and their represented trees, the receiver returns true exactly when those trees are equal. The public fixture constructs `f x x` with different sharing on each side in a three-binding context. Rust and Lean accept the pair and refuse `f x y`. This connects the ordinary readback to the equality of unfolded trees used in the graph proof. The correspondence between the verifier tools’ representations is still part of the trusted boundary. [Exact readback theorem](../inference_cache/RuntimeCheck.lean) · [Open-variable fixture](../arena_tree/ordinary_cases.rs)
+
 Four changed programs fail verification. One returns true for unequal handles.
 One ignores the constant's level vector. One stores only the left coordinate in
 the visited key. One reads the right child from the left parent. The first
