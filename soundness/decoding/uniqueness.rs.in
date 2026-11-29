@@ -95,6 +95,7 @@ proof fn count_prefix(n:u32,m:u32,a:Seq<u8>,b:Seq<u8>)
     assert(vstd::bytes::spec_u32_to_le_bytes(m) =~= bytes.take(4));
     assert(a =~= bytes.skip(4)); assert(b =~= bytes.skip(4));
 }
+#[verifier::rlimit(30)]
 proof fn inline_row(l:Term,r:Term,b:Seq<u8>,p:int,e:int,f:int,hs:Seq<Handle>,ks:Seq<Handle>)
     requires row_bytes(l,b,p,e,hs),row_bytes(r,b,p,f,ks), l is Sort || l is Constant,
     ensures label(&l)==label(&r),e==f,

@@ -1,0 +1,456 @@
+spec fn le_word(x:u32)->Seq<u8> { vstd::bytes::spec_u32_to_le_bytes(x) }
+spec fn kind_encoding(k:DeclarationKind)->Seq<u8> {
+    match k {
+        DeclarationKind::Ordinary=>seq![0u8],
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}=>
+            seq![1u8]+le_word(num_mutual)+le_word(mutual_index)+le_word(num_params)+le_word(num_constructors),
+        DeclarationKind::Constructor{inductive,constructor_index}=>seq![2u8]+le_word(inductive)+le_word(constructor_index),
+        DeclarationKind::Recursor{inductive}=>seq![3u8]+le_word(inductive),
+    }
+}
+fn write_word(b:&mut Vec<u8>,n:u32)
+    ensures final(b)@==old(b)@+le_word(n)
+{
+    b.extend_from_slice(&n.to_le_bytes());
+}
+fn write_kind(b:&mut Vec<u8>,k:DeclarationKind)
+    ensures final(b)@==old(b)@+kind_encoding(k)
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    match k { @@KIND_WRITES@@ }
+    assert(b@ =~= old(b)@+kind_encoding(k));
+}
+proof fn recover_word(b:Seq<u8>,p:int,n:u32)
+    requires 0<=p && p+4<=b.len(),b.subrange(p,p+4)==le_word(n),
+    ensures wire_word(b,p)==n,
+{
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    assert(vstd::bytes::spec_u32_to_le_bytes(n).len()==4);
+    assert(vstd::bytes::spec_u32_from_le_bytes(vstd::bytes::spec_u32_to_le_bytes(n))==n);
+    assert(b.subrange(p,p+4)==vstd::bytes::spec_u32_to_le_bytes(n));
+}
+proof fn read_written_kind(prefix:Seq<u8>,k:DeclarationKind,suffix:Seq<u8>)
+    ensures wire_kind(prefix+kind_encoding(k)+suffix,prefix.len() as int)==Some((k,prefix.len() as int+kind_encoding(k).len())),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    let b=prefix+kind_encoding(k)+suffix;
+    let p=prefix.len() as int;
+    match k {
+        DeclarationKind::Ordinary=>{},
+        DeclarationKind::Inductive{num_mutual,mutual_index,num_params,num_constructors}=>{
+            assert(b.subrange(p+1,p+5) =~= le_word(num_mutual));
+            assert(b.subrange(p+5,p+9) =~= le_word(mutual_index));
+            assert(b.subrange(p+9,p+13) =~= le_word(num_params));
+            assert(b.subrange(p+13,p+17) =~= le_word(num_constructors));
+            recover_word(b,p+1,num_mutual);recover_word(b,p+5,mutual_index);
+            recover_word(b,p+9,num_params);recover_word(b,p+13,num_constructors);
+        }
+        DeclarationKind::Constructor{inductive,constructor_index}=>{
+            assert(b.subrange(p+1,p+5) =~= le_word(inductive));
+            assert(b.subrange(p+5,p+9) =~= le_word(constructor_index));
+            recover_word(b,p+1,inductive);recover_word(b,p+5,constructor_index);
+        }
+        DeclarationKind::Recursor{inductive}=>{
+            assert(b.subrange(p+1,p+5) =~= le_word(inductive));
+            recover_word(b,p+1,inductive);
+        }
+    }
+}
+spec fn declaration_fields(d:Declaration,ty:u32,body:u32)->Seq<u8> {
+    le_word(d.level_arity)+le_word(ty)+match d.body {
+        None=>seq![0u8],
+        Some(_)=>seq![1u8]+le_word(body),
+    }
+}
+fn write_declaration(b:&mut Vec<u8>,d:&Declaration,ty:u32,body:u32)
+    ensures final(b)@==old(b)@+declaration_fields(*d,ty,body)+kind_encoding(d.kind)
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    write_word(b,@@DECL_FIRST@@);write_word(b,@@DECL_SECOND@@);
+    if d.body.is_some() {b.push(1);write_word(b,body);} else {b.push(0);}
+    assert(b@ =~= old(b)@+declaration_fields(*d,ty,body));
+    write_kind(b,d.kind);
+}
+spec fn indexes(hs:Seq<Handle>,i:u32,h:H)->bool {
+    i<hs.len() && hs[i as int]==physical(h)
+}
+proof fn read_written_declaration(prefix:Seq<u8>,suffix:Seq<u8>,hs:Seq<Handle>,d:Declaration,ty:u32,body:u32)
+    requires indexes(hs,ty,d.ty),d.body matches Some(h) ==> indexes(hs,body,h),
+    ensures ({
+        let fields=prefix+declaration_fields(d,ty,body);
+        let row=fields+kind_encoding(d.kind);
+        declaration_bytes(d,row+suffix,hs,prefix.len() as int,row.len() as int)
+    }),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    let fields=prefix+declaration_fields(d,ty,body);
+    let b=fields+kind_encoding(d.kind)+suffix;
+    let p=prefix.len() as int;
+    read_written_kind(fields,d.kind,suffix);
+    assert(b.subrange(p,p+4) =~= le_word(d.level_arity));
+    assert(b.subrange(p+4,p+8) =~= le_word(ty));
+    recover_word(b,p,d.level_arity);recover_word(b,p+4,ty);
+    if d.body.is_some() {
+        assert(b.subrange(p+9,p+13) =~= le_word(body));
+        recover_word(b,p+9,body);
+    }
+}
+
+type IndexTable = HashMap<H,u32>;
+
+spec fn representative(h:H,m:Map<H,u32>,hs:Seq<Handle>)->H {
+    let chosen=hs[m[h] as int];
+    (chosen.arena_index,chosen.generation)
+}
+spec fn mapped(m:Map<H,u32>,hs:Seq<Handle>,h:H)->bool {
+    m.contains_key(h) && m[h]<hs.len()
+}
+spec fn image_decl(d:Declaration,m:Map<H,u32>,hs:Seq<Handle>)->Declaration {
+    Declaration{kind:d.kind,level_arity:d.level_arity,ty:representative(d.ty,m,hs),
+        body:match d.body { None=>None,Some(h)=>Some(representative(h,m,hs)), }}
+}
+spec fn sig_image(ds:Seq<Declaration>,m:Map<H,u32>,hs:Seq<Handle>)->Seq<Declaration> {
+    ds.map_values(|d:Declaration| image_decl(d,m,hs))
+}
+spec fn ctx_image(ctx:Seq<H>,m:Map<H,u32>,hs:Seq<Handle>)->Seq<H> {
+    ctx.map_values(|h:H|representative(h,m,hs))
+}
+spec fn image_of(c:&Certificate,img:&Certificate,m:Map<H,u32>,hs:Seq<Handle>)->bool {
+    &&& img.level_arity==c.level_arity && img.term==representative(c.term,m,hs)
+    &&& img.expected==representative(c.expected,m,hs)
+    &&& img.signature@==sig_image(c.signature@,m,hs) && img.context@==ctx_image(c.context@,m,hs)
+}
+
+spec fn declaration_mapped(d:Declaration,m:Map<H,u32>,hs:Seq<Handle>)->bool {
+    mapped(m,hs,d.ty) && (d.body matches Some(h) ==> mapped(m,hs,h))
+}
+
+fn table_index(m:&IndexTable,h:H)->(i:u32)
+    requires obeys_key_model::<H>(),hash_map_inv(m),m@.contains_key(h),
+    ensures i==m@[h],
+{
+    broadcast use group_hash_axioms;
+    *m.get(&h).unwrap()
+}
+
+spec fn prefix_of(x:Seq<u8>,y:Seq<u8>)->bool {
+    x.len()<=y.len() && y.take(x.len() as int)==x
+}
+
+// Each established declaration remains readable after any later output.
+#[verifier::loop_isolation(false)]
+fn write_signature(b:&mut Vec<u8>,signature:&Vec<Declaration>,m:&IndexTable,Ghost(hs):Ghost<Seq<Handle>>)
+    ->(offsets:Ghost<Seq<int>>)
+    requires signature.len()<=u32::MAX,obeys_key_model::<H>(),hash_map_inv(m),
+        forall|i:int| 0<=i<signature.len() ==> #[trigger] declaration_mapped(signature@[i],m@,hs),
+    ensures prefix_of(old(b)@,final(b)@),old(b).len()+4<=final(b).len(),offsets@.len()==signature.len()+1,
+        offsets@[0]==old(b).len()+4,offsets@.last()==final(b).len(),
+        final(b)@.subrange(old(b).len() as int,old(b).len()+4)==le_word(signature.len() as u32),
+        forall|i:int,suffix:Seq<u8>| 0<=i<signature.len() ==>
+            #[trigger] wire_declaration_at(sig_image(signature@,m@,hs),final(b)@+suffix,hs,offsets@,i),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost start=b@;
+    write_word(b,signature.len() as u32);
+    let ghost count_end=b@;
+    proof {
+        vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+        assert(le_word(signature.len() as u32).len()==4);
+        assert(count_end.subrange(start.len() as int,start.len() as int+4) =~= le_word(signature.len() as u32));
+    }
+    let mut i=0usize;
+    let ghost mut ps=seq![b.len() as int];
+    while i<signature.len()
+        invariant i<=signature.len(),ps.len()==i+1,ps[0]==count_end.len(),ps.last()==b.len(),
+            prefix_of(count_end,b@),
+            forall|j:int,suffix:Seq<u8>| 0<=j<i ==>
+                #[trigger] wire_declaration_at(sig_image(signature@,m@,hs),b@+suffix,hs,ps,j),
+        decreases signature.len()-i,
+    {
+        let d=&signature[i];
+        proof {assert(declaration_mapped(signature@[i as int],m@,hs));}
+        let ty=table_index(m,d.ty);
+        let body=match d.body {Some(h)=>table_index(m,h),None=>0};
+        let ghost prior=b@;
+        let ghost positions=ps;
+        write_declaration(b,d,ty,body);
+        proof {
+            let fields=declaration_fields(*d,ty,body);
+            let kind=kind_encoding(d.kind);
+            assert(prior.take(count_end.len() as int) =~= b@.take(count_end.len() as int));
+            ps=ps.push(b.len() as int);
+            assert forall|j:int,suffix:Seq<u8>| 0<=j<=i implies
+                #[trigger] wire_declaration_at(sig_image(signature@,m@,hs),b@+suffix,hs,ps,j) by {
+                if j<i {
+                    assert(wire_declaration_at(sig_image(signature@,m@,hs),prior+((fields+kind)+suffix),hs,positions,j));
+                    assert(b@+suffix =~= prior+((fields+kind)+suffix));
+                } else {
+                    let img=image_decl(*d,m@,hs);
+                    assert(indexes(hs,ty,img.ty));
+                    assert(declaration_fields(img,ty,body)==fields);
+                    read_written_declaration(prior,suffix,hs,img,ty,body);
+                }
+            }
+        }
+        i+=1;
+    }
+    proof {
+        assert(b@.take(start.len() as int) =~= start);
+        assert(b@.subrange(start.len() as int,start.len() as int+4) =~= count_end.subrange(start.len() as int,start.len() as int+4));
+    }
+    Ghost(ps)
+}
+
+#[verifier::loop_isolation(false)]
+fn write_context(b:&mut Vec<u8>,ctx:&Vec<H>,m:&IndexTable,Ghost(hs):Ghost<Seq<Handle>>)
+    requires ctx.len()<=u32::MAX,obeys_key_model::<H>(),hash_map_inv(m),
+        forall|i:int| 0<=i<ctx.len() ==> #[trigger] mapped(m@,hs,ctx@[i]),
+    ensures prefix_of(old(b)@,final(b)@),final(b).len()==old(b).len()+4+4*ctx.len(),
+        final(b)@.subrange(old(b).len() as int,old(b).len()+4)==le_word(ctx.len() as u32),
+        forall|i:int,suffix:Seq<u8>| 0<=i<ctx.len() ==>
+            #[trigger] wire_context_at(ctx_image(ctx@,m@,hs),final(b)@+suffix,hs,old(b).len()+4,i),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost start=b@;
+    write_word(b,ctx.len() as u32);
+    let ghost count_end=b@;
+    proof {
+        vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+        assert(le_word(ctx.len() as u32).len()==4);
+        assert(count_end.subrange(start.len() as int,start.len() as int+4) =~= le_word(ctx.len() as u32));
+    }
+    let mut i=0usize;
+    while i<ctx.len()
+        invariant i<=ctx.len(),b.len()==count_end.len()+4*i,prefix_of(count_end,b@),
+            forall|j:int,suffix:Seq<u8>| 0<=j<i ==>
+                #[trigger] wire_context_at(ctx_image(ctx@,m@,hs),b@+suffix,hs,start.len() as int+4,j),
+        decreases ctx.len()-i,
+    {
+        let h=ctx[i];
+        proof {assert(mapped(m@,hs,ctx@[i as int]));}
+        let idx=table_index(m,h);
+        let ghost prior=b@;
+        write_word(b,idx);
+        proof {
+            vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+            assert(le_word(idx).len()==4);
+            assert(b@.take(count_end.len() as int) =~= count_end);
+            assert forall|j:int,suffix:Seq<u8>| 0<=j<=i implies
+                #[trigger] wire_context_at(ctx_image(ctx@,m@,hs),b@+suffix,hs,start.len() as int+4,j) by {
+                if j<i {
+                    assert(wire_context_at(ctx_image(ctx@,m@,hs),prior+(le_word(idx)+suffix),hs,start.len() as int+4,j));
+                    assert(prior+(le_word(idx)+suffix) =~= b@+suffix);
+                } else {
+                    let p=prior.len() as int;
+                    assert((b@+suffix).subrange(p,p+4) =~= le_word(idx));
+                    recover_word(b@+suffix,p,idx);
+                    assert(indexes(hs,idx,representative(h,m@,hs)));
+                }
+            }
+        }
+        i+=1;
+    }
+    proof {
+        assert(b@.take(start.len() as int) =~= start);
+        assert(b@.subrange(start.len() as int,start.len() as int+4) =~= count_end.subrange(start.len() as int,start.len() as int+4));
+    }
+}
+
+spec fn checked_indices(c:&Certificate,m:Map<H,u32>,hs:Seq<Handle>)->bool {
+    &&& forall|i:int| 0<=i<c.signature.len() ==> #[trigger] declaration_mapped(c.signature@[i],m,hs)
+    &&& forall|i:int| 0<=i<c.context.len() ==> #[trigger] mapped(m,hs,c.context@[i])
+    &&& mapped(m,hs,c.term) && mapped(m,hs,c.expected)
+}
+
+spec fn checked_table(nodes:&Vec<u8>,arena:&Arena,m:&IndexTable,count:u32,c:&Certificate,
+    hs:Seq<Handle>,positions:Seq<int>)->bool {
+    &&& hs.len()==count && table_bytes(arena,hs,positions,nodes@,0,nodes.len() as int)
+    &&& nodes.len()<=usize::MAX-18 && all_known(arena)
+    &&& forall|i:int| 0<=i<hs.len() ==> #[trigger] known(arena,hs[i])
+    &&& c.signature.len()<=u32::MAX && c.context.len()<=u32::MAX
+    &&& obeys_key_model::<H>() && hash_map_inv(m) && checked_indices(c,m@,hs)
+}
+
+// The caller supplies the already emitted rows and the writer's index table.
+// The declaration list, context and roots are assembled and proved here.
+fn write_checked_certificate(nodes:&Vec<u8>,c:&Certificate,m:&IndexTable,count:u32,
+    Ghost(d):Ghost<DecodedCertificate>,Ghost(hs):Ghost<Seq<Handle>>,Ghost(ps):Ghost<Seq<int>>)->(b:Vec<u8>)
+    requires checked_table(nodes,&d.arena.terms,m,count,c,hs,ps),image_of(c,&d.certificate,m@,hs),
+    ensures read_certificate_bytes(d,b@,b.len() as int),
+        physical_statement(b@)==Some(parsed_judgment(d)),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let mut b=write_table_header(nodes,c.level_arity,count,Ghost(d.arena.terms),Ghost(hs),Ghost(ps));
+    let ghost head=b@;
+    let ghost positions=ps.map_values(|i:int| i+18);
+    let Ghost(ds)=write_signature(&mut b,&c.signature,m,Ghost(hs));
+    let ghost sig=b@;
+    write_context(&mut b,&c.context,m,Ghost(hs));
+    let ghost ctx=b@;
+    let term=table_index(m,c.@@TERM_ROOT@@);
+    let expected=table_index(m,c.@@EXPECTED_ROOT@@);
+    write_word(&mut b,term);
+    write_word(&mut b,expected);
+    proof {
+        vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+        assert(le_word(term).len()==4);
+        assert(le_word(expected).len()==4);
+        let p=head.len() as int;
+        let q=sig.len() as int;
+        let t=ctx.len() as int;
+        assert(b@.take(p) =~= head);
+        assert(b@.take(q) =~= sig);
+        assert(b@.take(10) =~= head.take(10));
+        move_word(head,0,p,b@,0,10);
+        move_word(head,0,p,b@,0,14);
+        assert(head.subrange(18,p) =~= b@.subrange(18,p));
+        move_table(&d.arena.terms,hs,positions,head,18,p,b@,18);
+        assert(positions.map_values(|i:int| i+18-18) =~= positions);
+        assert(b@.subrange(p,p+4) =~= sig.subrange(p,p+4));
+        assert(b@.subrange(q,q+4) =~= ctx.subrange(q,q+4));
+        recover_word(b@,p,c.signature.len() as u32);
+        recover_word(b@,q,c.context.len() as u32);
+        let after_sig=b@.skip(q);
+        assert(b@ =~= sig+after_sig);
+        assert forall|i:int| 0<=i<c.signature.len() implies
+            #[trigger] wire_declaration_at(d.certificate.signature@,b@,hs,ds,i) by {
+            assert(wire_declaration_at(d.certificate.signature@,sig+after_sig,hs,ds,i));
+        }
+        let roots=le_word(term)+le_word(expected);
+        assert(ctx+roots =~= b@);
+        assert forall|i:int| 0<=i<c.context.len() implies
+            #[trigger] wire_context_at(d.certificate.context@,b@,hs,q+4,i) by {
+            assert(wire_context_at(d.certificate.context@,ctx+roots,hs,q+4,i));
+        }
+        assert(b@.subrange(t,t+4) =~= le_word(term));
+        assert(b@.subrange(t+4,t+8) =~= le_word(expected));
+        recover_word(b@,t,term);
+        recover_word(b@,t+4,expected);
+        assert(indexes(hs,term,d.certificate.term));
+        assert(indexes(hs,expected,d.certificate.expected));
+        assert(certificate_bytes(d,b@,b.len() as int,hs,positions,ds));
+        physical_read_result(d,b@);
+    }
+    b
+}
+
+fn image_handle(h:H,m:&IndexTable,hs:&Vec<Handle>)->(out:H)
+    requires obeys_key_model::<H>(),hash_map_inv(m),mapped(m@,hs@,h),
+    ensures out==representative(h,m@,hs@),
+{
+    let i=table_index(m,h);
+    let target=hs[i as usize];
+    (target.arena_index,target.generation)
+}
+
+// Construct a witness for the bytes' interpretation even when the writer
+// interns distinct input handles at one table slot. This auxiliary copy is
+// used by the proof; the trailer writer serializes the original certificate.
+#[verifier::loop_isolation(false)]
+fn image_certificate(c:&Certificate,m:&IndexTable,hs:&Vec<Handle>)->(out:Certificate)
+    requires obeys_key_model::<H>(),hash_map_inv(m),checked_indices(c,m@,hs@),
+    ensures image_of(c,&out,m@,hs@),
+{
+    let mut signature=Vec::new();
+    let mut i=0usize;
+    while i<c.signature.len()
+        invariant i<=c.signature.len(),signature@==sig_image(c.signature@,m@,hs@).take(i as int),
+        decreases c.signature.len()-i,
+    {
+        let d=&c.signature[i];
+        proof {assert(declaration_mapped(c.signature@[i as int],m@,hs@));}
+        let ty=image_handle(d.ty,m,hs);
+        let body=match d.body {Some(h)=>Some(image_handle(h,m,hs)),None=>None};
+        signature.push(Declaration{level_arity:d.level_arity,kind:d.kind,ty,body});
+        proof {assert(signature@ =~= sig_image(c.signature@,m@,hs@).take(i+1));}
+        i+=1;
+    }
+    let mut context=Vec::new();
+    let mut j=0usize;
+    while j<c.context.len()
+        invariant j<=c.context.len(),context@==ctx_image(c.context@,m@,hs@).take(j as int),
+        decreases c.context.len()-j,
+    {
+        let h=c.context[j];
+        proof {assert(mapped(m@,hs@,c.context@[j as int]));}
+        context.push(image_handle(h,m,hs));
+        proof {assert(context@ =~= ctx_image(c.context@,m@,hs@).take(j+1));}
+        j+=1;
+    }
+    let term=image_handle(c.term,m,hs);
+    let expected=image_handle(c.expected,m,hs);
+    proof {
+        assert(signature@ =~= sig_image(c.signature@,m@,hs@));
+        assert(context@ =~= ctx_image(c.context@,m@,hs@));
+    }
+    Certificate{signature,context,level_arity:c.level_arity,term,expected}
+}
+
+spec fn same_tree_at_index(source:&Arena,table:&Arena,m:Map<H,u32>,hs:Seq<Handle>,h:H)->bool {
+    tree_at(source,h)==tree_at(table,representative(h,m,hs))
+}
+
+proof fn same_image_judgment(orig:DecodedCertificate,out:DecodedCertificate,m:Map<H,u32>,hs:Seq<Handle>)
+    requires image_of(&orig.certificate,&out.certificate,m,hs),checked_indices(&orig.certificate,m,hs),
+        forall|h:H| m.contains_key(h) ==> #[trigger] same_tree_at_index(&orig.arena.terms,&out.arena.terms,m,hs,h),
+    ensures parsed_judgment(orig)==parsed_judgment(out),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let c=&orig.certificate;
+    let a=&orig.arena.terms;
+    let table=&out.arena.terms;
+    let left=parsed_judgment(orig);
+    let right=parsed_judgment(out);
+    assert(left.signature =~= right.signature) by {
+        assert forall|i:int| 0<=i<c.signature.len() implies left.signature[i]==right.signature[i] by {
+            let d=c.signature@[i];
+            assert(declaration_mapped(d,m,hs));
+            assert(same_tree_at_index(a,table,m,hs,d.ty));
+            if let Some(body)=d.body {assert(same_tree_at_index(a,table,m,hs,body));}
+        }
+    }
+    assert(left.context =~= right.context) by {
+        assert forall|i:int| 0<=i<c.context.len() implies left.context[i]==right.context[i] by {
+            let h=c.context@[i];
+            assert(mapped(m,hs,h));
+            assert(same_tree_at_index(a,table,m,hs,h));
+        }
+    }
+    assert(same_tree_at_index(a,table,m,hs,c.term));
+    assert(same_tree_at_index(a,table,m,hs,c.expected));
+}
+
+fn write_from_checked_table(nodes:&Vec<u8>,orig:&DecodedCertificate,m:&IndexTable,count:u32,
+    hs:&Vec<Handle>,Ghost(table):Ghost<TermArena>,Ghost(ps):Ghost<Seq<int>>)->(bytes:Vec<u8>)
+    requires checked_table(nodes,&table.terms,m,count,&orig.certificate,hs@,ps),
+        forall|h:H| m@.contains_key(h) ==> #[trigger] same_tree_at_index(&orig.arena.terms,&table.terms,m@,hs@,h),
+    ensures physical_statement(bytes@)==Some(parsed_judgment(*orig)),
+        exists|d:DecodedCertificate| #[trigger] read_certificate_bytes(d,bytes@,bytes.len() as int),
+{
+    let image=image_certificate(&orig.certificate,m,hs);
+    let ghost decoded=DecodedCertificate{arena:table,certificate:image};
+    let bytes=write_checked_certificate(nodes,&orig.certificate,m,count,Ghost(decoded),Ghost(hs@),Ghost(ps));
+    proof {same_image_judgment(*orig,decoded,m@,hs@);}
+    bytes
+}
+
+fn roundtrip_from_checked_table(nodes:&Vec<u8>,original:&DecodedCertificate,m:&IndexTable,count:u32,
+    hs:&Vec<Handle>,Ghost(table):Ghost<TermArena>,Ghost(ps):Ghost<Seq<int>>)
+    ->(result:Result<(DecodedCertificate,usize),CodecError>)
+    requires checked_table(nodes,&table.terms,m,count,&original.certificate,hs@,ps),
+        forall|h:H| m@.contains_key(h) ==> #[trigger] same_tree_at_index(&original.arena.terms,&table.terms,m@,hs@,h),
+    ensures result matches Ok((d,remaining)) ==> remaining==0 && parsed_judgment(d)==parsed_judgment(*original),
+{
+    let bytes=write_from_checked_table(nodes,original,m,count,hs,Ghost(table),Ghost(ps));
+    let result=parse_certificate(&bytes);
+    proof {
+        if let Ok((d,remaining))=&result {
+            let image=choose|c:DecodedCertificate| read_certificate_bytes(c,bytes@,bytes.len() as int);
+            unique_receipt(image,*d,bytes@,bytes.len() as int,bytes.len()-*remaining);
+            physical_read_result(*d,bytes@);
+        }
+    }
+    result
+}

@@ -259,6 +259,30 @@ def writer_header(compiler):
     return replace_once(template, "@@RELOCATE@@", "\n".join(arms))
 
 
+def writer_trailer(envelope):
+    # The framing check pins the complete writer and wire_enum expansion.
+    # Project the emitted variant tags, payload order and selected roots while
+    # the independent declaration_bytes and certificate_bytes specify the result.
+    table, = re.findall(r'DeclKind:\s*DeclarationKind,\s*"declaration kind"\s*\{(.*?)\}\s*\}', envelope, re.S)
+    arms = []
+    for tag, variant, fields in re.findall(r"(\d+)\s*=>\s*(\w+)(?:\s*\{([^}]*)\})?\s*,", table):
+        names = re.findall(r"(\w+)\s*:\s*U32", fields)
+        pattern = "{" + ",".join(names) + "}" if names else ""
+        writes = " ".join(f"write_word(b,{field});" for field in names)
+        arms.append(f"DeclarationKind::{variant}{pattern} => {{ b.push({tag}); {writes} }},")
+    writer = framing.body(envelope, "encode_mathematical_certificate")
+    operand = r"(declaration\.level_arity|by_handle\[&declaration\.ty\])"
+    first_two, = re.findall(r"writer\.u32\(" + operand + r"\);\s*writer\.u32\(" + operand + r"\);", writer)
+    fields = {"declaration.level_arity": "d.level_arity", "by_handle[&declaration.ty]": "ty"}
+    roots = re.findall(r"writer\.u32\(by_handle\[&certificate\.(term|expected)\]\);", writer)
+    term, expected = roots
+    template = (HERE / "trailer.rs.in").read_text(encoding="utf8")
+    for name, value in (("KIND_WRITES", "\n".join(arms)), ("DECL_FIRST", fields[first_two[0]]),
+                        ("DECL_SECOND", fields[first_two[1]]), ("TERM_ROOT", term), ("EXPECTED_ROOT", expected)):
+        template = replace_once(template, "@@" + name + "@@", value)
+    return template
+
+
 def check(verus, compiler, out, base):
     version = subprocess.check_output([verus, "--version"], text=True)
     if f"Version: {VERUS}" not in [line.strip() for line in version.splitlines()]:
@@ -268,6 +292,7 @@ def check(verus, compiler, out, base):
     code = Path(base).read_text(encoding="utf-8")
     marker = "struct CodecError {}"
     prelude, _ = code.split(marker, 1)
+    envelope = framing.reviewed_sources(compiler)["envelope"]
     model = (
         prelude
         + marker
@@ -275,10 +300,31 @@ def check(verus, compiler, out, base):
         + fragment(compiler)
         + "\n"
         + writer_header(compiler)
-        + "\n}\n"
+        + "\n"
     )
-    verify_case(verus, out, "decoded_arena", model)
+    def with_trailer(source):
+        return model + writer_trailer(source) + "\n}\n"
+
+    complete = with_trailer(envelope)
+    verify_case(verus, out, "decoded_arena", complete)
+    for name, old, new, function, error in (
+        ("swap_constructor_metadata", "inductive: U32, constructor_index: U32", "constructor_index: U32, inductive: U32",
+         "write_kind", "assert(b@ =~= old(b)@+kind_encoding(k))"),
+        ("write_type_as_declaration_arity", "writer.u32(declaration.level_arity);",
+         "writer.u32(by_handle[&declaration.ty]);", "write_declaration", "assert(b@ =~= old(b)@+declaration_fields(*d,ty,body))"),
+        ("reuse_witness_as_expected", "writer.u32(by_handle[&certificate.expected]);",
+         "writer.u32(by_handle[&certificate.term]);", "write_checked_certificate", "assert(indexes(hs,expected,d.certificate.expected))"),
+    ):
+        verify_case(verus, out, name, with_trailer(replace_once(envelope, old, new)), error, function=function)
     for name, old, new, function in (
+        ("lose_optional_body", "b.push(1);write_word(b,body);", "b.push(0);write_word(b,body);", "write_declaration"),
+        (
+            "reverse_context_order",
+            "let h=ctx[i];\n        proof {assert(mapped(m@,hs,ctx@[i as int]));}",
+            "let slot=ctx.len()-1-i; let h=ctx[slot];\n        proof {assert(mapped(m@,hs,ctx@[slot as int]));}",
+            "write_context",
+        ),
+        ("lose_representative_generation", "(target.arena_index,target.generation)", "(target.arena_index,0)", "image_handle"),
         (
             "write_arity_as_table_count",
             "let count_bytes=count.to_le_bytes();",
@@ -338,12 +384,14 @@ def check(verus, compiler, out, base):
             verus,
             out,
             name,
-            replace_once(model, old, new),
+            replace_once(complete, old, new),
             {
                 "change_universe_parameter": "invariant not satisfied",
                 "omit_encoded_table": "assert(nodes@.subrange(0,nodes.len() as int)",
                 "write_arity_as_table_count": "wire_word(b@,14)==count",
                 "forged_expected": "assert(certificate_bytes(decoded",
+                "lose_optional_body": "assert(b@ =~= old(b)@+declaration_fields(*d,ty,body))",
+                "reverse_context_order": "wire_context_at(ctx_image(ctx@,m@,hs),b@+suffix,hs,start.len() as int+4,j)",
             }.get(name, "error: postcondition not satisfied"),
             function=function,
         )
