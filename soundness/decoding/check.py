@@ -396,6 +396,10 @@ def check(verus, compiler, out, base):
             function=function,
         )
 
+    from soundness.decoding.writer_rows import check as check_writer
+
+    check_writer(verus, compiler, out / "writer", complete)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

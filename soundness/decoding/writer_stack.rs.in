@@ -1,0 +1,210 @@
+// A waiting Emit may depend on a child already assigned a row or one still
+// promised by a later stack entry. Only the top entry executes next.
+#[derive(Clone,Copy)]
+enum WriteStep {Visit(H),Emit(H)}
+spec fn step_root(s:WriteStep)->H {
+    match s {WriteStep::Visit(h)|WriteStep::Emit(h)=>h}
+}
+spec fn promised(p:Seq<WriteStep>,m:Map<H,u32>,start:int,h:H)->bool {
+    m.contains_key(h) || exists|j:int| start<=j<p.len() && step_root(#[trigger] p[j])==h
+}
+spec fn plan_at(a:&TermArena,p:Seq<WriteStep>,m:Map<H,u32>,i:int)->bool {
+    let h=step_root(p[i]);
+    &&& known(&a.terms,physical(h))
+    &&& p[i] is Emit ==> forall|j:int| 0<=j<children_of(a,h).len() ==>
+        promised(p,m,i+1,#[trigger] children_of(a,h)[j])
+}
+spec fn plan(a:&TermArena,p:Seq<WriteStep>,m:Map<H,u32>,h:H)->bool {
+    promised(p,m,0,h) && forall|i:int| 0<=i<p.len() ==> #[trigger] plan_at(a,p,m,i)
+}
+proof fn keep_promise(old:Seq<WriteStep>,m:Map<H,u32>,p:Seq<WriteStep>,n:Map<H,u32>,i:int,h:H)
+    requires old.len()>0,old.drop_last()==p.take(old.len()-1),p.len()>=old.len()-1,
+        m.dom().subset_of(n.dom()),0<=i<old.len(),promised(old,m,i,h),
+        promised(p,n,old.len()-1,step_root(old.last())),
+    ensures promised(p,n,i,h),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    if !m.contains_key(h) {
+        let j=choose|j:int| i<=j<old.len() && step_root(#[trigger] old[j])==h;
+        if j<old.len()-1 {assert(old.drop_last()[j]==old[j]);assert(p.take(old.len()-1)[j]==p[j]);assert(old[j]==p[j]);} else if !n.contains_key(h) {
+            let k=choose|k:int| old.len()-1<=k<p.len() && step_root(#[trigger] p[k])==h;
+            assert(i<=k);
+        }
+    }
+}
+proof fn keep_plan_prefix(a:&TermArena,old:Seq<WriteStep>,m:Map<H,u32>,p:Seq<WriteStep>,n:Map<H,u32>,root:H)
+    requires plan(a,old,m,root),old.len()>0,old.drop_last()==p.take(old.len()-1),p.len()>=old.len()-1,
+        m.dom().subset_of(n.dom()),promised(p,n,old.len()-1,step_root(old.last())),
+    ensures promised(p,n,0,root),forall|i:int| 0<=i<old.len()-1 ==> #[trigger] plan_at(a,p,n,i),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    keep_promise(old,m,p,n,0,root);
+    assert forall|i:int| 0<=i<old.len()-1 implies #[trigger] plan_at(a,p,n,i) by {
+        assert(plan_at(a,old,m,i));assert(old.drop_last()[i]==old[i]);assert(p.take(old.len()-1)[i]==p[i]);assert(old[i]==p[i]);
+        let h=step_root(old[i]);
+        if old[i] is Emit {
+            assert forall|j:int| 0<=j<children_of(a,h).len() implies promised(p,n,i+1,#[trigger] children_of(a,h)[j]) by {
+                keep_promise(old,m,p,n,i+1,children_of(a,h)[j]);
+            }
+        }
+    }
+}
+proof fn root_child(a:&TermArena,h:H,j:int)
+    requires known(&a.terms,physical(h)),0<=j<children_of(a,h).len(),
+    ensures known(&a.terms,physical(children_of(a,h)[j])),
+{
+    root_equation(&a.terms,physical(h));
+    let r=read(&a.terms,physical(h)).unwrap();
+    assert(physical(children_of(a,h)[j])==edges(&r)[j].0);
+}
+#[verifier::exec_allows_no_decreases_clause]
+#[verifier::loop_isolation(false)]
+fn write_root(s:&mut TermTableWriter,a:&TermArena,root:H)->(r:Result<u32,CodecError>)
+    requires writer_valid(&a.terms,old(s)),known(&a.terms,physical(root)),a.terms.items.len()<=u32::MAX,
+    ensures r matches Ok(i) ==> writer_valid(&a.terms,final(s)) && final(s).by_handle@.contains_key(root) &&
+        final(s).by_handle@[root]==i && old(s).by_handle@.dom().subset_of(final(s).by_handle@.dom()),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let mut pending=vec![WriteStep::Visit(root)];
+    assert(step_root(pending@[0])==root);
+    while pending.len()>0
+        invariant writer_valid(&a.terms,s),plan(a,pending@,s.by_handle@,root),
+            old(s).by_handle@.dom().subset_of(s.by_handle@.dom()),
+    {
+        let ghost old_p=pending@; let ghost old_m=s.by_handle@;
+        let step=pending.pop().unwrap();
+        let ghost base=pending@;
+        assert(plan_at(a,old_p,old_m,old_p.len()-1));
+        match step {
+            WriteStep::Visit(h)=>{
+                if s.by_handle.contains_key(&h) {
+                    proof {keep_plan_prefix(a,old_p,old_m,pending@,s.by_handle@,root);}
+                    continue;
+                }
+                let t=a.represented_row(unpack(h));
+                if matches!(t,Term::Dummy) {return Err(CodecError{});}
+                pending.push(WriteStep::Emit(h));
+                let es=t.ordered_edges();
+                let mut next=es.len();
+                while next>0
+                    invariant next<=es.len(),pending.len()==base.len()+1+es.len()-next,
+                        pending@.take(base.len() as int)==base,pending@[base.len() as int]==WriteStep::Emit(h),
+                        forall|i:int| next<=i<es.len() ==> #[trigger] pending@[base.len()+es.len()-i]==WriteStep::Visit(pair(es@[i].0)),
+                    decreases next,
+                {
+                    next-=1;
+                    pending.push(WriteStep::Visit(pack(es[next].0)));
+                }
+                proof {
+                    let n=base.len() as int;
+                    assert(step_root(pending@[n])==h);
+                    keep_plan_prefix(a,old_p,old_m,pending@,s.by_handle@,root);
+                    assert forall|i:int| n<=i<pending.len() implies #[trigger] plan_at(a,pending@,s.by_handle@,i) by {
+                        if i==n {
+                            assert forall|j:int| 0<=j<children_of(a,h).len() implies promised(pending@,s.by_handle@,n+1,#[trigger] children_of(a,h)[j]) by {
+                                let k=n+es.len()-j;
+                                assert(pending@[k]==WriteStep::Visit(pair(es@[j].0)));
+                            }
+                        } else {
+                            let j=n+es.len()-i;
+                            assert(0<=j<es.len());
+                            assert(pending@[base.len()+es.len()-j]==WriteStep::Visit(pair(es@[j].0)));
+                            assert(pending@[i]==WriteStep::Visit(pair(es@[j].0)));
+                            root_child(a,h,j);
+                        }
+                    }
+                }
+            },
+            WriteStep::Emit(h)=>{
+                if !s.by_handle.contains_key(&h) {
+                    proof {
+                        let t=read(&a.terms,physical(h)).unwrap();
+                        assert forall|j:int| 0<=j<edges(&t).len() implies ({
+                            let k=pair(#[trigger] edges(&t)[j].0);
+                            s.by_handle@.contains_key(k) && s.by_handle@[k]<s.owners@.len()
+                        }) by {
+                            let k=children_of(a,h)[j];
+                            assert(promised(old_p,old_m,old_p.len() as int,k));
+                            assert(mapped_tree(&a.terms,s.by_handle@,s.owners@,k));
+                        }
+                    }
+                    emit_table_row(s,a,h)?;
+                }
+                proof {keep_plan_prefix(a,old_p,old_m,pending@,s.by_handle@,root);}
+            },
+        }
+    }
+    Ok(*s.by_handle.get(&root).unwrap())
+}
+
+fn empty_writer(a:Ghost<Arena>)->(s:TermTableWriter)
+    requires obeys_key_model::<H>(),obeys_key_model::<Vec<u8>>(),vstd::laws_eq::obeys_deep_eq::<Vec<u8>>(),
+    ensures writer_valid(&a@,&s),s.count==0,s.nodes.len()==0,
+{
+    broadcast use group_hash_axioms;
+    let ghost owners=Seq::<Handle>::empty();
+    let ghost rows=Seq::<Term>::empty();
+    let ghost bounds=seq![0int];
+    let s=TermTableWriter {nodes:Vec::new(),by_handle:HashMap::new(),by_bytes:HashMap::new(),count:0,
+        owners:Ghost(owners),rows:Ghost(rows),bounds:Ghost(bounds)};
+    proof {vstd::std_specs::hash::lemma_hashmap_deepview_dom(s.by_bytes);}
+    assert(s.by_bytes@.dom().map(|v:Vec<u8>|v.deep_view()) =~= Set::<Seq<u8>>::empty());
+    assert(s.by_bytes.deep_view() =~= Map::<Seq<u8>,u32>::empty());
+    assert(s.by_handle@==Map::<H,u32>::empty());
+    assert(s.bounds@.last()==0);
+    s
+}
+spec fn decl_visited(d:Declaration,m:Map<H,u32>)->bool {
+    m.contains_key(d.ty) && (d.body matches Some(h) ==> m.contains_key(h))
+}
+proof fn keep_declarations(ds:Seq<Declaration>,n:int,m:Map<H,u32>,next:Map<H,u32>)
+    requires 0<=n<=ds.len(),m.dom().subset_of(next.dom()),forall|i:int| 0<=i<n ==> #[trigger] decl_visited(ds[i],m),
+    ensures forall|i:int| 0<=i<n ==> #[trigger] decl_visited(ds[i],next),
+{
+    assert forall|i:int| 0<=i<n implies #[trigger] decl_visited(ds[i],next) by {
+        assert(decl_visited(ds[i],m));
+    }
+}
+#[verifier::loop_isolation(false)]
+fn construct_term_table(a:&TermArena,c:&Certificate)->(r:Result<TermTableWriter,CodecError>)
+    requires fields_in(c,syntax_set(&a.terms)),a.terms.items.len()<=u32::MAX,
+        obeys_key_model::<H>(),obeys_key_model::<Vec<u8>>(),vstd::laws_eq::obeys_deep_eq::<Vec<u8>>(),
+    ensures r matches Ok(s) ==> writer_valid(&a.terms,&s) && fields_in(c,s.by_handle@.dom()),
+{
+    let mut s=empty_writer(Ghost(a.terms));
+    for i in it:0..c.signature.len()
+        invariant writer_valid(&a.terms,&s),
+            forall|j:int| 0<=j<i ==> #[trigger] decl_visited(c.signature@[j],s.by_handle@),
+    {
+        let d=&c.signature[i];
+        let ghost before=s.by_handle@;
+        write_root(&mut s,a,d.ty)?;
+        if let Some(h)=d.body {write_root(&mut s,a,h)?;}
+        proof {keep_declarations(c.signature@,i as int,before,s.by_handle@);}
+        assert(decl_visited(*d,s.by_handle@));
+    }
+    for i in it:0..c.context.len()
+        invariant writer_valid(&a.terms,&s),
+            forall|j:int| 0<=j<c.signature.len() ==> #[trigger] decl_visited(c.signature@[j],s.by_handle@),
+            forall|j:int| 0<=j<i ==> s.by_handle@.contains_key(#[trigger] c.context@[j]),
+    {
+        let ghost before=s.by_handle@;
+        write_root(&mut s,a,c.context[i])?;
+        proof {keep_declarations(c.signature@,c.signature.len() as int,before,s.by_handle@);}
+    }
+    let ghost before=s.by_handle@;
+    write_root(&mut s,a,c.@@FIRST_ROOT@@)?;
+    write_root(&mut s,a,c.@@SECOND_ROOT@@)?;
+    proof {
+        keep_declarations(c.signature@,c.signature.len() as int,before,s.by_handle@);
+        assert forall|i:int| 0<=i<c.signature.len() implies ({
+            let d=#[trigger] c.signature@[i];
+            s.by_handle@.contains_key(d.ty) && (d.body matches Some(b) ==> s.by_handle@.contains_key(b))
+        }) by {assert(decl_visited(c.signature@[i],s.by_handle@));}
+        assert forall|i:int| 0<=i<c.context.len() implies s.by_handle@.contains_key(#[trigger] c.context@[i]) by {
+            assert(before.contains_key(c.context@[i]));
+        }
+    }
+    Ok(s)
+}
+

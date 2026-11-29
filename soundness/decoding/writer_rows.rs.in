@@ -1,0 +1,118 @@
+// The emitted row refers to previous row numbers. The physical decoder may
+// assign different handles to those numbers, including one representative
+// for several source handles whose serialized rows coincide.
+struct RowWriter { bytes:Vec<u8> }
+impl RowWriter {
+    fn u8(&mut self,n:u8)
+        ensures final(self).bytes@==old(self).bytes@+seq![n],
+    { self.bytes.push(n); }
+    fn u32(&mut self,n:u32)
+        ensures final(self).bytes@==old(self).bytes@+vstd::bytes::spec_u32_to_le_bytes(n),
+    { self.bytes.extend_from_slice(&n.to_le_bytes()); }
+}
+spec fn wire(x:&Level)->Seq<u8> { level_bytes(*x) }
+@@LEVEL_WRITER@@
+
+spec fn child_image(m:Map<H,u32>,hs:Seq<Handle>,h:Handle)->Handle {
+    hs[m[pair(h)] as int]
+}
+spec fn children_mapped(t:Term,m:Map<H,u32>,hs:Seq<Handle>)->bool {
+    forall|i:int| 0<=i<edges(&t).len() ==> ({
+        let h=pair(#[trigger] edges(&t)[i].0);
+        m.contains_key(h) && m[h]<hs.len()
+    })
+}
+spec fn row_image(t:Term,m:Map<H,u32>,hs:Seq<Handle>)->Term {
+    match t { @@IMAGE@@ other=>other }
+}
+proof fn image_edges(t:Term,m:Map<H,u32>,hs:Seq<Handle>)
+    ensures label(&row_image(t,m,hs))==label(&t),
+        edges(&row_image(t,m,hs))==edges(&t).map_values(|e:Edge|(child_image(m,hs,e.0),e.1)),
+{
+    reveal(edges);
+    let a=edges(&row_image(t,m,hs));
+    let b=edges(&t);
+    match t { @@EDGES@@ _=>{} }
+    assert(a =~= b.map_values(|e:Edge|(child_image(m,hs,e.0),e.1)));
+}
+fn emit_child_index(w:&mut RowWriter,m:&HashMap<H,u32>,h:Handle)
+    requires obeys_key_model::<H>(),hash_map_inv(m),m@.contains_key(pair(h)),
+    ensures final(w).bytes@==old(w).bytes@+vstd::bytes::spec_u32_to_le_bytes(m@[pair(h)]),
+{
+    broadcast use group_hash_axioms;
+    let key=(h.arena_index,h.generation);
+    w.u32(*m.get(&key).unwrap());
+}
+proof fn written_word(b:Seq<u8>,p:int,n:u32)
+    requires 0<=p && p+4<=b.len(),b.subrange(p,p+4)==vstd::bytes::spec_u32_to_le_bytes(n),
+    ensures wire_word(b,p)==n,
+{
+    vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();
+    assert(vstd::bytes::spec_u32_to_le_bytes(n).len()==4);
+}
+@@ROW_HELPERS@@
+fn emit_variable(n:&u32,Ghost(hs):Ghost<Seq<Handle>>)->(r:Vec<u8>)
+    ensures row_bytes(Term::Variable(*n),r@,0,r.len() as int,hs),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    proof {vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();}
+    let mut w=RowWriter{bytes:Vec::new()};
+            w.u8(1);w.u32(*n);
+            assert(w.bytes@.subrange(1,5) =~= vstd::bytes::spec_u32_to_le_bytes(*n));
+            proof {written_word(w.bytes@,1,*n);}
+    w.bytes
+}
+fn emit_sort(s:&Sort,Ghost(hs):Ghost<Seq<Handle>>)->(r:Result<Vec<u8>,CodecError>)
+    ensures r matches Ok(b) && row_bytes(Term::Sort(*s),b@,0,b.len() as int,hs),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    proof {vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();}
+    let mut w=RowWriter{bytes:Vec::new()};
+            w.u8(2);
+            match s {
+                Sort::Type(x)=>{w.u8(1);encode_level(&mut w,x.clone())?;}
+                Sort::Strict(x)=>{w.u8(2);encode_level(&mut w,x.clone())?;}
+            }
+            assert(w.bytes@ =~= seq![2u8]+sort_wire(*s));
+    Ok(w.bytes)
+}
+#[verifier::loop_isolation(false)]
+fn emit_constant(declaration:&u32,levels:&Vec<Level>,Ghost(hs):Ghost<Seq<Handle>>)->(r:Result<Vec<u8>,CodecError>)
+    ensures r.is_ok()==(levels.len()<=u32::MAX),
+        r matches Ok(b) ==> row_bytes(Term::Constant{declaration:*declaration,levels:*levels},b@,0,b.len() as int,hs),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    proof {vstd::bytes::lemma_auto_spec_u32_to_from_le_bytes();}
+    let mut w=RowWriter{bytes:Vec::new()};
+            w.u8(20);w.u32(*declaration);
+            if levels.len()>u32::MAX as usize{return Err(CodecError{});}
+            w.u32(levels.len() as u32);
+            let ghost header=w.bytes@;
+            for i in it: 0..levels.len()
+                invariant w.bytes@==header+level_list_bytes(levels@.take(it.index as int)),
+            {
+                encode_level(&mut w,levels[i].clone())?;
+                assert(levels@.take(i+1).drop_last() =~= levels@.take(i as int));
+                assert(levels@.take(i+1).last()==levels@[i as int]);
+                assert(w.bytes@ =~= header+level_list_bytes(levels@.take(i+1)));
+            }
+            assert(levels@.take(levels.len() as int) =~= levels@);
+            assert(w.bytes@.subrange(1,5) =~= vstd::bytes::spec_u32_to_le_bytes(*declaration));
+            proof {written_word(w.bytes@,1,*declaration);}
+            assert(w.bytes@ =~= w.bytes@.take(5)+vstd::bytes::spec_u32_to_le_bytes(levels.len() as u32)+level_list_bytes(levels@));
+    Ok(w.bytes)
+}
+fn write_term_row(t:&Term,m:&HashMap<H,u32>,Ghost(hs):Ghost<Seq<Handle>>)->(r:Result<Vec<u8>,CodecError>)
+    requires obeys_key_model::<H>(),hash_map_inv(m),children_mapped(*t,m@,hs),
+    ensures r matches Ok(b) ==> row_bytes(row_image(*t,m@,hs),b@,0,b.len() as int,hs),
+        r.is_ok()==(!(*t is Dummy) && (*t is Constant ==> t->Constant_levels.len()<=u32::MAX)),
+{
+    proof {reveal(edges);}
+    match t {
+        Term::Dummy=>Err(CodecError{}),
+        Term::Variable(n)=>Ok(emit_variable(n,Ghost(hs))),
+        Term::Sort(s)=>emit_sort(s,Ghost(hs)),
+        Term::Constant{declaration,levels}=>emit_constant(declaration,levels,Ghost(hs)),
+        @@WRITE_ROWS@@
+    }
+}

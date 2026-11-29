@@ -1,0 +1,225 @@
+// An owner is the source handle that first emitted a distinct row. Aliases
+// keep their own source handles but point at the same owner in by_handle.
+struct TermTableWriter {
+    nodes:Vec<u8>,
+    by_handle:HashMap<H,u32>,
+    by_bytes:HashMap<Vec<u8>,u32>,
+    count:u32,
+    owners:Ghost<Seq<Handle>>,
+    rows:Ghost<Seq<Term>>,
+    bounds:Ghost<Seq<int>>,
+}
+spec fn mapped_tree(a:&Arena,m:Map<H,u32>,owners:Seq<Handle>,h:H)->bool {
+    let index=m[h] as int;
+    &&& index<owners.len() && known(a,physical(h)) && known(a,owners[index])
+    &&& witness(a,physical(h)).0==witness(a,owners[index]).0
+}
+spec fn describes_owner(a:&Arena,h:Handle,t:Term)->bool {
+    known(a,h) && witness(a,h).0==node(&t,associated(a,edges(&t)))
+}
+spec fn slot_ok(a:&Arena,nodes:Seq<u8>,owners:Seq<Handle>,rows:Seq<Term>,ps:Seq<int>,i:int)->bool {
+    &&& row_bytes(rows[i],nodes,ps[i],ps[i+1],owners.take(i))
+    &&& describes_owner(a,owners[i],rows[i])
+}
+spec fn byte_slot(s:&TermTableWriter,k:Seq<u8>)->bool {
+    let i=s.by_bytes.deep_view()[k] as int;
+    i<s.count && s.nodes@.subrange(s.bounds@[i],s.bounds@[i+1])==k
+}
+spec fn owns_index(s:&TermTableWriter,i:int)->bool {
+    let h=pair(s.owners@[i]);s.by_handle@.contains_key(h) && s.by_handle@[h]==i
+}
+spec fn writer_valid(a:&Arena,s:&TermTableWriter)->bool {
+    &&& obeys_key_model::<H>() && obeys_key_model::<Vec<u8>>() && vstd::laws_eq::obeys_deep_eq::<Vec<u8>>() && hash_map_inv(&s.by_handle) && hash_map_inv(&s.by_bytes)
+    &&& s.owners@.len()==s.count && s.rows@.len()==s.count && s.bounds@.len()==s.count+1
+    &&& s.bounds@[0]==0 && s.bounds@.last()==s.nodes.len()
+    &&& forall|i:int| 0<=i<s.count ==> #[trigger] slot_ok(a,s.nodes@,s.owners@,s.rows@,s.bounds@,i)
+    &&& forall|i:int| 0<=i<s.count ==> #[trigger] owns_index(s,i)
+    &&& forall|h:H| s.by_handle@.contains_key(h) ==> #[trigger] mapped_tree(a,s.by_handle@,s.owners@,h)
+    &&& forall|k:Seq<u8>| s.by_bytes.deep_view().contains_key(k) ==> #[trigger] byte_slot(s,k)
+}
+proof fn source_image(a:&Arena,s:&TermTableWriter,h:Handle,t:Term)
+    requires writer_valid(a,s),known(a,h),read(a,h)==Some(t),children_mapped(t,s.by_handle@,s.owners@),
+    ensures describes_owner(a,h,row_image(t,s.by_handle@,s.owners@)),
+{
+    let r=row_image(t,s.by_handle@,s.owners@);
+    root_equation(a,h);
+    image_edges(t,s.by_handle@,s.owners@);
+    let x=edges(&t); let y=edges(&r);
+    assert(associated(a,x) =~= associated(a,y)) by {
+        assert forall|i:int| 0<=i<x.len() implies #[trigger] associated(a,x)[i]==associated(a,y)[i] by {
+            let c=x[i].0;let k=pair(c);
+            assert(mapped_tree(a,s.by_handle@,s.owners@,k));assert(physical(k)==c);
+            assert(y[i]==(child_image(s.by_handle@,s.owners@,c),x[i].1));
+        }
+    }
+    assert(x.map_values(|e:Edge|e.1) =~= y.map_values(|e:Edge|e.1));
+}
+proof fn identify_duplicate(a:&Arena,s:&TermTableWriter,h:Handle,r:Term,b:Seq<u8>,index:u32)
+    requires writer_valid(a,s),describes_owner(a,h,r),row_bytes(r,b,0,b.len() as int,s.owners@),
+        s.by_bytes.deep_view().contains_key(b),index==s.by_bytes.deep_view()[b],
+    ensures index<s.count && known(a,s.owners@[index as int]) && witness(a,h).0==witness(a,s.owners@[index as int]).0,
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert(byte_slot(s,b));
+    let i=index as int;let prior=s.rows@[i];let hs=s.owners@;let p=s.bounds@[i];let end=s.bounds@[i+1];
+    assert(slot_ok(a,s.nodes@,hs,s.rows@,s.bounds@,i));
+    assert(end-p==b.len());assert(b.subrange(0,b.len() as int) =~= b);
+    move_row(prior,s.nodes@,p,end,b,0,hs.take(i));
+    aligned_rows(prior,r,b,0,b.len() as int,b.len() as int,hs.take(i),hs);
+    let x=edges(&prior);let y=edges(&r);
+    assert(x =~= y) by {
+        assert forall|j:int| 0<=j<x.len() implies #[trigger] x[j]==y[j] by {
+            let off=1+4*j;
+            assert(wire_handle(b,off,hs.take(i),x[j].0));
+            assert(wire_handle(b,off,hs,y[j].0));
+            assert(binder_counts(prior)[j]==binder_counts(r)[j]);
+        }
+    }
+}
+
+
+proof fn keep_written_slots(a:&Arena,old:&TermTableWriter,new:&TermTableWriter)
+    requires writer_valid(a,old),new.owners@.take(old.count as int)==old.owners@,
+        new.rows@.take(old.count as int)==old.rows@,new.bounds@.take(old.count+1)==old.bounds@,
+        new.nodes@.take(old.nodes.len() as int)==old.nodes@,new.nodes.len()>=old.nodes.len(),
+        new.count>=old.count,new.owners@.len()==new.count,new.rows@.len()==new.count,new.bounds@.len()==new.count+1,
+    ensures forall|i:int| 0<=i<old.count ==> #[trigger] slot_ok(a,new.nodes@,new.owners@,new.rows@,new.bounds@,i),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert forall|i:int| 0<=i<old.count implies #[trigger] slot_ok(a,new.nodes@,new.owners@,new.rows@,new.bounds@,i) by {
+        assert(slot_ok(a,old.nodes@,old.owners@,old.rows@,old.bounds@,i));
+        let p=old.bounds@[i];let e=old.bounds@[i+1];
+        assert(new.owners@.take(i) =~= old.owners@.take(i));
+        assert(old.nodes@.subrange(0,old.nodes.len() as int) =~= new.nodes@.subrange(0,old.nodes.len() as int));
+        move_range(old.nodes@,0,old.nodes.len() as int,new.nodes@,0,p,e);
+        move_row(old.rows@[i],old.nodes@,p,e,new.nodes@,p,old.owners@.take(i));
+    }
+}
+proof fn keep_source_indices(a:&Arena,old:&TermTableWriter,new:&TermTableWriter,key:H,i:u32)
+    requires writer_valid(a,old), new.by_handle@==old.by_handle@.insert(key,i),
+        new.owners@.take(old.count as int)==old.owners@,new.owners@.len()>=old.count,
+        i<new.owners@.len(),known(a,physical(key)),known(a,new.owners@[i as int]),
+        witness(a,physical(key)).0==witness(a,new.owners@[i as int]).0,
+    ensures forall|h:H| new.by_handle@.contains_key(h) ==> #[trigger] mapped_tree(a,new.by_handle@,new.owners@,h),
+{
+    assert forall|h:H| new.by_handle@.contains_key(h) implies #[trigger] mapped_tree(a,new.by_handle@,new.owners@,h) by {
+        if h!=key {
+            assert(mapped_tree(a,old.by_handle@,old.owners@,h));
+            let j=old.by_handle@[h] as int;
+            assert(new.owners@[j]==old.owners@[j]);
+        }
+    }
+}
+proof fn keep_byte_indices(a:&Arena,old:&TermTableWriter,new:&TermTableWriter,b:Seq<u8>)
+    requires writer_valid(a,old),new.by_bytes.deep_view()==old.by_bytes.deep_view().insert(b,old.count),
+        new.bounds@==old.bounds@.push(new.nodes.len() as int),new.nodes@==old.nodes@+b,new.count==old.count+1,
+    ensures forall|k:Seq<u8>| new.by_bytes.deep_view().contains_key(k) ==> #[trigger] byte_slot(new,k),
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    assert forall|k:Seq<u8>| new.by_bytes.deep_view().contains_key(k) implies #[trigger] byte_slot(new,k) by {
+        if k==b {assert(new.nodes@.subrange(old.nodes.len() as int,new.nodes.len() as int) =~= b);} else {
+            assert(byte_slot(old,k));let i=old.by_bytes.deep_view()[k] as int;
+            assert(slot_ok(a,old.nodes@,old.owners@,old.rows@,old.bounds@,i));
+            let p=old.bounds@[i];let e=old.bounds@[i+1];
+            assert(old.nodes@.subrange(0,old.nodes.len() as int) =~= new.nodes@.subrange(0,old.nodes.len() as int));
+            move_range(old.nodes@,0,old.nodes.len() as int,new.nodes@,0,p,e);
+        }
+    }
+}
+proof fn fresh_index_fits(a:&Arena,s:&TermTableWriter,h:H)
+    requires writer_valid(a,s),known(a,physical(h)),!s.by_handle@.contains_key(h),a.items.len()<=u32::MAX,
+    ensures s.count<u32::MAX,
+{
+    broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let handles=s.owners@.push(physical(h));
+    let slots=handles.map_values(|q:Handle|q.arena_index as int);
+    let available=Seq::<int>::new(a.items.len() as nat,|i:int|i+1);
+    assert forall|i:int| 0<=i<handles.len() implies #[trigger] a.live(handles[i]) by {
+        if i<s.count {assert(slot_ok(a,s.nodes@,s.owners@,s.rows@,s.bounds@,i));}
+        known_is_live(a,handles[i]);
+    }
+    assert(slots.no_duplicates()) by {
+        assert forall|i:int,j:int| 0<=i<j<slots.len() implies #[trigger] slots[i]!=#[trigger] slots[j] by {
+            let l=handles[i]; let r=handles[j];
+            assert(a.live(l) && a.live(r));
+            assert(owns_index(s,i));
+            if j<s.count {assert(owns_index(s,j));} else {assert(pair(r)==h);}
+            if slots[i]==slots[j] {assert(l==r);}
+        }
+    }
+    assert(slots.to_set().subset_of(available.to_set())) by {
+        assert forall|k:int| slots.to_set().contains(k) implies available.to_set().contains(k) by {
+            let i=choose|i:int| 0<=i<slots.len() && slots[i]==k;
+            assert(a.live(handles[i]));assert(available[k-1]==k);assert(available.contains(k));
+        }
+    }
+    assert(available.no_duplicates());count_slots(slots);count_slots(available);
+    vstd::set_lib::lemma_len_subset(slots.to_set(),available.to_set());
+}
+fn emit_table_row(s:&mut TermTableWriter,source:&TermArena,h:H)->(res:Result<(),CodecError>)
+    requires writer_valid(&source.terms,old(s)),known(&source.terms,physical(h)),
+        children_mapped(read(&source.terms,physical(h)).unwrap(),old(s).by_handle@,old(s).owners@),
+        !old(s).by_handle@.contains_key(h),source.terms.items.len()<=u32::MAX,
+    ensures res matches Ok(()) ==> writer_valid(&source.terms,final(s)) && final(s).by_handle@.contains_key(h),
+        res matches Ok(()) ==> old(s).by_handle@.dom().subset_of(final(s).by_handle@.dom()),
+{
+    broadcast use {group_hash_axioms,vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};
+    let ghost before=*s;
+    let src=Handle{arena_index:h.0,generation:h.1};
+    let term=source.represented_row(src);
+    let bytes=write_term_row(term,&s.by_handle,Ghost(s.owners@))?;
+    let ghost image=row_image(*term,s.by_handle@,s.owners@);
+    proof {source_image(&source.terms,s,src,*term);}
+    let ghost k=bytes.deep_view();
+    assert(k =~= bytes@);
+    assert(obeys_key_model::<Vec<u8>>() && vstd::laws_eq::obeys_deep_eq::<Vec<u8>>());
+    assert(hash_map_inv(&s.by_bytes));
+    let ghost byte_entries=s.by_bytes.deep_view();
+    let hit=s.by_bytes.get(&bytes).copied();
+    if let Some(index)=hit {
+        proof {
+            assert(s.by_bytes.deep_view().contains_key(k) && s.by_bytes.deep_view()[k]==index);
+            identify_duplicate(&source.terms,s,src,image,k,index);
+        }
+        s.by_handle.insert(h,@@HIT_INDEX@@);
+        proof {
+            keep_source_indices(&source.terms,&before,s,h,index);
+            assert forall|i:int| 0<=i<s.count implies #[trigger] owns_index(s,i) by {assert(owns_index(&before,i));}
+            assert forall|x:Seq<u8>| s.by_bytes.deep_view().contains_key(x) implies #[trigger] byte_slot(s,x) by {
+                assert(byte_slot(&before,x));
+            }
+        }
+        return Ok(());
+    }
+    proof {fresh_index_fits(&source.terms,s,h);}
+    let index=s.count;
+    s.nodes.extend_from_slice(bytes.as_slice());
+    assert(s.nodes@ =~= before.nodes@+k);
+    s.by_bytes.insert(bytes,index);
+    s.by_handle.insert(h,@@FRESH_INDEX@@);
+    s.count+=1;
+    proof {
+        s.owners=Ghost(before.owners@.push(src));
+        s.rows=Ghost(before.rows@.push(image));
+        s.bounds=Ghost(before.bounds@.push(s.nodes.len() as int));
+        assert(s.bounds@.take(index+1) =~= before.bounds@);
+        assert(s.owners@.take(index as int) =~= before.owners@);
+        assert(s.rows@.take(index as int) =~= before.rows@);
+        assert(s.nodes@.take(before.nodes.len() as int) =~= before.nodes@);
+        assert forall|i:int| 0<=i<s.count implies #[trigger] owns_index(s,i) by {
+            if i<index {assert(owns_index(&before,i));} else {assert(pair(src)==h);}
+        }
+        keep_written_slots(&source.terms,&before,s);
+        keep_source_indices(&source.terms,&before,s,h,index);
+        keep_byte_indices(&source.terms,&before,s,k);
+        let p=before.nodes.len() as int;
+        assert(k.subrange(0,k.len() as int) =~= s.nodes@.subrange(p,s.nodes.len() as int));
+        move_row(image,k,0,k.len() as int,s.nodes@,p,before.owners@);
+        assert(slot_ok(&source.terms,s.nodes@,s.owners@,s.rows@,s.bounds@,index as int));
+        assert forall|i:int| 0<=i<s.count implies #[trigger] slot_ok(&source.terms,s.nodes@,s.owners@,s.rows@,s.bounds@,i) by {
+            if i==index {} else {assert(i<index);}
+        }
+    }
+    Ok(())
+}
+
