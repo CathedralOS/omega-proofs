@@ -1,0 +1,164 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as seq;
+use folds.omg as folds;
+use fold_fusion.omg as fusion;
+
+let flip<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(f: A -> B -> C, b: B, a: A): C = f(a,b);
+
+// Use associativity to move the two actions past each other. Only the seed must commute.
+public let central_accumulator<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A,
+    eq: A -> A -> |proof|::Type<q>,
+    refl: (x: A) -> eq(x,x),
+    trans: (x: A) -> (y: A) -> (z: A) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: A -> A) -> (x: A) -> (y: A) -> eq(x,y) -> eq(f(x),f(y)),
+    assoc: (a: A) -> (b: A) -> (c: A) -> eq(f(f(a,b),c),f(a,f(b,c))),
+    b: A,
+    central: (x: A) -> eq(f(b,x), f(x,b)),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,q)>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,A>(f,b,xs), |folds|::foldr::<A,A>(f,b,xs)) =
+    |fusion|::dual::<u,u,q,A,A>(f,f,eq,refl,trans,cong,assoc,b,central,induction,xs);
+
+public let commutative_fold<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A,
+    eq: A -> A -> |proof|::Type<q>,
+    refl: (x: A) -> eq(x,x),
+    trans: (x: A) -> (y: A) -> (z: A) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: A -> A) -> (x: A) -> (y: A) -> eq(x,y) -> eq(f(x),f(y)),
+    assoc: (a: A) -> (b: A) -> (c: A) -> eq(f(f(a,b),c),f(a,f(b,c))),
+    b: A,
+    comm: (a: A) -> (b: A) -> eq(f(a,b), f(b,a)),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,q)>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,A>(f,b,xs), |folds|::foldr::<A,A>(f,b,xs)) =
+    |fusion|::dual::<u,u,q,A,A>(f,f,eq,refl,trans,cong,assoc,b,comm(b),induction,xs);
+
+// Right-commutativity slides an element past the remaining left-fold steps.
+let right_actions<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    comm: (b: B) -> (a: A) -> (h: A) -> eq(L(L(b,a),h), L(L(b,h),a)),
+    a: A,
+    b: B,
+    h: A
+): eq(L(L(b,a),h),L(L(b,h),a)) =
+    comm(b,a,h);
+
+let right_start<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    b: B,
+    a: A
+): eq(L(b,a),L(b,a)) =
+    refl(L(b,a));
+
+public let left_cons<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    comm: (b: B) -> (a: A) -> (h: A) -> eq(L(L(b,a),h), L(L(b,h),a)),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    a: A,
+    b: B,
+    xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,B>(L,b,|seq|::cons::<A>(a,xs)), L(|folds|::foldl::<A,B>(L,b,xs),a)) =
+    |fusion|::slide::<u,v,q,A,B>(L,flip::<B,A,B>(L),eq,refl,trans,cong,right_actions::<u,v,q,A,B>(L,eq,comm),induction,xs,a,b);
+
+public let right_duality<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    L: B -> A -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    comm: (b: B) -> (a: A) -> (h: A) -> eq(L(L(b,a),h), L(L(b,h),a)),
+    symm: (a: B) -> (b: B) -> eq(a,b) -> eq(b,a),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    b: B,
+    xs: |seq|::List<A>
+): eq(|folds|::foldr::<A,B>(flip::<B,A,B>(L),b,xs), |folds|::foldl::<A,B>(L,b,xs)) =
+    symm(|folds|::foldl::<A,B>(L,b,xs), |folds|::foldr::<A,B>(flip::<B,A,B>(L),b,xs),
+         |fusion|::dual::<u,v,q,A,B>(L,flip::<B,A,B>(L),eq,refl,trans,cong,right_actions::<u,v,q,A,B>(L,eq,comm),b,
+               right_start::<u,v,q,A,B>(L,eq,refl,b),induction,xs));
+
+// Interchanging two left actions also interchanges the flipped left and original right folds.
+let left_actions<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    comm: (a: A) -> (h: A) -> (b: B) -> eq(R(a,R(h,b)), R(h,R(a,b))),
+    a: A,
+    b: B,
+    h: A
+): eq(R(h,R(a,b)),R(a,R(h,b))) =
+    comm(h,a,b);
+
+let left_start<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    b: B,
+    a: A
+): eq(R(a,b),R(a,b)) =
+    refl(R(a,b));
+
+public let left_duality<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    comm: (a: A) -> (h: A) -> (b: B) -> eq(R(a,R(h,b)), R(h,R(a,b))),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    b: B,
+    xs: |seq|::List<A>
+): eq(|folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs), |folds|::foldr::<A,B>(R,b,xs)) =
+    |fusion|::dual::<u,v,q,A,B>(flip::<A,B,B>(R),R,eq,refl,trans,cong,left_actions::<u,v,q,A,B>(R,eq,comm),b,
+          left_start::<u,v,q,A,B>(R,eq,refl,b),induction,xs);
+
+// Move the head through the left fold and convert both endpoints back to right folds.
+public let right_cons<u: |proof|::Level, v: |proof|::Level, q: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    R: A -> B -> B,
+    eq: B -> B -> |proof|::Type<q>,
+    refl: (x: B) -> eq(x,x),
+    trans: (x: B) -> (y: B) -> (z: B) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    cong: (f: B -> B) -> (x: B) -> (y: B) -> eq(x,y) -> eq(f(x),f(y)),
+    comm: (a: A) -> (h: A) -> (b: B) -> eq(R(a,R(h,b)), R(h,R(a,b))),
+    symm: (a: B) -> (b: B) -> eq(a,b) -> eq(b,a),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,max(v,q))>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs),
+    a: A,
+    b: B,
+    xs: |seq|::List<A>
+): eq(|folds|::foldr::<A,B>(R,b,|seq|::cons::<A>(a,xs)), |folds|::foldr::<A,B>(R,R(a,b),xs)) =
+    trans(R(a,|folds|::foldr::<A,B>(R,b,xs)), R(a,|folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs)), |folds|::foldr::<A,B>(R,R(a,b),xs),
+          cong(R(a), |folds|::foldr::<A,B>(R,b,xs), |folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs),
+                symm(|folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs), |folds|::foldr::<A,B>(R,b,xs), left_duality::<u,v,q,A,B>(R,
+                eq,refl,trans,cong,comm,induction,b,xs))),
+          trans(R(a,|folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs)), |folds|::foldl::<A,B>(flip::<A,B,B>(R),R(a,b),xs),
+                |folds|::foldr::<A,B>(R,R(a,b),xs),
+                symm(|folds|::foldl::<A,B>(flip::<A,B,B>(R),R(a,b),xs), R(a,|folds|::foldl::<A,B>(flip::<A,B,B>(R),b,xs)),
+                      |fusion|::slide::<u,v,q,A,B>(flip::<A,B,B>(R),R,eq,refl,trans,cong,left_actions::<u,v,q,A,B>(R,eq,comm),induction,xs,a,b)),
+                left_duality::<u,v,q,A,B>(R,eq,refl,trans,cong,comm,induction,R(a,b),xs)));

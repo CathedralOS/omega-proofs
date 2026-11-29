@@ -729,6 +729,48 @@ def list_boolean_quantifier_ports():
                    axiom_dependencies=("propext", "Quot.sound"), replay=False)
 
 
+def list_fold_duality_ports():
+    def false(machine, old, new):
+        return NegativeControl(old, new, (f"mathematical declaration `{machine}`", "TypeMismatch"))
+    def port(name, theorem, source, checks):
+        group = {"fold_reverse.omg": ("law.omg", "folds.omg"), "folds.omg": ("law.omg",),
+                 "fold_duality.omg": ("law.omg", "folds.omg", "fold_fusion.omg")}
+        axioms = ("propext", "Quot.sound") if theorem == "reverse" else ("propext",)
+        return Port("List." + name, "MathlibListFoldDuality", "ListFoldDuality." + theorem, checks,
+                    mathlib_module="Mathlib.Data.List.Fold", source_directory="List.map", source_name=source,
+                    source_dependencies=group[source], axiom_dependencies=axioms, replay=False)
+    last = ", reverse_from::<A>(xs,|seq|::nil::<A>())) ="
+    yield port("foldl_cons_nil", "reverse", "fold_reverse.omg", [
+        false("reverse_fold", last, ", xs) ="),
+        false("reverse_fold", last, ", reverse_from::<A>(xs,xs)) =")])
+    assoc = "eq(f(f(a,b),c),f(a,f(b,c)))"
+    def need_assoc(machine, rest):
+        return false(machine, assoc + rest, "eq(f(f(a,b),c),f(f(a,b),c))" + rest)
+    result = "eq(f(foldl::<A,A>(f,a,xs),b), f(a,foldr::<A,A>(f,b,xs))) ="
+    yield port("foldl1_eq_foldr1", "associative", "folds.omg", [
+        need_assoc("associative_fold", ",\n    induction:"),
+        false("associative_fold", result, result.replace("f(a,foldr", "f(b,foldr"))])
+    for name, theorem, machine, law, correct, changed in [
+        ("foldl_eq_foldr_of_commute", "central", "central_accumulator", "central", "eq(f(b,x), f(x,b))", "eq(f(b,x), f(b,x))"),
+        ("foldl_eq_foldr", "commutative", "commutative_fold", "comm", "eq(f(a,b), f(b,a))", "eq(f(a,b), f(a,b))"),
+    ]:
+        yield port(name, theorem, "fold_duality.omg", [
+            need_assoc(machine, ",\n    b: A,\n    " + law + ":"),
+            false(machine, correct + ",\n    induction:", changed + ",\n    induction:")])
+    right_law = "eq(L(L(b,a),h), L(L(b,h),a))"
+    left_law = "eq(R(a,R(h,b)), R(h,R(a,b)))"
+    suffix = ",\n    a: A,\n    b: B,\n    h: A"
+    right = false("right_actions", right_law + suffix, right_law.replace("L(L(b,h),a)", "L(L(b,a),h)") + suffix)
+    left = false("left_actions", left_law + suffix, left_law.replace("R(h,R(a,b))", "R(a,R(h,b))") + suffix)
+    for name, theorem, machine, law, before, after in [
+        ("foldl_cons_eq_apply_foldl", "leftCons", "left_cons", right, "L(|folds|::foldl::<A,B>(L,b,xs),a)", "|folds|::foldl::<A,B>(L,b,xs)"),
+        ("foldr_cons_eq_foldr_apply", "rightCons", "right_cons", left, "|folds|::foldr::<A,B>(R,R(a,b),xs)", "|folds|::foldr::<A,B>(R,b,xs)"),
+        ("foldl_flip_eq_foldr", "leftFlipped", "left_duality", left, "|folds|::foldr::<A,B>(R,b,xs)", "b"),
+        ("foldr_flip_eq_foldl", "rightFlipped", "right_duality", right, "|folds|::foldl::<A,B>(L,b,xs)", "b"),
+    ]:
+        yield port(name, theorem, "fold_duality.omg", [law, false(machine, ", " + before + ") =", ", " + after + ") =")])
+
+
 def list_map_ports():
     def equation(name, original, replacement, axioms=(), case=None, arguments=None):
         refusal = f"cannot prove ensures contract for `{name}`"
@@ -2946,6 +2988,7 @@ PORTS = (
     *list_slice_ports(),
     *list_flatten_ports(),
     *list_boolean_quantifier_ports(),
+    *list_fold_duality_ports(),
     *list_map_ports(),
     *list_map_consumer_ports(),
     Port(

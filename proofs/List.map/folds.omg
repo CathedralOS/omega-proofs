@@ -1,0 +1,56 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as seq;
+
+let identity<v: |proof|::Level, B: |proof|::Type<v>>(b: B): B = b;
+
+let advance<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: B -> A -> B, a: A, rest: B -> B, b: B): B = rest(f(b, a));
+
+// Each suffix transforms its incoming accumulator. Its recursive parameters stay fixed.
+let left_suffix<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: B -> A -> B, xs: |seq|::List<A>): B -> B =
+    match xs {
+        |seq|::List::Nil -> identity::<B>(),
+        |seq|::List::Cons { head, tail } -> advance::<A,B>(f, head, left_suffix::<A,B>(f, tail))
+    };
+
+public let foldl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: B -> A -> B, b: B, xs: |seq|::List<A>): B = left_suffix::<A,B>(f, xs, b);
+
+public let foldr<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: A -> B -> B, b: B, xs: |seq|::List<A>): B =
+    match xs {
+        |seq|::List::Nil -> b,
+        |seq|::List::Cons { head, tail } -> f(head, foldr::<A,B>(f, b, tail))
+    };
+
+let associative_goal<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A, eq: A -> A -> |proof|::Type<q>, xs: |seq|::List<A>
+): |proof|::Type<max(u,q)> =
+    (a: A) -> (b: A) -> eq(f(foldl::<A,A>(f, a, xs), b), f(a, foldr::<A,A>(f, b, xs)));
+
+let associative_base<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A, eq: A -> A -> |proof|::Type<q>, refl: (x: A) -> eq(x,x), a: A, b: A
+): eq(f(a,b), f(a,b)) = refl(f(a,b));
+
+let associative_step<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A, eq: A -> A -> |proof|::Type<q>,
+    trans: (x: A) -> (y: A) -> (z: A) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    assoc: (a: A) -> (b: A) -> (c: A) -> eq(f(f(a,b),c),f(a,f(b,c))),
+    h: A, xs: |seq|::List<A>,
+    ih: (a: A) -> (b: A) -> eq(f(foldl::<A,A>(f, a, xs), b), f(a, foldr::<A,A>(f, b, xs))),
+    a: A, b: A
+): eq(f(foldl::<A,A>(f, f(a,h), xs), b), f(a,f(h,foldr::<A,A>(f,b,xs)))) =
+    trans(f(foldl::<A,A>(f, f(a,h), xs), b), f(f(a,h),foldr::<A,A>(f,b,xs)), f(a,f(h,foldr::<A,A>(f,b,xs))),
+          ih(f(a,h),b), assoc(a,h,foldr::<A,A>(f,b,xs)));
+
+public let associative_fold<u: |proof|::Level, q: |proof|::Level, A: |proof|::Type<u>>(
+    f: A -> A -> A, eq: A -> A -> |proof|::Type<q>, refl: (x: A) -> eq(x,x),
+    trans: (x: A) -> (y: A) -> (z: A) -> eq(x,y) -> eq(y,z) -> eq(x,z),
+    assoc: (a: A) -> (b: A) -> (c: A) -> eq(f(f(a,b),c),f(a,f(b,c))),
+    induction: (P: |seq|::List<A> -> |proof|::Type<max(u,q)>) ->
+        P(|seq|::nil::<A>()) -> ((h: A) -> (xs: |seq|::List<A>) -> P(xs) -> P(|seq|::cons::<A>(h,xs))) ->
+        (xs: |seq|::List<A>) -> P(xs), xs: |seq|::List<A>, a: A, b: A
+): eq(f(foldl::<A,A>(f,a,xs),b), f(a,foldr::<A,A>(f,b,xs))) =
+    induction(associative_goal::<u,q,A>(f,eq), associative_base::<u,q,A>(f,eq,refl),
+              associative_step::<u,q,A>(f,eq,trans,assoc), xs, a, b);
