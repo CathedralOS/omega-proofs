@@ -24,7 +24,14 @@ fn call(a: &mut TermArena, function: TermHandle, argument: TermHandle) -> TermHa
 fn decision(
     term: impl FnOnce(&mut TermArena) -> TermHandle,
     goal: impl Fn(&mut TermArena) -> TermHandle,
-    other_key: bool,
+) -> Result<(), Error> {
+    decision_for(term, &goal, &goal)
+}
+
+fn decision_for(
+    term: impl FnOnce(&mut TermArena) -> TermHandle,
+    goal: impl FnOnce(&mut TermArena) -> TermHandle,
+    wanted: impl FnOnce(&mut TermArena) -> TermHandle,
 ) -> Result<(), Error> {
     let mut a = TermArena::new();
     let w = term(&mut a);
@@ -36,11 +43,7 @@ fn decision(
     };
     let mut caller = TermArena::new();
     caller.insert(Term::TwoOne);
-    let g = if other_key {
-        caller.insert(Term::Empty)
-    } else {
-        goal(&mut caller)
-    };
+    let g = wanted(&mut caller);
     let request = MathematicalCertificate::closed(vec![], g, g);
     let key = mathematical_carrier_key(&caller, &request).unwrap();
     verify_mathematical_proof_actual(
@@ -113,38 +116,60 @@ fn apply_all(a: &mut TermArena, n: u32, wrong_last: bool) -> TermHandle {
 fn main() {
     let id = |a: &mut TermArena| plain(a, Term::Two, Term::Variable(0));
     let id_type = |a: &mut TermArena| arrow(a, Term::Two, Term::Two);
-    assert!(decision(id, id_type, false).is_ok());
+    assert!(decision(id, id_type).is_ok());
     assert!(matches!(
-        decision(id, id_type, true),
+        decision_for(id, id_type, |a| arrow(a, Term::Two, Term::Empty)),
         Err(Error::KernelCarrierMismatch)
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::Empty, Term::Two), false),
+        decision(id, |a| arrow(a, Term::Empty, Term::Two)),
         Err(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::Two, Term::Empty), false),
+        decision(id, |a| arrow(a, Term::Two, Term::Empty)),
         Err(Error::Kernel(CoreError::TypeMismatch { .. }))
     ));
     assert!(matches!(
-        decision(|a| plain(a, Term::Two, Term::Variable(1)), id_type, false),
+        decision(|a| plain(a, Term::Two, Term::Variable(1)), id_type),
         Err(Error::Kernel(CoreError::UnboundVariable {
             index: 1,
             context_depth: 1
         }))
     ));
     assert!(matches!(
-        decision(id, |a| arrow(a, Term::TwoZero, Term::Two), false),
+        decision(id, |a| arrow(a, Term::TwoZero, Term::Two)),
         Err(Error::Kernel(CoreError::NotASort { .. }))
     ));
-    assert!(decision(|a| plain(a, Term::Two, Term::TwoOne), id_type, false).is_ok());
+    assert!(decision(|a| plain(a, Term::Two, Term::TwoOne), id_type).is_ok());
+    let applied = |a: &mut TermArena| {
+        let f = id(a);
+        let x = a.insert(Term::TwoOne);
+        call(a, f, x)
+    };
+    assert!(decision(applied, |a| a.insert(Term::Two)).is_ok());
+    assert!(matches!(
+        decision_for(applied, |a| a.insert(Term::Two), |a| a.insert(Term::Empty)),
+        Err(Error::KernelCarrierMismatch)
+    ));
+    assert!(matches!(
+        decision(applied, |a| a.insert(Term::Empty)),
+        Err(Error::Kernel(CoreError::TypeMismatch { .. }))
+    ));
     for n in [1, 2, 6, 17] {
-        assert!(decision(|a| nested(a, n), |a| parameter_type(a, n), false).is_ok());
+        // The receipt still promises the original nested codomain.
+        assert!(matches!(
+            decision_for(
+                |a| partial(a, n, Term::Two),
+                |a| closed_arrows(a, n, Term::Two, Term::Two),
+                |a| closed_arrows(a, n, Term::Two, Term::Empty),
+            ),
+            Err(Error::KernelCarrierMismatch)
+        ));
+        assert!(decision(|a| nested(a, n), |a| parameter_type(a, n)).is_ok());
         assert!(
             decision(
                 |a| partial(a, n, Term::Two),
-                |a| closed_arrows(a, n, Term::Two, Term::Two),
-                false
+                |a| closed_arrows(a, n, Term::Two, Term::Two)
             )
             .is_ok()
         );
@@ -152,7 +177,6 @@ fn main() {
         let strict_argument = decision(
             |a| partial(a, n, Term::Empty),
             |a| closed_arrows(a, n, Term::Empty, Term::Empty),
-            false,
         );
         assert!(
             matches!(
@@ -164,16 +188,15 @@ fn main() {
         assert!(matches!(
             decision(
                 |a| partial(a, n, Term::Two),
-                |a| closed_arrows(a, n, Term::Two, Term::Empty),
-                false
+                |a| closed_arrows(a, n, Term::Two, Term::Empty)
             ),
             Err(Error::Kernel(CoreError::TypeMismatch { .. }))
         ));
-        assert!(decision(|a| apply_all(a, n, false), |a| a.insert(Term::Two), false).is_ok());
+        assert!(decision(|a| apply_all(a, n, false), |a| a.insert(Term::Two)).is_ok());
         assert!(matches!(
-            decision(|a| apply_all(a, n, true), |a| a.insert(Term::Two), false),
+            decision(|a| apply_all(a, n, true), |a| a.insert(Term::Two)),
             Err(Error::Kernel(CoreError::ArgumentTypeMismatch { .. }))
         ));
     }
-    println!("Direct and nested lambda applications: 31 public receiver decisions matched.");
+    println!("Direct and nested lambda applications: 38 public receiver decisions matched.");
 }

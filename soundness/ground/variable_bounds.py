@@ -89,8 +89,8 @@ def attach(code):
         code, "fn decode_rows(", "r matches Ok(pair) ==> variable_bounds(&pair.0)"
     )
     i = code.index("for i in iter:0..node_count", code.index("fn decode_rows("))
-    j = code.index("invariant ", i) + len("invariant ")
-    code = code[:j] + "variable_bounds(&arena),\n            " + code[j:]
+    j = code.index("invariant", i, code.index("fn decoded_root(", i)) + len("invariant")
+    code = code[:j] + " variable_bounds(&arena),\n            " + code[j:]
     code = post(
         code,
         "fn parse_certificate(",
@@ -98,9 +98,10 @@ def attach(code):
     )
     # The same function proves the raw byte layout and the variable invariant.
     # Give their combined verification query the budget used by the domain proofs.
-    code = change(
-        code, "fn parse_certificate(", "#[verifier::rlimit(25)]\nfn parse_certificate("
-    )
+    if "#[verifier::rlimit(40)]\nfn parse_certificate(" not in code:
+        code = change(
+            code, "fn parse_certificate(", "#[verifier::rlimit(25)]\nfn parse_certificate("
+        )
     code = change(
         code,
         "    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && a.terms.items.len()<=u32::MAX",

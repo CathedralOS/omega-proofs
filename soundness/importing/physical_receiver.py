@@ -77,7 +77,10 @@ fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u
 
 
 def check(verus, compiler, out, receiver):
-    code = attach(compiler, receiver)
+    check_projected(verus, out, attach(compiler, receiver))
+
+
+def check_projected(verus, out, code):
     verify_case(verus, out, "physical_receiver", code)
     for name, before, after, diagnostic, function in (
         ("erase_key_arity", "term: certificate.expected,\n            ..certificate.clone()",

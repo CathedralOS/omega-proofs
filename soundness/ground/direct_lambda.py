@@ -227,7 +227,7 @@ def controls(verus, compiler, base, out):
     source_controls(verus, compiler, base, out)
     observed = run_example(compiler, out, "nested_lambdas")
     if (
-        "Direct and nested lambda applications: 31 public receiver decisions matched."
+        "Direct and nested lambda applications: 38 public receiver decisions matched."
         not in observed.splitlines()
     ):
         raise ValueError(observed)
