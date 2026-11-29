@@ -10,6 +10,14 @@ open Omega.DriverFlow.Compiled (program)
 def PhysicalTyping (read : Reader) (s : Sig) (ctx : Locals) (subject result : Key) : Prop :=
   ∃ t T, Reads read subject (erase t) ∧ Reads read result (erase T) ∧ Synth s ctx.ctx t T
 
+theorem Reads.same_term {x y : Tm n} (first : Reads rd h (erase x)) (second : Reads rd h (erase y)) : x = y :=
+  Option.some.inj (((scope_exact _ _ x).mpr rfl).symm.trans ((scope_exact _ _ y).mpr (unique_read first second)))
+
+theorem PhysicalTyping.at_reads {ctx : Locals} {a T : Tm ctx.depth} (typed : PhysicalTyping rd sig ctx h k)
+    (left : Reads rd h (erase a)) (right : Reads rd k (erase T)) : Synth sig ctx.ctx a T := by
+  obtain ⟨x,X,hx,hX,judgment⟩ := typed
+  exact Reads.same_term hx left ▸ Reads.same_term hX right ▸ judgment
+
 variable {read : Reader} {ids : List Key} {v : View ids}
 
 theorem physical_typing_iff (ok : reindex read ids = some v) (ds : List (DeclRow (Fin ids.length)))

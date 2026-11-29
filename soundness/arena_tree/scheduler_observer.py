@@ -83,68 +83,72 @@ def capture(raw, baseline):
     w, = (h for h,r in rows.items() if r == ("lam",(alias,alias)))
     e, = (h for h,r in rows.items() if r == ("pi",(alias,u)))
     result = {}
-    total = 0
-    for name, lines in check_journal.intervals(raw).items():
-        ticks, lookups, out, closed = [], {}, None, None
-        for line in lines:
-            if line.startswith(MARK + "tick "):
-                journal.require(out is None, "scheduler continued past its public outcome")
-                if ticks and ticks[-1].point.tag == "Infer":
-                    journal.require(ticks[-1].scope is not None, "Infer lost its physical cache lookup")
-                p,fs,bs = line.removeprefix(MARK+"tick ").split(" | ")
-                frames = tuple(map(atom,fs.split(";"))) if fs else ()
-                journal.require(all((f.tag in SAVED) == (f.prefix is not None) for f in frames),
-                                "frame lost or gained a saved prefix")
-                ticks.append(Snapshot(atom(p),frames,tuple(map(journal.handle,bs.split()))))
-                total += 1
-            elif line.startswith(MARK + "closed "):
-                b = line.removeprefix(MARK+"closed ")
-                journal.require(b in {"true","false"} and closed is None and ticks and ticks[-1].point.tag == "Infer",
-                                "unexpected closure query")
-                closed = b == "true"
-                total += 1
-            elif line.startswith((journal.MARK+"miss ",journal.MARK+"hit ")):
-                ev = journal.event(line)
-                journal.require(ticks and ticks[-1].point == Atom("Infer",(f"{ev.key[1][0]}:{ev.key[1][1]}",)) and
-                                ticks[-1].bindings == ev.bindings and closed is not None and ticks[-1].scope is None,
-                                "scheduler Infer disagrees with the independent cache journal")
-                ticks[-1] = replace(ticks[-1], closed=closed,scope=ev.key[0])
-                memo = tuple((journal.number(f.args[0]),journal.handle(f.args[1])) for f in reversed(ticks[-1].frames)
-                             if f.tag == "RememberInference")
-                journal.require(memo == ev.pending, "scheduler memo frames disagree with the independent cache journal")
-                lookups[len(ticks)-1] = ev
-                closed = None
-            elif line.startswith(MARK+"return "):
-                journal.require(out is None, "repeated scheduler return")
-                out = atom(line.removeprefix(MARK+"return "))
-                total += 1
-            else:
-                journal.require(not line.startswith(MARK), "unknown scheduler observation")
-        show = lambda h: f"{h[0]}:{h[1]}"
+    measured = check_journal.intervals(raw)
+    show = lambda h: f"{h[0]}:{h[1]}"
+    for name, lines in measured.items():
         want = Atom("Check",(show(w if name == "lambda" else alias),show(e)))
         answer = Atom("checked",()) if name == "lambda" else Atom("TypeMismatch",(show(e),show(u)))
-        journal.require(ticks and ticks[0] == Snapshot(want,(),()) and out == answer and closed is None,
-                        "wrong public scheduler inputs or outcome")
-        if name == "lambda":
-            journal.require(ticks[-1] == Snapshot(Atom("checked",()),(),()), "missing final checked return")
-        else:
-            last = ticks[-1]
-            journal.require(last.point == Atom("converted",("false",)) and last.frames and
-                            last.frames[0] == Atom("Compared.Check",answer.args),
-                            "public mismatch bypassed the observed check comparison")
-        for i, ev in lookups.items():
-            before, after = ticks[i:i+2]
-            if ev.kind == "hit":
-                journal.require(after.point == Atom("inferred",(show(ev.result),)) and
-                                after.frames == before.frames, "cache hit did not deliver its stored handle")
-            else:
-                pushed = len(after.frames) - len(before.frames)
-                memo = Atom("RememberInference",(str(ev.key[0]),show(ev.key[1])))
-                journal.require(pushed > 0 and after.frames[pushed-1:] == (memo,*before.frames),
-                                "fresh infer did not install its observed memo frame")
-        result[name] = Run(tuple(ticks),out)
-    journal.require(total == sum(line.startswith(MARK) for line in raw.splitlines()), "scheduler observation outside measured checks")
+        result[name] = session(lines, want, answer)
+    count = sum(line.startswith(MARK) for lines in measured.values() for line in lines)
+    journal.require(count == sum(line.startswith(MARK) for line in raw.splitlines()), "scheduler observation outside measured checks")
     return result
+
+
+def session(lines, want, answer):
+    """Read one public check from physical operation, resume and cache lookup observations."""
+    show = lambda h: f"{h[0]}:{h[1]}"
+    ticks, lookups, out, closed = [], {}, None, None
+    for line in lines:
+        if line.startswith(MARK + "tick "):
+            journal.require(out is None, "scheduler continued past its public outcome")
+            if ticks and ticks[-1].point.tag == "Infer":
+                journal.require(ticks[-1].scope is not None, "Infer lost its physical cache lookup")
+            p,fs,bs = line.removeprefix(MARK+"tick ").split(" | ")
+            frames = tuple(map(atom,fs.split(";"))) if fs else ()
+            journal.require(all((f.tag in SAVED) == (f.prefix is not None) for f in frames),
+                            "frame lost or gained a saved prefix")
+            ticks.append(Snapshot(atom(p),frames,tuple(map(journal.handle,bs.split()))))
+        elif line.startswith(MARK + "closed "):
+            b = line.removeprefix(MARK+"closed ")
+            journal.require(b in {"true","false"} and closed is None and ticks and ticks[-1].point.tag == "Infer",
+                            "unexpected closure query")
+            closed = b == "true"
+        elif line.startswith((journal.MARK+"miss ",journal.MARK+"hit ")):
+            ev = journal.event(line)
+            journal.require(ticks and ticks[-1].point == Atom("Infer",(f"{ev.key[1][0]}:{ev.key[1][1]}",)) and
+                            ticks[-1].bindings == ev.bindings and closed is not None and ticks[-1].scope is None,
+                            "scheduler Infer disagrees with the independent cache journal")
+            ticks[-1] = replace(ticks[-1], closed=closed,scope=ev.key[0])
+            memo = tuple((journal.number(f.args[0]),journal.handle(f.args[1])) for f in reversed(ticks[-1].frames)
+                         if f.tag == "RememberInference")
+            journal.require(memo == ev.pending, "scheduler memo frames disagree with the independent cache journal")
+            lookups[len(ticks)-1] = ev
+            closed = None
+        elif line.startswith(MARK+"return "):
+            journal.require(out is None, "repeated scheduler return")
+            out = atom(line.removeprefix(MARK+"return "))
+        else:
+            journal.require(not line.startswith(MARK), "unknown scheduler observation")
+    journal.require(ticks and ticks[0] == Snapshot(want,(),()) and out == answer and closed is None,
+                    "wrong public scheduler inputs or outcome")
+    if answer == Atom("checked",()):
+        journal.require(ticks[-1] == Snapshot(Atom("checked",()),(),()), "missing final checked return")
+    else:
+        last = ticks[-1]
+        journal.require(last.point == Atom("converted",("false",)) and last.frames and
+                        last.frames[0] == Atom("Compared.Check",answer.args),
+                        "public mismatch bypassed the observed check comparison")
+    for i, ev in lookups.items():
+        before, after = ticks[i:i+2]
+        if ev.kind == "hit":
+            journal.require(after.point == Atom("inferred",(show(ev.result),)) and
+                            after.frames == before.frames, "cache hit did not deliver its stored handle")
+        else:
+            pushed = len(after.frames) - len(before.frames)
+            memo = Atom("RememberInference",(str(ev.key[0]),show(ev.key[1])))
+            journal.require(pushed > 0 and after.frames[pushed-1:] == (memo,*before.frames),
+                            "fresh infer did not install its observed memo frame")
+    return Run(tuple(ticks),out)
 
 
 def controls(raw, baseline):

@@ -1,0 +1,195 @@
+import ScopeObservations
+import ContextFormation
+import CallChildren
+import PairedRoutes
+import RuntimeGrantPaths
+
+namespace Omega.Strengthening.Runtime.OpenReturns
+open ArenaGrants StoredGraph CacheScope.Session ReturnSequence VariableWrites CallChildren
+open Omega.DriverFlow Omega.DriverFlow.Handles Omega.DriverFlow.RootCheck
+
+set_option maxRecDepth 24000
+set_option maxHeartbeats 8000000
+
+def cells : Rows := @@CELLS@@
+def rd := reader cells
+def sig : Sig := fun _ => none
+def base : List Key := @@BASE@@
+def scopes : List ScopeObservations.Sample := @@SCOPES@@
+def finalEdges := (ScopeObservations.replay base [] [] scopes).get (by decide)
+def bounds : List (Key × Option Nat) := @@BOUNDS@@
+def host : Host Key (List Key) Key where
+  context := id
+  cacheKey bs h :=
+    if (bounds.lookup h).join = some 0 then (true,0)
+    else (false,(ScopeSession.lookup finalEdges 0 [] (bs.drop base.length)).number)
+  sharedSort _ _ _ := none
+  observed := fun _ _ _ => False
+
+def rules : RecordedScheduler.Rules := ⟨PairedRoutes.routes,PairedRoutes.frameMode,PairedRoutes.compiled⟩
+
+@@TRACE@@
+
+def w : Key := @@WITNESS@@
+def g : Key := @@GOAL@@
+def u : Key := @@U@@
+def z : Key := @@ZERO@@
+def o : Key := @@ONE@@
+def result := (RecordedScheduler.accepts rules host w g positive).get (by decide)
+theorem accepted : RecordedScheduler.accepts rules host w g positive = some result := (Option.some_get _).symm
+
+private def openRequests (events : List (CallTrace.Event Key (List Key) Key)) :=
+  events.filterMap fun
+    | .miss bs q | .hit bs q _ => if q.closed then none else some (bs,q.term,q.key.1)
+    | .store .. => none
+
+theorem scoped_requests : openRequests result.events =
+    scopes.map (fun s => (s.bindings,s.subject,s.returned.number)) := by decide
+
+theorem binder_identity {bs cs h k scope}
+    (a : (bs,h,scope) ∈ openRequests result.events) (b : (cs,k,scope) ∈ openRequests result.events) : bs = cs := by
+  rw [scoped_requests] at a b
+  obtain ⟨x,hx,ex⟩ := List.mem_map.mp a
+  obtain ⟨y,hy,ey⟩ := List.mem_map.mp b
+  obtain ⟨rfl,rfl,rfl⟩ : x.bindings = bs ∧ x.subject = h ∧ x.returned.number = scope := by simpa using ex
+  obtain ⟨rfl,rfl,num⟩ : y.bindings = cs ∧ y.subject = k ∧ y.returned.number = x.returned.number := by simpa using ey
+  exact ScopeObservations.same_scope (final:=finalEdges) (Option.some_get _).symm hx hy num.symm
+
+def forest := (CallNesting.callForest (fun _ => none) result.events).get (by decide)
+def samples : List (Entry × Rows) := @@SAMPLES@@
+def records := (attach (completed forest) samples).get (by decide)
+
+theorem physical_returns : forest.events = result.events ∧
+    records.map (fun r => (r.toEntry,r.children)) = completed forest ∧
+    records.map (fun r => (r.toEntry,r.rows)) = samples :=
+  from_run (RecordedScheduler.accepts_sound accepted) (Option.some_get _).symm (Option.some_get _).symm
+
+structure Shift where
+  bindings : List Key
+  scope : Nat
+  subject : Key
+  result : Key
+  stored : Key
+  index : Nat
+  position : Nat
+  distance : Nat
+  before : Rows
+  after : Rows
+
+def shifts : List Shift := @@SHIFTS@@
+
+private def writtenVariable (r : Row) :=
+  match r.kind, r.read r.term with
+  | .store, some (.variable i) => some (r.bindings,r.scope,r.term,r.result,i,r.rows)
+  | _, _ => none
+
+private def validShift (s : Shift) :=
+  decide (s.position + s.distance = s.bindings.length ∧ s.distance = s.index+1 ∧
+    s.bindings[s.position]? = some s.stored ∧ s.before.lookup s.subject = some (.variable s.index) ∧
+    s.after.take s.before.length = s.before) &&
+    VariableReturnRule.shifted s.before s.after s.position s.index s.stored s.result
+
+theorem shift_calls : records.filterMap writtenVariable =
+    shifts.map (fun s => (s.bindings,s.scope,s.subject,s.result,s.index,s.after)) ∧
+    shifts.all validShift = true := ⟨rfl,by decide⟩
+
+private theorem freshSound : ContextReturns.FreshSound sig records (ContextFormation.fresh []) := by
+  apply ContextFormation.sound
+  intro r _ i e absent
+  simp at absent
+
+private theorem replayed : ContextReturns.check (ContextFormation.fresh []) cells records = true := by decide
+
+private def openRequest (r : Row) :=
+  (bounds.lookup r.term).join == some 0 ||
+  (openRequests result.events).contains (r.bindings,r.term,r.scope)
+
+private theorem openings : records.all openRequest = true := by decide
+
+private theorem issued (mem : r ∈ records) (dep : (bounds.lookup r.term).join ≠ some 0) :
+    (r.bindings,r.term,r.scope) ∈ openRequests result.events := by
+  simpa [openRequest,dep] using List.all_eq_true.mp openings r mem
+
+-- The scope number came from the interner on both requests. Even before
+-- interpreting the two binding vectors, that number identifies the same
+-- physical handles in the same order at the earlier write and the hit.
+theorem open_hit_writer {earlier later : List Row} {hit : Row} (cut : records = earlier ++ hit :: later) (kind : hit.kind = .hit)
+    (dep : (bounds.lookup hit.term).join ≠ some 0) :
+    ∃ w ∈ earlier, w.kind = .store ∧ w.scope = hit.scope ∧ w.term = hit.term ∧
+      w.result = hit.result ∧ w.bindings = hit.bindings := by
+  obtain ⟨w,mem,store,scope,subject,out,_⟩ :=
+    ContextReturns.hit_origin (cut ▸ freshSound) (cut ▸ replayed) kind
+  have wrote : w ∈ records := cut ▸ List.mem_append_left _ mem
+  have read : hit ∈ records := cut ▸ List.mem_append_right _ (.head _)
+  have prior := issued wrote (subject ▸ dep)
+  rw [subject,scope] at prior
+  exact ⟨w,mem,store,scope,subject,out,binder_identity prior (issued read dep)⟩
+
+theorem at_return (r : Row) (member : r ∈ records) : ContextReturns.TypedReturn sig cells r :=
+  ContextReturns.check_sound freshSound replayed r member
+
+theorem at_final (member : (bs,h,k) ∈ DirectLambdaReturn.returns result.events)
+    (stack : Stack rd bs.reverse ctx) : PhysicalTyping rd sig ctx h k :=
+  ContextReturns.return_at_final freshSound (by decide) replayed member stack
+
+abbrev A : Tm 0 := .univ 0
+abbrev B : Tm 1 := .var 0
+abbrev requested : Tm 0 := .pi A (.pi B (.var 1))
+abbrev submitted : Tm 0 := .lam A (.lam B (.var 0))
+
+-- The same handle denotes the binder A in the annotation and x in the body.
+-- At the body, its computed type and the requested type occupy different
+-- rows. Both read as the outer variable in the two-binder context.
+theorem checked : CheckedHandles rd sig w g ∧ Checks sig .empty submitted requested := by
+  have readA : Reads rd u (erase A) := .univ rfl
+  have readB : Reads rd z (erase B) := .var rfl
+  have first : Stack rd [u] ⟨1,.ext .empty A⟩ := .extend .empty readA
+  have second : Stack rd [z,u] ⟨2,.ext (.ext .empty A) B⟩ := .extend first readB
+  have outer := PhysicalTyping.at_reads (ctx:=⟨0,.empty⟩)
+    (at_final (bs:=[]) (h:=u) (k:=@@UTYPE@@) (by decide) .empty)
+    readA (show Reads rd @@UTYPE@@ (erase (.univ 1 : Tm 0)) from .univ rfl)
+  have inner := PhysicalTyping.at_reads (ctx:=⟨1,.ext .empty A⟩)
+    (at_final (bs:=[u]) (h:=z) (k:=u) (by decide) first)
+    readB (show Reads rd u (erase (.univ 0 : Tm 1)) from .univ rfl)
+  have body := PhysicalTyping.at_reads (ctx:=⟨2,.ext (.ext .empty A) B⟩)
+    (at_final (bs:=[u,z]) (h:=z) (k:=@@LIFTED@@) (by decide) second)
+    (show Reads rd z (erase (.var 0 : Tm 2)) from .var rfl)
+    (show Reads rd @@LIFTED@@ (erase (.var 1 : Tm 2)) from .var rfl)
+  have typing : Checks sig .empty submitted requested :=
+    ⟨_,.lam outer .refl (.lam inner .refl body),_,.refl,.refl⟩
+  exact ⟨⟨submitted,requested,.lam rfl readA (.lam rfl readB (.var rfl)),
+    .pi rfl readA (.pi rfl readB (.var rfl)),typing⟩,typing⟩
+
+def caller : Rows := @@CALLER_ROWS@@
+def other : Rows := @@OTHER_ROWS@@
+def callerGoal : Key := @@CALLER_GOAL@@
+def otherGoal : Key := @@OTHER_GOAL@@
+def grants : List Nat := @@GRANTS@@
+def used : List Nat := @@USED@@
+abbrev changed : Tm 0 := .pi A (.pi B (.univ 1))
+
+private def visits := (walk (physicalNext rd []) (cells.length + 1)
+    [] (heapRoots [] w g)).get (by decide)
+
+-- Read both requests from the receiver client's arena. Only the codomain
+-- differs. The submitted witness has the requested type in an empty signature.
+theorem wire_request :
+    Reads (reader caller) callerGoal (erase requested) ∧ Reads (reader other) otherGoal (erase changed) ∧
+    requested ≠ changed ∧ g ≠ callerGoal ∧ GoodSig sig ∧ Checks sig .empty submitted requested ∧
+    visits.val.filterMap (onlyOpaque (physicalRows [])) = used ∧ used = [] ∧ grants = [] ∧
+    (∀ i d, sig i = some d → d.body = none → i ∈ grants) := by
+  have distinct : requested ≠ changed := by intro eq; cases eq
+  refine ⟨.pi rfl (.univ rfl) (.pi rfl (.var rfl) (.var rfl)),
+    .pi rfl (.univ rfl) (.pi rfl (.var rfl) (.univ rfl)),distinct,by decide,?_,checked.2,
+    by decide,rfl,rfl,?_⟩
+  · intro i d absent; cases absent
+  · intro i d absent; cases absent
+
+#print axioms wire_request
+#print axioms open_hit_writer
+#print axioms binder_identity
+#print axioms physical_returns
+#print axioms shift_calls
+#print axioms at_return
+#print axioms checked
+end Omega.Strengthening.Runtime.OpenReturns

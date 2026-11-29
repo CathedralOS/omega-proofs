@@ -9,7 +9,14 @@ from soundness.driver_flow.schedule import Schedule, variants
 from soundness.driver_flow.signature_mir import State, require
 from soundness.ground.declarations import KERNEL
 from soundness.typing import compiled_binders
-from soundness.typing.compiled_leaf import arguments, call, function, scheduled_leaf
+from soundness.typing.compiled_leaf import (
+    BindingLookup,
+    arguments,
+    binding_operands,
+    call,
+    function,
+    scheduled_leaf,
+)
 
 
 class ReturnedLeaf(leaf_body.Leaf):
@@ -74,7 +81,7 @@ def leaf_results(mir, schedule):
     else:
         scheduled_leaf(graph)
     cases = graph.edges[schedule.term_switch]
-    for tag in ("Sort", "Constant"):
+    for tag in ("Variable", "Sort", "Constant"):
         require(
             cases.get(str(rows.index(tag)), cases["otherwise"]) == graph.find(site[0]),
             f"driver routed {tag} away from leaf inference",
@@ -91,6 +98,11 @@ def leaf_results(mir, schedule):
     require(
         f"discriminant({result})" in " ".join(graph.blocks[pc]),
         "wrong leaf result test",
+    )
+    failed = State({result: ("Break", "leaf-error")})
+    require(
+        region(graph, failed, graph.edges[pc]["1"], {}) == ("Err", "leaf-error"),
+        "driver replaced the leaf inference error",
     )
     pc = graph.edges[pc]["0"]
     aliases = {f"(({result} as Continue).0: arena::Handle<term::Term>)"}
@@ -109,6 +121,15 @@ def leaf_results(mir, schedule):
 
     tags = {name: rows.index(name) for name in ("Variable", "Sort", "Constant")}
     for row, mode, expected in (
+        ("Variable", "ok", ("Ok", "lifted")),
+        (
+            "Variable",
+            "unbound",
+            (
+                "Err",
+                ("UnboundVariable", (("index", "index"), ("context_depth", "depth"))),
+            ),
+        ),
         ("Sort", "ok", ("Ok", "allocated")),
         ("Sort", "overflow", ("Err", ("overflow",))),
         ("Constant", "ok", ("Ok", "declared-type" if by_handle else "instantiated")),
@@ -131,7 +152,9 @@ def leaf_results(mir, schedule):
         state = ReturnedLeaf(tags, row, mode, mapper, by_handle)
         require(region(leaf, state, 0, {}) == expected, f"wrong {row} {mode} return")
         required = ["term::TermArena::node"] if by_handle else []
-        if row == "Sort":
+        if row == "Variable":
+            required += ["typing::Context::lookup", "typing::Context::len"]
+        elif row == "Sort":
             required += [
                 "typing::Context::level_arity",
                 "Sort::level",
@@ -299,6 +322,18 @@ def declaration_lookup(mir):
 def extract(mir, typing, term, subst):
     schedule = Schedule(Graph(driver_body(mir)), typing, term)
     declaration_lookup(mir)
+    lookup = Graph(function(mir, r"typing::<impl [^\n]+>::lookup"))
+    position = Graph(function(mir, "binding_position"))
+    require(
+        binding_operands(lookup, position) == ("1", "distance"),
+        "variable shift needs the checked index plus one",
+    )
+    length = Graph(function(mir, r"typing::<impl [^\n]+>::len"))
+    state = BindingLookup(position, None)
+    require(
+        region(length, state, 0, {}) == "depth" and state.steps == ["length"],
+        "unbound variable reported a different context depth",
+    )
     leaf_results(mir, schedule)
     succ = Graph(function(mir, r"levels::<impl [^\n]+>::successor"))
     for result in (("Some", "n+1"), ("None",)):
@@ -357,12 +392,20 @@ def check(mir, compiler):
 
 
 def controls(mir, typing, term, subst):
-    # Both changes preserve the MIR call's type and all the scheduler's frame tags.
+    # These changes preserve the MIR call's type and the scheduler's frame tags.
     succ = function(mir, r"levels::<impl [^\n]+>::successor")
     add = call(Graph(succ), r"core::num::<impl u32>::checked_add")[0]
     leaf = function(mir, "infer_leaf_type")
     lookup = call(Graph(leaf), "Signature::get")[0]
     wrong_lookup = re.sub(r", move _\d+\)( -> )", r", const 0_u32)\1", lookup)
+    variable = call(Graph(leaf), "typing::Context::lookup")[0]
+    wrong_variable = re.sub(r", move _\d+\)( -> )", r", const 0_u32)\1", variable)
+    context = function(mir, r"typing::<impl [^\n]+>::lookup")
+    shift = call(Graph(context), "shift")[0]
+    wrong_distance = re.sub(r", move _\d+\)( -> )", r", const 0_u32)\1", shift)
+    position = function(mir, "binding_position")
+    subtract = call(Graph(position), r"core::num::<impl usize>::checked_sub")[0]
+    wrong_offset = re.sub(r", move _\d+\)( -> )", r", const 0_usize)\1", subtract)
     for body, old, new, diagnostic in (
         (
             succ,
@@ -371,6 +414,14 @@ def controls(mir, typing, term, subst):
             "literal successor must add one",
         ),
         (leaf, lookup, wrong_lookup, "Signature::get operands changed"),
+        (leaf, variable, wrong_variable, "typing::Context::lookup operands changed"),
+        (
+            context,
+            shift,
+            wrong_distance,
+            "variable shift needs the checked index plus one",
+        ),
+        (position, subtract, wrong_offset, "variable subtract operands changed"),
     ):
         require(
             old != new and body.count(old) == 1 and mir.count(body) == 1,

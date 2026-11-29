@@ -66,6 +66,23 @@ structure Return (session : Reader) (index : Nat) (stored out : Key) where
   resultKept : BetaReadback.Keeps final session
   observed : checked entry final index stored out raw = true
 
+-- The variable's stored type lives before its own binder. Reuse the same
+-- lifted read both at the graph writer and at a physical inference return.
+theorem lifted_binding {read : Reader} {ctx : Locals} (stack : Stack read keys ctx)
+    (hit : keys[index]? = some stored) (ret : Return read index stored out) :
+    ∃ (i : Fin ctx.depth) (m : Nat) (A : Tm m) (r : Ren m ctx.depth),
+      i.val = index ∧ BindingSlot ctx.ctx i A r ∧ Reads read out (erase (ren r A)) := by
+  obtain ⟨i,m,A,r,rfl,slot,original⟩ := selected stack hit
+  have obs := ret.observed
+  simp only [checked, returnedTree, Bool.and_eq_true] at obs
+  have start := BetaReadback.retain ret.inputsKept (BetaReadback.follows_iff.mp obs.1)
+  have finish := BetaReadback.retain ret.resultKept (BetaReadback.follows_iff.mp obs.2)
+  rw [unique_read start original] at finish
+  have lifted (j : Fin m) : (r j).val = shiftedIndex 0 (i.val+1) j.val := by
+    simp [shiftedIndex, (binding_slot_type slot).2, Nat.add_assoc]
+  rw [← erase_shift A r 0 (i.val+1) lifted] at finish
+  exact ⟨i,m,A,r,rfl,slot,finish⟩
+
 theorem variable_write {read : Reader} {v : View ids}
     {maps : Omega.DriverFlow.Application.Operands (Fin ids.length) → Fin ids.length → Prop} (live : reindex read ids = some v)
     (ds : List (DeclRow (Fin ids.length))) (hs : List (Fin ids.length)) (h k : Fin ids.length)
@@ -78,15 +95,7 @@ theorem variable_write {read : Reader} {v : View ids}
   have hit : (hs.map (fun i => ids[i.val])).reverse[index]? = some stored := by
     rw [row_from_end (by simpa using bound)]
     simpa using position
-  obtain ⟨i,m,A,r,rfl,slot,original⟩ := selected (stored_stack live ds hs context) hit
-  have obs := ret.observed
-  simp only [checked, returnedTree, Bool.and_eq_true] at obs
-  have start := BetaReadback.retain ret.inputsKept (BetaReadback.follows_iff.mp obs.1)
-  have finish := BetaReadback.retain ret.resultKept (BetaReadback.follows_iff.mp obs.2)
-  rw [unique_read start original] at finish
-  have lifted (j : Fin m) : (r j).val = shiftedIndex 0 (i.val+1) j.val := by
-    simp [shiftedIndex, (binding_slot_type slot).2, Nat.add_assoc]
-  rw [← erase_shift A r 0 (i.val+1) lifted] at finish
+  obtain ⟨i,m,A,r,rfl,slot,finish⟩ := lifted_binding (stored_stack live ds hs context) hit ret
   have input : Reads read ids[h.val] (erase (.var i)) := .var row
   have gr := read_exact.mp ((physical_readback live ds h (.var i)).mp input)
   cases gr with
