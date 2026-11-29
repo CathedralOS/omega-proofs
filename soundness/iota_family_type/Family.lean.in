@@ -1,0 +1,378 @@
+import Init
+namespace Omega.FamilyType
+
+inductive E where
+  | domain (id : Nat)
+  | var (index : Nat)
+  | const (absolute : Nat) (levelParameters : List Nat)
+  | sortParam (level : Nat)
+  | app (f x : E)
+  | pi (A B : E)
+  | shift (cut amount : Nat) (term : E)
+  deriving DecidableEq, Repr
+
+def apps (f : E) (xs : List E) : E := xs.foldl .app f
+def bind (ds : List E) (body : E) : E := ds.foldr .pi body
+def shifted : List E → Nat → Nat → List E
+  | [], _, _ => []
+  | d::ds, cut, amount => .shift cut amount d :: shifted ds (cut+1) amount
+def names (skip n : Nat) := (List.range n).map fun i => E.var (skip + (n-1-i))
+
+def familyUse (base m lvl np ni gap : Nat) : E :=
+  apps (.const (base+m) (List.range lvl)) (names (ni+gap) np ++ names 0 ni)
+def motive (base m lvl np : Nat) (idx : List E) : E :=
+  bind (shifted idx 0 m) (.pi (familyUse base m lvl np idx.length m) (.sortParam lvl))
+def resultUse (nm nc ni m : Nat) : E :=
+  apps (.var (1+ni+nc+(nm-1-m))) (names 1 ni ++ [.var 0])
+def tail (base m lvl np nm nc : Nat) (idx : List E) : E :=
+  bind (shifted idx 0 (nm+nc))
+    (.pi (familyUse base m lvl np idx.length (nm+nc)) (resultUse nm nc idx.length m))
+def outer (params motives minors : List E) (result : E) : E :=
+  bind params (bind motives (bind minors result))
+
+theorem shift_list (ds : List E) (cut amount : Nat) :
+    shifted ds cut amount = (ds.zipIdx cut).map (fun (d,i) => E.shift i amount d) := by
+  induction ds generalizing cut with
+  | nil => rfl
+  | cons d ds ih => simp [shifted,ih]
+
+@@SOURCE@@
+theorem motive_syntax (base m lvl np : Nat) (idx : List E) :
+    builtMotive base m lvl np idx = motive base m lvl np idx := by
+  simp [builtMotive,motive,familyUse,shift_list,names,bind,apps,List.foldl_reverse,List.foldr_map,List.foldl_append,List.foldl_map]
+theorem result_syntax (base m lvl np nm nc : Nat) (idx : List E) :
+    builtTail base m lvl np nm nc idx = tail base m lvl np nm nc idx := by
+  simp [builtTail,tail,familyUse,resultUse,shift_list,names,bind,apps,List.foldl_reverse,List.foldr_map,List.foldl_append,List.foldl_map]
+theorem outer_syntax (params motives minors : List E) (t : E) :
+    builtOuter params motives minors t = outer params motives minors t := by
+  simp [builtOuter,outer,bind,List.foldl_reverse]
+
+universe u
+-- U is a universe of codes inside V. Terms inhabit their codes, and dependent
+-- functions send inhabitants to the codomain selected by that actual argument.
+structure Model (V : Type u) where
+  code : V → Prop
+  mem : V → V → Prop
+  U : Nat → V
+  universeCode : ∀ l, code (U l)
+  decode : ∀ l a, mem (U l) a → code a
+  Pi : V → (V → V) → V
+  piCode : ∀ {a B}, code a → (∀ x, mem a x → code (B x)) → code (Pi a B)
+  app : V → V → V
+  appTyped : ∀ {a B f x}, mem (Pi a B) f → mem a x → mem (B x) (app f x)
+  con : Nat → List Nat → V
+  den : List V → E → V
+  constant : ∀ g k ls, den g (.const k ls) = con k ls
+  sort : ∀ g l, den g (.sortParam l) = U l
+  variableAt : ∀ (before : List V) x (after : List V),
+    den (before ++ [x] ++ after) (.var after.length) = x
+  apply : ∀ g f x, den g (.app f x) = app (den g f) (den g x)
+  product : ∀ g a b, den g (.pi a b) = Pi (den g a) (fun x => den (g ++ [x]) b)
+  weaken : ∀ (base extra prior : List V) d,
+    den (base ++ extra ++ prior) (.shift prior.length extra.length d) = den (base ++ prior) d
+
+variable {V : Type u} (M : Model V)
+theorem map_names (before xs after : List V) :
+    (names after.length xs.length).map (M.den (before ++ xs ++ after)) = xs := by
+  induction xs generalizing before with
+  | nil => simp [names]
+  | cons x xs ih =>
+    rw [List.length_cons, names, List.range_succ_eq_map]
+    simp only [List.map_cons, List.map_map, Function.comp_def, Nat.add_sub_cancel, Nat.sub_zero]
+    congr 1
+    · have h := M.variableAt before x (xs ++ after)
+      simpa [List.append_assoc, Nat.add_comm] using h
+    · have h := ih (before ++ [x])
+      simpa [names,List.map_map,Function.comp_def,List.append_assoc,Nat.sub_sub,Nat.add_comm,Nat.add_assoc] using h
+
+theorem den_apps (g : List V) (f : E) (xs : List E) :
+    M.den g (apps f xs) = (xs.map (M.den g)).foldl M.app (M.den g f) := by
+  induction xs generalizing f with
+  | nil => rfl
+  | cons a xs ih => simpa [apps,List.foldl_cons,M.apply] using ih (.app f a)
+
+theorem family_value (base m lvl : Nat) (ps gap ix : List V) :
+    M.den (ps ++ gap ++ ix) (familyUse base m lvl ps.length ix.length gap.length) =
+       (ps ++ ix).foldl M.app (M.con (base+m) (List.range lvl)) := by
+  have hp := map_names M [] ps (gap ++ ix)
+  have hi := map_names M (ps ++ gap) ix []
+  simp only [List.nil_append, List.length_append,List.append_nil,List.length_nil] at hp hi
+  rw [familyUse,den_apps,List.map_append,M.constant]
+  simp only [List.append_assoc] at hp hi ⊢
+  rw [Nat.add_comm ix.length gap.length,hp,hi]
+
+theorem result_value (ps before : List V) (P : V) (after minor ix : List V) (x : V) :
+    M.den (ps ++ (before ++ [P] ++ after) ++ minor ++ ix ++ [x])
+       (resultUse (before ++ [P] ++ after).length minor.length ix.length before.length) =
+       M.app (ix.foldl M.app P) x := by
+  have hp := M.variableAt (ps ++ before) P (after ++ minor ++ ix ++ [x])
+  have hi := map_names M (ps ++ (before ++ [P] ++ after) ++ minor) ix [x]
+  have hx := M.variableAt (ps ++ (before ++ [P] ++ after) ++ minor ++ ix) x []
+  simp only [List.length_nil,List.append_nil,List.length_cons] at hi hx
+  have pos : 1+ix.length+minor.length+((before ++ [P] ++ after).length-1-before.length)
+       = (after ++ minor ++ ix ++ [x]).length := by simp; omega
+  rw [resultUse,den_apps,List.map_append,pos]
+  simp only [List.map_cons,List.map_nil,List.foldl_append,List.foldl_cons,List.foldl_nil]
+  simp only [List.append_assoc] at hp hi hx ⊢
+  rw [hp,hi,hx]
+
+-- The former domains in this telescope are raw expressions in the environment
+-- extended by the actual preceding arguments. The leaf can depend on all of them.
+def tel (M : Model V) : List E → List V → List V → (List V → V) → V
+  | [], _, pre, leaf => leaf pre
+  | d::ds, g, pre, leaf => M.Pi (M.den (g++pre) d) (fun x => tel M ds g (pre++[x]) leaf)
+def arguments (M : Model V) : List E → List V → List V → List V → Prop
+  | [], _, _, xs => xs = []
+  | _::_, _, _, [] => False
+  | d::ds, g, pre, x::xs => M.mem (M.den (g++pre) d) x ∧ arguments M ds g (pre++[x]) xs
+def formed (M : Model V) : List E → List V → List V → Prop
+  | [], _, _ => True
+  | d::ds, g, pre => M.code (M.den (g++pre) d) ∧
+      ∀ x, M.mem (M.den (g++pre) d) x → formed M ds g (pre++[x])
+
+theorem arg_length {ds : List E} {g pre xs : List V} (ha : arguments M ds g pre xs) : xs.length=ds.length := by
+  induction ds generalizing pre xs with
+  | nil => simpa [arguments] using congrArg List.length ha
+  | cons d ds ih =>
+    cases xs with
+    | nil => exact False.elim ha
+    | cons x xs => exact congrArg Nat.succ (ih ha.2)
+
+theorem telescope_apply {g pre xs : List V} {ds : List E} {leaf : List V → V} {f : V}
+    (hf : M.mem (tel M ds g pre leaf) f) (ha : arguments M ds g pre xs) :
+    M.mem (leaf (pre++xs)) (xs.foldl M.app f) := by
+  induction ds generalizing pre xs f with
+  | nil => obtain rfl : xs=[] := ha; simpa [tel] using hf
+  | cons d ds ih =>
+    cases xs with
+    | nil => exact False.elim ha
+    | cons x xs =>
+      have result := ih (M.appTyped hf ha.1) ha.2
+      simpa [List.append_assoc] using result
+
+theorem tel_code {ds : List E} {g pre : List V} (leaf : List V → V)
+    (hd : formed M ds g pre)
+    (h : ∀ xs, arguments M ds g pre xs → M.code (leaf (pre++xs))) :
+    M.code (tel M ds g pre leaf) := by
+  induction ds generalizing pre with
+  | nil => simpa [tel] using h [] rfl
+  | cons d ds ih =>
+    apply M.piCode hd.1
+    intro x hx
+    apply ih (hd.2 x hx)
+    intro xs hs
+    simpa [List.append_assoc] using h (x::xs) ⟨hx,hs⟩
+
+theorem shifted_bind (ds : List E) (base gap prior : List V) (body : E) (leaf : List V → V)
+    (h : ∀ xs : List V, xs.length=ds.length →
+      M.den (base++gap++prior++xs) body = leaf (prior++xs)) :
+    M.den (base++gap++prior) (bind (shifted ds prior.length gap.length) body) =
+      tel M ds base prior leaf := by
+  induction ds generalizing prior with
+  | nil => simpa [bind,shifted,tel] using h [] rfl
+  | cons d ds ih =>
+    simp only [shifted,bind,List.foldr_cons,M.product,M.weaken,tel]
+    congr 1
+    funext x
+    have step := ih (prior++[x]) (by
+      intro xs hx
+      simpa [List.append_assoc] using h (x::xs) (congrArg Nat.succ hx))
+    simpa [bind,List.append_assoc] using step
+
+theorem fresh_bind (ds : List E) (base gap : List V) (body : E) (leaf : List V → V)
+    (h : ∀ xs : List V, xs.length=ds.length → M.den (base++gap++xs) body=leaf xs) :
+    M.den (base++gap) (bind (shifted ds 0 gap.length) body)=tel M ds base [] leaf := by
+  have step := shifted_bind M ds base gap [] body leaf (by simpa only [List.append_nil,List.nil_append] using h)
+  simpa only [List.append_nil,List.length_nil] using step
+
+def familyVal (M : Model V) (base m lvl : Nat) (ps ix : List V) :=
+  (ps++ix).foldl M.app (M.con (base+m) (List.range lvl))
+def familyDecl (M : Model V) (params idx : List E) (familyLevel : Nat) :=
+  tel M params [] [] (fun ps => tel M idx ps [] (fun _ => M.U familyLevel))
+def motiveVal (M : Model V) (base m lvl : Nat) (idx : List E) (ps : List V) :=
+  tel M idx ps [] (fun ix => M.Pi (familyVal M base m lvl ps ix) (fun _ => M.U lvl))
+
+theorem applied_family {base m lvl fLevel : Nat} {params idx : List E} {ps ix : List V}
+    (constantTyped : M.mem (familyDecl M params idx fLevel) (M.con (base+m) (List.range lvl)))
+    (hp : arguments M params [] [] ps) (hi : arguments M idx ps [] ix) :
+    M.mem (M.U fLevel) (familyVal M base m lvl ps ix) := by
+  have usedParams := telescope_apply M (ds:=params) (leaf:=fun ps => tel M idx ps [] (fun _ => M.U fLevel)) constantTyped hp
+  simp only [List.nil_append] at usedParams
+  simpa [familyVal,List.foldl_append] using telescope_apply M usedParams hi
+
+theorem motive_meaning (base lvl : Nat) (idx : List E) (ps prior : List V) :
+    M.den (ps++prior) (builtMotive base prior.length lvl ps.length idx) =
+      motiveVal M base prior.length lvl idx ps := by
+  rw [motive_syntax]
+  unfold motive motiveVal
+  apply fresh_bind
+  intro xs n
+  simp only [M.product,M.sort]
+  rw [← n, family_value]
+  rfl
+
+theorem motive_formation {base lvl fLevel : Nat} {params idx : List E} {ps prior : List V}
+    (constantTyped : M.mem (familyDecl M params idx fLevel) (M.con (base+prior.length) (List.range lvl)))
+    (hp : arguments M params [] [] ps) (hi : formed M idx ps []) :
+    M.code (M.den (ps++prior) (builtMotive base prior.length lvl params.length idx)) := by
+  rw [← arg_length M hp, motive_meaning]
+  apply tel_code M _ hi
+  intro xs hx
+  apply M.piCode (M.decode fLevel _ (applied_family M constantTyped hp hx))
+  intro _ _
+  exact M.universeCode lvl
+
+def targetVal (M : Model V) (base m lvl : Nat) (idx : List E) (ps : List V) (P : V) :=
+  tel M idx ps [] (fun ix => M.Pi (familyVal M base m lvl ps ix) (fun x => M.app (ix.foldl M.app P) x))
+
+theorem target_meaning (base lvl : Nat) (idx : List E) (ps before : List V) (P : V) (after minor : List V) :
+    M.den (ps++(before++[P]++after)++minor)
+      (builtTail base before.length lvl ps.length (before++[P]++after).length minor.length idx) =
+      targetVal M base before.length lvl idx ps P := by
+  rw [result_syntax]
+  unfold tail targetVal
+  let gap := (before++[P]++after)++minor
+  have eqGap : gap.length = (before++[P]++after).length+minor.length := List.length_append
+  rw [← eqGap]
+  change M.den (ps++(before++[P]++after)++minor) _ = _
+  rw [List.append_assoc ps]
+  apply fresh_bind
+  intro xs n
+  simp only [M.product]
+  rw [← n,family_value]
+  congr 1
+  funext x
+  simpa [gap,eqGap,List.append_assoc] using result_value M ps before P after minor xs x
+
+theorem target_formation {base lvl fLevel : Nat} {params idx : List E} {ps before : List V}
+    {P : V} (after minor : List V)
+    (constantTyped : M.mem (familyDecl M params idx fLevel) (M.con (base+before.length) (List.range lvl)))
+    (hp : arguments M params [] [] ps) (hi : formed M idx ps [])
+    (motiveBound : M.mem (M.den (ps++before) (builtMotive base before.length lvl params.length idx)) P) :
+    M.code (M.den (ps++(before++[P]++after)++minor)
+      (builtTail base before.length lvl params.length (before++[P]++after).length minor.length idx)) := by
+  rw [← arg_length M hp, target_meaning]
+  rw [← arg_length M hp,motive_meaning] at motiveBound
+  apply tel_code M _ hi
+  intro xs hx
+  have major := M.decode fLevel _ (applied_family M constantTyped hp hx)
+  apply M.piCode major
+  intro x hmajor
+  have used := telescope_apply M (ds:=idx)
+    (leaf:=fun ix => M.Pi (familyVal M base before.length lvl ps ix) (fun _ => M.U lvl)) motiveBound hx
+  exact M.decode lvl _ (M.appTyped used hmajor)
+
+theorem plain_bind (ds : List E) (g pre : List V) (body : E)
+    (hd : formed M ds g pre)
+    (h : ∀ xs, arguments M ds g pre xs → M.code (M.den (g++pre++xs) body)) :
+    M.code (M.den (g++pre) (bind ds body)) := by
+  induction ds generalizing pre with
+  | nil => simpa [bind] using h [] rfl
+  | cons d ds ih =>
+    simp only [bind,List.foldr_cons,M.product]
+    apply M.piCode hd.1
+    intro x hx
+    have r := ih (pre++[x]) (hd.2 x hx) (by
+      intro xs hs
+      simpa [List.append_assoc] using h (x::xs) ⟨hx,hs⟩)
+    simpa [List.append_assoc,bind] using r
+
+theorem bind_from (ds : List E) (g : List V) (body : E) (hd : formed M ds g [])
+    (h : ∀ xs, arguments M ds g [] xs → M.code (M.den (g++xs) body)) :
+    M.code (M.den g (bind ds body)) := by
+  simpa only [List.append_nil] using plain_bind M ds g [] body hd (by simpa only [List.append_nil] using h)
+
+-- Retrieve the membership supplied by the actual motive binder, with its own
+-- preceding environment, even when other motives and all the minors follow it.
+theorem split_member (front : List E) (g pre : List V) (d : E) (back : List E) (vals : List V)
+    (h : arguments M (front++d::back) g pre vals) :
+    ∃ left P right, vals=left++[P]++right ∧ left.length=front.length ∧ right.length=back.length ∧
+      M.mem (M.den (g++pre++left) d) P := by
+  induction front generalizing pre vals with
+  | nil =>
+    cases vals with
+    | nil => exact False.elim h
+    | cons x xs => exact ⟨[],x,xs,rfl,rfl,arg_length M h.2,by simpa using h.1⟩
+  | cons a rest ih =>
+    cases vals with
+    | nil => exact False.elim h
+    | cons x xs =>
+      obtain ⟨left,P,right,eq,ln,rn,hm⟩ := ih (pre++[x]) xs h.2
+      exact ⟨x::left,P,right,by simp [eq],by simp [ln],rn,by simpa [List.append_assoc] using hm⟩
+
+-- Every other motive can use motive_formation at its own family. The checked
+-- constructor minor telescope is supplied at the exact parameters and motives.
+theorem whole_formation (base lvl fLevel : Nat) (params idx front back minors : List E)
+    (target := builtMotive base front.length lvl params.length idx)
+    (targetEq : target=builtMotive base front.length lvl params.length idx := by rfl)
+    (paramForm : formed M params [] [])
+    (constantTyped : M.mem (familyDecl M params idx fLevel) (M.con (base+front.length) (List.range lvl)))
+    (indexForm : ∀ ps, arguments M params [] [] ps → formed M idx ps [])
+    (motiveForm : ∀ ps, arguments M params [] [] ps → formed M (front++target::back) ps [])
+    (minorForm : ∀ ps, arguments M params [] [] ps → ∀ vals, arguments M (front++target::back) ps [] vals →
+      formed M minors (ps++vals) []) :
+    M.code (M.den [] (builtOuter params (front++target::back) minors
+      (builtTail base front.length lvl params.length (front++target::back).length minors.length idx))) := by
+  rw [outer_syntax]
+  unfold outer
+  apply bind_from M _ _ _ paramForm
+  intro ps hp
+  simp only [List.nil_append]
+  apply bind_from M _ _ _ (motiveForm ps hp)
+  intro vals hv
+  apply bind_from M _ _ _ (minorForm ps hp vals hv)
+  intro ms hms
+  obtain ⟨left,P,right,rfl,ln,rn,hm⟩ := split_member M front ps [] target back vals hv
+  simp only [List.append_nil,targetEq,←ln] at hm
+  have under := target_formation M right ms (by simpa only [ln] using constantTyped) hp (indexForm ps hp) hm
+  simpa [arg_length M hms,ln,rn] using under
+
+def rows (base lvl np start : Nat) (indices : List (List E)) :=
+  (indices.zipIdx start).map fun (idx,m) => builtMotive base m lvl np idx
+
+def declarations (M : Model V) (base lvl start : Nat) (params : List E) (indices : List (List E)) :=
+  ∀ j idx, indices[j]? = some idx → ∃ fl,
+    M.mem (familyDecl M params idx fl) (M.con (base+(start+j)) (List.range lvl)) ∧
+    ∀ ps, arguments M params [] [] ps → formed M idx ps []
+
+theorem rows_formed (base lvl : Nat) (params : List E) (indices : List (List E)) (ps pre : List V)
+    (hp : arguments M params [] [] ps) (hd : declarations M base lvl pre.length params indices) :
+    formed M (rows base lvl params.length pre.length indices) ps pre := by
+  induction indices generalizing pre with
+  | nil => trivial
+  | cons idx rest ih =>
+    obtain ⟨fl,hc,hi⟩ := hd 0 idx (by simp)
+    constructor
+    · exact motive_formation M (by simpa using hc) hp (hi ps hp)
+    · intro x _
+      have sub : declarations M base lvl (pre++[x]).length params rest := by
+        intro j d hj
+        obtain ⟨fl,hc,hi⟩ := hd (j+1) d (by simpa using hj)
+        exact ⟨fl,by simpa [Nat.add_assoc,Nat.add_comm,Nat.add_left_comm] using hc,hi⟩
+      simpa [rows] using ih (pre++[x]) sub
+
+-- Split the input block at the actual target ordinal. A successful array access
+-- always admits this decomposition; the other families can have different indices.
+theorem generated_formation (base lvl : Nat) (params idx minors : List E) (before after : List (List E))
+    (hp : formed M params [] [])
+    (hd : declarations M base lvl 0 params (before++idx::after))
+    (minorForm : ∀ ps, arguments M params [] [] ps → ∀ vals,
+      arguments M (rows base lvl params.length 0 (before++idx::after)) ps [] vals → formed M minors (ps++vals) []) :
+    M.code (M.den [] (builtOuter params (rows base lvl params.length 0 (before++idx::after)) minors
+      (builtTail base before.length lvl params.length (before++idx::after).length minors.length idx))) := by
+  let f := rows base lvl params.length 0 before
+  let b := rows base lvl params.length (before.length+1) after
+  let d := builtMotive base before.length lvl params.length idx
+  have lengthF : f.length = before.length := by simp [f,rows]
+  have lengthB : b.length = after.length := by simp [b,rows]
+  have split : rows base lvl params.length 0 (before++idx::after) = f++d::b := by
+    simp [f,d,b,rows,List.zipIdx_append]
+  have lookup : (before++idx::after)[before.length]? = some idx := by simp
+  obtain ⟨fl,hc,hi⟩ := hd before.length idx lookup
+  have full := whole_formation M base lvl fl params idx f b minors d (by simp [d,lengthF]) hp
+    (by simpa [lengthF] using hc) hi
+    (fun ps h => split ▸ rows_formed M base lvl params (before++idx::after) ps [] h hd)
+    (fun ps h vals hv => minorForm ps h vals (split.symm ▸ hv))
+  simpa [split,lengthF,lengthB] using full
+
+end Omega.FamilyType

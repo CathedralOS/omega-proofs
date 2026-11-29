@@ -1,0 +1,82 @@
+import MinorTyping
+
+namespace Omega.IotaFormation.Minor
+open Omega.Dependent
+
+structure RecField where
+  target : Nat
+  position : Nat
+  binders : List Raw
+  indices : List Raw
+
+structure Ctor where
+  target : Nat
+  fields : List Raw
+  recs : List RecField
+  outputs : List Raw
+
+def word (x : Nat) := x % 2^32
+def boundVar (x : Nat) := Raw.var (word x)
+
+-- Specification of the branch type in its parameter, motive and prior-method context.
+def finalGoal (base nm np c : Nat) (levels : List Level) (ctor : Ctor) : Goal :=
+  let earlier := word (nm+c)
+  let nf := ctor.fields.length
+  let nr := ctor.recs.length
+  ⟨boundVar (nr+nf+c+(nm-1-ctor.target)),
+   ctor.outputs.map (fun t => shift (shift t (word nf) earlier) 0 (word nr)),
+   .global (base+word (nm+c)) levels,
+   (List.range np).map (fun a => boundVar (nr+nf+earlier+(np-1-a))) ++
+   (List.range nf).map (fun j => boundVar (nr+(nf-1-j)))⟩
+
+def hypothesisDesc (nm c nf q : Nat) (f : RecField) : Description :=
+  let r := f.binders.length
+  let j := f.position
+  let earlier := word (nm+c)
+  let later := word ((nf-j)+q)
+  let move := fun t depth => shift (shift t (word (depth+j)) earlier) (word depth) later
+  let child : Goal :=
+    ⟨boundVar (r+q+nf+c+(nm-1-f.target)), f.indices.map (fun t => move t r),
+     boundVar (r+q+(nf-1-j)), (List.range r).map (fun m => boundVar (r-1-m))⟩
+  binds (f.binders.zipIdx.map (fun (t,m) => .field (move t m))) (.goal child)
+
+def fieldDomains (nm c : Nat) (ctor : Ctor) : List Raw :=
+  ctor.fields.zipIdx.map (fun (t,j) => shift t (word j) (word (nm+c)))
+def hypotheses (nm c : Nat) (ctor : Ctor) : List Description :=
+  ctor.recs.zipIdx.map (fun (f,q) => hypothesisDesc nm c ctor.fields.length q f)
+def methodDesc (base nm np c : Nat) (levels : List Level) (ctor : Ctor) : Description :=
+  binds ((fieldDomains nm c ctor).map .field ++ hypotheses nm c ctor)
+    (.goal (finalGoal base nm np c levels ctor))
+
+-- The following folds are translated from the pinned minor construction loop.
+def generated (base nm np c : Nat) (levels : List Level) (ctor : Ctor) : Raw :=
+  @@GENERATED@@
+
+theorem generated_exact (base nm np c : Nat) (levels : List Level) (ctor : Ctor) :
+    generated base nm np c levels ctor = (methodDesc base nm np c levels ctor).code := by
+  simp [boundVar,generated,methodDesc,binds_code,fieldDomains,hypotheses,hypothesisDesc,finalGoal,
+    Goal.code,Description.code,spine,wrap,List.foldl_reverse,List.foldl_map,List.foldr_map,
+    List.foldl_append,List.foldr_append,List.map_map,Function.comp_def]
+
+theorem generated_formed (base nm np c : Nat) (ls : List Level) (ctor : Ctor)
+    (valid : (methodDesc base nm np c ls ctor).Requires u g Γ) :
+    Sorted u g Γ (generated base nm np c ls ctor) :=
+  generated_exact .. ▸ description_formed _ valid
+
+-- These operands are the raw fields followed by the recursive proofs. The
+-- judgment relates the result to the output motive applied to this constructor.
+theorem checked_method_application (base nm np c : Nat) (levels : List Level) (ctor : Ctor)
+    (decl : decode g (generated base nm np c levels ctor) = some T)
+    (method : HasType u Γ f T)
+    (args : Supplies u Γ g Tm.var
+      (fieldDomains nm c ctor ++ (hypotheses nm c ctor).map Description.code)
+      (finalGoal base nm np c levels ctor).code xs C) :
+    HasType u Γ (xs.foldl Tm.app f) C := by
+  rw [generated_exact] at decl
+  simp [methodDesc,binds_code,Description.code,List.map_map,Function.comp_def] at decl
+  exact specialize args decl ((sub_vars T).symm ▸ method)
+
+#print axioms generated_exact
+#print axioms generated_formed
+#print axioms checked_method_application
+end Omega.IotaFormation.Minor

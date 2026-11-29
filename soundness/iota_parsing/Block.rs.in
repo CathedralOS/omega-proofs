@@ -1,0 +1,70 @@
+impl Sig {
+    fn push(&mut self,d:Decl)
+        ensures final(self).rows@==old(self).rows@.push(d), final(self).metadata==old(self).metadata
+    {self.rows=Ghost(self.rows@.push(d));}
+}
+
+spec fn slot(d:Decl,c:int,p:ParsedConstructor,params:Seq<H>,sg:Sig,base:u32,n:u32,ar:u32,
+    counts:Seq<usize>,levels:Seq<u64>)->bool {
+    &&& d.level_arity==ar && d.body is None
+    &&& match d.kind {
+        DeclarationKind::Constructor{inductive,constructor_index}=> constructor_index==c &&
+            base<=inductive<base+n &&
+            parsed_ok(d.ty,params,sg,ar,base,n,counts,levels,((inductive-base) as usize),p),
+        _=>false }
+}
+
+fn parse_block(arena:&mut Arena, initial:Sig, declarations:&[Decl], position:usize,num_mutual:u32,
+    level_arity:u32, nc:usize, param_types:&[H], index_counts:&[usize],inductive_levels:&[u64],
+    budget:&mut Budget)->(r:Result<Vec<ParsedConstructor>,CoreError>)
+    requires ambient()==(Sig{metadata:initial.metadata,rows:Ghost(initial.rows@+declarations@.subrange(position as int,position+num_mutual))}),
+        position<=u32::MAX,position+num_mutual<=u32::MAX,initial.rows@.len()==position,
+        nc<=u32::MAX,num_mutual>0,position+num_mutual+nc<=declarations.len(), param_types.len()<=u32::MAX,
+        sizes(index_counts@,num_mutual,param_types.len()),inductive_levels.len()==num_mutual,
+        forall|c:int| 0<=c<nc ==> bounded_fields(#[trigger] declarations@[position+num_mutual+c].ty,param_types.len() as nat)
+    ensures r is Ok ==> r->Ok_0.len()==nc && forall|c:int| 0<=c<nc ==>
+        #[trigger] slot(declarations@[position+num_mutual+c],c,r->Ok_0@[c],param_types@,
+            Sig{metadata:initial.metadata,rows:Ghost(initial.rows@+declarations@.subrange(position as int,position+num_mutual))},
+            position as u32,num_mutual,level_arity,index_counts@,inductive_levels@)
+{
+    let nm=num_mutual as usize;
+    let base=position as u32;
+    let mut signature=initial;
+    let mut m=0usize;
+    assert(initial.rows@+declarations@.subrange(position as int,position as int)=~=initial.rows@);
+    while m<nm
+        invariant m<=nm,nm==num_mutual,position+nm+nc<=declarations.len(),
+            signature.metadata==initial.metadata,signature.rows@==initial.rows@+declarations@.subrange(position as int,position+m)
+        decreases nm-m
+    {
+        @@SIG_PUSH@@
+        proof {
+            assert(signature.rows@=~=initial.rows@+declarations@.subrange(position as int,position+m+1));
+        }
+        m+=1;
+    }
+    @@CTOR_LIST@@
+    let mut c=0usize;
+    while c<nc
+        invariant signature==ambient(), c<=nc,nc<=u32::MAX,base==position,base+num_mutual<=u32::MAX,nm==num_mutual,
+            position+nm+nc<=declarations.len(),index_counts.len()==nm,inductive_levels.len()==nm,
+            signature.metadata==initial.metadata,signature.rows@==initial.rows@+declarations@.subrange(position as int,position+nm),
+            sizes(index_counts@,num_mutual,param_types.len()),param_types.len()<=u32::MAX,
+            forall|k:int| 0<=k<nc ==> bounded_fields(#[trigger] declarations@[position+nm+k].ty,param_types.len() as nat),
+            c==parsed_ctors.len(),forall|k:int| 0<=k<c ==>
+                #[trigger] slot(declarations@[position+nm+k],k,parsed_ctors@[k],param_types@,signature,base,num_mutual,level_arity,index_counts@,inductive_levels@)
+        decreases nc-c
+    {
+        @@HEADER@@
+        let parsed=parse(arena,signature,level_arity,ctor_decl,param_types,base,num_mutual,target_m,index_counts,inductive_levels,budget)?;
+        assert(slot(*ctor_decl,c as int,parsed,param_types@,signature,base,num_mutual,level_arity,index_counts@,inductive_levels@));
+        let ghost prior=parsed_ctors@;
+        @@PUBLISH@@
+        assert forall|k:int| 0<=k<c+1 implies
+            #[trigger] slot(declarations@[position+nm+k],k,parsed_ctors@[k],param_types@,signature,base,num_mutual,level_arity,index_counts@,inductive_levels@) by {
+            if k<c {assert(prior[k]==parsed_ctors@[k]);}
+        }
+        c+=1;
+    }
+    Ok(parsed_ctors)
+}

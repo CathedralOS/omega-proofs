@@ -1,0 +1,16 @@
+#[derive(Copy,Clone)]
+struct Sig { rows:Ghost<Seq<Decl>>, metadata:Ghost<H> }
+#[derive(Copy,Clone)]
+struct Context { sg:Sig, ar:u32, domains:Ghost<Seq<H>> }
+impl Context {
+    fn with_level_arity(ar:u32)->(c:Self)
+        ensures c.ar==ar, c.domains@==Seq::<H>::empty()
+    { Self{ar,sg:Sig{rows:Ghost(Seq::empty()),metadata:Ghost(0)},domains:Ghost(Seq::empty())} }
+    fn with_signature(&self,sg:Sig)->(c:Self)
+        ensures c.sg==sg,c.ar==self.ar,c.domains==self.domains
+    { Self{sg,ar:self.ar,domains:self.domains} }
+    fn signature(&self)->(s:Sig) ensures s==self.sg {self.sg}
+    fn extend(&self,d:H)->(c:Self)
+        ensures c.sg==self.sg,c.ar==self.ar,c.domains@==self.domains@.push(d)
+    { Self{sg:self.sg,ar:self.ar,domains:Ghost(self.domains@.push(d))} }
+}

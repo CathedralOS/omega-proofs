@@ -1,0 +1,211 @@
+import Init
+
+namespace Omega.IotaFormation.Sites
+
+/-- Names distinguish both the kind of binder and its ordinal in that group. -/
+inductive Slot where
+  | param | motive | minor | field | ih | localArg | index
+  deriving DecidableEq
+
+abbrev Name := Slot × Nat
+abbrev Telescope := List Name
+abbrev Move (V : Type u) := Nat → Nat → V → V
+
+/-- Width-to-index casts in the Rust builder use the low 32 bits. -/
+def wire (n : Nat) : Nat := n % 4294967296
+
+/-- `band g s k` lists the k source binders starting at ordinal s, nearest first. -/
+def band (g : Slot) (start width : Nat) : Telescope :=
+  ((List.range' start width).map (fun i => (g,i))).reverse
+
+@[simp] theorem band_len (g : Slot) (s k : Nat) : (band g s k).length = k := by simp [band]
+
+theorem band_split (g : Slot) (j nf : Nat) (inside : j ≤ nf) :
+    band g j (nf-j) ++ band g 0 j = band g 0 nf := by
+  have eq : List.range' 0 j ++ List.range' j (nf-j) = List.range' 0 nf := by
+    simpa only [Nat.zero_add, Nat.add_sub_of_le inside] using
+      (List.range'_append_1 (s:=0) (m:=j) (n:=nf-j))
+  unfold band
+  rw [← eq, List.map_append, List.reverse_append]
+
+def shiftIndex (cut amount i : Nat) : Nat := if i < cut then i else i + amount
+
+theorem lookup_one (near added far : Telescope) (i : Nat) :
+    ((near ++ added) ++ far)[shiftIndex near.length added.length i]? = (near ++ far)[i]? := by
+  by_cases inner : i < near.length
+  · simp only [shiftIndex, ite_eq_left inner, List.append_assoc, List.getElem?_append_left inner]
+  · simp only [shiftIndex, ite_eq_right inner]
+    rw [List.getElem?_append_right (by simp only [List.length_append]; omega),
+      List.getElem?_append_right (by omega)]
+    simp only [List.length_append]
+    congr 1 <;> omega
+
+theorem lookup_two (localArgs fields older newer far : Telescope) (i : Nat) :
+    (localArgs ++ newer ++ fields ++ older ++ far)[shiftIndex localArgs.length newer.length
+      (shiftIndex (localArgs.length + fields.length) older.length i)]? =
+    (localArgs ++ fields ++ far)[i]? := by
+  have first := lookup_one (localArgs ++ fields) older far i
+  have second := lookup_one localArgs newer (fields ++ older ++ far)
+    (shiftIndex (localArgs.length + fields.length) older.length i)
+  simp only [List.append_assoc, List.length_append] at first second ⊢
+  exact second.trans first
+
+/-- A bound on the entire destination telescope suffices for each variable index at this depth. -/
+theorem in_range_one (c a outer i : Nat) (valid : i < c + outer) (fits : c+a+outer ≤ 4294967296) :
+    shiftIndex c a i < c+a+outer ∧ shiftIndex c a i < 4294967296 := by
+  unfold shiftIndex
+  split <;> constructor <;> omega
+
+theorem in_range_two (r j a b outer i : Nat) (valid : i < r+j+outer)
+    (fits : r+b+j+a+outer ≤ 4294967296) :
+    shiftIndex (r+j) a i < 4294967296 ∧
+    shiftIndex r b (shiftIndex (r+j) a i) < r+b+j+a+outer ∧
+    shiftIndex r b (shiftIndex (r+j) a i) < 4294967296 := by
+  unfold shiftIndex
+  split <;> split <;> repeat' apply And.intro
+  all_goals omega
+
+def motive_index {V : Type u} (op : Move V) (b m : Nat) (i : V) : V :=
+  op (@@MOTIVE_INDEX_C1@@) (@@MOTIVE_INDEX_A1@@) i
+
+theorem motive_index_map {V : Type u} (op : Move V) (b m : Nat) (i : V) (fits : b < 4294967296 ∧ m < 4294967296) :
+    motive_index op b m i = op (b) (m) i := by
+  unfold motive_index wire
+  try simp only [Nat.add_mod_right]
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem motive_index_safe (b m : Nat) (fits : b < 4294967296 ∧ m < 4294967296) :
+    @@MOTIVE_INDEX_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem motive_index_names (np b m i : Nat) (fits : b < 4294967296 ∧ m < 4294967296) :
+    ((band .index 0 b) ++ (band .motive 0 m) ++ band .param 0 np)[motive_index shiftIndex b m i]? =
+    ((band .index 0 b) ++ band .param 0 np)[i]? := by
+  rw [motive_index_map shiftIndex b m i fits]
+  have eq := lookup_one (band .index 0 b) (band .motive 0 m) (band .param 0 np) i
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+def minor_output {V : Type u} (op : Move V) (nf nm c nr : Nat) (i : V) : V :=
+  op (@@MINOR_OUTPUT_C2@@) (@@MINOR_OUTPUT_A2@@) (op (@@MINOR_OUTPUT_C1@@) (@@MINOR_OUTPUT_A1@@) i)
+
+theorem minor_output_map {V : Type u} (op : Move V) (nf nm c nr : Nat) (i : V) (fits : nf < 4294967296 ∧ nm+c < 4294967296 ∧ nr < 4294967296) :
+    minor_output op nf nm c nr i = op (0) (nr) (op (nf) (nm+c) i) := by
+  unfold minor_output wire
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem minor_output_safe (nf nm c nr : Nat) (fits : nf < 4294967296 ∧ nm+c < 4294967296 ∧ nr < 4294967296) :
+    @@MINOR_OUTPUT_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem minor_output_names (np nf nm c nr i : Nat) (fits : nf < 4294967296 ∧ nm+c < 4294967296 ∧ nr < 4294967296) :
+    ((([] : Telescope)) ++ (band .ih 0 nr) ++ (band .field 0 nf) ++ (band .minor 0 c ++ band .motive 0 nm) ++ band .param 0 np)[minor_output shiftIndex nf nm c nr i]? =
+    ((([] : Telescope)) ++ (band .field 0 nf) ++ band .param 0 np)[i]? := by
+  rw [minor_output_map shiftIndex nf nm c nr i fits]
+  have eq := lookup_two (([] : Telescope)) (band .field 0 nf) (band .minor 0 c ++ band .motive 0 nm) (band .ih 0 nr) (band .param 0 np) i
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+def ih_index {V : Type u} (op : Move V) (r j nm c nf q : Nat) (i : V) : V :=
+  op (@@IH_INDEX_C2@@) (@@IH_INDEX_A2@@) (op (@@IH_INDEX_C1@@) (@@IH_INDEX_A1@@) i)
+
+theorem ih_index_map {V : Type u} (op : Move V) (r j nm c nf q : Nat) (i : V) (_inside : j ≤ nf) (fits : r+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    ih_index op r j nm c nf q i = op (r) (nf-j+q) (op (r+j) (nm+c) i) := by
+  unfold ih_index wire
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem ih_index_safe (r j nm c nf q : Nat) (inside : j ≤ nf) (fits : r+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    @@IH_INDEX_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem ih_index_names (np r j nm c nf q i : Nat) (inside : j ≤ nf) (fits : r+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    ((band .localArg 0 r) ++ band .ih 0 q ++ band .field 0 nf ++ (band .minor 0 c ++ band .motive 0 nm) ++ band .param 0 np)[ih_index shiftIndex r j nm c nf q i]? =
+    ((band .localArg 0 r) ++ (band .field 0 j) ++ band .param 0 np)[i]? := by
+  rw [ih_index_map shiftIndex r j nm c nf q i inside fits]
+  have eq := lookup_two (band .localArg 0 r) (band .field 0 j) (band .minor 0 c ++ band .motive 0 nm) (band .ih 0 q ++ band .field j (nf-j)) (band .param 0 np) i
+  rw [← band_split .field j nf inside]
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+def ih_domain {V : Type u} (op : Move V) (m j nm c nf q : Nat) (i : V) : V :=
+  op (@@IH_DOMAIN_C2@@) (@@IH_DOMAIN_A2@@) (op (@@IH_DOMAIN_C1@@) (@@IH_DOMAIN_A1@@) i)
+
+theorem ih_domain_map {V : Type u} (op : Move V) (m j nm c nf q : Nat) (i : V) (_inside : j ≤ nf) (fits : m+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    ih_domain op m j nm c nf q i = op (m) (nf-j+q) (op (m+j) (nm+c) i) := by
+  unfold ih_domain wire
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem ih_domain_safe (m j nm c nf q : Nat) (inside : j ≤ nf) (fits : m+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    @@IH_DOMAIN_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem ih_domain_names (np m j nm c nf q i : Nat) (inside : j ≤ nf) (fits : m+j < 4294967296 ∧ nm+c < 4294967296 ∧ nf-j+q < 4294967296) :
+    ((band .localArg 0 m) ++ band .ih 0 q ++ band .field 0 nf ++ (band .minor 0 c ++ band .motive 0 nm) ++ band .param 0 np)[ih_domain shiftIndex m j nm c nf q i]? =
+    ((band .localArg 0 m) ++ (band .field 0 j) ++ band .param 0 np)[i]? := by
+  rw [ih_domain_map shiftIndex m j nm c nf q i inside fits]
+  have eq := lookup_two (band .localArg 0 m) (band .field 0 j) (band .minor 0 c ++ band .motive 0 nm) (band .ih 0 q ++ band .field j (nf-j)) (band .param 0 np) i
+  rw [← band_split .field j nf inside]
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+def field_domain {V : Type u} (op : Move V) (j nm c : Nat) (i : V) : V :=
+  op (@@FIELD_DOMAIN_C1@@) (@@FIELD_DOMAIN_A1@@) i
+
+theorem field_domain_map {V : Type u} (op : Move V) (j nm c : Nat) (i : V) (fits : j < 4294967296 ∧ nm+c < 4294967296) :
+    field_domain op j nm c i = op (j) (nm+c) i := by
+  unfold field_domain wire
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem field_domain_safe (j nm c : Nat) (fits : j < 4294967296 ∧ nm+c < 4294967296) :
+    @@FIELD_DOMAIN_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem field_domain_names (np j nm c i : Nat) (fits : j < 4294967296 ∧ nm+c < 4294967296) :
+    ((band .field 0 j) ++ (band .minor 0 c ++ band .motive 0 nm) ++ band .param 0 np)[field_domain shiftIndex j nm c i]? =
+    ((band .field 0 j) ++ band .param 0 np)[i]? := by
+  rw [field_domain_map shiftIndex j nm c i fits]
+  have eq := lookup_one (band .field 0 j) (band .minor 0 c ++ band .motive 0 nm) (band .param 0 np) i
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+def tail_index {V : Type u} (op : Move V) (b nm nc : Nat) (i : V) : V :=
+  op (@@TAIL_INDEX_C1@@) (@@TAIL_INDEX_A1@@) i
+
+theorem tail_index_map {V : Type u} (op : Move V) (b nm nc : Nat) (i : V) (fits : b < 4294967296 ∧ nm+nc < 4294967296) :
+    tail_index op b nm nc i = op (b) (nm+nc) i := by
+  unfold tail_index wire
+  congr 1 <;> first | omega | (congr 1 <;> omega)
+
+theorem tail_index_safe (b nm nc : Nat) (fits : b < 4294967296 ∧ nm+nc < 4294967296) :
+    @@TAIL_INDEX_SAFE@@ := by
+  repeat' apply And.intro
+  all_goals first | omega | (simp only [wire] <;> omega)
+
+theorem tail_index_names (np b nm nc i : Nat) (fits : b < 4294967296 ∧ nm+nc < 4294967296) :
+    ((band .index 0 b) ++ (band .minor 0 nc ++ band .motive 0 nm) ++ band .param 0 np)[tail_index shiftIndex b nm nc i]? =
+    ((band .index 0 b) ++ band .param 0 np)[i]? := by
+  rw [tail_index_map shiftIndex b nm nc i fits]
+  have eq := lookup_one (band .index 0 b) (band .minor 0 nc ++ band .motive 0 nm) (band .param 0 np) i
+  simpa only [List.append_assoc, List.length_append, band_len, List.length_nil, List.nil_append, Nat.zero_add, Nat.add_zero, Nat.add_comm] using eq
+
+#print axioms in_range_one
+#print axioms in_range_two
+#print axioms motive_index_map
+#print axioms motive_index_safe
+#print axioms motive_index_names
+#print axioms minor_output_map
+#print axioms minor_output_safe
+#print axioms minor_output_names
+#print axioms ih_index_map
+#print axioms ih_index_safe
+#print axioms ih_index_names
+#print axioms ih_domain_map
+#print axioms ih_domain_safe
+#print axioms ih_domain_names
+#print axioms field_domain_map
+#print axioms field_domain_safe
+#print axioms field_domain_names
+#print axioms tail_index_map
+#print axioms tail_index_safe
+#print axioms tail_index_names
+end Omega.IotaFormation.Sites
