@@ -1,0 +1,162 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use distance.omg as metric;
+use add_cancel.omg as equal;
+
+public machine dist_tri_right(n: |nat|::Nat, m: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(m, |nat|::add(n, |metric|::dist(n, m))), |nat|::Nat::Zero)
+{
+    transition n { |nat|::Nat::Zero -> base(m), |nat|::Nat::Succ { prev } -> step(prev, m) }
+    machine base(m: |nat|::Nat) {
+        |metric|::dist_zero_left(m);
+        |nat|::zero_add(m);
+        |difference|::sub_self(m);
+    }
+    machine step(a: |nat|::Nat, m: |nat|::Nat) {
+        transition m { |nat|::Nat::Zero -> at_zero(a), |nat|::Nat::Succ { prev } -> next(a, prev) }
+        machine at_zero(a: |nat|::Nat) {
+            |difference|::zero_sub(|nat|::add(|nat|::Nat::Succ { prev: a }, |metric|::dist(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Zero)));
+        }
+        machine next(a: |nat|::Nat, b: |nat|::Nat) {
+            |metric|::dist_succ_succ(a, b);
+            |nat|::succ_add(a, |metric|::dist(a, b));
+            |difference|::succ_sub_succ(b, |nat|::add(a, |metric|::dist(a, b)));
+            dist_tri_right(a, b);
+        }
+    }
+}
+
+public machine dist_tri_right_prime(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(n, |nat|::add(m, |metric|::dist(n, m))), |nat|::Nat::Zero)
+{
+    |metric|::dist_comm(n, m);
+    dist_tri_right(m, n);
+}
+
+public machine dist_tri_left(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(m, |nat|::add(|metric|::dist(n, m), n)), |nat|::Nat::Zero)
+{
+    |nat|::add_comm(|metric|::dist(n, m), n);
+    dist_tri_right(n, m);
+}
+
+public machine dist_tri_left_prime(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(n, |nat|::add(|metric|::dist(n, m), m)), |nat|::Nat::Zero)
+{
+    |nat|::add_comm(|metric|::dist(n, m), m);
+    dist_tri_right_prime(n, m);
+}
+
+// The two truncated differences complete n and m to the same sum.
+machine balance(n: |nat|::Nat, m: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |difference|::sub(m, n)), |nat|::add(m, |difference|::sub(n, m)))
+{
+    transition n { |nat|::Nat::Zero -> base(m), |nat|::Nat::Succ { prev } -> step(prev, m) }
+    machine base(m: |nat|::Nat) {
+        |difference|::zero_sub(m);
+        |nat|::zero_add(m);
+    }
+    machine step(a: |nat|::Nat, m: |nat|::Nat) {
+        transition m { |nat|::Nat::Zero -> at_zero(a), |nat|::Nat::Succ { prev } -> next(a, prev) }
+        machine at_zero(a: |nat|::Nat) {
+            |difference|::zero_sub(|nat|::Nat::Succ { prev: a });
+            |nat|::zero_add(|nat|::Nat::Succ { prev: a });
+        }
+        machine next(a: |nat|::Nat, b: |nat|::Nat) {
+            |difference|::succ_sub_succ(a, b);
+            |difference|::succ_sub_succ(b, a);
+            |nat|::succ_add(a, |difference|::sub(b, a));
+            |nat|::succ_add(b, |difference|::sub(a, b));
+            balance(a, b);
+        }
+    }
+}
+
+machine sum_zero_left(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Zero)
+{
+    |difference|::add_sub_cancel_right(a, b);
+    |difference|::zero_sub(b);
+    |equal|::chain_equality(a, |difference|::sub(|nat|::Nat::Zero, b), |nat|::Nat::Zero);
+}
+
+machine sum_zero_right(a: |nat|::Nat, b: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, b), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(b, |nat|::Nat::Zero)
+{
+    |nat|::add_comm(a, b);
+    sum_zero_left(b, a);
+}
+
+public machine eq_of_dist_eq_zero(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|metric|::dist(n, m), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(n, m)
+{
+    sum_zero_left(|difference|::sub(n, m), |difference|::sub(m, n));
+    sum_zero_right(|difference|::sub(n, m), |difference|::sub(m, n));
+    balance(n, m);
+    |equal|::chain_equality(n, |nat|::add(n, |difference|::sub(m, n)), |nat|::add(m, |difference|::sub(n, m)));
+    |equal|::chain_equality(n, |nat|::add(m, |difference|::sub(n, m)), m);
+}
+// The route through zero bounds the distance by the sum of the endpoints.
+machine dist_le_add(n: |nat|::Nat, k: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|metric|::dist(n, k), |nat|::add(n, k)), |nat|::Nat::Zero)
+{
+    transition n { |nat|::Nat::Zero -> base(k), |nat|::Nat::Succ { prev } -> step(prev, k) }
+    machine base(k: |nat|::Nat) {
+        |metric|::dist_zero_left(k);
+        |nat|::zero_add(k);
+        |difference|::sub_self(k);
+    }
+    machine step(a: |nat|::Nat, k: |nat|::Nat) {
+        transition k { |nat|::Nat::Zero -> at_zero(a), |nat|::Nat::Succ { prev } -> next(a, prev) }
+        machine at_zero(a: |nat|::Nat) {
+            |metric|::dist_zero_right(|nat|::Nat::Succ { prev: a });
+            |difference|::sub_self(|nat|::Nat::Succ { prev: a });
+        }
+        machine next(a: |nat|::Nat, c: |nat|::Nat) {
+            |metric|::dist_succ_succ(a, c);
+            |nat|::succ_add(a, c);
+            dist_le_add(a, c);
+        }
+    }
+}
+
+public machine triangle_inequality(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub(|metric|::dist(n, k), |nat|::add(|metric|::dist(n, m), |metric|::dist(m, k))), |nat|::Nat::Zero)
+{
+    transition n { |nat|::Nat::Zero -> base(m, k), |nat|::Nat::Succ { prev } -> step(prev, m, k) }
+    machine base(m: |nat|::Nat, k: |nat|::Nat) {
+        |metric|::dist_zero_left(k);
+        |metric|::dist_zero_left(m);
+        dist_tri_right(m, k);
+    }
+    machine step(a: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat) {
+        transition m { |nat|::Nat::Zero -> middle_zero(a, k), |nat|::Nat::Succ { prev } -> middle_next(a, prev, k) }
+        machine middle_zero(a: |nat|::Nat, k: |nat|::Nat) {
+            |metric|::dist_zero_right(|nat|::Nat::Succ { prev: a });
+            |metric|::dist_zero_left(k);
+            dist_le_add(|nat|::Nat::Succ { prev: a }, k);
+        }
+        machine middle_next(a: |nat|::Nat, b: |nat|::Nat, k: |nat|::Nat) {
+            transition k { |nat|::Nat::Zero -> last_zero(a, b), |nat|::Nat::Succ { prev } -> next(a, b, prev) }
+            machine last_zero(a: |nat|::Nat, b: |nat|::Nat) {
+                |metric|::dist_zero_right(|nat|::Nat::Succ { prev: a });
+                |metric|::dist_zero_right(|nat|::Nat::Succ { prev: b });
+                dist_tri_left_prime(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b });
+            }
+            machine next(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat) {
+                |metric|::dist_succ_succ(a, c);
+                |metric|::dist_succ_succ(a, b);
+                |metric|::dist_succ_succ(b, c);
+                triangle_inequality(a, b, c);
+            }
+        }
+    }
+}

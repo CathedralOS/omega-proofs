@@ -694,6 +694,50 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def natural_distance_bound_ports():
+    zero = "|nat|::Nat::Zero"
+    dist = "|metric|::dist(n, m)"
+    def bound(x, y):
+        return f"ensures |proof|::Identity::<|nat|::Nat>(|difference|::sub({x}, {y}), {zero})"
+    def port(name, wrapper, controls):
+        return Port(f"Nat.{name}", "MathlibNatDistanceBounds", f"MathlibNatDistanceBounds.{wrapper}", controls,
+                    source_name="distance_bounds.omg", source_directory="Nat.multiplication",
+                    source_dependencies=("law.omg", "subtraction.omg", "distance.omg", "add_cancel.omg"),
+                    mathlib_module="Mathlib.Data.Nat.Dist", axiom_dependencies=("propext", "Classical.choice", "Quot.sound"),
+                    replay=False)
+    def refusal(name, old, new="", reason="no available equality proves the stated Identity"):
+        machine = name.replace("'", "_prime").split(".")[-1]
+        return NegativeControl(old, new, (f"cannot prove ensures contract for `{machine}`", reason))
+
+    for name, wrapper, value, endpoint, total, call in [
+        ("dist_tri_right", "distTriRight", "m", "n", f"|nat|::add(n, {dist})", "dist_tri_right(a, b);"),
+        ("dist_tri_right'", "distTriRightPrime", "n", "m", f"|nat|::add(m, {dist})", "dist_tri_right(m, n);"),
+        ("dist_tri_left", "distTriLeft", "m", "n", f"|nat|::add({dist}, n)", "dist_tri_right(n, m);"),
+        ("dist_tri_left'", "distTriLeftPrime", "n", "m", f"|nat|::add({dist}, m)", "dist_tri_right_prime(n, m);"),
+    ]:
+        original = bound(value, total)
+        yield port(name, wrapper, [refusal(name, original, bound(value, endpoint)),
+                                   refusal(name, original, bound(value, dist)), refusal(name, call)])
+
+    name = "eq_of_dist_eq_zero"
+    premise = f"requires |proof|::Identity::<|nat|::Nat>({dist}, {zero})\n"
+    yield port(name, "eqOfDistEqZero", [
+        refusal(name, "ensures |proof|::Identity::<|nat|::Nat>(n, m)",
+                "ensures |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Succ { prev: m })"),
+        refusal(name, premise, reason="a cited law's premise is not established"),
+        refusal(name, "    balance(n, m);\n", reason="a cited law's premise is not established"),
+    ])
+
+    name = "dist.triangle_inequality"
+    outer, second = "|metric|::dist(n, k)", "|metric|::dist(m, k)"
+    original = bound(outer, f"|nat|::add({dist}, {second})")
+    yield port(name, "triangleInequality", [
+        refusal(name, original, bound(outer, dist)), refusal(name, original, bound(outer, second)),
+        refusal(name, "triangle_inequality(a, b, c);"),
+        refusal(name, "dist_le_add(|nat|::Nat::Succ { prev: a }, k);"),
+    ])
+
+
 def natural_distance_ports():
     zero = "|nat|::Nat::Zero"
     nm = "|difference|::sub(n, m)"
@@ -1404,6 +1448,7 @@ PORTS = (
     ),
     *natural_add_cancellation_ports(),
     *natural_distance_ports(),
+    *natural_distance_bound_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),
