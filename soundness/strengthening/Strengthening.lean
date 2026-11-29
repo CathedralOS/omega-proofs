@@ -1,4 +1,4 @@
-import Closure
+import ClosureCore
 
 namespace Omega.Strengthening
 

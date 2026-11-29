@@ -19,8 +19,10 @@ def check(lean, out, compiler=None):
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, LEAN_PATH=str(out))
-    subprocess.run([lean, "-DwarningAsError=true", "-o", out / "Closure.olean", "Closure.lean"],
-                   cwd=HERE.parent / "closure", env=env, capture_output=True, check=True)
+    from soundness.closure.library import core_source
+    (out / "ClosureCore.lean").write_text(core_source(), encoding="utf8")
+    subprocess.run([lean, "-DwarningAsError=true", "-o", "ClosureCore.olean", "ClosureCore.lean"],
+                   cwd=out, env=env, capture_output=True, check=True)
 
     def run(file, compile=False):
         output = ["-o", out / (file.stem + ".olean")] if compile else []
