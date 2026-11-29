@@ -53,6 +53,12 @@ example (s t : ℕ) : signed s 1 ≠ signed t 1 ↔ act s t = 1 := by
 example (s t : ℕ) : signed s 1 = -(signed t 1) ↔ flip (act s (flip t)) = 1 := by
   cases s <;> cases t <;> simp [signed,act,sign,flip]
 
+-- The controls allow products 2 and -2, each with a factor of magnitude 2.
+-- Keeping only the zero negative part also admits 2, outside both unit cases.
+example : positive (act 0 0) (2*1) = 2 ∧ negative (act 0 0) (2*1) = 0 ∧ (2 : ℕ) ≠ 1 := by decide
+example : positive (act 1 0) (2*1) = 0 ∧ negative (act 1 0) (2*1) = 2 ∧ (2 : ℕ) ≠ 1 := by decide
+example : negative (act 0 0) (2*1) = 0 ∧ positive 0 2 ≠ positive (sign 0) 1 := by decide
+
 -- A unit stores a value, an inverse and two proofs. Once both components
 -- agree, proof irrelevance identifies the two records at every universe.
 example {α : Type u} [Monoid α] (a b : αˣ) : a = b ↔ a.val = b.val ∧ a.inv = b.inv := by
