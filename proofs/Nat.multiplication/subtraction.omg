@@ -1,0 +1,155 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+
+machine pred(n: |nat|::Nat) -> |nat|::Nat {
+    transition n {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> (prev)
+    }
+}
+
+// Subtracting one more takes the predecessor, which stays zero at zero.
+machine sub(n: |nat|::Nat, m: |nat|::Nat) -> |nat|::Nat
+terminates by m
+{
+    transition m {
+        |nat|::Nat::Zero -> (n),
+        |nat|::Nat::Succ { prev } -> (pred(sub(n, prev)))
+    }
+}
+
+public machine pred_zero()
+ensures |proof|::Identity::<|nat|::Nat>(pred(|nat|::Nat::Zero), |nat|::Nat::Zero)
+{}
+
+public machine pred_succ(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(pred(|nat|::Nat::Succ { prev: n }), n)
+{}
+
+public machine sub_zero(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(n, |nat|::Nat::Zero), n)
+{}
+
+public machine sub_succ(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(n, |nat|::Nat::Succ { prev: m }), pred(sub(n, m)))
+{}
+
+public machine sub_one(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(n, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), pred(n))
+{}
+
+public machine pred_eq_sub_one(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(pred(n), sub(n, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))
+{}
+
+public machine zero_sub_one()
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Zero)
+{}
+
+public machine add_one_sub_one(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::add(n, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), n)
+{}
+
+public machine succ_sub_succ(n: |nat|::Nat, m: |nat|::Nat)
+terminates by m
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::Nat::Succ { prev: n }, |nat|::Nat::Succ { prev: m }), sub(n, m))
+{
+    transition m {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(n, prev)
+    }
+    machine base() {}
+    machine step(n: |nat|::Nat, prev: |nat|::Nat) {
+        succ_sub_succ(n, prev);
+    }
+}
+
+public machine zero_sub(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::Nat::Zero, n), |nat|::Nat::Zero)
+{
+    transition n {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: |nat|::Nat) {
+        zero_sub(prev);
+    }
+}
+
+public machine sub_self(n: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(sub(n, n), |nat|::Nat::Zero)
+{
+    transition n {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {}
+    machine step(prev: |nat|::Nat) {
+        succ_sub_succ(prev, prev);
+        sub_self(prev);
+    }
+}
+
+public machine sub_add_eq(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
+terminates by c
+ensures |proof|::Identity::<|nat|::Nat>(sub(a, |nat|::add(b, c)), sub(sub(a, b), c))
+{
+    transition c {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(a, b, prev)
+    }
+    machine base() {}
+    machine step(a: |nat|::Nat, b: |nat|::Nat, prev: |nat|::Nat) {
+        sub_add_eq(a, b, prev);
+    }
+}
+
+public machine sub_sub(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(sub(n, m), k), sub(n, |nat|::add(m, k)))
+{
+    sub_add_eq(n, m, k);
+}
+
+public machine add_sub_cancel(n: |nat|::Nat, m: |nat|::Nat)
+terminates by m
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::add(n, m), m), n)
+{
+    transition m {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(n, prev)
+    }
+    machine base() {}
+    machine step(n: |nat|::Nat, prev: |nat|::Nat) {
+        succ_sub_succ(|nat|::add(n, prev), prev);
+        add_sub_cancel(n, prev);
+    }
+}
+
+public machine add_sub_cancel_right(a: |nat|::Nat, b: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::add(a, b), b), a)
+{
+    add_sub_cancel(a, b);
+}
+
+public machine add_sub_cancel_left(n: |nat|::Nat, m: |nat|::Nat)
+terminates by n
+ensures |proof|::Identity::<|nat|::Nat>(sub(|nat|::add(n, m), n), m)
+{
+    transition n {
+        |nat|::Nat::Zero -> base(m),
+        |nat|::Nat::Succ { prev } -> step(m, prev)
+    }
+    machine base(m: |nat|::Nat) { |nat|::zero_add(m); }
+    machine step(m: |nat|::Nat, prev: |nat|::Nat) {
+        |nat|::succ_add(prev, m);
+        succ_sub_succ(|nat|::add(prev, m), prev);
+        add_sub_cancel_left(prev, m);
+    }
+}
+
+public machine sub_succ_prime(m: |nat|::Nat, n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(sub(m, |nat|::Nat::Succ { prev: n }), sub(sub(m, n), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))
+{}

@@ -167,6 +167,21 @@ def natural_power_port(name, wrapper, operands, citation=None, axioms=()):
                 axiom_dependencies=axioms, replay=False)
 
 
+def natural_subtraction_port(name, wrapper, left, right, citation=None, axioms=()):
+    machine = name.replace("'", "_prime")
+    diagnostic = (f"cannot prove ensures contract for `{machine}`",)
+    left = left.replace("Nat::", "|nat|::Nat::")
+    right = right.replace("Nat::", "|nat|::Nat::")
+    equality = f"ensures |proof|::Identity::<|nat|::Nat>({left}, "
+    successor = f"|nat|::Nat::Succ {{ prev: {right} }}"
+    controls = [NegativeControl(equality + right + ")", equality + successor + ")", diagnostic)]
+    if citation:
+        controls.append(NegativeControl(citation, "", diagnostic))
+    return Port(f"Nat.{name}", "NatSubtraction", wrapper, controls, source_name="subtraction.omg",
+                source_directory="Nat.multiplication", source_dependencies=("law.omg",),
+                axiom_dependencies=axioms, replay=False)
+
+
 INTEGER_WIDTHS = (8, 16, 32, 64)
 
 
@@ -704,6 +719,74 @@ PORTS = (
     natural_power_port(
         "mul_pow", "natMulPow",
         ("pow(mul(x, y), n)", "mul(pow(x, n), pow(y, n))"), "mul_pow(x, y, prev);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
+    ),
+    natural_subtraction_port(
+        "pred_succ", "natPredSucc", "pred(Nat::Succ { prev: n })", "n",
+    ),
+    natural_subtraction_port(
+        "sub_zero", "natSubZero", "sub(n, Nat::Zero)", "n",
+    ),
+    natural_subtraction_port(
+        "sub_succ", "natSubSucc", "sub(n, Nat::Succ { prev: m })", "pred(sub(n, m))",
+    ),
+    natural_subtraction_port(
+        "sub_one", "natSubOne", "sub(n, Nat::Succ { prev: Nat::Zero })", "pred(n)",
+    ),
+    natural_subtraction_port(
+        "pred_eq_sub_one", "natPredEqSubOne", "pred(n)", "sub(n, Nat::Succ { prev: Nat::Zero })",
+    ),
+    natural_subtraction_port(
+        "zero_sub_one", "natZeroSubOne",
+        "sub(Nat::Zero, Nat::Succ { prev: Nat::Zero })", "Nat::Zero",
+    ),
+    natural_subtraction_port(
+        "add_one_sub_one", "natAddOneSubOne",
+        "sub(|nat|::add(n, Nat::Succ { prev: Nat::Zero }), Nat::Succ { prev: Nat::Zero })", "n",
+    ),
+    natural_subtraction_port(
+        "succ_sub_succ", "natSuccSubSucc",
+        "sub(Nat::Succ { prev: n }, Nat::Succ { prev: m })", "sub(n, m)",
+        "succ_sub_succ(n, prev);",
+    ),
+    natural_subtraction_port(
+        "zero_sub", "natZeroSub", "sub(Nat::Zero, n)", "Nat::Zero",
+        "zero_sub(prev);",
+    ),
+    natural_subtraction_port(
+        "sub_self", "natSubSelf", "sub(n, n)", "Nat::Zero",
+        "sub_self(prev);",
+    ),
+    natural_subtraction_port(
+        "sub_add_eq", "natSubAddEq",
+        "sub(a, |nat|::add(b, c))", "sub(sub(a, b), c)",
+        "sub_add_eq(a, b, prev);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "sub_sub", "natSubSub",
+        "sub(sub(n, m), k)", "sub(n, |nat|::add(m, k))",
+        "sub_add_eq(n, m, k);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "add_sub_cancel", "natAddSubCancel",
+        "sub(|nat|::add(n, m), m)", "n",
+        "add_sub_cancel(n, prev);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "add_sub_cancel_right", "natAddSubCancelRight",
+        "sub(|nat|::add(a, b), b)", "a",
+        "add_sub_cancel(a, b);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "add_sub_cancel_left", "natAddSubCancelLeft",
+        "sub(|nat|::add(n, m), n)", "m",
+        "add_sub_cancel_left(prev, m);", axioms=("propext",),
+    ),
+    natural_subtraction_port(
+        "sub_succ'", "natSubSuccPrime",
+        "sub(m, Nat::Succ { prev: n })", "sub(sub(m, n), Nat::Succ { prev: Nat::Zero })",
     ),
     *integer_order_ports("le_trans", "<=", "LeTrans"),
     *integer_order_ports("lt_trans", "<", "LtTrans"),
