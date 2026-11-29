@@ -1,0 +1,30 @@
+verus! {
+// A missing binding still follows the real inference call's failure path.
+// For a represented selected annotation, report the result of that same call.
+fn infer_variable(s:&mut TermArena,bindings:&[Handle],sig:&[Declaration],query:Handle,caller:u32,
+    Ghost(index):Ghost<u32>,Ghost(annotation):Ghost<Raw>)->(r:Result<Handle,()>)
+    requires allocation_ready(&old(s).terms),variable_bounds(old(s)),known(&old(s).terms,query),
+        super::physical_leaves::represented_inputs(&old(s).terms,bindings@,sig@),
+        read(&old(s).terms,query)==Some(Term::Variable(index)),
+        index<bindings.len() ==> follows(&old(s).terms,bindings@[bindings.len()-1-index],annotation),
+    ensures r matches Ok(out) ==> index<u32::MAX && index<bindings.len() && known(&final(s).terms,out)
+        && keeps_ordinary(&old(s).terms,&final(s).terms)
+        && fits(annotation,Action::Lift((index+1) as nat),0)
+        && follows(&final(s).terms,out,map_raw(annotation,Action::Lift((index+1) as nat),0))
+{
+    let ghost before=s.terms;
+    let out=super::physical_leaves::infer(s,bindings,sig,query,caller)?;
+    proof {
+        super::physical_leaves::variable_result(&before,bindings@,sig@,query,caller,index,witness(&s.terms,out).0);
+        let stored=bindings@[bindings.len()-1-index];
+        super::physical_leaves::selected_binding(&before,bindings@,sig@,bindings.len()-1-index);
+        raw_tree_exact(&before,stored,annotation);
+        witness_valid(&s.terms,out);
+        represented_no_dummy(&s.terms,out,witness(&s.terms,out).0,witness(&s.terms,out).1);
+        mapped_raw(annotation,Action::Lift((index+1) as nat),0);
+        raw_tree_exact(&s.terms,out,map_raw(annotation,Action::Lift((index+1) as nat),0));
+        retained_rows(&before,&s.terms);
+    }
+    Ok(out)
+}
+}

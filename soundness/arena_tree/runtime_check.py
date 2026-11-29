@@ -7,6 +7,7 @@ from soundness.arena_tree.check import run_public
 from soundness.driver_flow import (
     application_map,
     beta_readback,
+    variable_write,
     signature_check,
     sort_calls,
 )
@@ -23,6 +24,8 @@ CASES = {
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
+    "varbefore": ("VAR_OLDEST", "VAR_STORED", "VAR_YOUNGEST", "VAR_QUERY", "VAR_LAMBDA"),
+    "varafter": ("VAR_RESULT", "VAR_PARENT_RESULT"),
     "betabefore": ("BETA_BODY", "BETA_ARG", "BETA_PARENT"),
     "betaafter": ("BETA_RESULT",),
     "opencompare": ("OPEN_SHARED", "OPEN_SEPARATE", "OPEN_DIFFERENT"),
@@ -364,6 +367,14 @@ def check(lean, compiler, out, modules):
         "equalRows_read",
     )
     beta_readback.check(run)
+    physical_source = variable_write.prepare(run)
+    check_module(run, "SessionBindings", {}, CACHE)
+    var_ns = ns + "VariableWrites."
+    variable = check_module(run, "VariableWrites", {
+        var_ns + "row_from_end": ("propext",),
+        **{var_ns + name: usual for name in ("stored_stack", "variable_write", "recorded", "cached_result")},
+    }, CACHE)
+    variable_write.reject_distance(run, physical_source, variable)
     reject_in_theorem(
         run, root, "RequireIdenticalRootHandles",
         "equalRows v ds q = true ↔", "q.left = q.right ↔", "equalRows_exact",

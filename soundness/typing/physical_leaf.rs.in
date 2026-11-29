@@ -21,6 +21,20 @@ pub(super) closed spec fn synthesis(arena:&Arena,bindings:Seq<Handle>,sig:Seq<De
     }
 }
 
+pub(super) proof fn selected_binding(a:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>,j:int)
+    requires represented_inputs(a,bindings,sig),0<=j<bindings.len()
+    ensures known(a,bindings[j])
+{}
+
+pub(super) proof fn variable_result(a:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>,
+    q:Handle,caller:u32,i:u32,result:Tree)
+    requires known(a,q),read(a,q)==Some(Term::Variable(i)),synthesis(a,bindings,sig,witness(a,q).0,caller)==Some(result)
+    ensures i<u32::MAX,i<bindings.len(),
+        result==rewrite(witness(a,bindings[bindings.len()-1-i]).0,Rewrite::Lift((i+1) as nat),0)
+{
+    root_equation(a,q);
+}
+
 pub(super) proof fn polymorphic_result(arena:&Arena,bindings:Seq<Handle>,sig:Seq<Declaration>,
     query:Tree,caller:u32,id:u32,args:Seq<Level>,result:Tree)
     requires query->Node_label==Label::Global(id,args),args.len()>0,
