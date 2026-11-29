@@ -20,6 +20,7 @@ checker itself and records the remaining proof obligations. Run it with
 | [Six optional sum projections](lean/SumGetters.lean) | [Read a left or right payload before or after swapping the sum](proofs/Sum/get_laws.omg) | The extractor returns the bundled Omega Optional type. The swap proofs check both constructor branches. |
 | [Six sum laws](lean/SumLaws.lean) | [Swap and map both constructors, recover a sum after two swaps, and compose maps](proofs/Sum/laws.omg) | The fully applied composition proof checks both branches with four arbitrary functions and six independent type universes. |
 | [Four mathlib product map and inverse laws](lean/MathlibProductMaps.lean) | [Map an arbitrary pair, exchange its component maps by swapping, and reverse either swap](proofs/Prod/) | Lean checks both inverse APIs against the same pointwise double-swap proof. |
+| [Four product projection laws](lean/ProdProjections.lean) | [Project a component after swapping a pair or mapping a function over each component](proofs/Prod/projections.omg) | The two map laws quantify over independent functions and all four carrier universes. |
 | [Five product laws](lean/ProdLaws.lean) | [Rebuild a pair from its projections, swap its components, and map and compose component functions](proofs/Prod/) | The source proofs quantify over two, four or six independent universes and arbitrary mathematical functions. |
 | [Option.map_map](lean/OptionMap.lean) | [Mapping twice is mapping the composition, for arbitrary functions between types in three independent universes](proofs/Option.map_map/law.omg) | Omega checks both constructor cases during compilation |
 | [List.append_nil](lean/ListAppendNil.lean) | [Appending an empty list on the right preserves the list](proofs/List.append_nil/law.omg) | Omega checks the induction during compilation |
@@ -140,10 +141,6 @@ commutative. The proof uses associativity twice and commutativity once.
 Removing any one of those citations makes Omega reject the proof. The
 separate `mul_assoc` port checks that the caller supplied associativity
 for the same multiplication. Lean reports zero axioms for both theorems.
-Both checks exercise the generic theorem. When a caller supplied Boolean
-conjunction through an inline conformance, Omega refused the inherited
-equality contract on the concrete commutativity method at both
-`67cc23a6d86e` and `023c2f7760a9`. That concrete use remains open.
 [mathlib associativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Semigroup.lean#L166-L167) · [mathlib left commutativity](https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Algebra/Group/Basic.lean#L117-L118)
 
 **Boolean conjunction as a semigroup.** Lean applies the same mathlib theorem
@@ -155,7 +152,9 @@ use these guarantees to establish equality before the concrete caller cites
 the generic theorem. Substituting first projection preserves associativity
 but fails the commutativity guarantee. On `false, true`, swapping the inputs
 changes the projection from false to true. The verifier also refuses the
-concrete caller with one factor changed. [Conjunction implementation](proofs/Mathlib.mul_left_comm/and.omg) · [Rejected projection](proofs/Mathlib.mul_left_comm/left_projection.omg)
+concrete caller with one factor changed. The verifier then publishes the caller
+to Psi, loads the saved file and executes the law with both orderings of
+false and true. [Conjunction implementation](proofs/Mathlib.mul_left_comm/and.omg) · [Rejected projection](proofs/Mathlib.mul_left_comm/left_projection.omg)
 
 **Splitting a repeated list.** Mathlib proves that making `m + n` copies
 of a value gives the same list as appending `m` copies to `n` copies.

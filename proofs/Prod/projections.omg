@@ -1,0 +1,42 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+let fst_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: |prod|::Pair<A, B>): |proof|::Type<v> =
+    |proof|::Identity::<B>(|prod|::first::<B, A>(|prod|::swap::<A, B>(p)), |prod|::second::<A, B>(p));
+
+public machine fst_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p [erased]: |prod|::Pair<A, B>)
+ensures fst_swap_statement::<A, B>(p)
+{
+    transition p { |prod|::Pair::Mk { first, second } -> {} }
+}
+
+let snd_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: |prod|::Pair<A, B>): |proof|::Type<u> =
+    |proof|::Identity::<A>(|prod|::second::<B, A>(|prod|::swap::<A, B>(p)), |prod|::first::<A, B>(p));
+
+public machine snd_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p [erased]: |prod|::Pair<A, B>)
+ensures snd_swap_statement::<A, B>(p)
+{
+    transition p { |prod|::Pair::Mk { first, second } -> {} }
+}
+
+let map_fst_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(p: |prod|::Pair<A, B>): |proof|::Type<max(u, max(v, max(w, x)))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<C>(
+        |prod|::first::<C, D>(|prod|::map::<A, B, C, D>(f, g, p)),
+        f(|prod|::first::<A, B>(p)));
+
+public machine map_fst<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(p [erased]: |prod|::Pair<A, B>)
+ensures map_fst_statement::<A, B, C, D>(p)
+{
+    transition p { |prod|::Pair::Mk { first, second } -> {} }
+}
+
+let map_snd_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(p: |prod|::Pair<A, B>): |proof|::Type<max(u, max(v, max(w, x)))> =
+    (f: A -> C) -> (g: B -> D) -> |proof|::Identity::<D>(
+        |prod|::second::<C, D>(|prod|::map::<A, B, C, D>(f, g, p)),
+        g(|prod|::second::<A, B>(p)));
+
+public machine map_snd<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, x: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>, D: |proof|::Type<x>>(p [erased]: |prod|::Pair<A, B>)
+ensures map_snd_statement::<A, B, C, D>(p)
+{
+    transition p { |prod|::Pair::Mk { first, second } -> {} }
+}

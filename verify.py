@@ -38,6 +38,7 @@ class Port:
     compiled_boolean_form: str = ""
     source_dependencies: tuple[str, ...] = ()
     lean_type: str = ""
+    run_source: bool = False
 
 
 def product_ports():
@@ -80,6 +81,33 @@ def product_ports():
                        "|prod|::map::<C, D, E, F>(h, i, |prod|::map::<A, B, C, D>(f, g, p))",
                        "|prod|::map::<A, B, E, F>(|prod|::compose::<A, C, E>(h, f), |prod|::compose::<B, D, F>(i, g), p)",
                        [("C -> E", "(h, f)", "(other, f)"), ("D -> F", "(i, g)", "(other, g)")])
+
+
+def product_projection_ports():
+    maps = "(f: A -> C) -> (g: B -> D) -> "
+    source_pair = "|prod|::swap::<A, B>(p)"
+    mapped_pair = "|prod|::map::<A, B, C, D>(f, g, p)"
+    for name, wrapper, parameters, output, left, right in [
+        ("fst_swap", "fstSwap", "A, B", "B", f"|prod|::first::<B, A>({source_pair})", "|prod|::second::<A, B>(p)"),
+        ("snd_swap", "sndSwap", "A, B", "A", f"|prod|::second::<B, A>({source_pair})", "|prod|::first::<A, B>(p)"),
+        ("map_fst", "mapFst", "A, B, C, D", "C", f"|prod|::first::<C, D>({mapped_pair})", "f(|prod|::first::<A, B>(p))"),
+        ("map_snd", "mapSnd", "A, B, C, D", "D", f"|prod|::second::<C, D>({mapped_pair})", "g(|prod|::second::<A, B>(p))"),
+    ]:
+        equality = f"|proof|::Identity::<{output}>("
+        if name.startswith("map_"):
+            equality = maps + equality + f"\n        {left},\n        "
+        else:
+            equality += left + ", "
+        original = equality + right + ");"
+        wrong = f"(change: {output} -> {output}) -> " + equality + f"change({right}));"
+        case = f"ensures {name}_statement::<{parameters}>(p)\n{{\n"
+        split = "    transition p { |prod|::Pair::Mk { first, second } -> {} }"
+        failure = f"cannot prove ensures contract for `{name}`"
+        reason = "no available equality proves the stated Identity"
+        yield Port(f"Prod.{name}", "ProdProjections", f"ProductProjections.{wrapper}", [
+            NegativeControl(original, wrong, (failure + " in the case `Mk`", reason)),
+            NegativeControl(case + split, case, (failure + ":", reason)),
+        ], source_directory="Prod", source_name="projections.omg", source_dependencies=("operations.omg",), replay=False)
 
 
 def option_consumer_ports():
@@ -796,6 +824,7 @@ PORTS = (
     *sum_getter_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
+    *product_projection_ports(),
     Port(
         "Option.map_none", "OptionMap", "optionMapNone",
         [NegativeControl(
@@ -929,7 +958,7 @@ PORTS = (
         ],
         source_directory="Mathlib.mul_left_comm", source_name="boolean.omg",
         source_dependencies=("law.omg", "and.omg", "left_projection.omg"),
-        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False,
+        mathlib_module="Mathlib.Algebra.Group.Basic", replay=False, run_source=True,
     ),
     Port(
         "mul_right_comm", "MathlibSemigroup", "mulRightComm",
@@ -1912,16 +1941,20 @@ def verify_port(port, lean, version, omega, out, mathlib=None, lean_reports=None
         (negative / "omega-refusal.log").write_text(refusal, encoding="utf-8")
         if not all(fragment in refusal for fragment in control.refusal):
             raise RuntimeError(f"Unexpected negative-control diagnostic for {twin}.\n{refusal}")
-    if not port.replay:
+    if not (port.replay or port.run_source):
         print(f"{port.name} passed Lean and Omega source checks and its negative controls. "
               f"Evidence: {out}", flush=True)
         return
     artifact = out / "theorem.psi"
-    compiler("--emit-psi", str(artifact), "main.omg")
+    compiler("--emit-psi", str(artifact), source.name if port.run_source else "main.omg")
     execution = compiler("run", str(artifact))
     (out / "omega-run.log").write_text(execution, encoding="utf-8")
     if "Psi exit 0" not in execution.splitlines():
         raise RuntimeError(f"The saved caller did not exit successfully:\n{execution}")
+    if not port.replay:
+        print(f"{port.name} passed Lean, Omega and its negative controls. Its saved caller returned Psi exit 0. "
+              f"Evidence: {out}", flush=True)
+        return
     if receiver is None:
         receiver = prepare_receiver()
     replay = run(["mbx", "exec", receiver, port.name, artifact], cwd=COMPILER, env=env)
