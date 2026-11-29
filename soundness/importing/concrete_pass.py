@@ -86,6 +86,14 @@ def check_pass(verus, compiler, sources, stored, out):
 
     for name, old, new, reason, owner, function in (
         (
+            "duplicate_cloned_universe",
+            "result.push(levels[i].clone());",
+            "result.push(levels[0].clone());",
+            "assert(result@ =~= levels@.take((i+1) as int))",
+            None,
+            "copy_levels",
+        ),
+        (
             "skip_canonical_byte_comparison",
             "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
             "diff_key(bytes,bytes.as_slice())",

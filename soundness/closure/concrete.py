@@ -47,6 +47,33 @@ def _loops_on_receiver_arena(sources):
                         "invariant btree_set_wf(&assumptions),u32::MAX<=usize::MAX,references.arena")
     start = loop.index("fn judgment_assumption_closure")
     loop = loop[:start] + loop[start:].replace("ensures ({", "ensures btree_set_wf(&result), ({")
+    start = loop.index("#[verifier::external_body]\nfn push_ordinals")
+    end = loop.index("spec fn collect_view", start)
+    loop = loop[:start] + (HERE / "ordinals.rs.in").read_text(encoding="utf8") + "\n" + loop[end:]
+    loop = loop.replace("Members<u32>", "Ordinals")
+    for name in ("visited", "referenced", "seeds"):
+        loop = replace_once(loop, f"let mut {name}=Members::new();", f"let mut {name}=Ordinals::new();")
+    entries = loop.index("spec fn collect_view")
+    loop = loop[:entries] + re.sub(r"(old\(out\)|final\(out\)|out|seeds|visited|referenced)\.entries@", r"\1.values()", loop[entries:])
+    loop = replace_once(loop, "requires well_formed_graph(g),", "requires old(out).valid(),well_formed_graph(g),")
+    loop = replace_once(loop, "ensures final(self).arena==", "ensures final(out).valid(),final(self).arena==")
+    loop = replace_once(loop, "invariant well_formed_graph(g),", "invariant out.valid(),well_formed_graph(g),")
+    loop = replace_once(loop, "requires u32::MAX<=usize::MAX,old(references)", "requires seeds.valid(),u32::MAX<=usize::MAX,old(references)")
+    loop = replace_once(loop, "invariant btree_set_wf(&assumptions),", "invariant visited.valid(),btree_set_wf(&assumptions),")
+    loop = replace_once(loop, "invariant i<=terms.len(),", "invariant seeds.valid(),i<=terms.len(),")
+    start = loop.index("#[verifier::reject_recursive_types(T)]")
+    end = loop.index("struct Ordinals", start)
+    handles = (HERE.parent / "arena/physical_keys.rs.in").read_text(encoding="utf8")
+    seen = (HERE / "seen.rs.in").read_text(encoding="utf8")
+    loop = loop[:start] + handles + seen + "\n" + loop[end:]
+    loop = replace_once(loop, "seen:Members<TermHandle>", "seen:Seen")
+    loop = replace_once(loop, "seen:Members::new()", "seen:Seen::new()")
+    loop = replace_once(loop, "requires old(out).valid(),", "requires old(self).seen.valid(),old(out).valid(),")
+    loop = replace_once(loop, "ensures final(out).valid(),", "ensures final(self).seen.valid(),final(out).valid(),")
+    loop = replace_once(loop, "invariant out.valid(),", "invariant self.seen.valid(),out.valid(),")
+    loop = replace_once(loop, "requires seeds.valid(),", "requires old(references).seen.valid(),seeds.valid(),")
+    loop = replace_once(loop, "invariant visited.valid(),", "invariant references.seen.valid(),visited.valid(),")
+    loop = replace_once(loop, "invariant seeds.valid(),", "invariant references.seen.valid(),seeds.valid(),")
     return loop.replace("broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties};",
                         "broadcast use {vstd::seq::group_seq_axioms,vstd::seq_lib::group_seq_properties,vstd::std_specs::btree::group_btree_axioms};")
 
@@ -100,6 +127,8 @@ def check(verus, compiler, source, out):
 
 def check_controls(verus, code, out):
     controls = (
+        ("enqueue_wrong_ordinal", "out.push(*item);", "out.push(0);",
+         "assert(members(out@).union(members(rest.unref())) =~= goal)", "push_ordinals"),
         ("omit_tree_goal", "j.term==t || j.expected==t || j.context.contains(t)",
          "j.term==t || j.context.contains(t)", "ensures root(judgment(*a,*c),s)==", "roots_correspond"),
         ("omit_tree_definition", "j.signature[i as int].ty==t || j.signature[i as int].body==Some(t)",

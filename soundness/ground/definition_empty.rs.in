@@ -1,0 +1,47 @@
+spec fn empty_assumption(sig:Seq<DeclView>,i:u32)->bool {
+    (i as int)<sig.len() && sig[i as int].kind is Ordinary && sig[i as int].body.is_none() &&
+        sig[i as int].arity==0 && atom_of(sig[i as int].ty)==Some(Atom::Empty)
+}
+proof fn requested_empty_source(actual:ProofTerm,source:Seq<char>,wanted:Judgment,grants:Set<u32>)
+    requires requested(actual,source,wanted,grants),ordinary_value_signature(wanted.signature),atom_of(wanted.expected)==Some(Atom::Empty)
+    ensures match actual {
+        ProofTerm::Mathematical{certificate,..}=>{
+            let j=structural_read(certificate@).unwrap();
+            atom_of(j.term).is_none() && (name_of(j.term) matches Some(i) ==>
+                exists|k:u32| body_origin(wanted.signature,i)==Some(k) && k<=i && empty_assumption(wanted.signature,k) &&
+                    dependencies(j).contains(k) && #[trigger] grants.contains(k))
+        },_=>false
+    }
+{
+    requested_named_witness(actual,source,wanted,grants);
+    if let ProofTerm::Mathematical{certificate,..}=actual {
+        let j=structural_read(certificate@).unwrap();
+        if let Some(a)=atom_of(j.term) {
+            assert(proves_atom(a,Atom::Empty));
+            match a {Atom::Two|Atom::TwoZero|Atom::TwoOne|Atom::Empty|Atom::Universe(_,_)=>{}}
+        }
+        if let Some(i)=name_of(j.term) {
+            let end=grant_walk::empty_source(j,i);
+            assert(dependencies(j).contains(end));
+            assert(grants.contains(end));
+        }
+    }
+}
+fn verify_definition_empty_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+    grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+        ordinary_value_signature(judgment(chosen.arena,chosen.certificate).signature),
+        atom_of(judgment(chosen.arena,chosen.certificate).expected)==Some(Atom::Empty),
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Mathematical{certificate,..}=>{
+            let j=structural_read(certificate@).unwrap();
+            atom_of(j.term).is_none() && (name_of(j.term) matches Some(i) ==> exists|k:u32|
+                body_origin(j.signature,i)==Some(k) && k<=i && empty_assumption(j.signature,k) &&
+                dependencies(j).contains(k) && #[trigger] grants@.contains(k))
+        },_=>false,
+    }
+{
+    verify_atomic_request(actual,source,chosen,grants,budget)?;
+    proof {requested_empty_source(*actual,source@,carrier(judgment(chosen.arena,chosen.certificate)),grants@);}
+    Ok(())
+}

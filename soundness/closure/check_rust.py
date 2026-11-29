@@ -48,6 +48,8 @@ def read_sources(compiler):
             raise ValueError(f"reviewed closure source changed: {path}")
     arena = (compiler / arena_path).read_text(encoding="utf-8")
     exact(arena, "pub struct Handle<T> { arena_index: u32, generation: u32, marker: PhantomData<fn() -> T>, }")
+    exact(arena, "fn eq(&self, other: &Self) -> bool { self.arena_index == other.arena_index && self.generation == other.generation }")
+    exact(arena, "fn hash<H: Hasher>(&self, state: &mut H) { self.arena_index.hash(state); self.generation.hash(state); }")
     exact(arena, 'match self.try_get(handle) { Some(item) => item, None if !handle.is_valid() => &self.dummy, None => refuse_unresolved("get", handle.arena_index(), handle.generation()), }')
     return {name: (compiler / KERNEL / name).read_text(encoding="utf-8") for name in BLOBS}
 

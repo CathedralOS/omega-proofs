@@ -345,9 +345,9 @@ EXPECTED_ERRORS = {
     "use_normalized_type": "Trace u Γ f g F",
     "duplicate_function": "Trace u Γ f g F",
     "reverse_children": "Trace u Γ x y A",
-    "continue_after_reject": "args.equal = true",
-    "discard_refusal": "⊢ ¬v.left = left",
-    "change_refusal_budget": "⊢ v.left + 1 = left ↔ v.left = left",
+    "continue_after_reject": "args.equal true = false\nbut is expected to have type\n  args.equal true = true",
+    "discard_refusal": "⊢ ¬v.left true = left",
+    "change_refusal_budget": "⊢ v.left true + 1 = left ↔ v.left true = left",
 }
 
 
@@ -416,6 +416,9 @@ def check(lean, compiler, out, substitution, index_typing, levels, formation_typ
             "observed_false",
             "observed_accepted",
             "run_height",
+            "run_strict_immediate",
+            "run_framed_arguments",
+            "run_recorded",
         ],
     )
     generated(

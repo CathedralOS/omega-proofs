@@ -9,13 +9,17 @@ proof fn name_is_not_atom(t:Option<Tree>)
     ensures name_of(t).is_some() ==> atom_of(t).is_none()
 {}
 fn observe_name(a:&TermArena,h:H)->(r:Option<u32>)
-    requires known(&a.terms,physical(h))
     ensures r==name_of(tree_at(&a.terms,h))
 {
-    proof {root_equation(&a.terms,physical(h));known_is_live(&a.terms,physical(h));reveal(edges);}
-    let row=a.try_node(unpack(h)).unwrap();
+    let handle=unpack(h);
+    let Some(row)=a.try_node(handle) else {
+        proof {if known(&a.terms,handle) {known_is_live(&a.terms,handle);}}
+        return None;
+    };
+    proof {if known(&a.terms,handle) {root_equation(&a.terms,handle);} reveal(edges);}
     match row {
         Term::Constant{declaration,levels}=>{
+            proof {inserted_tree(&a.terms,&a.terms,*row,handle);}
             assert(associated(&a.terms,edges(row)).len()==0);
             if levels.is_empty(){Some(*declaration)}else{None}
         }

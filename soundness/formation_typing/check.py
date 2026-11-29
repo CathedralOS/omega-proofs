@@ -418,6 +418,9 @@ REPORTS = {
         "Declarative.",
         "+agree_heads +Equal.plug_arg +Agree.right_type +agree_applications",
     ),
+    "ParallelPreservation": (
+        "ParallelPreservation.", "+same_scope +parallel_preserves +equal_agree +sort_kind",
+    ),
     "TypedEta": (
         "FunctionEta.",
         "Converts.typed +cancel_fresh +fresh_typed +body_typed +expand +from_bodies",
@@ -445,6 +448,7 @@ REPORTS = {
         "DependentRules.",
         "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
     ),
+    "ContextualReduction": ("ContextualReduction.", "+reduce_step +reduce_head"),
     "UniverseSeparation": (
         "UniverseSeparation.",
         "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
@@ -452,7 +456,15 @@ REPORTS = {
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
-        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height",
+        "*run_trace *accepted_iff *accepted_generated *declined_iff *observed_false *observed_accepted *run_height *run_strict_immediate *run_framed_arguments *run_recorded",
+    ),
+    "NeutralOrigin": (
+        "NeutralOrigin.",
+        "neutral_route Route.common_origin +Route.strict_result *run_neutral_route *run_function_path *run_native_spine +normalized_application *run_exposed_spine *Examples.actual_strict_argument *Examples.actual_eta_argument",
+    ),
+    "TypeArgument": (
+        "TypeArgument.",
+        "+recorded_pi *run_type_argument +prior_type_equal +argument_components +family_head_not_eta +strict_cannot_return_type +producer_origin +prior_type_transport +supplied_family +supplied_family_at_eta *Examples.actual_transport +Examples.domains_differ *Examples.later_argument_controls *Examples.specialization_loses_trace *Examples.skipped_normalization",
     ),
     "FunctionBodies": (
         "RecursiveDecision.",
@@ -479,6 +491,11 @@ REPORTS = {
         "RecursiveDecision.",
         "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances *run_sound_after_substituting_head",
     ),
+    "NeutralTransport": (
+        "NeutralTransport.",
+        "+recover_prefix *run_neutral_sound *run_sound_from_products_and_bodies +common_head_distinct_native_types",
+    ),
+    "ContextualTrace": ("ContextualTrace.", "*run_sound_of_product_inversion"),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -606,12 +623,16 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 encoding="utf8"
             )
             for name in (
+                "NeutralOrigin",
+                "TypeArgument",
                 "FunctionBodies",
                 "TraceAnalysis",
                 "ContextApplication",
                 "TraceReplay",
                 "RecursiveSoundness",
                 "RecursiveResidual",
+                "NeutralTransport",
+                "ContextualTrace",
                 "SubstitutionExposure",
             )
         },
@@ -704,6 +725,18 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    run(
+        "SwapEtaOperandsUnderFreshBinder",
+        replace(generated["ContextualTrace"], "st child b a", "st child a b"),
+        "ContextualTrace.run_sound_of_product_inversion",
+    )
+    run(
+        "SubstituteLeftArgumentIntoBothResults",
+        replace(generated["NeutralTransport"],
+                "have result : EqD u Γ (plug x B) (plug y S)",
+                "have result : EqD u Γ (plug x B) (plug x S)"),
+        "NeutralTransport.run_sound_from_products_and_bodies",
+    )
     run(
         "SkipUnrecognizedHeterogeneousChildren",
         replace(generated["RecursiveResidual"], ".composed = false → fns.usesTypedEquality",

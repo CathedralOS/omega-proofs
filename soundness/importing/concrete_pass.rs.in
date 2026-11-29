@@ -1,11 +1,4 @@
 verus! {
-// The table owns its keys. The projection assumes Clone preserves every field;
-// with_children and generation-aware equality are verified separately.
-#[verifier::external_body]
-fn clone_for_entry(row:&Term)->(r:Term)
-    ensures label(&r)==label(row),edges(&r)==edges(row),
-{unimplemented!()}
-
 spec fn translated(start:&Arena,now:&Arena,h:Handle,target:Handle)->bool {
     known(start,h) && known(now,target) && witness(start,h).0==witness(now,target).0
 }

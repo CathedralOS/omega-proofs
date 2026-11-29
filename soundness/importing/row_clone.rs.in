@@ -1,0 +1,22 @@
+verus! {
+fn copy_levels(levels:&Vec<Level>)->(r:Vec<Level>)
+    ensures r@==levels@
+{
+    let mut result=Vec::with_capacity(levels.len());
+    for i in it: 0..levels.len()
+        invariant result@==levels@.take(it.index() as int)
+    {
+        result.push(levels[i].clone());
+        assert(result@ =~= levels@.take((i+1) as int));
+    }
+    assert(result@ =~= levels@);
+    result
+}
+fn copy_sort(row:&Sort)->(r:Sort) ensures r==*row { @@SORT@@ }
+fn clone_for_entry(row:&Term)->(r:Term)
+    ensures label(&r)==label(row),edges(&r)==edges(row)
+{
+    proof {reveal(edges);}
+    @@TERM@@
+}
+}

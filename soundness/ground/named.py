@@ -6,6 +6,7 @@ import subprocess
 from soundness.application.check import change, one
 from soundness.ground.declarations import KERNEL, compact
 from soundness.ground.driver import restrict_match
+from soundness.ground import definition_bodies
 from soundness.receiver.example import run_example
 from soundness.verus_run import verify_case
 
@@ -142,7 +143,7 @@ def attach(receiver, compiler):
     receiver += "\nverus! {\n" + (HERE / "named.rs.in").read_text(encoding="utf8") + "\n}\n" + named
     if "mod grant_walk {" in receiver:
         receiver = attach_authorization(receiver)
-    return receiver
+    return definition_bodies.attach(receiver)
 
 
 def attach_authorization(receiver):
@@ -170,18 +171,19 @@ def check(verus, compiler, receiver, out):
 
 
 def check_controls(verus, compiler, program, out):
-    for label, old, new, diagnostic in (
+    definition_bodies.check_controls(verus, compiler, program, out / "definition-bodies")
+    for label, old, new, diagnostic, module, function in (
         ("infer_witness_as_its_type", "literal_instantiation(storage,d.ty,annotation)?",
-         "literal_instantiation(storage,h.identity,annotation)?", "atom_of(tree_at(&a.terms,h))==Some(t)"),
+         "literal_instantiation(storage,h.identity,annotation)?", "atom_of(tree_at(&a.terms,h))==Some(t)", "named_driver", "infer_leaf"),
         ("bypass_named_driver", "if bindings.is_empty() && selected(arena,&c.signature)",
-         "if false && bindings.is_empty() && selected(arena,&c.signature)", "assert(bindings.len()>0 || !named_profile"),
+         "if false && bindings.is_empty() && selected(arena,&c.signature)", "assert(bindings.len()>0 || !named_profile", None, "selected_context"),
         ("use_unrelated_grant", "                assert(grants.contains(i));",
          "                assert(grants.contains(i.wrapping_add(1)));",
-         "assert(grants.contains(i.wrapping_add(1)))"),
+         "assert(grants.contains(i.wrapping_add(1)))", None, "requested_named_witness"),
     ):
         if label == "use_unrelated_grant" and "mod grant_walk {" not in program:
             continue
-        verify_case(verus, out, label, change(program, old, new), diagnostic)
+        verify_case(verus, out, label, change(program, old, new), diagnostic, module=module, function=function)
     observed = run_example(compiler, out, "named_atomic_witness")
     (out / "compiled.log").write_text(observed, encoding="utf8")
     if "Named atomic witnesses: seven receiver decisions matched." not in observed.splitlines():

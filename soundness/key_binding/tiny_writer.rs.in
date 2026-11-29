@@ -1,0 +1,114 @@
+// With no declarations or binders, the term writer sees exactly the witness
+// and the goal. These four source variants each emit one byte and have no children.
+spec fn tiny_tree(tag:u8)->Option<Tree> {
+    let l=match tag {10=>Label::Two,11=>Label::Zero,12=>Label::One,21=>Label::Empty,_=>Label::Dummy};
+    if tiny_tag(tag) {Some(Tree::Node{label:l,binders:seq![],children:seq![]})} else {None}
+}
+spec fn tiny_tag(tag:u8)->bool {tag==10 || tag==11 || tag==12 || tag==21}
+spec fn tiny_judgment(w:u8,t:u8)->Judgment {
+    Judgment{signature:seq![],arity:0,context:seq![],term:tiny_tree(w),expected:tiny_tree(t)}
+}
+spec fn small_word(b:u8)->Seq<u8> {seq![b,0u8,0u8,0u8]}
+spec fn tiny_header()->Seq<u8> {seq![80u8,83,73,67,79,82,69,0,5,0]}
+spec fn tiny_frame(w:u8,t:u8)->Seq<u8> {
+    let same=w==t;
+    tiny_header()+small_word(0)+small_word(if same{1}else{2})+
+        (if same{seq![w]}else{seq![w,t]})+
+        small_word(0)+small_word(0)+small_word(0)+small_word(if same{0}else{1})
+}
+
+// Read the node payloads first and reject any noncanonical count, root index,
+// version, trailing byte or declaration/context field.
+spec fn tiny_read(bytes:Seq<u8>)->Option<Judgment> {
+    if bytes.len()!=35 && bytes.len()!=36 {None} else {
+        let w=bytes[18];
+        let t=if bytes.len()==35 {w} else {bytes[19]};
+        if tiny_tag(w) && tiny_tag(t) && bytes==tiny_frame(w,t) {Some(tiny_judgment(w,t))} else {None}
+    }
+}
+proof fn tiny_frame_read(w:u8,t:u8)
+    requires tiny_tag(w),tiny_tag(t)
+    ensures tiny_read(tiny_frame(w,t))==Some(tiny_judgment(w,t))
+{
+    let b=tiny_frame(w,t);
+    if w==t {assert(b.len()==35);assert(b[18]==w);}
+    else {assert(b.len()==36);assert(b[18]==w);assert(b[19]==t);}
+}
+
+spec fn tiny_shape(j:Judgment)->bool {
+    j.arity==0 && j.signature.len()==0 && j.context.len()==0 &&
+        (exists|w:u8| tiny_tag(w) && #[trigger] tiny_tree(w)==j.term) &&
+        (exists|t:u8| tiny_tag(t) && #[trigger] tiny_tree(t)==j.expected)
+}
+fn tiny_row(a:&TermArena,h:H)->(result:Option<u8>)
+    ensures result matches Some(t) ==> tiny_tag(t) && tiny_tree(t)==tree_at(&a.terms,h),
+        result.is_none() ==> !(exists|t:u8|tiny_tag(t) && #[trigger] tiny_tree(t)==tree_at(&a.terms,h))
+{
+    let row=observe(a,h);
+    let tag=match row {Some(Atom::Two)=>Some(@@TWO@@u8),Some(Atom::TwoZero)=>Some(@@ZERO@@u8),
+        Some(Atom::TwoOne)=>Some(@@ONE@@u8),Some(Atom::Empty)=>Some(@@EMPTY@@u8),_=>None};
+    proof {
+        if let Some(t)=tag {
+            let syntax=tree_at(&a.terms,h).unwrap();
+            assert(syntax->Node_children =~= seq![]);
+            assert(syntax->Node_binders =~= seq![]);
+            match syntax->Node_label {
+                Label::Two|Label::Zero|Label::One|Label::Empty=>{},_=>{}
+            }
+        } else {
+            assert forall|t:u8| tiny_tag(t) implies #[trigger] tiny_tree(t)!=tree_at(&a.terms,h) by {
+                if tiny_tree(t)==tree_at(&a.terms,h) {
+                    assert(atom_of(tiny_tree(t))==row);
+                    if t==10 {} else if t==11 {} else if t==12 {} else {}
+                }
+            }
+        }
+    }
+    tag
+}
+fn tiny_word(b:&mut Vec<u8>,n:u8)
+    ensures final(b)@==old(b)@+small_word(n)
+{
+    b.push(n);b.push(0);b.push(0);b.push(0);
+    assert(b@ =~= old(b)@+small_word(n));
+}
+
+fn tiny_encode(c:&Certificate,w:u8,t:u8)->(bytes:Vec<u8>)
+    requires tiny_tag(w),tiny_tag(t),c.term==c.expected ==> w==t
+    ensures bytes@==tiny_frame(w,t)
+{
+    let mut nodes=Vec::new();
+    nodes.push(w);
+    // The first visit has ordinal zero. A repeated handle skips the second
+    // visit. A different handle with identical row bytes reuses ordinal zero.
+    let same_handle=c.term==c.expected;
+    let expected_index=if same_handle || w==t {0u8} else {nodes.push(t);1u8};
+    let count=if expected_index==0 {1u8} else {2u8};
+    let mut bytes=vec![80u8,83,73,67,79,82,69,0,5,0];
+    tiny_word(&mut bytes,0);
+    tiny_word(&mut bytes,count);
+    bytes.push(nodes[0]);if count==2 {bytes.push(nodes[1]);}
+    tiny_word(&mut bytes,0);tiny_word(&mut bytes,0);
+    tiny_word(&mut bytes,0);tiny_word(&mut bytes,expected_index);
+    assert(bytes@ =~= tiny_frame(w,t));
+    bytes
+}
+
+fn encode_mathematical_certificate(a:&TermArena,c:&Certificate)->(r:Result<Vec<u8>,CodecError>)
+    ensures r is Ok ==> structural_read((r->Ok_0)@)==Some(judgment(*a,*c)),
+        tiny_shape(judgment(*a,*c)) ==> r is Ok && tiny_read((r->Ok_0)@)==Some(judgment(*a,*c))
+{
+    if c.level_arity==0 && c.signature.len()==0 && c.context.len()==0 {
+        if let (Some(w),Some(t))=(tiny_row(a,c.term),tiny_row(a,c.expected)) {
+            let bytes=tiny_encode(c,w,t);
+            proof {
+                tiny_frame_read(w,t);
+                let j=judgment(*a,*c);
+                assert(j.signature =~= seq![]);assert(j.context =~= seq![]);
+                assert(tiny_judgment(w,t)==j);
+            }
+            return Ok(bytes);
+        }
+    }
+    encode_other_certificate(a,c)
+}

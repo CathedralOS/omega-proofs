@@ -32,6 +32,7 @@ fn verify_empty_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate
     grants:&BTreeSet<u32>,budget:&mut Budget)->(r:Result<(),MathematicalProofActualError>)
     requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
         atomic_signature(judgment(chosen.arena,chosen.certificate).signature),
+        literal_bodies(judgment(chosen.arena,chosen.certificate).signature),
         atom_of(judgment(chosen.arena,chosen.certificate).expected)==Some(Atom::Empty),
     ensures r.is_ok() ==> match *actual {
         ProofTerm::Other=>false,
@@ -63,6 +64,7 @@ fn verify_empty_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate
                 let row=wanted.signature[i as int];
                 assert(atomic_row_formed(wanted.signature.take(i as int),row));
                 if let Some(body)=row.body {
+                    assert(atom_of(body).is_some());
                     let t=atom_of(body).unwrap();
                     assert(proves_atom(t,Atom::Empty));
                     match t {Atom::Two|Atom::TwoZero|Atom::TwoOne|Atom::Empty|Atom::Universe(_,_)=>{}}

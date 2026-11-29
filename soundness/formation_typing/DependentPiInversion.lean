@@ -27,7 +27,7 @@ structure PiForm (u : Nat) (Γ : Ctx n) (U V A : Tm n) (B : Tm (n+1)) : Prop whe
   domain : HasD u Γ A U
   codomain : HasD u (.ext Γ A) B (wk V)
 
-private theorem singleEnv {Γ : Ctx n} (h : HasD u Γ x P) :
+theorem singleEnv {Γ : Ctx n} (h : HasD u Γ x P) :
     Environment u (.ext Γ P) Γ (one x) := by
   intro i
   refine Fin.cases ?_ (fun j => ?_) i

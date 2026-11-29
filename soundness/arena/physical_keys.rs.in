@@ -1,0 +1,21 @@
+type PhysicalKey=(usize,(u32,u32));
+// The standard map uses an injective scalar representation of the three
+// unsigned fields. Its membership is independent of hash bucket order.
+spec fn key_code(k:PhysicalKey)->u128 {
+    ((k.0 as u128)<<64) | ((k.1.0 as u128)<<32) | (k.1.1 as u128)
+}
+fn physical_key(k:PhysicalKey)->(r:u128) ensures r==key_code(k) {
+    ((k.0 as u128)<<64) | ((k.1.0 as u128)<<32) | (k.1.1 as u128)
+}
+proof fn key_injective(a:PhysicalKey,b:PhysicalKey)
+    requires key_code(a)==key_code(b)
+    ensures a==b
+{
+    let x=a.0 as u64; let y=b.0 as u64;
+    assert(x as u128==a.0 as u128 && y as u128==b.0 as u128);
+    let p=a.1.0; let q=b.1.0; let u=a.1.1; let v=b.1.1;
+    assert((((x as u128)<<64) | ((p as u128)<<32) | (u as u128)) ==
+           (((y as u128)<<64) | ((q as u128)<<32) | (v as u128)));
+    assert(((((x as u128)<<64) | ((p as u128)<<32) | (u as u128)) ==
+           (((y as u128)<<64) | ((q as u128)<<32) | (v as u128))) ==> (x==y && p==q && u==v)) by(bit_vector);
+}

@@ -5,6 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from soundness.importing.row_clone import clone_program
 from soundness.batch.check import reviewed
 from soundness.levels.check_equality import RUST
 from soundness.levels.check_rust import replace_once, unique_match
@@ -12,13 +13,9 @@ from soundness.levels.check_rust import replace_once, unique_match
 HERE = Path(__file__).resolve().parent
 
 
-def vector_operands():
+def vector_operands(library):
     # Vec delegates to slice equality. Level has no BytewiseEq implementation,
     # so the pinned standard library uses its generic same-length element loop.
-    sysroot = subprocess.check_output(
-        ["rustc", "+" + RUST, "--print", "sysroot"], text=True
-    ).strip()
-    library = Path(sysroot) / "lib/rustlib/src/rust/library"
     vector = (library / "alloc/src/vec/partial_eq.rs").read_text(encoding="utf-8")
     slice_eq = (library / "core/src/slice/cmp.rs").read_text(encoding="utf-8")
     if (
@@ -133,7 +130,11 @@ def row_equality(compiler, layout):
         .read_text(encoding="utf-8")
         .replace("@@TAGS@@", tags)
     )
-    left, right = vector_operands()
+    sysroot = subprocess.check_output(
+        ["rustc", "+" + RUST, "--print", "sysroot"], text=True
+    ).strip()
+    library = Path(sysroot) / "lib/rustlib/src/rust/library"
+    left, right = vector_operands(library)
     vectors = {"lhs": "a", "rhs": "b"}
     code = replace_once(
         code, "@@VECTOR_EQUAL@@", f"{vectors[left]}[i].same_level(&{vectors[right]}[i])"
@@ -154,4 +155,4 @@ def row_equality(compiler, layout):
         ("TERM", term),
     ):
         code = replace_once(code, "@@" + name + "_BODY@@", body)
-    return code
+    return code + "\n" + clone_program(compiler, expanded, arena, library)

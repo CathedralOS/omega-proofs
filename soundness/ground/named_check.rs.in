@@ -4,7 +4,7 @@ pub(super) fn check(storage:&mut Storage,sig:&[super::Declaration],term:super::H
         super::name_of(super::tree_at(&old(storage).terms,term))==Some(index),
         super::atom_of(super::tree_at(&old(storage).terms,expected))==Some(target),
         super::atomic_signature(super::signatures(&old(storage).terms,sig@))
-    ensures final(storage).terms.keeps(&old(storage).terms),
+    ensures final(storage).terms.keeps(&old(storage).terms),super::allocation_ready(&final(storage).terms),
         r.is_ok() ==> super::named_derivation(super::signatures(&old(storage).terms,sig@),
             super::tree_at(&old(storage).terms,term),super::tree_at(&old(storage).terms,expected))
 {
@@ -17,7 +17,7 @@ pub(super) fn check(storage:&mut Storage,sig:&[super::Declaration],term:super::H
     let left=Handle{identity:term,row:Atom::Named(term,index,d.ty,ty)};
     let right=Handle{identity:expected,row:literal(target)};
     proof {super::name_is_not_atom(super::tree_at(&storage.terms,term));}
-    let mut cache=Cache{entries:Ghost(Map::empty())};
+    let mut cache=Cache::new();
     drive(storage,origin,left,right,&mut cache,sig)?;
     proof {match (ty,target) {
         (super::Atom::Universe(_, _),super::Atom::Universe(_, _))=>{},_=>{}
