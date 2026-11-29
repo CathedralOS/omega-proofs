@@ -333,9 +333,8 @@ def composition(lean, out, sources, closure_rust):
     typing = sources["typing.rs"]
     # Both source modules have a standalone benchmark main. Import the
     # unchanged closure declarations without its benchmark entry point.
-    closure = (HERE.parent / "closure" / "Closure.lean").read_text(encoding="utf-8")
-    closure = closure[: closure.index("end Omega.Closure") + len("end Omega.Closure")] + "\n"
-    (out / "ClosureCore.lean").write_text(closure, encoding="utf-8")
+    from soundness.closure.library import core_source
+    (out / "ClosureCore.lean").write_text(core_source(), encoding="utf-8")
     rc, report = invoke("ClosureCore", True)
     if rc or "sorryAx" in report:
         raise RuntimeError(report)

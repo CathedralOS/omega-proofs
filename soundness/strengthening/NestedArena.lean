@@ -24,8 +24,8 @@ private def terms : List (TermRow Nat) :=
 private def declarations : List (DeclRow Nat) :=
   [⟨0,none⟩, ⟨1,none⟩, ⟨7,none⟩, ⟨9,none⟩, ⟨9,some 11⟩, ⟨0,none⟩]
 
-private def get (h : Nat) := terms[h]?.getD (.sort 77)
-private def rows (i : Nat) := declarations[i]?
+def get (h : Nat) := terms[h]?.getD (.sort 77)
+def rows (i : Nat) := declarations[i]?
 private def wanted := heapRoots [] 12 13
 private def used := ((walk (next get rows) 80 [] wanted).map (fun observed =>
   (observed.val.filterMap (onlyOpaque rows)).mergeSort)).getD []
@@ -35,7 +35,7 @@ private def used := ((walk (next get rows) 80 [] wanted).map (fun observed =>
 private def familyTy : Tm 0 := .pi (.const 0) (.univ 0)
 private def functionTy : Tm 0 := .pi (.const 0) (.app (.const 2) (.var 0))
 private def body : Tm 0 := .lam (.const 0) (.app (.const 3) (.var 0))
-private def signature : Sig
+def signature : Sig
   | 0 | 5 => some ⟨.univ 0,none⟩
   | 1 => some ⟨.const 0,none⟩
   | 2 => some ⟨familyTy,none⟩
@@ -54,7 +54,7 @@ private theorem dependent (h : s 0 = some ⟨.univ 0,none⟩)
   .pi (typeA h) .refl
     (.app (.const (D:=⟨familyTy,none⟩) f) .refl (.var 0) ⟨_,.refl,.refl⟩) .refl
 
-private theorem formed : GoodSig signature := by
+theorem formed : GoodSig signature := by
   intro i d hit
   match i with
   | 0 | 5 =>
@@ -77,13 +77,13 @@ private theorem formed : GoodSig signature := by
       (.app (.const (i:=3) (D:=⟨functionTy,none⟩) rfl) .refl (.var 0) ⟨_,.refl,.refl⟩))
   | _ + 6 => simp [signature] at hit
 
-private def witness : Tm 0 := .app (.const 4) (.const 1)
-private def expected : Tm 0 := .app (.const 2) (.const 1)
-private theorem typed : Checks signature .empty witness expected :=
+def witness : Tm 0 := .app (.const 4) (.const 1)
+def expected : Tm 0 := .app (.const 2) (.const 1)
+theorem typed : Checks signature .empty witness expected :=
   checked (.app (.const (i:=4) (D:=⟨functionTy,some body⟩) rfl) .refl
     (.const (i:=1) (D:=⟨.const 0,none⟩) rfl) ⟨_,.refl,.refl⟩)
 
-private theorem physical : RowsAgree get rows signature := by
+theorem physical : RowsAgree get rows signature := by
   intro i
   match i with
   | 0 | 5 => exact ⟨.sort rfl, trivial⟩
@@ -94,11 +94,21 @@ private theorem physical : RowsAgree get rows signature := by
                 .lam rfl (.const rfl) (.app rfl (.const rfl) (.var 0 rfl))⟩
   | _ + 6 => trivial
 
-private theorem run_checked : ∃ out, Run (next get rows) [] wanted out ∧
+theorem run_checked : ∃ out, Run (next get rows) [] wanted out ∧
     (out.filterMap (onlyOpaque rows)).all ([0,1,2,3] : List Nat).contains = true := by
   refine ⟨?out,?run,?permits⟩
   case run => repeat first | exact Run.stop _ | (apply Run.skip; · decide) | apply Run.visit
   case permits => decide
+
+theorem goal_formed : Checks signature .empty expected (.univ 0) :=
+  checked (.app (.const (i:=2) (D:=⟨familyTy,none⟩) rfl) .refl
+    (.const (i:=1) (D:=⟨.const 0,none⟩) rfl) ⟨_,.refl,.refl⟩)
+
+theorem bounded : ∀ i d, signature i = some d → i < 6 := by
+  intro i d h
+  match i with
+  | 0 | 1 | 2 | 3 | 4 | 5 => decide
+  | _ + 6 => simp [signature] at h
 
 theorem ordinary_request :
     ∃ q, GoodSig q ∧ GoodCtx q .empty ∧ Checks q .empty witness expected ∧
