@@ -284,6 +284,44 @@ def padded_prefix_ports():
     ], ())
 
 
+def list_flatten_ports():
+    def law(name, wrapper, changes, axioms=("propext",)):
+        controls = [NegativeControl(before, after, (f"cannot prove ensures contract for `{name}`",))
+                    for before, after in changes]
+        return Port(f"List.{name}", "ListFlatten", wrapper, controls, source_directory="List.flatten",
+                    axiom_dependencies=axioms, replay=False)
+
+    yield law("flatten_nil", "flattenNil", [
+        ("Identity::<List<T>>(flatten::<T>(empty_list::<List<T>>()), empty_list::<T>())",
+         "Identity::<List<List<T>>>(flatten::<List<T>>(empty_list::<List<List<T>>>()), "
+         "singleton::<List<T>>(empty_list::<T>()))"),
+    ], ())
+    yield law("flatten_cons", "flattenCons", [
+        ("tail: rows }), append::<T>(row, flatten::<T>(rows))",
+         "tail: rows }), append::<T>(flatten::<T>(rows), row)"),
+    ], ())
+    yield law("flatten_singleton", "flattenSingleton", [
+        ("singleton::<List<T>>(row)), row)", "singleton::<List<T>>(row)), append::<T>(row, row))"),
+        ("    append_nil::<T>(row);\n", ""),
+    ])
+    yield law("flatten_append", "flattenAppend", [
+        ("append::<T>(flatten::<T>(left), flatten::<T>(right))",
+         "append::<T>(flatten::<T>(right), flatten::<T>(left))"),
+        ("        flatten_append::<T>(tail, right);\n", ""),
+        ("        append_assoc::<T>(head, flatten::<T>(tail), flatten::<T>(right));\n", ""),
+    ])
+    yield law("flatten_concat", "flattenConcat", [
+        ("append::<T>(flatten::<T>(rows), last))", "flatten::<T>(rows))"),
+        ("    flatten_append::<T>(rows, singleton::<List<T>>(last));\n", ""),
+        ("    flatten_singleton::<T>(last);\n", ""),
+    ])
+    yield law("flatten_flatten", "flattenFlatten", [
+        ("flatten::<T>(map_flatten::<T>(stacks)))", "empty_list::<T>())"),
+        ("        flatten_append::<T>(head, flatten::<List<T>>(tail));\n", ""),
+        ("        flatten_flatten::<T>(tail);\n", ""),
+    ])
+
+
 def list_slice_ports():
     core = ("ListSlices", "")
     mathlib = ("MathlibListSlices", "Mathlib.Data.List.TakeDrop")
@@ -669,6 +707,7 @@ PORTS = (
     *interval_ports(),
     *padded_prefix_ports(),
     *list_slice_ports(),
+    *list_flatten_ports(),
     Port(
         "List.replicate_add", "MathlibListReplicateAdd", "mathlibListReplicateAddType",
         [

@@ -1,0 +1,116 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
+
+machine append<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> List::Cons { head: head, tail: append::<T>(tail, ys) }
+    }
+}
+
+machine flatten<T>(groups: List<List<T>>) -> List<T>
+terminates by groups
+{
+    transition groups {
+        List::Nil -> List::Nil,
+        List::Cons { head, tail } -> (append::<T>(head, flatten::<T>(tail)))
+    }
+}
+
+machine empty_list<T>() -> List<T> { transition { _ -> List::Nil } }
+
+machine singleton<T>(x: T) -> List<T> {
+    transition { _ -> List::Cons { head: x, tail: List::Nil } }
+}
+
+machine append_nil<T>(xs: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(append::<T>(xs, List::Nil), xs)
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(tail)
+    }
+    machine done() {}
+    machine step(tail: List<T>) {
+        append_nil::<T>(tail);
+    }
+}
+
+machine append_assoc<T>(xs: List<T>, ys: List<T>, zs: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(
+    append::<T>(append::<T>(xs, ys), zs), append::<T>(xs, append::<T>(ys, zs)))
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(tail, ys, zs)
+    }
+    machine done() {}
+    machine step(tail: List<T>, ys: List<T>, zs: List<T>) {
+        append_assoc::<T>(tail, ys, zs);
+    }
+}
+
+public machine flatten_nil<T>()
+ensures |proof|::Identity::<List<T>>(flatten::<T>(empty_list::<List<T>>()), empty_list::<T>())
+{}
+
+public machine flatten_cons<T>(row: List<T>, rows: List<List<T>>)
+ensures |proof|::Identity::<List<T>>(
+    flatten::<T>(List::Cons { head: row, tail: rows }), append::<T>(row, flatten::<T>(rows)))
+{}
+
+public machine flatten_singleton<T>(row: List<T>)
+ensures |proof|::Identity::<List<T>>(flatten::<T>(singleton::<List<T>>(row)), row)
+{
+    append_nil::<T>(row);
+}
+
+public machine flatten_append<T>(left: List<List<T>>, right: List<List<T>>)
+terminates by left
+ensures |proof|::Identity::<List<T>>(
+    flatten::<T>(append::<List<T>>(left, right)), append::<T>(flatten::<T>(left), flatten::<T>(right)))
+{
+    transition left {
+        List::Nil -> {},
+        List::Cons { head, tail } -> step(head, tail, right)
+    }
+    machine step(head: List<T>, tail: List<List<T>>, right: List<List<T>>) {
+        flatten_append::<T>(tail, right);
+        append_assoc::<T>(head, flatten::<T>(tail), flatten::<T>(right));
+    }
+}
+
+public machine flatten_concat<T>(rows: List<List<T>>, last: List<T>)
+ensures |proof|::Identity::<List<T>>(
+    flatten::<T>(append::<List<T>>(rows, singleton::<List<T>>(last))), append::<T>(flatten::<T>(rows), last))
+{
+    flatten_append::<T>(rows, singleton::<List<T>>(last));
+    flatten_singleton::<T>(last);
+}
+
+// Map flatten over the groups at the middle level of a three-level list.
+machine map_flatten<T>(stacks: List<List<List<T>>>) -> List<List<T>>
+terminates by stacks
+{
+    transition stacks {
+        List::Nil -> List::Nil,
+        List::Cons { head, tail } -> List::Cons { head: flatten::<T>(head), tail: map_flatten::<T>(tail) }
+    }
+}
+
+public machine flatten_flatten<T>(stacks: List<List<List<T>>>)
+terminates by stacks
+ensures |proof|::Identity::<List<T>>(
+    flatten::<T>(flatten::<List<T>>(stacks)), flatten::<T>(map_flatten::<T>(stacks)))
+{
+    transition stacks { List::Nil -> {}, List::Cons { head, tail } -> step(head, tail) }
+    machine step(head: List<List<T>>, tail: List<List<List<T>>>) {
+        flatten_append::<T>(head, flatten::<List<T>>(tail));
+        flatten_flatten::<T>(tail);
+    }
+}
