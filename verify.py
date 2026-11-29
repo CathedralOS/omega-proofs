@@ -335,6 +335,44 @@ def sum_observer_ports():
                        source_dependencies=("observations.omg", "operations.omg"), replay=False)
 
 
+def sum_eliminator_ports():
+    def control(machine, carrier, left, right, binder, wrong, case=None):
+        goal = f"|proof|::Identity::<{carrier}>(\n        {left},\n        {right});"
+        changed = f"(other: {binder}) -> |proof|::Identity::<{carrier}>(\n        {left},\n        {wrong});"
+        failure = f"cannot prove ensures contract for `{machine}`"
+        if case:
+            failure += f" in the case `{case}`"
+        return NegativeControl(goal, changed, (failure, "no available equality proves the stated Identity"))
+
+    def observed(machine, left, right):
+        return control(machine + "_proof", "Y", f"observe({left})", f"observe({right})", "R -> Y", f"other({right})")
+
+    def port(name, wrapper, controls):
+        return Port(f"Sum.{name}", "SumEliminators", f"SumEliminators.{wrapper}", controls,
+                    source_directory="Sum", source_name="eliminators.omg", source_dependencies=("operations.omg",),
+                    replay=False)
+
+    for ctor, wrapper, argument, domain, function in [
+        ("inl", "atLeft", "a", "A", "f"), ("inr", "atRight", "b", "B", "g"),
+    ]:
+        name = f"elim_{ctor}"
+        arguments = f"::<A, B, R>(f, g, |sum|::{ctor}::<A, B>({argument}))"
+        right = f"{function}({argument})"
+        yield port(name, wrapper, [
+            control(name, "R", "elim" + arguments, right, domain + " -> R", f"other({argument})"),
+            observed(name, "elim_proof" + arguments, right),
+        ])
+
+    mapped = "::<C, D, R>(h, i, |sum|::map::<A, B, C, D>(f, g, s))"
+    compositions = "::<A, B, R>({fn}::<A, C, R>(h, f), {fn}::<B, D, R>(i, g), s)"
+    right = "elim" + compositions.format(fn="|sum|::compose")
+    yield port("elim_map", "afterMap", [
+        control("elim_map", "R", "elim" + mapped, right, "C -> R", right.replace("(h, f)", "(other, f)"), "Inl"),
+        control("elim_map", "R", "elim" + mapped, right, "D -> R", right.replace("(i, g)", "(other, g)"), "Inr"),
+        observed("elim_map", "elim_proof" + mapped, "elim_proof" + compositions.format(fn="compose_proof")),
+    ])
+
+
 def sum_map_observation_ports():
     for side, other, parameter, result, function, present, wrapper in [
         ("left", "right", "A", "C", "f", "Inl", "Left"),
@@ -1879,6 +1917,7 @@ PORTS = (
     *sum_ports(),
     *sum_getter_ports(),
     *sum_map_observation_ports(),
+    *sum_eliminator_ports(),
     *sum_observer_ports(),
     *mathlib_product_map_ports(),
     *product_ports(),
