@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from soundness.arena.insert_source import parse
 
 from soundness.batch.check import reviewed
 from soundness.levels.check_rust import replace_once, reviewed_source, unique_match
@@ -221,15 +222,16 @@ def check_insert(verus, compiler, out):
 def store_code(compiler):
     code = insertion_code(compiler)
     terms = reviewed_source(compiler)
-    store = unique_match(
-        terms, r"(let handle = self.terms.insert\(term\);.*?\n        handle)\n    \}"
-    )
+    store = parse(terms).store
     store = replace_once(
         store,
         "        handle",
         """        proof {
             assert forall|old_h:Handle| #[trigger] before.terms.live(old_h) implies self.entry(old_h)==before.entry(old_h) by {
                 assert(handle.arena_index!=old_h.arena_index);
+            }
+            assert forall|q:Handle| q!=handle implies #[trigger] self.entry(q)==before.entry(q) by {
+                if !before.terms.live(q) {assert(!self.terms.live(q));}
             }
         }
         handle""",

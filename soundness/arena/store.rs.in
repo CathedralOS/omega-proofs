@@ -11,10 +11,15 @@ impl TermArena {
                 (if old(self).terms.metadata.free_indices.len()==0 {1int} else {0int}),
             final(self).terms.grew_by_at_most_one(&old(self).terms),final(self).terms.keeps(&old(self).terms),final(self).terms.valid_metadata(),
             forall|new_h:Handle| #[trigger] final(self).terms.live(new_h) ==> new_h==h || old(self).terms.live(new_h),
+            forall|q:Handle| #[trigger] old(self).terms.live(q) ==> q.arena_index!=h.arena_index,
+            forall|q:Handle| #[trigger] final(self).terms.live(q) == (q==h || old(self).terms.live(q)),
             final(self).entry(h)==match (required,has_level_params) {
                 (Some(d),Some(p))=>Some((h.generation,d,p)),_=>None,
             },
             forall|old_h:Handle| #[trigger] old(self).terms.live(old_h) ==> final(self).entry(old_h)==old(self).entry(old_h),
+            forall|q:Handle| #[trigger] final(self).entry(q)==if q==h {
+                match (required,has_level_params) {(Some(d),Some(p))=>Some((h.generation,d,p)),_=>None}
+            } else {old(self).entry(q)},
     {
         let ghost before=*self;
         @@STORE@@

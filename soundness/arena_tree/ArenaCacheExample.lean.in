@@ -22,31 +22,27 @@ private abbrev initialHeap : Heap := [carrier,successor,piResult]
 private abbrev State := Nat × Heap × Table Key
 private def available (h : Key) (heap : Heap) := if h ∈ heap then none else reader h
 
-private def insertSort (l : Nat) : Heap → Option (Key × Heap)
-  | [] => none
-  | h::rest => do
-    let .sort level ← reader h | none
-    guard (level = l)
+private def insertRow : TermRow Key → Heap → Option (Key × Heap)
+  | _, [] => none
+  | requested, h::rest => do
+    let observed ← reader h
+    match requested, observed with
+    | .sort l, .sort actual => guard (l = actual)
+    | .pi d b, .pi dom cod => guard (d = dom ∧ b = cod)
+    | _, _ => none
     return (h,rest)
 
 private def primitive (compare : List Key → State → Key → Key → Key → Option (Bool × State)) :
     ArenaOperations Heap where
-  leaves := {
-    required := fun h s => (available h s).map fun _ => if h = appKey ∨ h = variableKey then 1 else 0
-    scope := fun xs s => (if xs = [domain] then 1 else 0,s)
-    read := available
-    shift := fun h d s => do
-      let .constant _ ← available h s | none
-      guard (d = 1)
-      return (h,s)
-    insertSort := insertSort
-    instantiate := fun h s => if (available h s).isSome then (.ok h,s) else (.error 0,s) }
-  insertApply := fun _ _ _ => none
-  insertPi := fun d b s => do
-    let h::rest := s | none
-    let .pi dom cod ← reader h | none
-    guard (dom = d ∧ cod = b)
-    return (h,rest)
+  required := fun h s => (available h s).map fun _ => if h = appKey ∨ h = variableKey then 1 else 0
+  scope := fun xs s => (if xs = [domain] then 1 else 0,s)
+  read := available
+  shift := fun h d s => do
+    let .constant _ ← available h s | none
+    guard (d = 1)
+    return (h,s)
+  instantiate := fun h s => if (available h s).isSome then (.ok h,s) else (.error 0,s)
+  insert := insertRow
   replace := fun b x s => do
     let .constant _ ← available b s | none
     let .variable _ ← available x s | none

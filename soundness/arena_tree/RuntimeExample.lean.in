@@ -1,3 +1,4 @@
+import RecordedInsert
 import CheckTranscript
 import SessionInference
 import RecursiveComparison

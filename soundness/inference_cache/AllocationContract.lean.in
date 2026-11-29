@@ -1,0 +1,64 @@
+import AllocationExecution
+
+namespace Omega.Strengthening.Runtime.RecursiveInference.AllocationContract
+open ArenaGrants ArenaSummary
+
+-- The three edge lists are generated from Omega's term layout, which also
+-- supplies Verus with the ordered children and their binder counts.
+def edges : TermRow Key → List (Key × Nat)
+  | .pi domain codomain => @@PI@@
+  | .lambda domain body => @@LAMBDA@@
+  | .apply function argument => @@APPLY@@
+  | .variable _ | .constant _ | .sort _ => []
+
+def fold (read : Key → Option Nat) : List (Key × Nat) → Nat → Option Nat
+  | [], n => some n
+  | (h,b)::later, n => do
+    let d ← read h
+    fold read later (max n (d-b))
+
+def bound (read : Key → Option Nat) (limit : Nat) (r : TermRow Key) :=
+  match r with
+  | .variable i => if i < limit then some (i+1) else none
+  | _ => fold read (edges r) 0
+
+theorem bound_eq (read : Key → Option Nat) (limit : Nat) (r : TermRow Key) :
+    bound read limit r = CacheScope.rowBound read limit r := by
+  cases r with
+  | «variable» | sort | constant => rfl
+  | pi a b | lambda a b | apply a b =>
+    cases ha : read a <;> cases hb : read b <;>
+      simp [bound,fold,edges,CacheScope.rowBound,ha,hb] <;> rfl
+
+-- These are the three observable equations of the verified Rust insert:
+-- freshness by slot, reads by complete handle, and paired summary storage.
+structure Returned (a : ArenaOperations σ) (limit : Nat) (s t : σ) (w : Insertion) : Prop where
+  vacant : ∀ q : Key, q.slot = w.key.slot → a.read q s = none
+  row : ∀ q, a.read q t = if q = w.key then some w.row else a.read q s
+  required : ∀ q, a.required q t = if q = w.key then
+    (bound (fun h => a.required h s) limit w.row).bind (fun d => w.hasLevelParams.map (fun _ => d))
+    else a.required q s
+
+theorem returned_iff : Returned a limit s t w ↔ AllocationExecution.Step a limit s t w := by
+  have value : ((bound (fun h => a.required h s) limit w.row).bind (fun d => w.hasLevelParams.map (fun _ => d))) =
+      AllocationExecution.gated (fun h => a.required h s) limit w := by
+    rw [bound_eq]
+    cases v : CacheScope.rowBound (fun h => a.required h s) limit w.row <;> cases flag : w.hasLevelParams <;>
+      simp [AllocationExecution.gated,v,flag]
+  constructor
+  · intro src
+    exact ⟨src.vacant,by simpa [ArenaOperations.leaves] using src.row w.key,by simpa [ArenaOperations.leaves,value] using src.required w.key,
+      fun q ne => by simpa [ArenaOperations.leaves,ne] using src.row q,fun q ne => by simpa [ArenaOperations.leaves,ne] using src.required q⟩
+  · intro st
+    exact ⟨st.vacant,fun q => by
+      by_cases eq : q = w.key
+      · subst q; simpa [ArenaOperations.leaves] using st.written
+      · simpa [ArenaOperations.leaves,eq] using st.otherRead q eq,
+      fun q => by
+        by_cases eq : q = w.key
+        · subst q; simpa [ArenaOperations.leaves,value] using st.measured
+        · simpa [ArenaOperations.leaves,eq] using st.otherRequired q eq⟩
+
+#print axioms bound_eq
+#print axioms returned_iff
+end Omega.Strengthening.Runtime.RecursiveInference.AllocationContract

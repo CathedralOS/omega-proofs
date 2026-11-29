@@ -1,0 +1,116 @@
+namespace Omega.Strengthening.Runtime.Example.NamedCheckHeap
+open ArenaGrants RecursiveInference ArenaSummary ArenaAllocationLog
+
+abbrev limit := 2^32-1
+
+structure Cell where
+  key : Key
+  row : TermRow Key
+  bound : Option Nat
+  levelFlag : Option Bool
+
+structure Endpoint where
+  cursor : Nat
+  budget : Nat
+  witness : Key
+  goal : Key
+  cells : List Cell
+
+structure Lookup where
+  cursor : Nat
+  key : Key
+  bound : Option Nat
+
+structure Callback where
+  bindings : List Key
+  subject : Key
+  result : Key
+  initialCursor : Nat
+  initialBudget : Nat
+  finalCursor : Nat
+  finalBudget : Nat
+
+-- Each inserted row was read independently through the public arena handle.
+-- The constructor list below was reported before allocating its handle.
+def log : Log := ⟨[],[@@WRITES@@]⟩
+def requests : List (TermRow Key) := [@@REQUESTS@@]
+def reads : List Lookup := [@@READS@@]
+def initial : Endpoint := @@INITIAL@@
+def final : Endpoint := @@FINAL@@
+def callbacks : List Callback := [@@CALLS@@]
+
+inductive Phase | miss | hit | beforeStore | afterStore deriving DecidableEq
+
+structure Stamp where
+  phase : Phase
+  cursor : Nat
+  budget : Nat
+  scope : Nat
+  term : Key
+  returned : Option Key
+
+-- Include the two children that form the expected Pi and both sides of
+-- every Remember write, including the ones nested in that formation.
+def stamps : List Stamp := [@@STAMPS@@]
+
+private def journalData (s : Omega.DriverFlow.RootCheck.CallTrace.Event Key (List Key) Key) :
+    Phase × Nat × Key × Option Key := match s with
+  | .miss _ q => (.miss,q.localScope,q.term,none)
+  | .hit _ q v => (.hit,q.localScope,q.term,some v)
+  | .store q v => (.afterStore,q.localScope,q.term,some v)
+
+theorem all_cache_steps :
+    (stamps.filter (fun s => decide (s.phase ≠ .beforeStore))).map
+      (fun s => (s.phase,s.scope,s.term,s.returned)) = CheckJournal.accepted.map journalData ∧
+    stamps.all (fun s => decide (initial.cursor ≤ s.cursor ∧ s.cursor ≤ final.cursor ∧
+      initial.budget ≥ s.budget ∧ s.budget ≥ final.budget) && ((log.atHeap limit s.cursor).read s.term).isSome &&
+      (s.returned.all (fun h => ((log.atHeap limit s.cursor).read h).isSome))) = true := by
+  exact ⟨rfl,rfl⟩
+
+private def matchesCell (p : Snapshot) (cell : Cell) : Bool :=
+  decide (p.read cell.key = some cell.row) && p.required cell.key == cell.bound
+
+private def matchesEndpoint (e : Endpoint) : Bool :=
+  e.cells.length == e.cursor && e.cells.map Cell.key == ((log.writes.take e.cursor).map Insertion.key) &&
+    e.cells.all (matchesCell (log.atHeap limit e.cursor)) &&
+    e.cells.map Cell.levelFlag == ((log.writes.take e.cursor).map Insertion.hasLevelParams)
+
+theorem captured_heaps :
+    requests = log.writes.map Insertion.row ∧ log.valid = true ∧
+    matchesEndpoint initial = true ∧ matchesEndpoint final = true ∧
+    reads.all (fun m => (log.atHeap limit m.cursor).required m.key == m.bound) = true := by
+  repeat' constructor
+
+-- Compare the public Check's stamped primitive states with the six top-level
+-- calls reconstructed from its recorded inference cache decisions.
+theorem same_callbacks :
+    callbacks.map (fun r => (r.bindings,r.subject,r.result)) =
+      CheckJournal.acceptedRoots.map (fun r => (r.bindings,r.request.2,r.returned)) ∧
+    callbacks.all (fun r => decide (initial.cursor ≤ r.initialCursor ∧ r.initialCursor ≤ r.finalCursor ∧
+      r.finalCursor ≤ final.cursor ∧ initial.budget ≥ r.initialBudget ∧ r.initialBudget ≥ r.finalBudget ∧
+      r.finalBudget ≥ final.budget) && ((log.atHeap limit r.initialCursor).read r.subject).isSome &&
+      ((log.atHeap limit r.finalCursor).read r.result).isSome) = true := by
+  exact ⟨rfl,rfl⟩
+
+theorem public_return :
+    initial.witness = final.witness ∧ initial.goal = final.goal ∧
+    final.cursor = initial.cursor + 6 ∧ final.budget = initial.budget ∧
+    (log.atHeap limit initial.cursor).read initial.witness = some (.lambda @@ALIAS@@ @@ALIAS@@) ∧
+    (log.atHeap limit initial.cursor).read initial.goal = some (.pi @@ALIAS@@ @@UNIVERSE@@) := by
+  repeat' constructor
+
+-- The first comparison allocates its own carrier. Using the Check entry's
+-- arena, or the correct slot with another generation, cannot return its type.
+theorem wrong_carrier_heap_refused :
+    let k := callbacks[2].result
+    (log.atHeap limit initial.cursor).read k = none ∧
+      ((log.atHeap limit callbacks[2].finalCursor).read k).isSome = true ∧
+      (log.atHeap limit final.cursor).read ⟨k.slot,k.generation+1⟩ = none := by
+  repeat' constructor
+
+#print axioms all_cache_steps
+#print axioms captured_heaps
+#print axioms same_callbacks
+#print axioms public_return
+#print axioms wrong_carrier_heap_refused
+end Omega.Strengthening.Runtime.Example.NamedCheckHeap

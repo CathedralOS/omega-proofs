@@ -47,6 +47,13 @@ def expanded_edges(compiler, layout):
     )
 
 
+def child_layout(rust):
+    """Return the ordered physical fields and binder counts of each compound row."""
+    layout = unique_match(rust, r"\nterm_layout! \{(.*?)\n\}")
+    return [(kind, re.findall(r"(\w+): (\d+)", fields))
+            for kind, fields in re.findall(r"(\w+) \{ ([^\n}]+) \}", layout)]
+
+
 def model(compiler):
     code = store_code(compiler)
     for old, new in [
@@ -61,11 +68,9 @@ def model(compiler):
     ]:
         code = replace_once(code, old, new)
     rust = reviewed_source(compiler)
-    layout = unique_match(rust, r"\nterm_layout! \{(.*?)\n\}")
     compound = []
     edges = []
-    for i, (kind, fields) in enumerate(re.findall(r"(\w+) \{ ([^\n}]+) \}", layout)):
-        pairs = re.findall(r"(\w+): (\d+)", fields)
+    for i, (kind, pairs) in enumerate(child_layout(rust)):
         names = ",".join(f for f, _ in pairs)
         values = ",".join(f"(*{f},{n}u32)" for f, n in pairs)
         edges.append(f"Term::{kind}{{{names}}}=>seq![{values}],")

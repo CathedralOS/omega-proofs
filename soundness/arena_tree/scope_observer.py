@@ -8,7 +8,7 @@ import tempfile
 import tomllib
 
 import verify
-from soundness.arena_tree import arena_cache, arena_summary, cache_journal, check_journal
+from soundness.arena_tree import arena_cache, arena_summary, cache_journal, check_journal, named_heap
 from soundness.ground.declarations import KERNEL
 
 HERE = Path(__file__).resolve().parent
@@ -45,6 +45,8 @@ def scratch_kernel(compiler, directory):
     term = dest / "term.rs"
     term.write_text(arena_summary.instrument_term(term.read_text(encoding="utf8"), replace_once), encoding="utf8")
 
+    named_heap.instrument_kernel(dest, replace_once)
+
     # Keep the production dependency packages in their original workspace.
     # The copy inherits its edition, version, and license from this tiny root.
     manifest = dest / "Cargo.toml"
@@ -75,12 +77,14 @@ def run(compiler, out, baseline):
             source = (HERE / name).read_text(encoding="utf8")
             source = cache_journal.mark_client(name, source, replace_once)
             source = check_journal.mark_client(name, source, replace_once)
-            (public / name).write_text(arena_summary.mark_client(name, source, replace_once), encoding="utf8")
+            source = arena_summary.mark_client(name, source, replace_once)
+            (public / name).write_text(named_heap.mark_client(name, source, replace_once), encoding="utf8")
         observed = verify.run([
             "mbx", "run", "--offline", "--quiet", "--manifest-path", public / "Cargo.toml",
             "--target-dir", HERE.parents[1] / "receiver/target", "--example", "trees",
         ], cwd=compiler)
     (out / "observed-scopes.log").write_text(observed, encoding="utf8")
+    observed, named = named_heap.process(observed, baseline)
     observed, summaries = arena_summary.process(observed, baseline)
     checks = check_journal.check(observed, baseline)
     plain = "\n".join(line for line in observed.splitlines()
@@ -88,7 +92,7 @@ def run(compiler, out, baseline):
     base, calls = parse(plain, baseline)
     controls(base, calls, baseline)
     journal = cache_journal.check(observed, baseline)
-    return render(base, calls, public_result(baseline)) + "\n" + journal + "\n" + checks + "\n" + arena_cache.render(observed, baseline) + "\n" + summaries
+    return render(base, calls, public_result(baseline)) + "\n" + journal + "\n" + checks + "\n" + arena_cache.render(observed, baseline) + "\n" + summaries + "\n" + named
 
 
 def keys(tokens):
