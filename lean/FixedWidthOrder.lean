@@ -17,6 +17,10 @@ local macro "order_theorem " carrier:ident " / " law:ident " : " sig:term : comm
 
 local macro "check_order " c:ident : command =>
   `(section
+      order_theorem $c / le_rfl : ∀ {x : $c}, x ≤ x
+      order_theorem $c / zero_lt_one : (0 : $c) < 1
+      order_theorem $c / not_le : ∀ {x y : $c}, ¬x ≤ y ↔ y < x
+      order_theorem $c / not_lt : ∀ {x y : $c}, ¬x < y ↔ y ≤ x
       order_theorem $c / le_refl : ∀ (x : $c), x ≤ x
       order_theorem $c / lt_irrefl : ∀ {x : $c}, ¬ x < x
       order_theorem $c / le_of_eq : ∀ {x y : $c}, x = y → x ≤ y

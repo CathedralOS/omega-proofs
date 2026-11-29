@@ -99,3 +99,23 @@ ensures (x == y) == (x <= y && y <= x)
 {
     transition { x < y -> {}, x == y -> {}, _ -> {} }
 }
+
+public machine le_rfl(x: u8)
+ensures x <= x
+{}
+
+public machine zero_lt_one()
+ensures 0u8 < 1u8
+{}
+
+public machine not_le(x: u8, y: u8)
+ensures (!(x <= y)) == (y < x)
+{
+    transition { x <= y -> {}, _ -> {} }
+}
+
+public machine not_lt(x: u8, y: u8)
+ensures (!(x < y)) == (y <= x)
+{
+    transition { x < y -> {}, _ -> {} }
+}

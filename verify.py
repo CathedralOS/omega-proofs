@@ -1692,6 +1692,7 @@ def fixed_width_comparison_ports():
     # Each row gives the whole comparison contract and a false conclusion.
     shapes = (
         ("le_refl", "x", (), "x <= x", "x < x"),
+        ("le_rfl", "x", (), "x <= x", "x < x"),
         ("lt_irrefl", "x", (), "!(x < x)", "x < x"),
         ("le_of_eq", "xy", ("x == y",), "x <= y", "x < y"),
         ("le_of_lt", "xy", ("x < y",), "x <= y", "y <= x"),
@@ -1717,6 +1718,14 @@ def fixed_width_comparison_ports():
     for prefix, primitive in (("UInt", "u"), ("Int", "i")):
         for width in INTEGER_WIDTHS:
             scalar = f"{primitive}{width}"
+            carrier = f"{prefix}{width}"
+            constant = f"{carrier}.zero_lt_one"
+            constant_header = "public machine zero_lt_one()\nensures "
+            yield Port(constant, "FixedWidthOrder", constant, [
+                NegativeControl(constant_header + f"0{scalar} < 1{scalar}", constant_header + f"1{scalar} < 0{scalar}",
+                                ("cannot prove ensures contract for exit from zero_lt_one",)),
+            ], source_directory="FixedWidth.order", source_name=f"{scalar}.omg",
+                axiom_dependencies=("propext",), lean_type="0 < 1", replay=False)
             for name, variables, premises, goal, false_goal in shapes:
                 parameters = ", ".join(f"{var}: {scalar}" for var in variables)
                 def header(requirements, ensures):
@@ -1731,7 +1740,8 @@ def fixed_width_comparison_ports():
                     weak = [premise.replace(" < ", " <= ") for premise in premises]
                     controls.append(NegativeControl(original, header(weak, goal), failure))
                 if name == "le_total":
-                    controls.append(NegativeControl("    transition { x <= y -> {}, _ -> {} }", "", failure))
+                    split = original + "\n    transition { x <= y -> {}, _ -> {} }"
+                    controls.append(NegativeControl(split, original, failure))
                 axioms = ("propext",)
                 if prefix == "UInt" and name == "le_antisymm":
                     axioms = ()
@@ -1741,7 +1751,6 @@ def fixed_width_comparison_ports():
                     axioms = ("propext", "Quot.sound")
                 elif prefix == "Int" and name == "lt_or_eq_of_le":
                     axioms = ("propext", "Classical.choice", "Quot.sound")
-                carrier = f"{prefix}{width}"
                 declaration = f"{carrier}.{name}"
                 binders = " ".join(variables) + f" : {carrier}"
                 binders = f"({binders})" if name in ("le_refl", "le_total", "lt_or_le", "le_or_lt") else f"{{{binders}}}"
@@ -1753,6 +1762,10 @@ def fixed_width_comparison_ports():
 def fixed_width_order_equivalences():
     # Each false conclusion tests an endpoint or direction of the equivalence.
     shapes = (
+        ("not_le", "(!(x <= y)) == (y < x)",
+         "(!(x <= y)) == (y <= x)", "(!(x <= y)) == (x < y)", "¬x ≤ y ↔ y < x"),
+        ("not_lt", "(!(x < y)) == (y <= x)",
+         "(!(x < y)) == (y < x)", "(!(x < y)) == (x <= y)", "¬x < y ↔ y ≤ x"),
         ("lt_iff_le_and_ne", "(x < y) == (x <= y && x != y)",
          "(x <= y) == (x <= y && x != y)", "(x < y) == (x <= y && x == y)",
          "x < y ↔ x ≤ y ∧ x ≠ y"),
@@ -1772,9 +1785,11 @@ def fixed_width_order_equivalences():
                 diagnostic = (f"cannot prove ensures contract for exit from {name}",)
                 controls = [NegativeControl(header + goal, header + wrong, diagnostic)
                             for wrong in (false_left, false_right)]
-                if prefix == "UInt":
+                if name == "not_le":
+                    axioms = ("propext",)
+                elif prefix == "UInt":
                     axioms = () if name == "le_antisymm_iff" else ("propext",)
-                elif name == "le_iff_lt_or_eq":
+                elif name in ("le_iff_lt_or_eq", "not_lt"):
                     axioms = ("propext", "Classical.choice", "Quot.sound")
                 else:
                     axioms = ("propext", "Quot.sound")
