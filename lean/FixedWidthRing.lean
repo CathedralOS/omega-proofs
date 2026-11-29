@@ -43,6 +43,16 @@ private partial def expression (e carrier : Expr) (variables : Array Expr) (scal
   guard (← isDefEq e (← mkAppM op #[a, b]))
   return s!"({← expression a carrier variables scalar} {symbol} {← expression b carrier variables scalar})"
 
+-- This is the reverse direction used for negation preserving nonzero values.
+example (p q : Prop) [Decidable p] [Decidable q] : (¬p → ¬q) ↔ (q → p) := by
+  by_cases hp : p <;> by_cases hq : q <;> simp [hp, hq]
+
+private def comparison (e carrier : Expr) (xs : Array Expr) (scalar : String) :
+    OptionT Term.TermElabM String := do
+  let op ← if e.isAppOfArity ``Eq 3 then pure "==" else if e.isAppOfArity ``Ne 3 then pure "!=" else failure
+  guard (e.getAppArgs[0]! == carrier)
+  return s!"({← expression e.getAppArgs[1]! carrier xs scalar} {op} {← expression e.getAppArgs[2]! carrier xs scalar})"
+
 run_cmd do
   let env ← getEnv
   let carriers := [(``Int8, "i8"), (``Int16, "i16"), (``Int32, "i32"), (``Int64, "i64"),
@@ -54,12 +64,15 @@ run_cmd do
     let some (owner, scalar) := carriers.find? (fun (owner, _) => n.getPrefix == owner) | continue
     let carrier := mkConst owner
     let row ← liftTermElabM <| forallTelescope thm.type fun xs body => OptionT.run do
-      guard (body.isAppOfArity ``Eq 3 && body.getAppArgs[0]! == carrier)
       for x in xs do guard ((← inferType x) == carrier)
-      let left ← expression body.getAppArgs[1]! carrier xs scalar
-      let right ← expression body.getAppArgs[2]! carrier xs scalar
+      let (left, right) ← if body.isAppOfArity ``Eq 3 && body.getAppArgs[0]! == carrier then do
+          pure (← expression body.getAppArgs[1]! carrier xs scalar, ← expression body.getAppArgs[2]! carrier xs scalar)
+        else if body.isAppOfArity ``Iff 2 then do
+          pure (← comparison body.getAppArgs[0]! carrier xs scalar, ← comparison body.getAppArgs[1]! carrier xs scalar)
+        else failure
       let axioms ← Lean.collectAxioms n
       return Json.mkObj [("name", toJson n.toString), ("scalar", toJson scalar),
+        ("form", toJson (if body.isAppOfArity ``Iff 2 then "equivalence" else "equation")),
         ("arity", toJson xs.size), ("left", toJson left), ("right", toJson right),
         ("axioms", toJson (axioms.map Name.toString))]
     if let some row := row then liftIO <| IO.println row.compress
