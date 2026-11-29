@@ -71,7 +71,14 @@ def check_proof(lean, out, module_dirs):
 
     def run(name, text):
         (out / (name + ".lean")).write_text(text, encoding="utf8")
-        compiled = ("GrantConsistency", "StoredGraph", "Table", "Framing", "OrdinaryWire", "GrantComparison")
+        compiled = (
+            "GrantConsistency",
+            "StoredGraph",
+            "Table",
+            "Framing",
+            "OrdinaryWire",
+            "GrantComparison",
+        )
         artifact = ["-o", name + ".olean"] if name in compiled else []
         result = subprocess.run(
             [lean, "-DwarningAsError=true", *artifact, name + ".lean"],
@@ -115,22 +122,54 @@ def check_proof(lean, out, module_dirs):
     from soundness.ordinary_wire.check_lean import check_theorems
 
     check_theorems(run)
-    return run
 
     namespace = "Omega.Strengthening.GlobalTerms."
-    names = ("prepare_received_comparison", "compared_run", "compared_witness",
-             "compared_interpretation", "compared_bottom_has_no_assignment", "compared_bottom_needs_grant")
-    comparison = check_module(run, "GrantComparison", {namespace + name: usual for name in names})
-    reject_in_theorem(run, comparison, "CompareInferredToItself", "(lower p.globals p.locals T) (.univ",
-                      "(lower p.globals p.locals I) (.univ", "compared_run")
-    reject_in_theorem(run, comparison, "AcceptFalseComparison", "some (true,remaining)",
-                      "some (false,remaining)", "compared_run")
-    reject_in_theorem(run, comparison, "InferRequestedTypeAsWitness", ".empty r.witness I')",
-                      ".empty r.expected I')", "prepare_received_comparison")
-    check_module(run, "GrantComparisonExample", {
-        "Omega.Strengthening.GrantExample.eta_judgment": usual,
-        "Omega.Strengthening.GrantExample.ordinary_check_refuses_eta": ("propext",),
-    })
+    names = (
+        "wire_checked_at_requested_type",
+        "wire_comparison_needs_grant",
+        "prepare_received_comparison",
+        "compared_run",
+        "compared_witness",
+        "compared_interpretation",
+        "compared_bottom_has_no_assignment",
+        "compared_bottom_needs_grant",
+    )
+    comparison = check_module(
+        run, "GrantComparison", {namespace + name: usual for name in names}
+    )
+    reject_in_theorem(
+        run,
+        comparison,
+        "CompareInferredToItself",
+        "(lower p.globals p.locals T) (.univ",
+        "(lower p.globals p.locals I) (.univ",
+        "compared_run",
+    )
+    reject_in_theorem(
+        run,
+        comparison,
+        "AcceptFalseComparison",
+        "some (true,remaining)",
+        "some (false,remaining)",
+        "compared_run",
+    )
+    reject_in_theorem(
+        run,
+        comparison,
+        "InferRequestedTypeAsWitness",
+        ".empty r.witness I')",
+        ".empty r.expected I')",
+        "prepare_received_comparison",
+    )
+    check_module(
+        run,
+        "GrantComparisonExample",
+        {
+            "Omega.Strengthening.GrantExample.eta_judgment": usual,
+            "Omega.Strengthening.GrantExample.ordinary_check_refuses_eta": ("propext",),
+        },
+    )
+    return run
 
 
 def check(lean, compiler, out, module_dirs):

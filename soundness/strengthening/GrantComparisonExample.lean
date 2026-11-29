@@ -31,7 +31,6 @@ private theorem readied : Nonempty (Comparison 0 0 0 s Γ t actual eta []) :=
   prepare_comparison (by intro _ _ h; contradiction) (by intro _ _ h; contradiction)
     contextGood (.var 0) targetFormed (by intro _ _ _ h; contradiction) 0
 
-
 -- The context binds a type, two functions on it, a family indexed by a
 -- function, and a witness belonging to the family at the first function.
 private def U : Omega.Dependent.Tm n := .univ .relevant (.lit 0)
@@ -45,7 +44,6 @@ private def compiledExpanded (function : Fin 5) : Omega.Dependent.Tm 5 :=
   .app (.var 1) (.lam (.var 4) (.app (.var function.succ) (.var 0)))
 private def result (a b : Omega.Dependent.Tm 5) :=
   RecursiveDecision.run 0 32 32 32 compiledCtx a b U 128
-
 
 #eval show IO Unit from do
   unless result compiledDirect (compiledExpanded 3) == some (true,128) &&

@@ -1,4 +1,4 @@
-import StoredGraph
+import OrdinaryWire
 import SemanticCertificate
 
 namespace Omega.Strengthening.GlobalTerms
@@ -125,20 +125,50 @@ theorem prepare_received_comparison {raw : Raw} {r : Reconstructed}
     (goal : Checks (signature r.graph) .empty r.expected (.univ level)) (u : Nat) :
     Nonempty (Comparison u r.graph.declarations.length level (signature r.graph)
       .empty r.witness I' r.expected grants) := by
-  unfold authorized at ok
-  obtain ⟨result,_,middle⟩ := Option.bind_eq_some_iff.mp ok
-  obtain ⟨reported,done,finalEq⟩ := Option.bind_eq_some_iff.mp middle
-  split at finalEq
-  next policy =>
-    cases finalEq
-    unfold grantsUsed at done
-    obtain ⟨visited,_,equal⟩ := Option.bind_eq_some_iff.mp done
-    cases equal
-    apply prepare_comparison (signature_bounded _) wf .empty inferred goal _ u
-    exact report_authorizes (signature_agrees r.allRows) (handles := []) .nil
-      (read_exact.mp r.witnessRead) (read_exact.mp r.expectedRead) (completed_report visited.property) policy
-  next => contradiction
+  obtain ⟨_,done,policy⟩ := authorized_parts ok
+  unfold grantsUsed at done
+  obtain ⟨visited,_,equal⟩ := Option.bind_eq_some_iff.mp done
+  cases equal
+  apply prepare_comparison (signature_bounded _) wf .empty inferred goal _ u
+  exact report_authorizes (signature_agrees r.allRows) (handles := []) .nil
+    (read_exact.mp r.witnessRead) (read_exact.mp r.expectedRead) (completed_report visited.property) policy
 
+open ArenaGrants StoredGraph OrdinaryWire in
+theorem wire_checked_at_requested_type {x : Input} {r : Reconstructed} (layout : b = bytes x)
+    (authorizedBytes : (scan b).bind (fun raw => authorized raw walkFuel grants) = some (r,found))
+    (wf : GoodSig (signature r.graph)) (inferred : Synth (signature r.graph) .empty r.witness I')
+    (goal : Checks (signature r.graph) .empty r.expected (.univ level)) (u : Nat) :
+    ∃ p : Comparison u r.graph.declarations.length level (signature r.graph)
+        .empty r.witness I' r.expected grants,
+      ∀ steps depth limit rounds fuel remaining, p.finish steps depth limit rounds fuel = some remaining →
+        SemanticTyping.Typed u p.ctx (lower p.globals p.locals r.witness) (lower p.globals p.locals r.expected) := by
+  obtain ⟨p⟩ := prepare_received_comparison (authorized_from_wire layout authorizedBytes) wf inferred goal u
+  exact ⟨p,fun _ _ _ _ _ _ accepted => compared_witness p accepted⟩
+
+open ArenaGrants StoredGraph OrdinaryWire in
+theorem wire_comparison_needs_grant {x : Input} {r : Reconstructed} (layout : b = bytes x)
+    (authorizedBytes : (scan b).bind (fun raw => authorized raw walkFuel grants) = some (r,found))
+    (p : Comparison u r.graph.declarations.length level (signature r.graph)
+      .empty r.witness I' r.expected grants)
+    (actualSort : Derives u p.ctx (lower p.globals p.locals I') (.univ .relevant (.lit level)))
+    (run : RecursiveDecision.run u steps depth limit p.ctx (lower p.globals p.locals I')
+      (lower p.globals p.locals r.expected) (.univ .relevant (.lit level)) fuel = some (true,remaining))
+    (target : Conv (signature r.graph) r.expected (ordinaryBottom l)) :
+    ∃ i row, x.raw.declarations[i]? = some row ∧ row.body = none ∧ i ∈ found ∧ i ∈ grants := by
+  obtain ⟨decoded,done,_⟩ := authorized_parts (authorized_from_wire layout authorizedBytes)
+  obtain ⟨i,d,used,hit,bodyless,granted⟩ := compared_bottom_needs_grant p actualSort run target
+  obtain ⟨row,original,empty⟩ := original_opaque decoded hit bodyless
+  unfold grantsUsed at done
+  obtain ⟨visited,_,equal⟩ := Option.bind_eq_some_iff.mp done
+  cases equal
+  have roots := same_roots (Γ := .empty) (ctx := []) Paired.nil
+    (read_exact.mp r.witnessRead) (read_exact.mp r.expectedRead)
+  have found := (report_exact (signature_agrees r.allRows) roots (completed_report visited.property) i).mpr
+    ⟨needed_seen used,d,hit,bodyless⟩
+  exact ⟨i,row,original,empty,found,granted⟩
+
+#print axioms wire_comparison_needs_grant
+#print axioms wire_checked_at_requested_type
 #print axioms compared_run
 #print axioms compared_bottom_needs_grant
 #print axioms compared_bottom_has_no_assignment
