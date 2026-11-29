@@ -30,9 +30,9 @@ theorem physical_return (ok : reindex read ids = some v) (ds : List (DeclRow (Fi
   obtain ⟨seen,child⟩ := writes w hw
   exact ⟨seen,(physical_typing_iff ok ds ..).mp child⟩
 
-private def rank (ids : List Key) (h : Key) := StoredGraph.handle ids.length (ids.idxOf h)
+def rank (ids : List Key) (h : Key) := StoredGraph.handle ids.length (ids.idxOf h)
 
-private theorem rank_sound {h : Key} {ids : List Key} {i : Fin ids.length} (found : rank ids h = some i) :
+theorem rank_sound {h : Key} {ids : List Key} {i : Fin ids.length} (found : rank ids h = some i) :
     ids[i.val] = h := by
   unfold rank StoredGraph.handle at found
   split at found <;> cases found

@@ -79,6 +79,8 @@ def module_runner(lean, out, module_dirs):
             "SessionCache",
             "RuntimeTree",
             "RuntimeArena",
+            "RuntimeJudgment",
+            "RuntimeSignature",
             "Table",
             "Framing",
             "OrdinaryWire",
