@@ -36,6 +36,20 @@ class Port:
 
 PORTS = (
     Port(
+        "Eq.symm", "EqSymm", "eqSymm",
+        [
+            NegativeControl("requires |proof|::Identity::<T>($x, $y)", "", (
+                "cannot prove ensures contract for exit from eq_symm",
+                "no available equality proves the stated Identity",
+            )),
+            NegativeControl("ensures |proof|::Identity::<T>($y, $x)", "ensures !|proof|::Identity::<T>($y, $x)", (
+                "!|proof|::Identity::<T>($y, $x).", "the goal is false",
+            )),
+        ],
+        source_name="generic.omg",
+        replay=False,
+    ),
+    Port(
         "Eq.symm.Bool", "EqSymm", "eqSymmBool",
         [
             NegativeControl("ensures y == x", "ensures y != x", (

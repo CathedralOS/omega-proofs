@@ -1,0 +1,4 @@
+use {omega}/language/core/foundation.omg as proof;
+public machine eq_symm<T>(x: @T, y: @T)
+requires |proof|::Identity::<T>($x, $y)
+ensures |proof|::Identity::<T>($y, $x) {}

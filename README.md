@@ -7,6 +7,7 @@ Psi, Omega's portable program format.
 
 | Lean reference | Statement checked in Omega | Saved Psi proof |
 | --- | --- | --- |
+| [Eq.symm](lean/EqSymm.lean) | [Identity is symmetric for borrowed values of generic type T](proofs/Eq.symm/generic.omg) | Omega checks the generic source. A named citation could not resolve the generic callable type. |
 | [Eq.symm on Bool](lean/EqSymm.lean) | [From x = y, derive y = x](proofs/Eq.symm.Bool/law.omg) | Replayed with one premise and zero axioms |
 | [List.length_append on Bool](lean/ListLengthAppend.lean) | [The length of two concatenated Boolean lists equals the sum of their lengths](proofs/List.length_append.Bool/law.omg) | Omega checks the induction during compilation |
 | [Nat.mul_add](lean/NatMultiplication.lean) | [Multiplication distributes over addition for all natural numbers](proofs/Nat.multiplication/law.omg) | Omega checks the induction during compilation |
@@ -38,8 +39,10 @@ directory. Each theorem's negative test runs on a separate copy of its source.
 
 ## What the tests distinguish
 
-**Equality symmetry.** The Boolean source reverses the two sides of the
-assumed equality. Psi stores both orders as the same equality. The receiver
+**Equality symmetry.** Omega checks the reversed equality on borrowed values
+of an arbitrary type. Removing the premise or negating the conclusion makes
+the generic proof fail. For the Boolean specialization, Psi stores both
+orders as the same equality. The receiver
 checks its two endpoints and its premise, then asks the kernel to check the
 saved proof against disequality. The kernel rejects it. [Lean equality symmetry](https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/Init/Prelude.lean#L372-L373)
 
