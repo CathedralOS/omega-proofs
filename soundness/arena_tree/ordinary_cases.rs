@@ -149,7 +149,49 @@ fn declaration_case() {
     assert!(verify_mathematical_certificate(&mut arena, &changed, &mut Budget::default()).is_err());
 }
 
+fn root_checks() {
+    let mut arena = TermArena::new();
+    let low = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let high = arena.insert(Term::Sort(Sort::Type(Level::Constant(1))));
+    let term = arena.insert(Term::Variable(0));
+    let low_context = Context::empty().extend(low);
+    let high_context = Context::empty().extend(high);
+    let inferred = infer_type(&mut arena, &low_context, term, &mut Budget::default()).unwrap();
+    mathematical_kernel::check_type(&mut arena, &low_context, term, low, &mut Budget::default())
+        .unwrap();
+
+    // Change the goal alone, then the binder alone. The refusal must preserve
+    // the caller's requested handle and identify the type of this same variable.
+    for (context, goal, actual_type) in [(&low_context, high, low), (&high_context, low, high)] {
+        let error = mathematical_kernel::check_type(
+            &mut arena,
+            context,
+            term,
+            goal,
+            &mut Budget::default(),
+        )
+        .expect_err("root check accepted a different type");
+        let CoreError::TypeMismatch { expected, actual } = error else {
+            panic!("root check returned another refusal: {error:?}");
+        };
+        assert_eq!(expected, goal);
+        assert!(arena.structurally_equal(actual, actual_type));
+    }
+    println!("physical case rootcheck");
+    let mut seen = Vec::new();
+    for h in [low, high, inferred] {
+        emit(&arena, h, &mut seen);
+    }
+    println!(
+        "physical roots {} {} {}",
+        key(inferred),
+        key(low),
+        key(high)
+    );
+}
+
 fn main() {
+    root_checks();
     declaration_case();
     let mut arena = TermArena::new();
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));

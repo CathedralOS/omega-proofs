@@ -16,6 +16,7 @@ from soundness.driver_flow.envelope import require
 from soundness.driver_flow.handle_values import check_values
 from soundness.driver_flow.handoffs import handoffs
 from soundness.driver_flow.mir import Graph, compile_mir, driver_body, only
+from soundness.driver_flow.root_check import check_root
 from soundness.driver_flow.schedule import Schedule
 from soundness.driver_flow.scopes import lean_scopes
 from soundness.ground.declarations import KERNEL
@@ -192,6 +193,7 @@ def check_mir(lean, out, typing, term, mir):
     report["inference_handles"] = check_values(
         lean, out, s, body, typing, term, mir, run_lean, change_block
     )
+    report["root_check"] = check_root(lean, out, s, body, typing, term, mir, run_lean, change_block)
     for theorem in (
         "DriverFlow.Compiled.returned",
         "DriverFlow.Compiled.resumed",

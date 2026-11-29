@@ -85,6 +85,7 @@ def module_runner(lean, out, module_dirs):
             "RuntimePrefix",
             "SignatureProgram",
             "RuntimeSignatureLoop",
+            "RuntimeCheck",
             "RuntimeGrantPaths",
             "ApplicationMap",
             "ApplicationWrites",

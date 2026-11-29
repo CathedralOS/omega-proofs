@@ -223,6 +223,21 @@ theorem compiled_application_history (past : History g (signature g) limit scope
   exact ⟨seen, typed_write record (fun _ _ p => p)⟩
 
 open Omega.DriverFlow.Handles Omega.DriverFlow.Compiled in
+theorem recorded_ordinary_write {read : Reader} {ids : List Key} {v : View ids}
+    (live : reindex read ids = some v) (ds : List (DeclRow (Fin ids.length))) {w : Write Locals Key}
+    (entry : RecordedRequest v ds limit scopes w.request ∧
+      ∃ i j : Fin ids.length, ids[i.val] = w.request.term ∧ ids[j.val] = w.child ∧
+        WriteRead (v.graph ds) (fun p z => PhysicalReplace read
+          ids[(selectedBody p).val] ids[(selectedArgument p).val] ids[z.val]) w.request.context i j) :
+    RecordedRequest v ds limit scopes w.request ∧
+      RecordedTyping ids read (signature (v.graph ds)) w.request.context w.request.term w.child := by
+  obtain ⟨seen,i,j,subject,result,record⟩ := entry
+  have typed := typed_write record (replaced_from_heap live ds)
+  refine ⟨seen,result ▸ List.getElem_mem ..,?_⟩
+  rw [← subject,← result]
+  exact (physical_typing_iff live ds ..).mpr typed
+
+open Omega.DriverFlow.Handles Omega.DriverFlow.Compiled in
 theorem arena_application_return {read : Reader} {ids : List Key} {v : View ids}
     (live : reindex read ids = some v) (ds : List (DeclRow (Fin ids.length)))
     (past : PhysicalHistory v ds (signature (v.graph ds)) limit scopes read initial)
@@ -234,13 +249,7 @@ theorem arena_application_return {read : Reader} {ids : List Key} {v : View ids}
         WriteRead (v.graph ds) (fun p z => PhysicalReplace read
           ids[(selectedBody p).val] ids[(selectedArgument p).val] ids[z.val]) w.request.context i j) :
     PhysicalTyping read (signature (v.graph ds)) q.context q.term k := by
-  apply arena_handle_return live past wanted run
-  intro w hw
-  obtain ⟨seen,i,j,subject,result,record⟩ := writes w hw
-  have typed := typed_write record (replaced_from_heap live ds)
-  refine ⟨seen, result ▸ List.getElem_mem .., ?_⟩
-  rw [← subject,← result]
-  exact (physical_typing_iff live ds ..).mpr typed
+  exact arena_handle_return live past wanted run (fun w hw => recorded_ordinary_write live ds (writes w hw))
 
 open GlobalTerms ArgumentSynthesis Omega.Dependent Omega.FormationTyping Omega.IndexTyping in
 theorem semantic_application_write {fn x F C A : Strengthening.Tm n} {B : Strengthening.Tm (n+1)}
