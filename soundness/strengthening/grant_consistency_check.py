@@ -127,6 +127,8 @@ def module_runner(lean, out, module_dirs):
             "AllocationContract",
             "RecordedInsert",
             "AllocatorRun",
+            "CheckFormed",
+            "CheckFormedProtocol",
             "CheckSupport",
             "CheckProjection",
             "HeadSupport",
