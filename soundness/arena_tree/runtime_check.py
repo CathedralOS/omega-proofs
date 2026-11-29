@@ -18,6 +18,7 @@ from soundness.driver_flow import (
     variable_write,
     paired_routes,
     public_entries,
+    reflexive_conversion,
     signature_check,
     sort_calls,
 )
@@ -358,6 +359,7 @@ def check(lean, compiler, out, modules):
         "arena_application_return",
     )
     mir = compile_mir(compiler)
+    reflexive_conversion.check(run, compiler, mir)
     # Build the positive checker that subsequent Lean modules import from
     # the same Rust MIR and operand schedule used for the negative controls.
     kernel = compiler / KERNEL
