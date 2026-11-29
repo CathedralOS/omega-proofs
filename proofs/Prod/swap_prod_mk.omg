@@ -1,0 +1,9 @@
+use {omega}/language/core/foundation.omg as proof;
+use operations.omg as prod;
+
+let swap_prod_mk_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A, b: B): |proof|::Type<max(u, v)> =
+    |proof|::Identity::<|prod|::Pair<B, A>>(|prod|::swap::<A, B>(|prod|::make::<A, B>(a, b)), |prod|::make::<B, A>(b, a));
+
+public machine swap_prod_mk<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A, b [erased]: B)
+ensures swap_prod_mk_statement::<A, B>(a, b)
+{}
