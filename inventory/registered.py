@@ -35,7 +35,7 @@ def report(inventories):
                 row = json.loads(line)
                 for key in ("exported", "private"):
                     for name in requested.intersection(row[key]):
-                        declarations[name].append((str(path), row["module"], name))
+                        declarations[name].append((str(path), row["module"], key))
 
     unresolved = []
     for name in sorted(requested):
@@ -53,11 +53,14 @@ def report(inventories):
 
     ports = []
     for port, name in sorted(targets.items()):
-        path, module, _ = declarations[name][0]
+        path, module, visibility = declarations[name][0]
         ports.append({"port": port, "inventory": path, "module": module,
-                      "upstream": name, "specialization": port in SPECIALIZATIONS})
+                      "upstream": name, "visibility": visibility, "specialization": port in SPECIALIZATIONS})
+    counts = {key: len({port["upstream"] for port in ports if port["visibility"] == key})
+              for key in ("exported", "private")}
     return {"registered_ports": len(ports),
             "distinct_upstream_declarations": len(requested),
+            "distinct_by_visibility": counts,
             "specialized_entries": sum(row["specialization"] for row in ports),
             "ports": ports}
 

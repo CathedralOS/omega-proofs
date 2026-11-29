@@ -1,0 +1,140 @@
+use {omega}/language/core/foundation.omg as proof;
+use law.omg as nat;
+use subtraction.omg as difference;
+use distance.omg as distance;
+use distance_bounds.omg as bounds;
+use distance_extrema.omg as extrema;
+
+public machine arithmetic_dist_add_add_left(k: |nat|::Nat, n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(|nat|::add(k, n), |nat|::add(k, m)), |difference|::sub(|nat|::add(k, m), |nat|::add(k, n))),
+    |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)))
+{
+    |distance|::dist_add_add_left(k, n, m);
+}
+
+public machine arithmetic_dist_add_add_right(n: |nat|::Nat, k: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(|nat|::add(n, k), |nat|::add(m, k)), |difference|::sub(|nat|::add(m, k), |nat|::add(n, k))),
+    |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)))
+{
+    |distance|::dist_add_add_right(n, k, m);
+}
+
+public machine arithmetic_dist_eq_intro(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat, l: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(n, m), |nat|::add(k, l))
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(n, k), |difference|::sub(k, n)),
+    |nat|::add(|difference|::sub(l, m), |difference|::sub(m, l)))
+{
+    |distance|::dist_eq_intro(n, m, k, l);
+}
+
+public machine arithmetic_dist_eq_sub_of_le(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(n, m), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)),
+    |difference|::sub(m, n))
+{
+    |distance|::dist_eq_sub_of_le(n, m);
+}
+
+public machine arithmetic_dist_eq_sub_of_le_right(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|difference|::sub(m, n), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)),
+    |difference|::sub(n, m))
+{
+    |distance|::dist_eq_sub_of_le_right(n, m);
+}
+
+public machine arithmetic_dist_eq_zero(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(n, m)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)),
+    |nat|::Nat::Zero)
+{
+    |distance|::dist_eq_zero(n, m);
+}
+
+public machine arithmetic_dist_succ_succ(i: |nat|::Nat, j: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(|nat|::Nat::Succ { prev: i }, |nat|::Nat::Succ { prev: j }), |difference|::sub(|nat|::Nat::Succ { prev: j }, |nat|::Nat::Succ { prev: i })),
+    |nat|::add(|difference|::sub(i, j), |difference|::sub(j, i)))
+{
+    |distance|::dist_succ_succ(i, j);
+}
+
+public machine arithmetic_dist_zero_left(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(|nat|::Nat::Zero, n), |difference|::sub(n, |nat|::Nat::Zero)),
+    n)
+{
+    |distance|::dist_zero_left(n);
+}
+
+public machine arithmetic_dist_zero_right(n: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|difference|::sub(n, |nat|::Nat::Zero), |difference|::sub(|nat|::Nat::Zero, n)),
+    n)
+{
+    |distance|::dist_zero_right(n);
+}
+
+public machine arithmetic_dist_tri_left(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(m, |nat|::add(|nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)), n)),
+    |nat|::Nat::Zero)
+{
+    |bounds|::dist_tri_left(n, m);
+}
+
+public machine arithmetic_dist_tri_right(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(m, |nat|::add(n, |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)))),
+    |nat|::Nat::Zero)
+{
+    |bounds|::dist_tri_right(n, m);
+}
+
+public machine arithmetic_dist_tri_left_prime(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(n, |nat|::add(|nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)), m)),
+    |nat|::Nat::Zero)
+{
+    |bounds|::dist_tri_left_prime(n, m);
+}
+
+public machine arithmetic_dist_tri_right_prime(n: |nat|::Nat, m: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(n, |nat|::add(m, |nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)))),
+    |nat|::Nat::Zero)
+{
+    |bounds|::dist_tri_right_prime(n, m);
+}
+
+public machine arithmetic_eq_of_dist_eq_zero(n: |nat|::Nat, m: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(
+    n,
+    m)
+{
+    |bounds|::eq_of_dist_eq_zero(n, m);
+}
+
+public machine arithmetic_triangle_inequality(n: |nat|::Nat, m: |nat|::Nat, k: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(|nat|::add(|difference|::sub(n, k), |difference|::sub(k, n)), |nat|::add(|nat|::add(|difference|::sub(n, m), |difference|::sub(m, n)), |nat|::add(|difference|::sub(m, k), |difference|::sub(k, m)))),
+    |nat|::Nat::Zero)
+{
+    |bounds|::triangle_inequality(n, m, k);
+}
+
+public machine arithmetic_dist_pos_of_ne(i: |nat|::Nat, j: |nat|::Nat)
+requires |proof|::Identity::<|nat|::Nat>(|extrema|::equal_mark(i, j), |nat|::Nat::Zero)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |difference|::sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(|difference|::sub(i, j), |difference|::sub(j, i))),
+    |nat|::Nat::Zero)
+{
+    |extrema|::dist_pos_of_ne(i, j);
+}

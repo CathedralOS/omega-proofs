@@ -104,7 +104,13 @@ distinct upstream declarations and five entries explicitly marked as
 specializations or applications. Rerun the command as the registry changes.
 
 The JSON report counts registered entries, entries explicitly marked as
-specializations, and distinct referenced upstream declarations. It maps the
+specializations, and distinct referenced upstream declarations. The visibility
+breakdown counts each exact declaration once as exported or private.
+For example, `Mathlib.Data.Nat.Dist` contains 22 exported theorem declarations
+and 16 private arithmetic proofs generated after unfolding `Nat.dist`.
+Their names differ even when they prove definitionally equal propositions.
+The private wrappers check the exact kernel constant they cite.
+The report maps the
 known specialized wrapper names to their upstream theorem, then requires one
 exact declaration-name match in the supplied inventories. An absent or
 ambiguous match fails the command. Additional inventory paths can be passed

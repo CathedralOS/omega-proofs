@@ -694,6 +694,62 @@ def natural_add_cancellation_ports():
         ], ("propext",))
 
 
+def private_distance_ports():
+    prefix = "_private.Mathlib.Data.Nat.Dist.0.Nat."
+    zero = "|nat|::Nat::Zero"
+    one = f"|nat|::Nat::Succ {{ prev: {zero} }}"
+    def succ(x):
+        return f"|nat|::Nat::Succ {{ prev: {x} }}"
+    def add(x, y):
+        return f"|nat|::add({x}, {y})"
+    def sub(x, y):
+        return f"|difference|::sub({x}, {y})"
+    def expanded(x, y):
+        return add(sub(x, y), sub(y, x))
+    def identity(x, y):
+        return f"|proof|::Identity::<|nat|::Nat>({x}, {y})"
+
+    d = expanded("n", "m")
+    for name, left, right, false_left, false_right, premise in [
+        ("dist_add_add_left", expanded(add("k", "n"), add("k", "m")), d,
+         expanded("n", add("k", "m")), d, None),
+        ("dist_add_add_right", expanded(add("n", "k"), add("m", "k")), d,
+         expanded(add("n", "k"), "m"), d, None),
+        ("dist_eq_intro", expanded("n", "k"), expanded("l", "m"), expanded("n", "k"), expanded("n", "m"),
+         identity(add("n", "m"), add("k", "l"))),
+        ("dist_eq_sub_of_le", d, sub("m", "n"), d, sub("n", "m"), identity(sub("n", "m"), zero)),
+        ("dist_eq_sub_of_le_right", d, sub("n", "m"), d, sub("m", "n"), identity(sub("m", "n"), zero)),
+        ("dist_eq_zero", d, zero, d, one, identity("n", "m")),
+        ("dist_succ_succ", expanded(succ("i"), succ("j")), expanded("i", "j"),
+         expanded(succ("i"), "j"), expanded("i", "j"), None),
+        ("dist_zero_left", expanded(zero, "n"), "n", expanded(zero, "n"), zero, None),
+        ("dist_zero_right", expanded("n", zero), "n", expanded("n", zero), zero, None),
+        ("dist_tri_left", sub("m", add(d, "n")), zero, sub("m", "n"), zero, None),
+        ("dist_tri_right", sub("m", add("n", d)), zero, sub("m", "n"), zero, None),
+        ("dist_tri_left'", sub("n", add(d, "m")), zero, sub("n", "m"), zero, None),
+        ("dist_tri_right'", sub("n", add("m", d)), zero, sub("n", "m"), zero, None),
+        ("eq_of_dist_eq_zero", "n", "m", "n", succ("m"), identity(d, zero)),
+        ("dist.triangle_inequality", sub(expanded("n", "k"), add(d, expanded("m", "k"))), zero,
+         sub(expanded("n", "k"), d), zero, None),
+        ("dist_pos_of_ne", sub(one, expanded("i", "j")), zero, sub(one, expanded("i", "i")), zero,
+         identity("|extrema|::equal_mark(i, j)", zero)),
+    ]:
+        wrapper = name.split(".")[-1].replace("'", "_prime")
+        failure = f"cannot prove ensures contract for `arithmetic_{wrapper}`"
+        goal = f"    {left},\n    {right})"
+        controls = [NegativeControl(goal, f"    {false_left},\n    {false_right})",
+                                    (failure, "no available equality proves the stated Identity"))]
+        if premise:
+            controls.append(NegativeControl(f"requires {premise}\n", "",
+                                            (failure, "a cited law's premise is not established")))
+        yield Port(prefix + name + "._proof_1_1", "MathlibNatDistancePrivate", f"PrivateDistance.{wrapper}", controls,
+                   source_name="distance_private.omg", source_directory="Nat.multiplication",
+                   source_dependencies=("law.omg", "subtraction.omg", "add_cancel.omg", "distance.omg",
+                                        "distance_bounds.omg", "distance_extrema.omg"),
+                   mathlib_module="Mathlib.Data.Nat.Dist", axiom_dependencies=("propext", "Classical.choice", "Quot.sound"),
+                   replay=False)
+
+
 def natural_distance_scale_ports():
     classical = ("propext", "Classical.choice", "Quot.sound")
     zero = "|nat|::Nat::Zero"
@@ -1502,6 +1558,7 @@ PORTS = (
     *natural_distance_ports(),
     *natural_distance_bound_ports(),
     *natural_distance_scale_ports(),
+    *private_distance_ports(),
     natural_subtraction_port(
         "pred_zero", "natPredZero", "pred(Nat::Zero)", "Nat::Zero",
     ),
