@@ -11,6 +11,13 @@ private def addBinding (g : Graph) (prefixCtx : Locals) (h : Fin g.size) : Optio
 def readBindings (g : Graph) (handles : List (Fin g.size)) : Option Locals :=
   handles.foldlM (addBinding g) ⟨0,.empty⟩
 
+theorem read_bindings_snoc (g : Graph) (hs : List (Fin g.size)) (h : Fin g.size) :
+    readBindings g (hs ++ [h]) = (do
+      let ctx ← readBindings g hs
+      let A ← readTerm g g.size ctx.depth h
+      return ⟨_,.ext ctx.ctx A⟩) := by
+  simp [readBindings, List.foldlM_append, addBinding]
+
 private theorem unpair_last {p : α → β → Prop} (ys : List β)
     (paired : Paired p xs (ys ++ [b])) :
     ∃ front x, xs = front ++ [x] ∧ Paired p front ys ∧ p x b := by

@@ -1,6 +1,7 @@
 import RuntimeGrantPaths
 import RuntimeSortCallback
 import BetaReadback
+import VariableWrites
 import RuntimePrefix
 import RuntimeCheck
 import RuntimeHeadCheck
@@ -16,6 +17,38 @@ private def readRoot (rows : Rows) (h : Key) (n : Nat) : Option Tree :=
     (handle ids.length (ids.idxOf h)).bind fun i => (readTerm (v.graph []) ids.length n i).map erase
 
 @@ROWS@@
+
+private abbrev localIds := varafter.map Prod.fst
+private abbrev localRead : Reader := fun k => varafter.lookup k
+private abbrev localView : View localIds := (reindex localRead localIds).get (by decide)
+private def localRank (h : Key) (ok : h ∈ localIds) : Fin localIds.length :=
+  ⟨localIds.idxOf h, List.idxOf_lt_length_iff.mpr ok⟩
+private abbrev localStack := [localRank @@VAR_OLDEST@@ (by decide),localRank @@VAR_STORED@@ (by decide),
+  localRank @@VAR_YOUNGEST@@ (by decide)]
+private abbrev localCtx : CacheScope.Session.Locals :=
+  ⟨3, .ext (.ext (.ext .empty (.univ 0)) (.pi (.var 0) (.var 1))) (.univ 1)⟩
+
+-- The returned Pi stores the actual result of the scheduled variable child.
+-- Its annotation was born at depth one and is observed here at depth three.
+example : localRead @@VAR_PARENT_RESULT@@ = some (.pi @@VAR_YOUNGEST@@ @@VAR_RESULT@@) := by rfl
+example : localRead @@VAR_LAMBDA@@ = some (.lambda @@VAR_YOUNGEST@@ @@VAR_QUERY@@) := by rfl
+example : PhysicalTyping localRead (signature (localView.graph [])) localCtx @@VAR_QUERY@@ @@VAR_RESULT@@ := by
+  let q := localRank @@VAR_QUERY@@ (by decide)
+  let k := localRank @@VAR_RESULT@@ (by decide)
+  have live : reindex localRead localIds = some localView := by rfl
+  have child : WriteRead (localView.graph []) (Replaced (localView.graph [])) localCtx q k := by
+    apply VariableWrites.variable_write live [] localStack q k (index:=1) (stored:=@@VAR_STORED@@)
+    · rfl
+    · rfl
+    · decide
+    · rfl
+    · exact ⟨fun h => varbefore.lookup h,localRead,.pi (.var 0) (.var 1),BetaReadback.rows_kept (by rfl),
+             fun _ _ keep => keep,by decide⟩
+  exact (physical_typing_iff live [] _ _ q k).mpr (typed_write child (fun _ _ eq => eq))
+
+example : VariableWrites.checked (fun h => varbefore.lookup h) localRead 1 @@VAR_STORED@@ @@VAR_STORED@@
+    (.pi (.var 0) (.var 1)) = false := by decide
+
 
 -- The same open argument occurs at two binder depths. The result comes from
 -- the compiled normalizer; every older row is read again after it returns.

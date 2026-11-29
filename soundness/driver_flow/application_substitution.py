@@ -28,6 +28,7 @@ def module(roles, beta=('body', 'argument')):
         + code.replace("@@BODY@@", fields[roles[0]]).replace(
             "@@ARG@@", fields[roles[1]]
         ).replace("@@BETA_BODY@@", beta[0]).replace("@@BETA_ARG@@", beta[1])
+        + "\n" + (HERE / "variable_result.rs.in").read_text(encoding="utf8")
         + "\n}\n"
     )
 

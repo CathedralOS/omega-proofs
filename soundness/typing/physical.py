@@ -145,6 +145,10 @@ def check(verus, compiler, program, out):
     verify_case(verus, out, "unfold_declaration_type", change(program, unfold_body(conversion), unfold_body(wrong)),
                 "postcondition not satisfied", module="physical_leaves", function="unfold_ordinary_body")
 
+    wrong_slot = change(program, "let stored=bindings[pos];", "let stored=bindings[0];")
+    verify_case(verus, out, "always_oldest_binding", wrong_slot, "postcondition not satisfied",
+                module="physical_leaves", function="infer")
+
     run_example(compiler, out, "ordinary_leaf_types")
     polymorphic.controls(verus, compiler, program, out / "universe-arguments")
     run_example(compiler, out, "polymorphic_constant_type")

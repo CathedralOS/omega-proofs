@@ -34,7 +34,7 @@ theorem rows_kept {old new : List (Key × TermRow Key)} (pre : new.take old.leng
   rw [← List.take_append_drop old.length new, pre]
   simp [List.lookup_append, h]
 
-private theorem retain (keep : Keeps earlier later) (typed : Reads earlier h t) : Reads later h t := by
+theorem retain (keep : Keeps earlier later) (typed : Reads earlier h t) : Reads later h t := by
   induction typed with
   | var r => exact .var (keep _ _ r)
   | const r => exact .const (keep _ _ r)

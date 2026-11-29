@@ -318,6 +318,56 @@ fn sort_case() {
     );
 }
 
+// The lambda enters the scheduled driver. Its body looks past the lambda
+// binder to a Pi annotation whose two occurrences of A are both open.
+fn variable_writer_case() {
+    let mut arena = TermArena::new();
+    let u0 = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let u1 = arena.insert(Term::Sort(Sort::Type(Level::Constant(1))));
+    let a = arena.insert(Term::Variable(0));
+    let earlier_a = arena.insert(Term::Variable(1));
+    let annotation = arena.insert(Term::Pi {
+        domain: a,
+        codomain: earlier_a,
+    });
+    let context = Context::empty().extend(u0).extend(annotation);
+    let query = arena.insert(Term::Variable(1));
+    let lambda = arena.insert(Term::Lambda {
+        domain: u1,
+        body: query,
+    });
+    let roots = [u0, annotation, u1, query, lambda];
+    println!("physical case varbefore");
+    let mut before = Vec::new();
+    for h in roots {
+        emit(&arena, h, &mut before);
+    }
+    println!(
+        "physical roots {} {} {} {} {}",
+        key(u0),
+        key(annotation),
+        key(u1),
+        key(query),
+        key(lambda)
+    );
+    let parent = infer_type(&mut arena, &context, lambda, &mut Budget::default()).unwrap();
+    let Term::Pi {
+        domain,
+        codomain: child,
+    } = arena.get(parent)
+    else {
+        panic!("lambda inference returned a non-Pi");
+    };
+    assert_eq!(domain, u1);
+    println!("physical case varafter");
+    let mut after = Vec::new();
+    for h in roots {
+        emit(&arena, h, &mut after);
+    }
+    emit(&arena, parent, &mut after);
+    println!("physical roots {} {}", key(child), key(parent));
+}
+
 fn open_beta_case() {
     let mut arena = TermArena::new();
     let u = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
@@ -429,6 +479,7 @@ fn open_comparison_case() {
 }
 
 fn main() {
+    variable_writer_case();
     open_comparison_case();
     open_beta_case();
     root_checks();
