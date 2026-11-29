@@ -65,8 +65,8 @@ private def annotation (u steps depth rounds : Nat) (Γ : Ctx n) (D A : Tm n)
     | none => none
     | some left => some ⟨left,fun formed _ => (Certificate.check_sound u _ _ _ _ _ _ _ _ formed h).1⟩
 
--- The two evidence judgments share all certificate checks and fuel transitions.
--- Only the comparison result and the derivation it supplies differ.
+-- Both certificate checkers use the same inference and annotation checks.
+-- Each comparison supplies its remaining budget and evidence to this driver.
 structure Rules (u : Nat) where
   witness : {n : Nat} → Ctx n → Tm n → Tm n → Prop
   conversion : {n : Nat} → Ctx n → Tm n → Tm n → Kind → Level → Prop
