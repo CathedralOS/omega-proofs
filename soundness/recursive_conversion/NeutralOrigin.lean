@@ -202,35 +202,6 @@ private theorem stopped {t q : Tm n} (ok : Head.run fuel t xs = some (q,left)) :
     next hc => exact ⟨_,_,(Prod.mk.inj (Option.some.inj ok)).1.symm,focus_head _ _,hc⟩
     next => exact ih ok
 
-private def isPi : Tm n → Bool
-  | .pi .. => true
-  | _ => false
-
-private theorem fixedPi (path : PiEquality.Steps a b) (h : isPi a = true) : isPi b = true := by
-  induction path with
-  | refl => exact h
-  | cons step _ ih =>
-    apply ih
-    cases step <;> first | rfl | contradiction
-
-private def isUniv : Tm n → Bool
-  | .univ .. => true
-  | _ => false
-
-private theorem fixedUniv (path : PiEquality.Steps a b) (h : isUniv a = true) : isUniv b = true := by
-  induction path with
-  | refl => exact h
-  | cons step _ ih =>
-    apply ih
-    cases step <;> first | rfl | contradiction
-
-private theorem different_heads {A : Tm n} {B : Tm (n+1)} : ¬ Equal (.univ k l) (.pi A B) := by
-  intro eq
-  obtain ⟨q,s,p⟩ := PiEquality.equal_join eq
-  have hu := fixedUniv s rfl
-  have hp := fixedPi p rfl
-  cases q <;> contradiction
-
 theorem typable_prefix (xs : List (Tm n)) (t : Tm n)
     (ok : Typable u Γ (xs.foldl Tm.app t)) : Typable u Γ t := by
   induction xs generalizing t with
@@ -261,10 +232,10 @@ theorem normalized_application (formed : Formed u Γ) (typed : Derives u Γ t T)
     | var i => rw [result]; exact neutral_fold _ (.var i)
     | app => contradiction
     | lam => contradiction
-    | univ => exact False.elim (different_heads (type_unique (.sort (fn.scope formed.scope).1) fn))
+    | univ => exact False.elim (PiEquality.universe_not_product (type_unique (.sort (fn.scope formed.scope).1) fn))
     | pi =>
       obtain ⟨⟨_,_,d⟩,⟨_,_,c⟩⟩ := pi_parts fn
-      exact False.elim (different_heads (type_unique (.pi d c) fn))
+      exact False.elim (PiEquality.universe_not_product (type_unique (.pi d c) fn))
 
 -- A stopped raw application has no lambda at its head. This syntactic
 -- fact also applies to a right operand typed by contextual transport.
@@ -304,10 +275,10 @@ theorem Inert.at_pi (h : Inert f) (ctx : Formed u Γ) (fPi : Derives u Γ f (.pi
   cases h with
   | var i => exact .var i
   | app fn => exact normalized_application ctx fPi ((Inert.app fn).stable 0)
-  | univ => exact False.elim (different_heads (type_unique (.sort (fPi.scope ctx.scope).1) fPi))
+  | univ => exact False.elim (PiEquality.universe_not_product (type_unique (.sort (fPi.scope ctx.scope).1) fPi))
   | pi =>
     obtain ⟨⟨_,_,a⟩,⟨_,_,b⟩⟩ := pi_parts fPi
-    exact False.elim (different_heads (type_unique (.pi a b) fPi))
+    exact False.elim (PiEquality.universe_not_product (type_unique (.pi a b) fPi))
 
 theorem route_with_inert_right (tr : Trace u Γ a b T) (na : Neutral a) (ib : Inert b) :
     Route u Γ a b T (stopsStrict tr) := by

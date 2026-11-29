@@ -448,7 +448,15 @@ REPORTS = {
         "DependentRules.",
         "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
     ),
+    "ProductSelector": (
+        "ProductSelector.",
+        "+cannot_inspect_products +no_domain_selector +no_constant_codomain_selector example_products_formed",
+    ),
     "ContextualReduction": ("ContextualReduction.", "+reduce_step +reduce_head"),
+    "ProductSeparation": (
+        "ProductSeparation.",
+        "+presents_product +typed_family_preserves *components_or_crossing +ordinary_strict_disjoint +ordinary_function_disjoint *invert_of_type_shape",
+    ),
     "UniverseSeparation": (
         "UniverseSeparation.",
         "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
@@ -725,6 +733,16 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
     )
     coherence = (HERE / "Coherence.lean").read_text(encoding="utf8")
     rules = (HERE / "DependentRules.lean").read_text(encoding="utf8")
+    separation = (HERE / "ProductSeparation.lean").read_text(encoding="utf8")
+    run(
+        "RequireFunctionAndArgumentChanges",
+        replace(
+            separation,
+            "(¬ (Declarative.Equal f g ∧ Declarative.Equal a b))",
+            "(¬ (Declarative.Equal f g ∨ Declarative.Equal a b))",
+        ),
+        "ProductSeparation.components_or_crossing",
+    )
     run(
         "SwapEtaOperandsUnderFreshBinder",
         replace(generated["ContextualTrace"], "st child b a", "st child a b"),
