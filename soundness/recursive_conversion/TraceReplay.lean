@@ -14,13 +14,17 @@ private structure Replay (u : Nat) (Γ : Ctx n) (a b : Tm n) where
   argument : Arguments u Γ a b
   bodyAt : (T : Tm n) → Nat → Option (PLift (Same u Γ a b T))
 
+def identicalCursor {Γ : Ctx n} (e : a = b) (typed : Derives u Γ a T) (budget : Nat) : Cursor u Γ a b := by
+  subst b
+  refine ⟨n,Γ,Tm.var,Tm.var,T,budget,?_⟩
+  intro ctx _ _
+  simp only [sub_vars]
+  exact ⟨ctx,Coherence.identity _,regularity ctx typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
+
 private def identicalReplay (e : a = b) : Replay u Γ a b := by
   subst b
-  refine ⟨fun F typed budget => some ⟨_,Γ,Tm.var,Tm.var,F,budget,?_⟩,?_,fun _ _ => none⟩
-  · intro ctx _ _
-    simp only [sub_vars]
-    exact ⟨ctx,Coherence.identity _,regularity ctx typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
-  · exact fun _ _ budget => some ⟨budget,fun {_ _} _ ta _ _ _ => .known (.core ta ta (.beta .refl))⟩
+  refine ⟨fun _ typed budget => some (identicalCursor rfl typed budget),?_,fun _ _ => none⟩
+  exact fun _ _ budget => some ⟨budget,fun {_ _} _ ta _ _ _ => .known (.core ta ta (.beta .refl))⟩
 
 private theorem fromHeads (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.run mid b [] = some (j,left))
     (formed : Formed u Γ) (ta : Derives u Γ a L) (tb : Derives u Γ b R)
@@ -30,7 +34,7 @@ private theorem fromHeads (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.ru
   have rb := Judgment.known (u := u) (.core (head_preserves formed tb rh) tb (.beta (ParamAgreement.run_compatible rh).symm))
   exact .trans lb (.trans child (.transportEq rb (.symm types) sort))
 
-private def headCursor (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.run mid b [] = some (j,left))
+def headCursor (lh : Head.run fuel a [] = some (h,mid)) (rh : Head.run mid b [] = some (j,left))
     (c : Cursor u Γ h j) : Cursor u Γ a b :=
   ⟨c.arity,c.telescope,c.lhs,c.rhs,c.family,c.fuel,by
     rintro ctx ⟨_,ta⟩ ⟨_,tb⟩
@@ -57,10 +61,7 @@ def Trace.spineTelescope {n} {Γ : Ctx n} {a b Q : Tm n} : Trace u Γ a b Q → 
 private theorem same_cursor {Γ : Ctx n} {a b : Tm n} (e : a = b) (typed : Derives u Γ a Q) :
     ∃ c : Cursor u Γ a b, cursorTelescope c = ⟨n,Q⟩ := by
   subst b
-  refine ⟨⟨n,Γ,Tm.var,Tm.var,Q,0,?_⟩,rfl⟩
-  intro formed _ _
-  simp only [sub_vars]
-  exact ⟨formed,Coherence.identity _,regularity formed typed,typed,typed,.known (.core typed typed (.beta .refl))⟩
+  exact ⟨identicalCursor rfl typed 0,rfl⟩
 
 private theorem Trace.spine_cursor (t : Trace u Γ a b Q) (formed : Formed u Γ)
     (typed : Derives u Γ a Q) (selected : t.spineTelescope = some tip) :

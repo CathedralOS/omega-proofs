@@ -22,6 +22,9 @@ private theorem lambda_origin (typed : Derives u Γ t T) : LambdaOrigin u Γ t T
     | var | univ | app | pi => trivial
   | var | sort | pi | app => trivial
 
+theorem lambda_parts (typed : Derives u Γ (.lam P b) T) :
+    ∃ C, Sorted u Γ P ∧ Derives u (.ext Γ P) b C ∧ Equal (.pi P C) T := lambda_origin typed
+
 private theorem substitute_body (body : Derives u (.ext Γ D) b C) (arg : Derives u Γ a D) :
     Derives u Γ (plug a b) (plug a C) := by
   apply substitute body (one a) Γ

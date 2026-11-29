@@ -471,7 +471,14 @@ REPORTS = {
         "RecursiveDecision.",
         "*judgeAt *judgeAt_unequal *judgeAt_proved_through_two *judgeAt_proved_on_spine *completed_spine_under_binder *judgeAt_proved_on_composed *run_sound_at_pi_instances",
     ),
-    "RecursiveResidual": ("RecursiveDecision.", "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances"),
+    "SubstitutionExposure": (
+        "RecursiveDecision.",
+        "+substituted_children +exposed_children_of_inversion *recorded_substituted_children",
+    ),
+    "RecursiveResidual": (
+        "RecursiveDecision.",
+        "*run_sound_from_heterogeneous_children *run_sound_at_contextual_instances *run_sound_after_substituting_head",
+    ),
     "FunctionEtaCertificate": (
         "FunctionEtaCertificate.",
         "*compareTypes_refuses *check_closed_sound *exact_closed_request",
@@ -605,6 +612,7 @@ def check(lean, compiler, out, substitution, index_typing, levels, key_modules):
                 "TraceReplay",
                 "RecursiveSoundness",
                 "RecursiveResidual",
+                "SubstitutionExposure",
             )
         },
     }

@@ -1,5 +1,6 @@
 import RecursiveSoundness
 import DependentRegularity
+import SubstitutionExposure
 
 namespace Omega.FormationTyping.RecursiveDecision
 open Omega.Dependent Omega.IndexTyping Declarative Contextual
@@ -13,7 +14,8 @@ def Trace.heterogeneousChildren : Trace u Γ a b T → Prop
   | @Trace.application _ _ _ f F _ _ A _ x y g T n e args fns =>
     args.heterogeneousChildren ∧ fns.heterogeneousChildren ∧
       ((Trace.application (T := T) n e args fns).composed = false → fns.usesTypedEquality →
-        Formed u Γ → Derives u Γ (.app f x) T → Derives u Γ (.app g y) T →
+        ∀ formed : Formed u Γ, (Trace.application (T := T) n e args fns).exposesPi formed = false →
+        Derives u Γ (.app f x) T → Derives u Γ (.app g y) T →
         ∀ G, Derives u Γ g G → ¬ Equal F G →
           DependentRules.Derivation u Γ (.conversion f g F) ∧ DependentRules.Derivation u Γ (.conversion x y A))
 
@@ -34,6 +36,27 @@ private theorem application_from_children (formed : Formed u Γ) (fn : Derives u
   have apps := DependentRules.Derivation.appEq fe args
     (DependentRules.of_typing (.convert ta result.symm common)) (DependentRules.of_typing (.convert tb result.symm common))
   exact .atType apps result (DependentRules.of_typing target)
+
+theorem Trace.exposed_pi_sound (tr : Trace u Γ a b T) (formed : Formed u Γ)
+    (ta : Derives u Γ a T) (tb : Derives u Γ b T) (covered : tr.exposesPi formed = true) :
+    DependentRules.Derivation u Γ (.conversion a b T) := by
+  induction tr with
+  | heads l r c ih =>
+    have x := head_preserves formed ta l
+    have y := head_preserves formed tb r
+    exact .trans (.coreEq (DependentRules.of_typing ta) (DependentRules.of_typing x) (.beta (ParamAgreement.run_compatible l)))
+      (.trans (ih formed x y covered) (.coreEq (DependentRules.of_typing y) (DependentRules.of_typing tb)
+        (.beta (ParamAgreement.run_compatible r).symm)))
+  | application fn e args fns _ _ =>
+    obtain ⟨functions,arguments⟩ := recorded_substituted_children formed fn e ta tb args fns covered
+    exact application_from_children formed fn e ta tb functions arguments
+  | strict | identical | «variable» | bothLambda | etaLeft | etaRight => contradiction
+
+theorem run_sound_after_substituting_head (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
+    (ok : run u steps inferDepth depth Γ a b T fuel = some (true,left))
+    (shape : (run_trace formed ok).exposesPi formed = true) :
+    DependentRules.Derivation u Γ (.conversion a b T) :=
+  (run_trace formed ok).exposed_pi_sound formed ta tb shape
 
 private theorem binder_from_child (l r : UnderBinder) (formed : Formed u Γ)
     (ta : Derives u Γ a T) (tb : Derives u Γ b T) (expose : Head.run fuel T [] = some (.pi A B,left))
@@ -71,6 +94,8 @@ theorem Trace.sound_from_heterogeneous_children (tr : Trace u Γ a b T) (obligat
     let tree := Trace.application (T := T) fn e args fns
     by_cases done : tree.composed = true
     · exact DependentRules.of_contextual (tree.composed_sound done formed ta tb)
+    by_cases exposed : tree.exposesPi formed = true
+    · exact tree.exposed_pi_sound formed ta tb exposed
     obtain ⟨G,typedG⟩ := app_function_typable tb
     obtain ⟨argOb,fnOb,missing⟩ := obligations
     by_cases common : Equal F G
@@ -81,7 +106,8 @@ theorem Trace.sound_from_heterogeneous_children (tr : Trace u Γ a b T) (obligat
       exact application_from_children formed fn e ta tb (ihFn fnOb formed fn gF) (ihArg argOb formed leftArg rightArg)
     · have directed : fns.usesTypedEquality := Classical.byContradiction
         (fun neg => common ((fns.ordinary neg).2 formed fn typedG))
-      obtain ⟨functions,arguments⟩ := missing (Bool.eq_false_iff.mpr done) directed formed ta tb G typedG common
+      obtain ⟨functions,arguments⟩ := missing (Bool.eq_false_iff.mpr done) directed formed
+        (Bool.eq_false_iff.mpr exposed) ta tb G typedG common
       exact application_from_children formed fn e ta tb functions arguments
 
 theorem run_sound_from_heterogeneous_children (formed : Formed u Γ) (ta : Derives u Γ a T) (tb : Derives u Γ b T)
@@ -107,4 +133,5 @@ theorem run_sound_at_contextual_instances {Θ : Ctx m} {Γ : Ctx n} {σ τ : Sub
   exact (run_trace formed ok).family_sound shape formed rfl f g d c p
 
 #print axioms run_sound_at_contextual_instances
+#print axioms run_sound_after_substituting_head
 end Omega.FormationTyping.RecursiveDecision
