@@ -24,6 +24,7 @@ CACHE = HERE.parent / "inference_cache"
 CASES = {
     "leafcache": ("LEAF_SORT","SECOND_SORT","LEAF_SUCCESSOR","SEPARATE_SUCCESSOR","LEAF_ALIAS","LEAF_BODY"),
     "picompare": tuple("PI_" + name for name in ("SMALL", "LARGE", "TOP", "INNER", "OUTER", "ID", "REDEX", "LEFT_INNER", "BETA_INNER", "LEFT", "BETA", "OTHER_BINDER", "OTHER_DOMAIN")),
+    "binders": tuple("BINDER_" + name for name in ("OUTER", "ANNOTATION", "SMALL", "LARGE", "X", "Y", "SMALL_HEAD", "LARGE_HEAD", "PI", "FORMATION", "BODY", "LAMBDA", "LAMBDA_TYPE", "BODY_TYPE")),
     "inference": ("WITNESS", "RESULT", "APPLY"),
     "reused": ("PARENT", "STALE", "LOCAL"),
     "application": ("OPEN_APPLICATION", "OPEN_RESULT"),
@@ -43,7 +44,7 @@ CASES = {
 
 
 def fixture(output):
-    physical_decls = {"names": [], "exposure": [], "leafcache": []}
+    physical_decls = {"names": [], "exposure": [], "leafcache": [], "binders": []}
     level = None
     budgets = None
     grants = None
@@ -123,6 +124,7 @@ def fixture(output):
     src = (
         (HERE / "RuntimeExample.lean.in")
         .read_text(encoding="utf8")
+        .replace("@@BINDER_PROOF@@", (HERE / "BinderWriteExample.lean.in").read_text(encoding="utf8"))
         .replace("@@PI_PROOF@@", (HERE / "RuntimePiExample.lean.in").read_text(encoding="utf8"))
         .replace("@@SORT_PROOF@@", (HERE / "RuntimeSortExample.lean.in").read_text(encoding="utf8"))
         .replace("@@LEAF_CACHE_PROOF@@", (HERE / "LeafCacheExample.lean.in").read_text(encoding="utf8"))
@@ -142,6 +144,7 @@ def fixture(output):
     return (
         src.replace("@@DECLS@@", "[" + ",".join(physical_decls["names"]) + "]")
         .replace("@@LEAF_DECLS@@", "[" + ",".join(physical_decls["leafcache"]) + "]")
+        .replace("@@BINDER_DECLS@@", "[" + ",".join(physical_decls["binders"]) + "]")
         .replace("@@EXPOSURE_DECLS@@", "[" + ",".join(physical_decls["exposure"]) + "]")
         .replace("@@SORT_LEVEL@@", str(level))
     )
@@ -404,8 +407,12 @@ def check(lean, compiler, out, modules):
     check_module(run, "RuntimePiComparison", {ns + "Root." + name: usual for name in (
         "pi_receipt_converts", "checked_pi_receipt", "authorized_pi_receipt",
     )}, CACHE)
+    binder = check_module(run, "PhysicalBinderWrites", {ns + "PhysicalBinderWrites." + name: usual
+        for name in ("pi_write", "lambda_write", "recorded", "cached_result")}, CACHE)
+    reject_in_theorem(run, binder, "WrongPiLevel", ".sort (max i j)", ".sort i", "pi_write")
+    reject_in_theorem(run, binder, "WrongLambdaChild", "(.pi ids[a.val] y)", "(.pi ids[a.val] b)", "lambda_write")
     public_entries.check(run, compiler, CACHE, mir)
-    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs"))
+    output = run_public(compiler, out, "ordinary_cases.rs", ("ordinary_row.rs", "pi_comparison.rs", "binder_writes.rs"))
     if "nested Pi comparison: conversion and certificate accepted the beta codomain; refused the other binder and domain" not in output.splitlines():
         raise RuntimeError(output)
     example = fixture(output)

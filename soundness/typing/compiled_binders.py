@@ -238,8 +238,25 @@ def check(mir, typing, term, schedule):
         )
     else:
         raise ValueError("lambda delivered its domain as the body type")
+    read_sort = only(
+        (line for pc in schedule.g.normal for line in schedule.g.blocks[pc]
+         if " = inferred_sort(" in line
+         and schedule.field(places(line.split(" = ", 1)[1])[2]) == "FormationCodomain.1"),
+        "codomain sort callback",
+    )
+    query, inferred = places(read_sort.split(" = ", 1)[1])[2:4]
+    # Hand the callback the original codomain in place of its synthesized type.
+    wrong = re.sub(rf"(?:move|copy) {inferred}\b", f"copy {query}", read_sort)
+    require(read_sort != wrong, "missing inferred codomain operand")
+    try:
+        compiled_results(Schedule(Graph(body.replace(read_sort, wrong)), typing, term), typing, term)
+    except ValueError as error:
+        require("Pi did not deliver" in str(error), "wrong codomain callback mutation failure")
+    else:
+        raise ValueError("Pi normalized the codomain term in place of its inferred type")
     return {
         "normalized_literal_sort": head,
         "returns": ["Pi", "Lambda"],
         "control": "repeat lambda domain",
+        "sort_control": "normalize codomain term instead of its inferred type",
     }

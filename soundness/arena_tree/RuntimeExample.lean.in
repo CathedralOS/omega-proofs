@@ -1,5 +1,6 @@
 import RuntimeGrantPaths
 import RuntimeSortCallback
+import PhysicalBinderWrites
 import BetaReadback
 import VariableWrites
 import RuntimePrefix
@@ -210,5 +211,7 @@ example : refusesDecl ⟨false,0,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,1,@@PARENT@@,none⟩ := by decide
 example : refusesDecl ⟨true,0,@@PARENT@@,some @@STALE@@⟩ := by decide
 @@SORT_PROOF@@
+@@BINDER_PROOF@@
+
 @@PI_PROOF@@
 end Omega.Strengthening.Runtime.Example

@@ -1,0 +1,78 @@
+section
+open CacheScope.Session PhysicalBinderWrites
+
+private abbrev binderIds := binders.map Prod.fst
+private abbrev binderRead : Reader := fun k => binders.lookup k
+private def binderView : View binderIds := (reindex binderRead binderIds).get (by decide)
+private abbrev binderDeclarations : List DeclarationEntry := @@BINDER_DECLS@@
+private def binderRows := (projectDeclarations binderView binderDeclarations).get (by decide)
+private abbrev binderSig := signature (binderView.graph binderRows)
+private theorem binderLive : reindex binderRead binderIds = some binderView :=
+  (Option.some_get _).symm
+private theorem binderPacked : projectDeclarations binderView binderDeclarations = some binderRows :=
+  (Option.some_get _).symm
+
+private theorem addLocal {ctx : Locals} {A : Tm ctx.depth} {i : Fin binderIds.length}
+    (prior : readBindings (binderView.graph binderRows) hs = some ctx)
+    (term : Reads binderRead binderIds[i.val] (erase A)) :
+    readBindings (binderView.graph binderRows) (hs ++ [i]) = some ⟨_,.ext ctx.ctx A⟩ := by
+  rw [read_bindings_snoc, prior]
+  change (readTerm (binderView.graph binderRows) binderIds.length ctx.depth i).bind _ = _
+  rw [(physical_readback binderLive binderRows i A).mp term]
+  rfl
+private def binderIndex (h : Key) (ok : h ∈ binderIds) : Fin binderIds.length :=
+  ⟨binderIds.idxOf h,List.idxOf_lt_length_iff.mpr ok⟩
+private abbrev littleIndex := binderIndex @@BINDER_SMALL@@ (by decide)
+private abbrev binderOps : HeadMachine.Operations Unit :=
+  ⟨fun b s => (some b,s),fun _ _ _ => none,fun _ _ _ => none⟩
+private theorem binderPrimitive : HeadMachine.PrimitiveReads binderRead binderOps := by
+  constructor
+  · intro b s h last ok
+    exact (Option.some.inj (congrArg Prod.fst ok)).symm
+  · intro b x s h last ok
+    cases ok
+  · intro f x s h last ok
+    cases ok
+
+private def littleSort : SortReturn binderRead binderIds binderDeclarations @@BINDER_X@@ 1 :=
+  ⟨Unit,binderOps,binderPrimitive,2,(),@@BINDER_SMALL_HEAD@@,1,(),by decide,rfl⟩
+
+private def lambdaSort : SortReturn binderRead binderIds binderDeclarations @@BINDER_X@@ 1 :=
+  ⟨Unit,binderOps,binderPrimitive,1,(),@@BINDER_SMALL_HEAD@@,0,(),by decide,rfl⟩
+
+private def largeSort : SortReturn binderRead binderIds binderDeclarations @@BINDER_Y@@ 3 :=
+  ⟨Unit,binderOps,binderPrimitive,1,(),@@BINDER_LARGE_HEAD@@,0,(),by decide,rfl⟩
+
+private theorem littleTyped (ctx : Locals) : PhysicalTyping binderRead binderSig ctx @@BINDER_SMALL@@ @@BINDER_X@@ := by
+  apply named_result binderLive binderPacked
+    (i:=1) (entry:=binderDeclarations[1]) rfl (.const rfl) ctx
+  exact fun _ r => r
+
+private theorem largeTyped (ctx : Locals) : PhysicalTyping binderRead binderSig ctx @@BINDER_LARGE@@ @@BINDER_Y@@ := by
+  apply named_result binderLive binderPacked
+    (i:=3) (entry:=binderDeclarations[3]) rfl (.const rfl) ctx
+  exact fun _ r => r
+
+-- The Pi spends one contraction on each alias before computing the maximum.
+example : PhysicalTyping binderRead binderSig ⟨0,.empty⟩ @@BINDER_PI@@ @@BINDER_FORMATION@@ := by
+  exact pi_write binderLive binderPacked (hs:=[]) (a:=littleIndex)
+    (inside:=⟨1,.ext .empty (.const 1)⟩) rfl (addLocal (hs:=[]) rfl (.const rfl)) rfl (littleTyped _) littleSort
+    (largeTyped _) largeSort rfl
+
+private abbrev openCaller : Locals := ⟨2,.ext (.ext .empty (.univ 4)) (.var 0)⟩
+private abbrev openChild : Locals := ⟨3,.ext openCaller.ctx (.const 1)⟩
+
+-- The actual result Pi retains the lambda's annotation key and its inferred
+-- body type points past both newer binders to the caller's A.
+example : PhysicalTyping binderRead binderSig openCaller @@BINDER_LAMBDA@@ @@BINDER_LAMBDA_TYPE@@ := by
+  have body : PhysicalTyping binderRead binderSig openChild @@BINDER_BODY@@ @@BINDER_BODY_TYPE@@ :=
+    ⟨.var 1, .var 2,.var rfl,.var rfl,Synth.var 1⟩
+  let parentIndex := binderIndex @@BINDER_OUTER@@ (by decide)
+  let annotation := binderIndex @@BINDER_ANNOTATION@@ (by decide)
+  have first := addLocal (hs:=[]) (ctx:=⟨0,.empty⟩) (A:=.univ 4) (i:=parentIndex) rfl (.univ rfl)
+  have second := addLocal (A:=.var 0) (i:=annotation) first (.var rfl)
+  have third := addLocal (A:=.const 1) (i:=littleIndex) second (.const rfl)
+  exact lambda_write binderLive binderPacked
+    (hs:=[parentIndex,annotation])
+    (a:=littleIndex) (inside:=openChild) second third rfl (littleTyped _) lambdaSort body rfl
+end
