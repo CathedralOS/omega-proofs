@@ -38,7 +38,7 @@ fn emit(arena: &TermArena, h: TermHandle, seen: &mut Vec<TermHandle>) {
 fn declaration_case() {
     let mut arena = TermArena::new();
     let sort = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-    let [ty, value, alias] = [0, 1, 2].map(|declaration| {
+    let [ty, value, alias, goal_argument] = [0, 1, 2, 3].map(|declaration| {
         arena.insert(Term::Constant {
             declaration,
             levels: vec![],
@@ -48,14 +48,27 @@ fn declaration_case() {
         Declaration::assumption(0, sort),
         Declaration::assumption(0, ty),
         Declaration::definition(0, ty, value),
+        Declaration::assumption(0, ty),
+        Declaration::assumption(0, ty),
     ];
-    let certificate = MathematicalCertificate::with_signature(rows.clone(), vec![], alias, ty);
+    // This requested type reduces to ty. Its discarded argument names an
+    // assumption the witness cannot reach. Ordinal 4 is unused by either root.
+    let family = arena.insert(Term::Lambda {
+        domain: ty,
+        body: ty,
+    });
+    let goal = arena.insert(Term::Apply {
+        function: family,
+        argument: goal_argument,
+    });
+    let certificate = MathematicalCertificate::with_signature(rows.clone(), vec![], alias, goal);
     verify_mathematical_certificate(&mut arena, &certificate, &mut Budget::default()).unwrap();
     let grants = certificate_assumption_closure(&arena, &certificate);
-    assert_eq!(grants, [0, 1].into_iter().collect());
     println!("physical case names");
+    let ordinals: Vec<_> = grants.iter().map(u32::to_string).collect();
+    println!("physical grants {}", ordinals.join(" "));
     let mut seen = Vec::new();
-    for h in [sort, ty, value, alias] {
+    for h in [sort, ty, value, alias, goal] {
         emit(&arena, h, &mut seen);
     }
     for d in &rows {
@@ -67,10 +80,10 @@ fn declaration_case() {
             key(d.ty)
         );
     }
-    println!("physical roots {} {}", key(alias), key(ty));
+    println!("physical roots {} {}", key(alias), key(goal));
     let mut wrong = rows;
     wrong[2].body = Some(ty);
-    let changed = MathematicalCertificate::with_signature(wrong, vec![], alias, ty);
+    let changed = MathematicalCertificate::with_signature(wrong, vec![], alias, goal);
     assert!(verify_mathematical_certificate(&mut arena, &changed, &mut Budget::default()).is_err());
 }
 

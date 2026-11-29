@@ -24,6 +24,7 @@ CASES = {
 
 def fixture(output):
     physical_decls = []
+    grants = None
     rows = {}
     roots = {}
     current = None
@@ -52,6 +53,8 @@ def fixture(output):
 
         if tag == "roots" and len(args) == 2 * len(CASES[current]):
             roots[current] = [key(args[i : i + 2]) for i in range(0, len(args), 2)]
+        elif tag == "grants" and current == "names" and grants is None:
+            grants = numbers(args)
         elif tag == "declaration" and current == "names":
             kind, arity = numbers(args[:2])
             if kind not in (0, 1):
@@ -75,6 +78,8 @@ def fixture(output):
             raise ValueError(line)
     if roots.keys() != CASES.keys() or any(not values for values in rows.values()):
         raise ValueError("Missing physical arena case or root")
+    if grants is None:
+        raise ValueError("Missing compiled assumption report")
     declarations = [
         f"private def {name} : Rows := [{','.join(values)}]"
         for name, values in rows.items()
@@ -83,6 +88,7 @@ def fixture(output):
         (HERE / "RuntimeExample.lean.in")
         .read_text(encoding="utf8")
         .replace("@@ROWS@@", "\n".join(declarations))
+        .replace("@@GRANTS@@", str(grants))
     )
     for name, labels in CASES.items():
         for label, value in zip(labels, roots[name], strict=True):
