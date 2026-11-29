@@ -445,6 +445,10 @@ REPORTS = {
         "DependentRules.",
         "pi_formation +instantiate +regularity +Related.identity +Related.extend +Related.pi_instances",
     ),
+    "UniverseSeparation": (
+        "UniverseSeparation.",
+        "sort_origin_iff *cross_kind_iff_cut collapse_inhabitants +collapse_generic +generic_iff_all +generic_collapses_lower raw_substitution_collapses",
+    ),
     "NeutralConversion": ("NeutralConversion.", "*spine_sound *public_sound"),
     "RecursiveDecision": (
         "RecursiveDecision.",
