@@ -1,0 +1,105 @@
+verus! {
+@@ATOM_RULES@@
+spec fn atom_label(l:Label)->Option<Atom> {
+    match l {
+        Label::Two=>Some(Atom::Two),Label::Empty=>Some(Atom::Empty),
+        Label::Zero=>Some(Atom::TwoZero),Label::One=>Some(Atom::TwoOne),
+        Label::Universe(Sort::Type(Level::Constant(n)))=>Some(Atom::Universe(false,n)),
+        Label::Universe(Sort::Strict(Level::Constant(n)))=>Some(Atom::Universe(true,n)),
+        _=>None,
+    }
+}
+spec fn atom_of(v:Option<Tree>)->Option<Atom> {
+    match v {
+        Some(Tree::Node{label,children,binders}) if children.len()==0 && binders.len()==0=>atom_label(label),
+        _=>None,
+    }
+}
+fn row_atom(r:&Term)->(x:Option<Atom>)
+    ensures x==atom_label(label(r)),x.is_some() ==> edges(r).len()==0 && !(*r is Dummy),
+{
+    proof {reveal(edges);}
+    match r {
+        Term::Two=>Some(Atom::Two),Term::Empty=>Some(Atom::Empty),
+        Term::TwoZero=>Some(Atom::TwoZero),Term::TwoOne=>Some(Atom::TwoOne),
+        Term::Sort(Sort::Type(Level::Constant(n)))=>Some(Atom::Universe(false,*n)),
+        Term::Sort(Sort::Strict(Level::Constant(n)))=>Some(Atom::Universe(true,*n)),
+        _=>None,
+    }
+}
+fn observe(a:&TermArena,h:H)->(x:Option<Atom>)
+    ensures x==atom_of(tree_at(&a.terms,h)),
+{
+    let handle=unpack(h);
+    let Some(r)=a.try_node(handle) else {
+        proof {if known(&a.terms,handle) {known_is_live(&a.terms,handle);}}
+        return None;
+    };
+    let x=row_atom(r);
+    proof {
+        if x.is_some() {inserted_tree(&a.terms,&a.terms,*r,handle);}
+        if known(&a.terms,handle) {
+            root_equation(&a.terms,handle);
+            if x.is_some() {assert(associated(&a.terms,edges(r)).len()==0);}
+        }
+    }
+    x
+}
+
+uninterp spec fn other_derives(sig:Seq<DeclView>,arity:u32,ctx:Seq<Option<Tree>>,t:Option<Tree>,ty:Option<Tree>)->bool;
+spec fn derives(sig:Seq<DeclView>,arity:u32,ctx:Seq<Option<Tree>>,t:Option<Tree>,ty:Option<Tree>)->bool {
+    match (atom_of(t),atom_of(ty)) {
+        (Some(x),Some(y)) if ctx.len()==0=>proves_atom(x,y),
+        _=>other_derives(sig,arity,ctx,t,ty),
+    }
+}
+
+@@REST@@
+
+@@DRIVER@@ {
+    if c.bindings.is_empty() {
+      if let Operation::Check{term,expected}=op {
+        if let (Some(x),Some(y))=(observe(arena,term),observe(arena,expected)) {
+            let origin=Ghost(arena.terms);
+            atomic_driver::certificate_check(arena,origin,term,x,expected,y)?;
+            return Ok(JudgmentValue::Checked);
+        }
+      }
+    }
+    drive_other(arena,c,op,budget,cache)
+}
+
+// The chosen certificate belongs to the caller. The witness comes from the
+// received bytes. Closed atomic derivations have no declaration premises.
+fn verify_atomic_request(actual:&ProofTerm,source:&str,chosen:&DecodedCertificate,
+    grants:&BTreeSet<u32>,budget:&mut Budget,summaries:&[(Option<u32>,Option<bool>)])
+    ->(r:Result<(),MathematicalProofActualError>)
+    requires btree_set_wf(grants),obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),u32::MAX<usize::MAX,
+    ensures r.is_ok() ==> match *actual {
+        ProofTerm::Other=>false,
+        ProofTerm::Mathematical{certificate,..}=> match structural_read(certificate@) {
+            None=>false,Some(j)=>{
+                let wanted=carrier(judgment(chosen.arena,chosen.certificate));
+                &&& carrier(j)==wanted
+                &&& match (atom_of(j.term),atom_of(wanted.expected)) {
+                    (Some(t),Some(ty))=>proves_atom(t,ty) && ty!=Atom::Empty,
+                    _=>true,
+                }
+            }
+        }
+    },
+{
+    verify_for_certificate(actual,source,&chosen.arena,&chosen.certificate,grants,budget,summaries)?;
+    proof {
+        if let ProofTerm::Mathematical{certificate,..}=actual {
+            let j=structural_read(certificate@).unwrap();
+            let wanted=carrier(judgment(chosen.arena,chosen.certificate));
+            if let (Some(t),Some(ty))=(atom_of(j.term),atom_of(wanted.expected)) {
+                assert(proves_atom(t,ty));
+                match t {Atom::Two|Atom::Empty|Atom::TwoZero|Atom::TwoOne|Atom::Universe(_,_)=>{}}
+            }
+        }
+    }
+    Ok(())
+}
+}

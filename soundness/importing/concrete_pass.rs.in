@@ -6,10 +6,6 @@ fn clone_for_entry(row:&Term)->(r:Term)
     ensures label(&r)==label(row),edges(&r)==edges(row),
 {unimplemented!()}
 
-spec fn room(a:&Arena,steps:int)->bool {
-    a.items.len()+steps<=u32::MAX && a.active_count+steps<=usize::MAX &&
-    a.rewrite_revision+steps<=u64::MAX
-}
 spec fn translated(start:&Arena,now:&Arena,h:Handle,target:Handle)->bool {
     known(start,h) && known(now,target) && witness(start,h).0==witness(now,target).0
 }
@@ -69,11 +65,11 @@ proof fn order_fits(a:&TermArena,v:Seq<H>,n:int)
 
 // The source chooses a complete child slice before it queries the syntax table.
 // The earlier traversal fixes the input arena and the order throughout this pass.
-fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Option<u32>,Option<bool>)])->(table:Vec<Handle>)
-    requires u32::MAX<usize::MAX, old(a).terms.valid_metadata(),room(&old(a).terms,order.len() as int),
+fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Option<u32>,Option<bool>)])->(result:Result<Vec<Handle>,()>)
+    requires allocation_ready(&old(a).terms),
         ordered(old(a),order@,slots as int),without_dummy(old(a),order@),
         obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
-    ensures table.len()==slots,final(a).terms.keeps(&old(a).terms),
+    ensures result matches Ok(table) ==> allocation_ready(&final(a).terms) && table.len()==slots && final(a).terms.keeps(&old(a).terms) &&
         prefix_ok(&old(a).terms,&final(a).terms,order@,order.len() as int,table@),
 {
     broadcast use group_hash_axioms;
@@ -85,7 +81,7 @@ fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Op
     for pos in iter: 0..order.len()
         invariant u32::MAX<usize::MAX,canonical.len()==slots,ordered(&start,order@,slots as int),
             forall|i:int| 0<=i<order.len() ==> known(&start.terms,physical(#[trigger] order@[i])),
-            a.terms.keeps(&start.terms),a.terms.valid_metadata(),room(&a.terms,order.len()-iter.index()),
+            a.terms.keeps(&start.terms),allocation_ready(&a.terms),
             obeys_key_model::<Term>(),vstd::laws_eq::obeys_deep_eq::<Term>(),
             hash_map_inv(&syntax),table_ok(&a.terms,syntax.deep_view()),
             prefix_ok(&start.terms,&a.terms,order@,iter.index() as int,canonical@),
@@ -130,7 +126,7 @@ fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Op
         let key=if changed {row.rebuilt(children)} else {clone_for_entry(row)};
         assert(prepared(&key,row,children@));
         let (bound,flag)=summaries.get(pos).copied().unwrap_or((None,None));
-        let h=intern_row(a,&mut syntax,key,original,children,bound,flag);
+        let h=intern_row(a,&mut syntax,key,original,children,bound,flag)?;
         proof {
             keeps_transitive(&start.terms,&before,&a.terms);
             keep_prefix(&start.terms,&before,&a.terms,order@,pos as int,canonical@);
@@ -141,6 +137,6 @@ fn concrete_canonicalize(a:&mut TermArena,order:&[H],slots:usize,summaries:&[(Op
             if i<pos {assert(order@[i].0!=order@[pos as int].0);}
         }
     }
-    canonical
+    Ok(canonical)
 }
 }

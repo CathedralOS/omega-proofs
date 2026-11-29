@@ -1,5 +1,6 @@
 use mathematical_kernel::{
-    Budget, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+    Budget, Context, CoreError, Declaration, Level, MathematicalCertificate, Sort, Term, TermArena,
+    check_type,
 };
 use semantic_vocabulary::ProofTerm;
 use std::collections::BTreeSet;
@@ -105,6 +106,26 @@ fn check_declaration_formation() {
 }
 
 fn main() {
+    // The two queries have identical syntax. Repeating one physical handle
+    // lets the second inference reuse the type already allocated for it.
+    let allocations = |same_handle| {
+        let mut arena = TermArena::new();
+        let left = arena.insert(Term::Two);
+        let separate = arena.insert(Term::Two);
+        let right = if same_handle { left } else { separate };
+        let before = arena.len();
+        let result = check_type(
+            &mut arena,
+            &Context::empty(),
+            left,
+            right,
+            &mut Budget::default(),
+        );
+        assert!(matches!(result, Err(CoreError::TypeMismatch { .. })));
+        arena.len() - before
+    };
+    assert_eq!(allocations(true) + 1, allocations(false));
+    println!("Reusing the Boolean type handle saved one inferred row and preserved the refusal");
     check_declaration_formation();
     let mut atoms = vec![Atom::Bool, Atom::Zero, Atom::One, Atom::Empty];
     for n in [0, 1, 2, u32::MAX - 2, u32::MAX - 1, u32::MAX] {

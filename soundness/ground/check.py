@@ -109,15 +109,36 @@ def program(compiler, raw):
                 }
                 let context = FormationContext::with_level_arity(declaration.level_arity)""",
     )
-    a = base.index("#[verifier::external_body]\nfn infer_sort(")
-    b = base.index("proof fn extend_formed", a)
+    marker = "#[verifier::external_body]\nfn drive_in_context("
+    a = base.index(marker)
+    end = base.index("{ unimplemented!() }", a)
+    contract = base[a:end]
+    inference = change(contract, "fn drive_in_context(", "fn drive_inference(")
+    inference = change(
+        inference, "requires formed_signature", "requires op is Infer,formed_signature"
+    )
+    driver = (
+        contract.removeprefix("#[verifier::external_body]\n")
+        + """{
+        match op {
+            Operation::Infer(t)=>drive_inference(_arena,c,Operation::Infer(t),_budget,cache),
+            Operation::Check{term,expected}=>{
+                check_type(_arena,c,term,expected,_budget)?;
+                Ok(JudgmentValue::Checked)
+            },
+        }
+    }"""
+    )
     return (
         base[:a]
         + (HERE / "formation.rs.in").read_text(encoding="utf-8")
         + "\n"
         + projected(raw)
         + "\n"
-        + base[b:]
+        + inference
+        + "{ unimplemented!() }\n"
+        + driver
+        + base[end + len("{ unimplemented!() }") :]
         + "\n"
         + (HERE / "received.rs.in").read_text(encoding="utf-8")
     )
@@ -170,6 +191,7 @@ def check(verus, compiler, out):
         verify_case(verus, out, name, change(base, original, replacement), diagnostic)
     result = run_example(compiler, out, "ground_atoms")
     if not {
+        "Reusing the Boolean type handle saved one inferred row and preserved the refusal",
         "256 matching keys, 256 retargeted refusals, 8 accepted valid judgments",
         "4 ordinary declarations checked with the same final theorem",
     } <= set(result.splitlines()):

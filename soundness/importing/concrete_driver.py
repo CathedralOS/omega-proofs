@@ -28,7 +28,7 @@ def driver(compiler):
     context = replace_once(
         context,
         "        ensures result.is_ok()",
-        """            good(&old(arena).terms,bindings@),known(&old(arena).terms,physical(term)),known(&old(arena).terms,physical(expected)),
+        """            allocation_ready(&old(arena).terms),good(&old(arena).terms,bindings@),known(&old(arena).terms,physical(term)),known(&old(arena).terms,physical(expected)),
         ensures result.is_ok()""",
     )
     context = replace_once(
@@ -39,7 +39,7 @@ def driver(compiler):
     context = replace_once(
         context,
         "            context.sig@ == sig,",
-        "            arena.terms.keeps(&start),\n            context.sig@ == sig,",
+        "            arena.terms.keeps(&start),allocation_ready(&arena.terms),\n            context.sig@ == sig,",
     )
     context = replace_once(
         context,

@@ -1,4 +1,20 @@
 verus! {
+spec fn allocation_ready(a:&Arena)->bool {
+    u32::MAX<usize::MAX && a.valid_metadata() && a.items.len()<=u32::MAX
+}
+
+// Arena::insert checks the active count, the next slot on append, and
+// the revision counter on reuse. A panic has no successful receiver verdict.
+fn can_insert(a:&Arena)->(ok:bool)
+    ensures ok==(a.active_count<usize::MAX && (if a.metadata.free_indices.len()==0 {
+        a.items.len()<u32::MAX
+    } else {a.rewrite_revision<u64::MAX})),
+{
+    a.active_count<usize::MAX && if a.metadata.free_indices.is_empty() {
+        a.items.len()<u32::MAX as usize
+    } else {a.rewrite_revision<u64::MAX}
+}
+
 impl Term {
     fn rebuilt(&self, children:&[Handle])->(r:Term)
         requires children.len()>0, children.len()==edges(self).len(),
@@ -27,18 +43,19 @@ spec fn entry_matches(a:&Arena,h:Handle,original:&Term,children:Seq<Handle>)->bo
 
 impl TermArena {
     fn share_row(&mut self, original:Handle, children:&[Handle], hit:Option<Handle>,
-                 required:Option<u32>,flag:Option<bool>)->(h:Handle)
-        requires old(self).terms.valid_metadata(),old(self).terms.active_count<usize::MAX,
-            old(self).terms.items.len()+2<=usize::MAX,
-            old(self).terms.metadata.free_indices.len()==0 ==> old(self).terms.items.len()<u32::MAX,
-            old(self).terms.metadata.free_indices.len()>0 ==> old(self).terms.rewrite_revision<u64::MAX,
+                 required:Option<u32>,flag:Option<bool>)->(res:Result<Handle,()>)
+        requires allocation_ready(&old(self).terms),
             known(&old(self).terms,original),
             replacements(&old(self).terms,&read(&old(self).terms,original).unwrap(),children@),
             hit matches Some(h) ==> entry_matches(&old(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
-        ensures final(self).terms.valid_metadata(),final(self).terms.grew_by_at_most_one(&old(self).terms),final(self).terms.keeps(&old(self).terms),known(&final(self).terms,h),
-            hit matches Some(v) ==> h==v,
-            entry_matches(&final(self).terms,h,&read(&old(self).terms,original).unwrap(),children@),
-            witness(&final(self).terms,h).0==witness(&old(self).terms,original).0,
+        ensures allocation_ready(&final(self).terms),final(self).terms.keeps(&old(self).terms),
+            hit.is_some() ==> res.is_ok(),
+            res matches Ok(h) ==> {
+              &&& known(&final(self).terms,h)
+              &&& (hit matches Some(v) ==> h==v)
+              &&& entry_matches(&final(self).terms,h,&read(&old(self).terms,original).unwrap(),children@)
+              &&& witness(&final(self).terms,h).0==witness(&old(self).terms,original).0
+            },
             forall|k:Handle| #[trigger] known(&old(self).terms,k) ==> known(&final(self).terms,k) &&
                 witness(&final(self).terms,k).0==witness(&old(self).terms,k).0,
     {
@@ -64,9 +81,10 @@ impl TermArena {
                 assert(associated(&a,edges(&found)) =~= associated(&a,edges(row)));
                 assert(edges(&found).map_values(|e:Edge|e.1) =~= edges(row).map_values(|e:Edge|e.1));
             }
-            return stored;
+            return Ok(stored);
         }
-        if !changed {return original;}
+        if !changed {return Ok(original);}
+        if !can_insert(&self.terms) {return Err(());}
         assert(children.len()>0);
         let rebuilt=row.rebuilt(children);
         proof {
@@ -81,7 +99,7 @@ impl TermArena {
             assert(associated(&a,edges(&rebuilt)) =~= associated(&a,edges(row)));
             assert(edges(&rebuilt).map_values(|e:Edge|e.1) =~= edges(row).map_values(|e:Edge|e.1));
         }
-        self.represented_insert(rebuilt,required,flag)
+        Ok(self.represented_insert(rebuilt,required,flag))
     }
 }
 }

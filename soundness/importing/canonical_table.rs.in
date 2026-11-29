@@ -42,20 +42,18 @@ spec fn prepared(key:&Term,row:&Term,children:Seq<Handle>)->bool {
 // Entry is projected into lookup followed by insertion on a miss. At every return
 // each key in the table still names a concrete row with that exact key.
 fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,children:&[Handle],
-              required:Option<u32>,flag:Option<bool>)->(h:Handle)
-    requires old(a).terms.valid_metadata(),old(a).terms.active_count<usize::MAX,
-        old(a).terms.items.len()+2<=usize::MAX,
-        old(a).terms.metadata.free_indices.len()==0 ==> old(a).terms.items.len()<u32::MAX,
-        old(a).terms.metadata.free_indices.len()>0 ==> old(a).terms.rewrite_revision<u64::MAX,
+              required:Option<u32>,flag:Option<bool>)->(res:Result<Handle,()>)
+    requires allocation_ready(&old(a).terms),
         known(&old(a).terms,original),
         replacements(&old(a).terms,&read(&old(a).terms,original).unwrap(),children@),
         prepared(&key,&read(&old(a).terms,original).unwrap(),children@),
         hash_map_inv(old(table)), obeys_key_model::<Term>(), vstd::laws_eq::obeys_deep_eq::<Term>(),
         table_ok(&old(a).terms,old(table).deep_view()),
-    ensures final(a).terms.valid_metadata(),final(a).terms.grew_by_at_most_one(&old(a).terms),final(a).terms.keeps(&old(a).terms),
-        known(&final(a).terms,h),witness(&final(a).terms,h).0==witness(&old(a).terms,original).0,
-        hash_map_inv(final(table)),table_ok(&final(a).terms,final(table).deep_view()),
-        final(table).deep_view().contains_key(key.deep_view()),final(table).deep_view()[key.deep_view()]==h,
+    ensures allocation_ready(&final(a).terms),final(a).terms.keeps(&old(a).terms),res matches Ok(h) ==> {
+        &&& known(&final(a).terms,h) && witness(&final(a).terms,h).0==witness(&old(a).terms,original).0
+        &&& hash_map_inv(final(table)) && table_ok(&final(a).terms,final(table).deep_view())
+        &&& final(table).deep_view().contains_key(key.deep_view()) && final(table).deep_view()[key.deep_view()]==h
+    },
 {
     broadcast use group_hash_axioms;
     let ghost before=a.terms;
@@ -68,7 +66,7 @@ fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,childre
             assert(edges(&found)==edges(&key));
         }
     }
-    let h=a.share_row(original,children,hit,required,flag);
+    let h=a.share_row(original,children,hit,required,flag)?;
     proof {
         assert forall|k:Key| entries.contains_key(k) implies {
             let v=#[trigger] entries[k]; let r=read(&a.terms,v).unwrap();
@@ -81,6 +79,6 @@ fn intern_row(a:&mut TermArena,table:&mut Table,key:Term,original:Handle,childre
         assert(edges(&r) =~= edges(&key));
     }
     if hit.is_none() {table.insert(key,h);}
-    h
+    Ok(h)
 }
 }

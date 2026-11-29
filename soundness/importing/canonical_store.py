@@ -38,6 +38,12 @@ def check_store(verus, compiler, source, out):
 
     for name, before, after, diagnostic in (
         (
+            "allocate_past_checked_limit",
+            "if !can_insert(&self.terms) {return Err(());}",
+            "",
+            "precondition not satisfied",
+        ),
+        (
             "cache_original",
             "table.insert(key,h);",
             "table.insert(key,original);",
@@ -45,8 +51,8 @@ def check_store(verus, compiler, source, out):
         ),
         (
             "return_original_on_hit",
-            "return stored;",
-            "return original;",
+            "return Ok(stored);",
+            "return Ok(original);",
             "postcondition not satisfied",
         ),
         (

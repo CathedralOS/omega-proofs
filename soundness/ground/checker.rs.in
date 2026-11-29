@@ -7,8 +7,8 @@ fn classify(h:H)->(r:Option<Atom>)
 #[verifier::external_body]
 fn other_check(c:&Context,t:H,ty:H)->(r:Result<(),()>)
     requires !ground(dest(t)) || !ground(dest(ty)),formed_signature(c.sig@),
-        formed_context(c.sig@,c.level_arity,c.bindings@),
-    ensures r.is_ok() ==> other_derivation(c.sig@,c.level_arity,c.bindings@,dest(t),dest(ty)),
+        formed_context(c.sig@,c.level_arity,meanings(c.bindings@)),
+    ensures r.is_ok() ==> other_derivation(c.sig@,c.level_arity,meanings(c.bindings@),dest(t),dest(ty)),
 {unimplemented!()}
 
 fn infer_atom(x:Atom)->(r:Result<Atom,()>) ensures r matches Ok(a) ==> proves_atom(x,a),
@@ -38,8 +38,8 @@ fn compare_atoms(left:Atom,right:Atom,shared:Atom)->(r:Result<bool,()>)
     })
 }
 fn check_type(_arena:&TermArena,c:&Context,t:H,ty:H,_budget:&mut Budget)->(r:Result<(),CoreError>)
-    requires formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,c.bindings@),
-    ensures r.is_ok() ==> derives(c.sig@,c.level_arity,c.bindings@,meaning(t),meaning(ty)),
+    requires formed_signature(c.sig@),formed_context(c.sig@,c.level_arity,meanings(c.bindings@)),
+    ensures r.is_ok() ==> derives(c.sig@,c.level_arity,meanings(c.bindings@),meaning(t),meaning(ty)),
 {
     let a=classify(t);
     let b=classify(ty);

@@ -26,13 +26,23 @@ def concrete_pass(source):
     )
 
 
-def check_pass(verus, compiler, sources, stored, out):
+def concrete_program(compiler, sources, stored):
     raw = sources["certificate.rs"]
     signature = sources["signature.rs"]
     passes = "\n".join((stored, arena_order_fragment(raw), concrete_pass(raw)))
     cert = concrete_certificate(raw, signature)
-    module = "\n".join((passes, cert, driver(compiler), receiver(compiler)))
+    return "\n".join((passes, cert, driver(compiler), receiver(compiler)))
+
+
+def check_pass(verus, compiler, sources, stored, out):
+    from soundness.ground.driver import check as check_atomic_driver
+
+    raw = sources["certificate.rs"]
+    signature = sources["signature.rs"]
+    cert = concrete_certificate(raw, signature)
+    module = concrete_program(compiler, sources, stored)
     verify_case(verus, out, "concrete_receiver", module)
+    check_atomic_driver(verus, compiler, out / "atomic", module)
 
     # Change the Rust operands before projecting them into the concrete pass.
     for name, old, new, before, after, reason in (
@@ -59,6 +69,12 @@ def check_pass(verus, compiler, sources, stored, out):
         )
 
     for name, old, new, reason in (
+        (
+            "skip_canonical_byte_comparison",
+            "diff_key(&encode_mathematical_certificate(&value.arena,&value.certificate)?,bytes.as_slice())",
+            "diff_key(bytes,bytes.as_slice())",
+            "postcondition not satisfied",
+        ),
         (
             "publish_child_as_parent",
             "canonical[original.arena_index() as usize]=h;",

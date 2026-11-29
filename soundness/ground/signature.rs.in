@@ -1,7 +1,9 @@
 fn checking_context(c:&FormationContext)->(r:Context)
-    ensures r.sig@==signature_meanings(c.sig.entries@),r.level_arity==c.arity,r.bindings@==seq![],
+    ensures r.sig@==signature_meanings(c.sig.entries@),r.level_arity==c.arity,r.bindings@==seq![],meanings(r.bindings@)==seq![],
 {
-    Context::with_level_arity(c.arity).with_signature(Signature{declarations:Ghost(signature_meanings(c.sig.entries@))})
+    let context=Context::with_level_arity(c.arity).with_signature(Signature{declarations:Ghost(signature_meanings(c.sig.entries@))});
+    assert(meanings(context.bindings@) =~= seq![]);
+    context
 }
 fn formation_infer_sort(a:&TermArena,c:&FormationContext,ty:H,b:&mut Budget)->(r:Result<(),FormationError>)
     requires formed_signature(signature_meanings(c.sig.entries@)),

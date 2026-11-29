@@ -1,6 +1,6 @@
 verus! {
 spec fn ready(a:&TermArena,c:&Certificate)->bool {
-    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && room(&a.terms,a.terms.items.len() as int)
+    a.terms.valid_metadata() && fields_in(c,syntax_set(&a.terms)) && a.terms.items.len()<=u32::MAX
 }
 
 // The receiver computes grants after kernel checking using its original certificate.
