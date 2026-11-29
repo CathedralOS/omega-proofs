@@ -1,0 +1,169 @@
+import ArenaAllocationLog
+import InferredHandles
+
+namespace Omega.Strengthening.Runtime.ScopedStore
+open Omega.DriverFlow.Handles
+
+abbrev Cells := List (Option (Nat × Key))
+
+-- Vec::resize extends to the requested length and fills every added cell with None.
+private def grow (v : Cells) (slot : Nat) : Cells :=
+  if slot ≥ v.length then v ++ List.replicate (slot+1-v.length) none else v
+
+private theorem grow_contains (v : Cells) (i : Nat) : i < (grow v i).length := by
+  unfold grow
+  split <;> simp_all <;> omega
+
+private theorem grow_cells (v : Cells) (i j : Nat) : ((grow v i)[j]?).join = (v[j]?).join := by
+  unfold grow
+  split
+  · by_cases inOld : j < v.length
+    · simp [List.getElem?_append,inOld]
+    · simp [List.getElem?_append,inOld,List.getElem?_replicate]
+      split <;> rfl
+  · rfl
+
+structure Store where
+  zero : Cells
+  other : Table Key
+
+def scopeFor (bound : Option Nat) (localScope : Nat) : Nat :=
+  if bound = some @@CLOSED@@ then @@BASE@@ else localScope
+
+def get (m : Store) (scope : Nat) (h : Key) : Option Key :=
+  if scope = @@READ_SCOPE@@ then do
+    let (generation,ty) ← (m.zero[h.slot]?).join
+    if generation = h.generation then some ty else none
+  else m.other (scope,h)
+
+def insert (m : Store) (scope : Nat) (h ty : Key) : Store :=
+  if scope = @@WRITE_SCOPE@@ then
+    {m with zero := (grow m.zero h.slot).set h.slot (some (h.generation,ty))}
+  else {m with other := put m.other (scope,h) ty}
+
+private theorem read_written (m : Store) (k h ty : Key) :
+    get (insert m 0 k ty) 0 h =
+      if k.slot = h.slot then (if k.generation = h.generation then some ty else none)
+      else get m 0 h := by
+  by_cases same : k.slot = h.slot
+  · simp [get,insert,same,List.getElem?_set_self (grow_contains m.zero h.slot)]
+  · simp [get,insert,same,List.getElem?_set_ne same,grow_cells]
+
+-- A drive only queries live handles. Generation uniqueness among those handles
+-- is enough even when a dead generation remains in the vector or the logical map.
+def Agrees (live : Key → Prop) (m : Store) (t : Table Key) :=
+  ∀ scope h, live h → get m scope h = t (scope,h)
+
+theorem insert_agrees {live : Key → Prop} {m : Store} {t : Table Key}
+    (unique : ∀ {a b}, live a → live b → a.slot = b.slot → a = b)
+    (agree : Agrees live m t) {k : Key} (alive : live k) (scope : Nat) (ty : Key) :
+    Agrees live (insert m scope k ty) (put t (scope,k) ty) := by
+  intro s h active
+  by_cases writeZero : scope = 0 <;> by_cases readZero : s = 0
+  · subst scope; subst s
+    rw [read_written]
+    by_cases same : k.slot = h.slot
+    · have eq := unique alive active same
+      subst h
+      simp [put]
+    · have ne : k ≠ h := fun eq => same (congrArg Key.slot eq)
+      simp [same,ne,put,agree _ _ active]
+  · subst scope
+    simpa [get,insert,readZero,Ne.symm readZero,put] using agree s h active
+  · subst s
+    simpa [get,insert,writeZero,put] using agree 0 h active
+  · simpa [get,insert,writeZero,readZero,put] using
+      (show (if (scope,k) = (s,h) then some ty else get m s h) =
+        (if (scope,k) = (s,h) then some ty else t (s,h)) by rw [agree _ _ active])
+
+theorem fold_agrees {live : Key → Prop} (unique : ∀ {a b}, live a → live b → a.slot = b.slot → a = b)
+    (ws : List (Nat × Key × Key)) (alive : ∀ w ∈ ws, live w.2.1)
+    {m : Store} {t : Table Key} (start : Agrees live m t) :
+    Agrees live (ws.foldl (fun st w => insert st w.1 w.2.1 w.2.2) m)
+      (ws.foldl (fun st w => put st (w.1,w.2.1) w.2.2) t) := by
+  induction ws generalizing m t with
+  | nil => exact start
+  | cons w ws ih =>
+    exact ih (fun x hx => alive x (.tail _ hx))
+      (insert_agrees unique start (alive w (.head _)) _ _)
+
+-- Every handle read from a single represented snapshot has a unique live
+-- generation at its slot. Imports have this property when their slots are distinct.
+private def Unique (r : Reader) : Prop :=
+  ∀ {k h a b}, r k = some a → r h = some b → k.slot = h.slot → k = h
+
+private theorem member {rows : List (Key × ArenaGrants.TermRow Key)}
+    (found : RecursiveInference.ArenaAllocationLog.readRows rows k = some r) :
+    k.slot ∈ rows.map (fun p => p.1.slot) := by
+  induction rows with
+  | nil => cases found
+  | cons entry tail ih =>
+    by_cases same : k = entry.1
+    · simp [same]
+    · exact List.mem_cons_of_mem _ (ih (by simpa [RecursiveInference.ArenaAllocationLog.readRows,same] using found))
+
+private theorem imported (rows : List (Key × ArenaGrants.TermRow Key))
+    (distinct : (rows.map (fun p => p.1.slot)).Nodup) : Unique (RecursiveInference.ArenaAllocationLog.readRows rows) := by
+  induction rows with
+  | nil => intro k h a b fk; cases fk
+  | cons pair rest ih =>
+    obtain ⟨key,row⟩ := pair
+    obtain ⟨free,tail⟩ := List.nodup_cons.mp distinct
+    intro k h a b fk fh same
+    by_cases left : k = key <;> by_cases right : h = key
+    · exact left.trans right.symm
+    · subst k
+      have hmem := member (by simpa [RecursiveInference.ArenaAllocationLog.readRows,right] using fh :
+        RecursiveInference.ArenaAllocationLog.readRows rest h = some b)
+      rw [← same] at hmem
+      exact False.elim (free hmem)
+    · subst h
+      have kmem := member (by simpa [RecursiveInference.ArenaAllocationLog.readRows,left] using fk :
+        RecursiveInference.ArenaAllocationLog.readRows rest k = some a)
+      rw [same] at kmem
+      exact False.elim (free kmem)
+    · exact ih tail (by simpa [RecursiveInference.ArenaAllocationLog.readRows,left] using fk)
+        (by simpa [RecursiveInference.ArenaAllocationLog.readRows,right] using fh) same
+
+private theorem pushed {p : RecursiveInference.ArenaSummary.Snapshot} (old : Unique p.read) :
+    Unique (RecursiveInference.ArenaSummary.insert limit p w).read := by
+  intro k h a b fk fh same
+  by_cases slot : h.slot = w.key.slot
+  · have ks := same.trans slot
+    by_cases kh : k = w.key <;> by_cases hh : h = w.key <;>
+      simp_all [RecursiveInference.ArenaSummary.insert]
+  · have ks : k.slot ≠ w.key.slot := same ▸ slot
+    exact old (by simpa [RecursiveInference.ArenaSummary.insert,ks] using fk)
+      (by simpa [RecursiveInference.ArenaSummary.insert,slot] using fh) same
+
+theorem snapshot_fold (log : RecursiveInference.ArenaAllocationLog.Log) (limit n : Nat)
+    (distinct : (log.imported.map (fun p => p.1.slot)).Nodup) (ws : List (Nat × Key × Key))
+    (alive : ∀ w ∈ ws, ((log.atHeap limit n).read w.2.1).isSome = true) :
+    Agrees (fun h => ((log.atHeap limit n).read h).isSome = true)
+      (ws.foldl (fun st w => insert st w.1 w.2.1 w.2.2) ⟨[],fun _ => none⟩)
+      (ws.foldl (fun st w => put st (w.1,w.2.1) w.2.2) (fun _ => none)) := by
+  have fold (items : List RecursiveInference.ArenaSummary.Insertion) (p : RecursiveInference.ArenaSummary.Snapshot)
+      (ok : Unique p.read) : Unique (items.foldl (RecursiveInference.ArenaSummary.insert limit) p).read := by
+    induction items generalizing p with
+    | nil => exact ok
+    | cons w _ ih => exact ih _ (pushed ok)
+  have u : Unique (log.atHeap limit n).read := fold _ _ (imported log.imported distinct)
+  apply fold_agrees (fun ha hb eq => u (Option.some_get ha).symm (Option.some_get hb).symm eq) _ alive
+  intro s h _
+  by_cases same : s = 0 <;> simp [get,same]
+
+theorem generation_overwrite :
+    let old : Key := ⟨7,2⟩
+    let newKey : Key := ⟨7,3⟩
+    let empty : Store := ⟨[],fun _ => none⟩
+    let m := insert (insert (insert empty 2 old old) 0 old old) 0 newKey newKey
+    scopeFor (some 1) 0 = 0 ∧ scopeFor none 0 = 0 ∧ scopeFor (some 0) 2 = 0 ∧
+    scopeFor (some 1) 2 = 2 ∧ get m 0 old = none ∧ get m 0 newKey = some newKey ∧
+    get m 2 old = some old ∧ get m 2 newKey = none ∧
+    put (put (fun _ => none) (0,old) old) (0,newKey) newKey (0,old) = some old := by decide
+
+#print axioms insert_agrees
+#print axioms fold_agrees
+#print axioms snapshot_fold
+#print axioms generation_overwrite
+end Omega.Strengthening.Runtime.ScopedStore

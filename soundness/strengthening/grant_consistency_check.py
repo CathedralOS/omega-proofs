@@ -136,6 +136,8 @@ def module_runner(lean, out, module_dirs):
             "AllocationExecution",
             "AllocationContract",
             "RecordedInsert",
+            "ScopedStore",
+            "ReflexiveConversion",
             "RecordedAllocation",
             "RecordedHistory",
             "OrdinaryAllocation",

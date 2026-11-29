@@ -4,6 +4,18 @@ Prove that when the shipped Rust receiver accepts, the submitted witness derives
 
 At the baseline, proof repository revision `d632d94` and Omega revision `0dedd5515`, the receiver assumed a successful typing call supplied a derivation. The first combined proof ran at Omega `402d8281`. Omega `2dc72e7b` includes later compiler scheduling and certificate-reuse changes. Its mathematical kernel, term wire codec and generational arena have the same sources as the first combined proof. [Receiver proof](importing/concrete_driver.rs.in) · [Requested-statement theorem](key_binding/binding.rs.in)
 
+## Compiler changes at cb249322
+
+Omega now stores inference results for scope zero in a slot-indexed vector. Its other scopes use a map keyed by scope and full handle. Lean proves that both representations return the same cached type for every readable handle across an insertion-only allocation history, provided each cache write names a readable subject. This includes open terms looked up in the initial context. For identical operand handles, the compiled conversion branch delivers true immediately. Lean proves the typing consequence using the caller’s operand typing and physical readback. The check covers the compiled branch up to resumption of the caller. [Cache and allocation history](inference_cache/ScopedStoreHistory.lean) · [Conversion proof](inference_cache/ReflexiveConversion.lean)
+
+On this compiler the named-lambda check made six cache lookups and returned from two same-handle comparisons. Its wrong-witness and wrong-type cases both produced the expected type mismatch. The certificate receiver accepted the authorized assumption and identified it as missing under an empty grant set. Reconstructing the complete new scheduler run from Rust remains open. The pinned replay below records the earlier compiler’s execution.
+
+Run the focused compiler comparison after building the pinned mathematical dependencies. Supply their output directories in the same order as for the runtime readback gate. The runner compiles fresh Rust MIR from the checkout passed to `--compiler`.
+
+```console
+python -B -m soundness.driver_flow.optimized_inference --lean /path/to/lean --compiler /path/to/Omega --out /path/to/results --modules /path/to/runtime /path/to/session /path/to/driver /path/to/other/proof/dependencies
+```
+
 ## Verified progress
 
 For variables, literal universes, monomorphic names, applications, lambdas and dependent function types, Lean follows a cache write back to the miss that opened it. The compiled scheduler supplies the original request, its binders and input table, the child’s returned handle, and the table immediately before insertion. From an empty table, the proof derives the history that justifies each subsequent write and hit. A physical execution of the matched child must still explain how its arena operations produced that handle. An unrestricted result requires deriving these executions from Rust on the same heap and showing that the arena rows they read stay live. [Matched calls](driver_flow/CallTrace.lean) · [Physical results](inference_cache/MatchedWrites.lean) · [Rust observations](arena_tree/CACHE_JOURNAL.md)
