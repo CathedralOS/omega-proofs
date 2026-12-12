@@ -15,6 +15,13 @@ At Omega revision `2dc72e7b`, the combined Verus proof for the single-certificat
 
 For the 16 empty-signature receipt formats pairing the Boolean type, its two values and the empty type, the proof also identifies the raw bytes that can pass. With any caller key, success requires the receipt for one of the two Boolean values at the Boolean type and the exact key for that type. For ordinary atomic declarations whose bodies are allowed to name earlier declarations, a proof of the empty type by a direct name must reach a specific bodyless empty-type assumption granted by the caller. [Wire theorem](key_binding/tiny_parse.rs.in) · [Definition-chain theorem](ground/definition_empty.rs.in)
 
+## Synchronization
+
+The [closed worker model](synchronization/README.md) proves preservation,
+progress and freedom from partial deadlock under arbitrary interleavings.
+The same check covers lock-order, signal and capacity rules and records
+the remaining compiler obligations. Run `python3 -B verify_soundness.py --synchronization`.
+
 ## From the requested statement to a proof
 
 For closed dependent-function certificates, Lean proves that every acceptance by the executable model derives the independently requested theorem in the empty context. Its recursive checker covers variables, universes, dependent function types, lambdas and ordinary applications. The extended packet theorem includes typed function eta and strict proof irrelevance inside type-family applications and relates the submitted witness to the separately written request key under the modeled codec and arena contracts. Tests compare exact Rust decisions for a changed request and for a lambda whose annotation reduces to the right type but contains an ill-typed argument. A general proof covering every accepting Rust path remains open. [Extended packet theorem](formation_typing/FunctionEtaKeys.lean) · [Scope and assumptions](formation_typing/) · [Identical Lean and Rust queries](formation_comparison/)
