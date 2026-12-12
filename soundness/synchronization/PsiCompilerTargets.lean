@@ -38,17 +38,17 @@ theorem ordinary_exact (tag : Nat → UInt8) (n : Nat) :
 
 -- The integrated guard calls the self-host classifier at each live slot.
 -- This extra check is independent of whether the old worker gate would pass.
-def screen (tag : Nat → UInt8) : Nat → Bool
+def screen (tag : Nat → UInt8) (imm : Nat → UInt64) : Nat → Bool
   | 0 => true
   | i+1 =>
     if i+1 ≥ 1024 then false
     else if 170 ≤ tag (i+1) ∧ tag (i+1) ≤ 176 then false
-    else if SelfProjection.source (tag (i+1)).toNat = 255 then false
-    else screen tag i
+    else if SelfProjection.expected (SelfProjection.compilerInput (tag (i+1)) (imm (i+1))) = 255 then false
+    else screen tag imm i
 
-theorem screen_exact (tag : Nat → UInt8) (n : Nat) :
-    screen tag n = true ↔ ordinary tag n = true ∧
-      ∀ i, 1 ≤ i → i ≤ n → SelfProjection.source (tag i).toNat ≠ 255 := by
+theorem screen_exact (tag : Nat → UInt8) (imm : Nat → UInt64) (n : Nat) :
+    screen tag imm n = true ↔ ordinary tag n = true ∧
+      ∀ i, 1 ≤ i → i ≤ n → SelfProjection.expected (SelfProjection.compilerInput (tag i) (imm i)) ≠ 255 := by
   induction n with
   | zero => exact ⟨fun _ => ⟨rfl, fun i lo hi => by omega⟩, fun _ => rfl⟩
   | succ n ih =>
@@ -69,22 +69,36 @@ theorem screen_exact (tag : Nat → UInt8) (n : Nat) :
     · exact fun h => ⟨h.1, fun i lo hi => h.2 i lo (by omega)⟩
 
 -- Other conditions in the target and body verdicts are unconstrained.
-def target (tag : Nat → UInt8) (count : UInt64) (other : Bool) : Bool :=
-  screen tag count.toNat && other
+def target (tag : Nat → UInt8) (imm : Nat → UInt64) (count : UInt64) (other : Bool) : Bool :=
+  screen tag imm count.toNat && other
 
-theorem target_exclusion {tag count other} (accepted : target tag count other = true)
+theorem target_exclusion {tag imm count other} (accepted : target tag imm count other = true)
     (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
     ¬ (170 ≤ tag i ∧ tag i ≤ 176) := by
-  have prior := ((screen_exact tag _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).1
+  have prior := ((screen_exact tag imm _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).1
   exact ((ordinary_exact tag _).mp prior).2 i live.1 live.2
 
+theorem target_effect {p : SelfProjection.Projection} (review : SelfProjection.review p = true)
+    {tag imm count other} (accepted : target tag imm count other = true)
+    (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
+    SelfProjection.project p (SelfProjection.compilerInput (tag i) (imm i)) ≠ 255 := by
+  rw [SelfProjection.agrees review]
+  exact ((screen_exact tag imm _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).2 i live.1 live.2
+
 theorem target_known {p : SelfProjection.Projection} (review : SelfProjection.review p = true)
-    {tag count other} (accepted : target tag count other = true)
+    {tag imm count other} (accepted : target tag imm count other = true)
     (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
     SelfProjection.project p (.op (tag i)) ≠ 255 := by
-  rw [SelfProjection.agrees review]
-  exact ((screen_exact tag _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).2 i live.1 live.2
+  have h := target_effect review accepted i live
+  rw [SelfProjection.agrees review] at h ⊢
+  unfold SelfProjection.compilerInput at h
+  split at h
+  next eq => rw [eq]; decide
+  split at h
+  next eq => rw [eq]; decide
+  exact h
 
+#print axioms target_effect
 #print axioms screen_exact
 #print axioms target_known
 #print axioms ordinary_exact
@@ -131,10 +145,7 @@ structure WireFields where
   term : Nat → UInt8
 
 def wireOp (m : RawGuard.Module) (w : WireFields) (i : Nat) : Input :=
-  .instruction (m.tag i) ⟨((w.immediate i >>> 8) &&& 15).toNat, by
-    rw [UInt64.toNat_and]
-    apply Nat.lt_of_le_of_lt Nat.and_le_right
-    decide⟩
+  .instruction (m.tag i) (selector (m.tag i) (w.immediate i))
 
 def wireGate (p : Projection) (g : GuardSource.Program) (m : RawGuard.Module) (w : WireFields)
     (aux build observes analysis : Bool) (i : Nat) (r : GuardResidual.Route) : Bool :=

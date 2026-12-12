@@ -35,17 +35,81 @@ private def body (s : Scope) (name signature : String) : Option Tokens := do
   guard (header.isPrefixOf ts && ["}", "}"].isSuffixOf ts)
   return (ts.drop header.length).dropLast.dropLast
 
+private def exactMachine (s : Scope) (name text : String) : Option Unit := do
+  let actual ← s.declarations.lookup name
+  guard (actual == (← lex text))
+
+-- Check both cursor moves, exhaustion and mismatch arms and the wrapper
+-- that captures the pre-append count. The inner lowering remains untrusted.
+private def publication (text : String) : Option Unit := do
+  -- The evaluator also contains XOR in its floating-point helpers.
+  -- Keep it as its own token without widening the raw v3 grammar.
+  let code := String.intercalate "\n" ((text.splitOn "\n").map fun l => (l.splitOn "//").headD "")
+  let pieces ← (code.splitOn "^").mapM lex
+  let s ← parseScope (List.intercalate ["^"] pieces)
+  guard (s.imports.contains (← lex "use {compiler_psi}/sync-executable/report.omg as sync_report;"))
+  exactMachine s "preserves_synchronization" "machine preserves_synchronization( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base:
+    u64 ) -> bool { ir.inst_count < |psi|::MAX_INSTS && base <= m.op_count && m.op_count <
+    |pw_cod|::PSI_MAX_OPS && compare(ir, m, base, ir.inst_count, m.op_count) machine compare( ir:
+    @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base: u64, i: u64, j: u64 ) -> bool requires i
+    < |psi|::MAX_INSTS, j < |pw_cod|::PSI_MAX_OPS, base <= j terminates by i + j { let inst:
+    |psi|::Inst = ir.insts[i]; let source: u8 = |sync_report|::source_effect(inst.op, inst.imm); let
+    saved: u8 = |sync_report|::saved_tag(m.op_tag[j], m.op_imm[j]); transition { i == 0 && j == base
+    -> true, i > 0 && source == 255 || j > base && saved == 255 -> false, i > 0 &&
+    !|sync_report|::tracked(source) -> compare(ir, m, base, i - 1, j), j > base &&
+    !|sync_report|::tracked(saved) -> compare(ir, m, base, i, j - 1), i == 0 || j == base || source
+    != saved -> false, (ir.inst_flags[i] & |psi|::INST_ERASED) != 0 -> false, inst.dst !=
+    m.op_dst[j] || inst.arg0 != m.op_arg0[j] -> false, !arguments(ir, m, source, inst.arg1,
+    m.op_arg1[j]) -> false, !payload(source, inst.imm, m.op_imm[j]) -> false, _ -> compare(ir, m,
+    base, i - 1, j - 1) } } machine arguments( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule,
+    tag: u8, a: u64, b: u64 ) -> bool { match { tag != 74 -> a == b, a == 0 || a >=
+    ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false, b == 0 || b >=
+    m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, _ ->
+    ir.call_args[a] == m.call_args[b] && ir.call_args[a + 1] == m.call_args[b + 1] } } machine
+    payload( tag: u8, source: u64, wire: u64 ) -> bool { match { tag == 74 && ((wire >> 8) & 15) !=
+    5 -> false, tag == 74 || tag == 75 -> (source & 15) == (wire & 255) && ((source >> 4) & 15) ==
+    ((wire >> 12) & 15), tag >= 71 && tag <= 73 -> (source & 255) == (wire & 255), _ -> source ==
+    wire } } }"
+  let actual ← s.declarations.lookup "append_checked_ir_to_psi"
+  let (sig, body) := actual.dropLast.span (· != "{")
+  let (gate, locals) := body.span (· != "machine")
+  guard (sig ++ gate == (← lex "public machine append_checked_ir_to_psi( prog: @|pops|::ProgramArena, ir:
+    @|psi|::TerminalMachine, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule ) -> bool { let
+    base: u64 = m.op_count; transition { m.build_invocation -> false, ir.ok &&
+    |evidence|::publishable(prog, ir, cs) && (m.machine_count == 0 || m.progress_root ==
+    cs.replay_root) -> { let emitted: bool = check_cap(prog, ir, cs, m); transition { !emitted ->
+    false, preserves_synchronization(ir, m, base) -> true, _ -> fail_m(m,
+    |pw_cod|::PSI_ERR_UNCHECKED) } }, _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED) }"))
+  let children ← parseScope locals
+  exactMachine children "fail_m" "machine fail_m(m: @mutable |pw_cod|::PsiModule, code: u8) -> bool {
+    m.err_code = code; m.ok = false; false }"
+  guard (children.imports.isEmpty && children.declarations.all fun entry =>
+    entry.2.head? == some "machine" && entry.1 != "preserves_synchronization")
+
 private def parse (text : String) : Option Projection := do
   let s ← parseScope (← lex text)
+  exactMachine s "source_effect" "public machine source_effect( op: u8, imm: u64 ) -> u8 { match { op == 124 -> saved_tag(131,
+    imm), op == 123 -> saved_tag(183, imm), _ -> source_tag(op) } }"
+  exactMachine s "tracked" "public machine tracked( tag: u8 ) -> bool { tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126
+    || tag == 147 || tag == 148 || tag >= 170 && tag <= 176 }"
   let compiler ← rules false (← body s "source_tag" "(op: u8) -> u8 { match {")
   let term ← rules true (← body s "saved_terminator" "(tag: u8) -> u8 { match tag {")
   let ts ← body s "saved_tag" "(op: u8, imm: u64) -> u8 {
-    let event: u64 = (imm >> 8) & 15; match { op == 93 -> match event {"
-  let [inside, "," :: outside] := ts.splitOn "}" | none
-  return ⟨compiler, ← rules false outside, ← rules true inside, term⟩
+    let event: u64 = (imm >> 8) & 15;
+    let activation: u64 = (imm >> 8) & 255;
+    let control: u64 = match imm < 256 { true -> imm, _ -> 255 };
+    match { op == 131 -> match activation {"
+  let [activation, control, atomic, "," :: outside] := ts.splitOn "}" | none
+  let ctl ← lex ", op == 183 -> match control {"
+  let evt ← lex ", op == 93 -> match event {"
+  guard (ctl.isPrefixOf control && evt.isPrefixOf atomic)
+  return ⟨compiler, ← rules false outside, ← rules true (atomic.drop evt.length),
+          ← rules true activation, ← rules true (control.drop ctl.length), term⟩
 
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "Expected self-host report source")
+  let [path, wire] := args | throw (IO.userError "Expected classifier and self-host publisher")
+  let some () := publication (← IO.FS.readFile wire) |
+    throw (IO.userError "Unexpected Psi publication gate")
   let some p := parse (← IO.FS.readFile path) | throw (IO.userError "Unexpected classifier syntax")
   unless review p do throw (IO.userError "Classifier disagrees with reviewed projection")
-  IO.println "Checked 256 source tags, 4096 wire tag/event pairs and 256 terminators."
+  IO.println "Checked 256 source tags, 65536 wire tag/selector pairs and 256 terminators."

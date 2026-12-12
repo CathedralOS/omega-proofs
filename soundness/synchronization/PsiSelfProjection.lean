@@ -24,6 +24,9 @@ def source (n : Nat) : Nat :=
 
 def saved (n event : Nat) : Nat :=
   if n = 93 then [255, 71, 72, 75, 73, 74, 74][event]?.getD 255
+  else if n = 131 then
+    if event = 0 then 121 else if 2 ≤ event ∧ event ≤ 5 then 124 else 255
+  else if n = 183 then if event = 1 ∨ event = 2 then 123 else 255
   else if 188 ≤ n ∧ n ≤ 191 then n - 18
   else if 133 ≤ n ∧ n ≤ 137 then 141
   else if [35, 185].contains n then 38
@@ -33,8 +36,8 @@ def saved (n event : Nat) : Nat :=
       122, 123, 125, 138, 184, 186, 187, 192].contains n ∨
       11 ≤ n ∧ n ≤ 16 ∨ 19 ≤ n ∧ n ≤ 28 ∨ 42 ≤ n ∧ n ≤ 47 ∨
       141 ≤ n ∧ n ≤ 143 ∨ 147 ≤ n ∧ n ≤ 152 ∨ 155 ≤ n ∧ n ≤ 181 then 0
-  else ([(119, 76), (128, 126), (131, 124), (139, 111), (145, 77), (146, 78),
-         (153, 156), (154, 150), (182, 122), (183, 123)].lookup n).getD 255
+  else ([(119, 76), (128, 126), (139, 111), (145, 77), (146, 78),
+         (153, 156), (154, 150), (182, 122)].lookup n).getD 255
 
 def terminator (n : Nat) : Nat :=
   if n = 17 then 38 else if [2, 4, 13, 14, 15].contains n then 0 else 255
@@ -43,16 +46,38 @@ structure Projection where
   compiler : List Rule
   wire : List Rule
   atomic : List Rule
+  activation : List Rule
+  control : List Rule
   term : List Rule
 
 inductive Input where
   | op (tag : UInt8)
-  | instruction (tag : UInt8) (event : Fin 16)
+  | instruction (tag : UInt8) (event : Fin 256)
   | ending (tag : UInt8)
+
+def selector (t : UInt8) (imm : UInt64) : Fin 256 :=
+  if t = 183 then ⟨min imm.toNat 255, by omega⟩
+  else if t = 93 then ⟨((imm >>> 8) &&& 15).toNat, by
+    rw [UInt64.toNat_and]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩
+  else ⟨((imm >>> 8) &&& 255).toNat, by
+    rw [UInt64.toNat_and]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩
+
+def compilerInput (op : UInt8) (imm : UInt64) : Input :=
+  if op = 124 then .instruction 131 (selector 131 imm)
+  else if op = 123 then .instruction 183 (selector 183 imm)
+  else .op op
+
+def wireTag (p : Projection) (n e : Nat) : Nat :=
+  if n = 131 then evaluate p.activation e
+  else if n = 183 then evaluate p.control e
+  else if n = 93 then evaluate p.atomic e
+  else evaluate p.wire n
 
 def project (p : Projection) : Input → Nat
   | .op t => evaluate p.compiler t.toNat
-  | .instruction t e => if t.toNat = 93 then evaluate p.atomic e.val else evaluate p.wire t.toNat
+  | .instruction t e => wireTag p t.toNat e.val
   | .ending t => evaluate p.term t.toNat
 
 def expected : Input → Nat
@@ -63,8 +88,7 @@ def expected : Input → Nat
 def review (p : Projection) : Bool :=
   (List.range 256).all fun n =>
     evaluate p.compiler n == source n && evaluate p.term n == terminator n &&
-      (List.range 16).all fun e =>
-        (if n = 93 then evaluate p.atomic e else evaluate p.wire n) == saved n e
+      (List.range 256).all fun e => wireTag p n e == saved n e
 
 theorem agrees {p : Projection} (ok : review p = true) (i : Input) :
     project p i = expected i := by

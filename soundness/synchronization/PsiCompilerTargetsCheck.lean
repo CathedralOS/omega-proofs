@@ -68,7 +68,7 @@ def main (args : List String) : IO Unit := do
         i == 0 -> true,
         i >= |psi|::MAX_INSTS -> false,
         ir.insts[i].op >= |psi|::OP_LOCK_ACQUIRE && ir.insts[i].op <= |psi|::OP_LOCK_TRY -> false,
-        |sync_report|::source_tag(ir.insts[i].op) == 255 -> false,
+        |sync_report|::source_effect(ir.insts[i].op, ir.insts[i].imm) == 255 -> false,
         _ -> ordinary(ir, i - 1)
       }
     }" true

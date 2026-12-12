@@ -1053,7 +1053,10 @@ theorem sealMatches : projectedSeal = Replay.sealProviders := by rfl
 def entry_predicates(compiler: Path) -> str:
     psi_append = re.search(
         r"ir\.ok&&\|evidence\|::publishable\(prog,ir,cs\)&&"
-        r"\(m\.machine_count(==|!=)0(\|\||&&)m\.progress_root(==|!=)cs\.replay_root\)->check_cap\(prog,ir,cs,m\),",
+        r"\(m\.machine_count(==|!=)0(\|\||&&)m\.progress_root(==|!=)cs\.replay_root\)->\{"
+        r"letemitted:bool=check_cap\(prog,ir,cs,m\);transition\{!emitted->false,"
+        r"preserves_synchronization\(ir,m,base\)->true,"
+        r"_->fail_m\(m,\|pw_cod\|::PSI_ERR_UNCHECKED\)\}\},",
         body(compiler / ENCODER, "public machine append_checked_ir_to_psi", ""),
     )
     native_append = re.fullmatch(

@@ -117,6 +117,10 @@ test also compares an independent publication and checks the complete
 decoder output in an unrestricted run.
 
 Each TSV keeps the first publication outcome and both launch results.
+The JSON summary counts each first rejection once, in order of publication,
+direct invocation and saved invocation. Separate percentages for direct,
+saved and paired checks all use the entire input roster as denominator.
+A missing provider on reload cannot obscure an earlier direct refusal.
 A checked installation establishes neither application completion nor
 source-level admission. Missing providers, pre-installation failures,
 timeouts and absent reports never count as successful checks.

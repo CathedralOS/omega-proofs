@@ -5,8 +5,10 @@ V6.1 measures what an ordinary publication would need to prove. It keeps
 trust and progress checks. A report has no authority to launch code.
 
 [Hosted admission](PSISYNC-HOST.md) now applies a separate serial gate
-when Rust installs a program for ordinary Psi execution. The table below
-tracks the stronger end-to-end v6 source guarantee.
+when Rust installs a program for ordinary Psi execution.
+[Native input admission](PSISYNC-NATIVE-INPUT.md) checks both Rust product
+paths and newly emitted components. The [self-host publication check](PSISYNC-V6.2.md#self-host-translation-check)
+compares the checked tape and appended operations. The table below tracks the stronger end-to-end v6 source guarantee.
 
 ## Boundaries
 

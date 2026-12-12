@@ -49,12 +49,21 @@ TARGETS = {
         "Compiler.Hosted.stack_refines": psi.CLASSICAL,
         "Compiler.Hosted.hosted_deadlock_free": psi.CLASSICAL,
     },
+    "PsiNativeInput": {
+        **{f"Compiler.NativeInput.{name}": ("propext", "Quot.sound") for name in (
+            "passes", "refusal", "local_check", "local_safe",
+        )},
+        "Compiler.NativeInput.automatic": psi.CLASSICAL,
+    },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
     )},
+    "PsiPublishedEffects": {f"Compiler.Publication.{name}": psi.CLASSICAL for name in (
+        "compare_sound", "exact_effects", "no_effects", "resolved", "control_exact", "activation_exact",
+    )},
     "PsiCompilerTargets": {
         **{f"Compiler.{name}": psi.CLASSICAL for name in (
-            "ordinary_exact", "target_exclusion", "file_isolation", "target_known",
+            "ordinary_exact", "target_exclusion", "file_isolation", "target_known", "target_effect",
             "reviewed_exact", "wire_known",
         )},
         "Compiler.screen_exact": ("propext", "Quot.sound"),
@@ -443,6 +452,41 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
             return direct, "timeout"
 
 
+def installation_summary(rows):
+    """Attribute each failure to the earliest failed stage, with an all-input denominator."""
+    counts, direct, saved, joint = (Counter() for _ in range(4))
+    seen = set()
+    for source, publication, launch, reload in rows:
+        if source in seen:
+            raise ValueError(f"Duplicate installation result for {source}")
+        seen.add(source)
+        direct[launch] += 1
+        saved[reload] += 1
+        joint[launch, reload] += 1
+        if launch == "no-report":
+            if reload != "no-report" or publication.startswith(("obligation-", "no-projected")):
+                raise ValueError(f"Inconsistent publication outcome for {source}")
+            counts[f"publication/{publication}"] += 1
+        elif launch != "checked":
+            counts[f"direct/{launch}"] += 1
+        elif reload != "checked":
+            counts[f"saved/{reload}"] += 1
+    total = len(seen)
+    paired = joint["checked", "checked"]
+    if total == 0 or sum(counts.values()) + paired != total:
+        raise ValueError("Expected a complete nonempty installation inventory")
+    return {
+        "inputs": total,
+        "both_checked": paired,
+        "both_checked_percent": round(100 * paired / total, 2),
+        "direct_checked_percent": round(100 * direct["checked"] / total, 2),
+        "saved_checked_percent": round(100 * saved["checked"] / total, 2),
+        "direct": dict(direct.most_common()),
+        "saved": dict(saved.most_common()),
+        "first_rejections": dict(counts.most_common()),
+    }
+
+
 def check_installations(lean, check_theorems, args):
     """Replay the closed corpus, respecting build failures and missing provisions."""
     from concurrent.futures import ThreadPoolExecutor
@@ -467,7 +511,7 @@ def check_installations(lean, check_theorems, args):
             if not expected or [row[0] for row in records] != expected:
                 raise ValueError(f"Missing or unexpected {corpus} source paths")
             groups = list(classify_corpus(entry, env, stage, records))
-            outcomes, launches, reloads = Counter(), Counter(), Counter()
+            measured = []
 
             def run_one(row):
                 name, status, report = row
@@ -480,18 +524,11 @@ def check_installations(lean, check_theorems, args):
                     ThreadPoolExecutor(max_workers=1 if app else 2) as pool:
                 print("source", "first", "direct", "saved", sep="\t", file=log)
                 for group, (direct, saved) in zip(groups, pool.map(run_one, records), strict=True):
-                    print(group["source"], group["first"], direct, saved,
-                          sep="\t", file=log, flush=True)
-                    outcomes[direct, saved] += 1
-                    launches[direct] += 1
-                    reloads[saved] += 1
-            print(f"{corpus} direct and saved results: {dict(outcomes.most_common())}", flush=True)
-            results[corpus] = {
-                "inputs": len(records),
-                "both_checked": outcomes["checked", "checked"],
-                "direct": dict(launches.most_common()),
-                "saved": dict(reloads.most_common()),
-            }
+                    result = group["source"], group["first"], direct, saved
+                    print(*result, sep="\t", file=log, flush=True)
+                    measured.append(result)
+            results[corpus] = installation_summary(measured)
+            print(f"{corpus} direct and saved results: {results[corpus]}", flush=True)
         (directory / "installations.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
@@ -549,11 +586,23 @@ def compatibility(lean, env, out, omega):
             "pure\tno-projected-effects\tnone\tno",
             "unfinished\tinspect-timeout\tunavailable\tno"]:
         raise RuntimeError(f"Unexpected workload inventory: {inventory}")
+    measured = installation_summary([
+        ("pure", "no-projected-effects", "checked", "checked"),
+        ("provider", "obligation-38", "checked", "missing-provider"),
+        ("dormant", "obligation-38", "refused-71-255", "missing-provider"),
+        ("build", "compile-error", "no-report", "no-report"),
+    ])
+    if (measured["both_checked_percent"] != 25 or measured["direct_checked_percent"] != 50 or
+            measured["saved_checked_percent"] != 25 or measured["first_rejections"] != {
+                "publication/compile-error": 1, "direct/refused-71-255": 1,
+                "saved/missing-provider": 1}):
+        raise RuntimeError(f"Unexpected installation attribution: {measured}")
     dispatch_controls(entry, env, out)
     if omega is None:
         return
     host_projection(lean, env, out, omega)
     self_projection(lean, env, out, omega)
+    native_input(lean, env, out, omega)
     for corpus, certified in register["certified"].items():
         manifest = out / f"{corpus}.files"
         sources = manifest.read_text().splitlines()
@@ -570,6 +619,60 @@ def compatibility(lean, env, out, omega):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
         runner_projection(Path(binary).resolve(), entry, env, out, omega)
         numeric_projection(Path(binary).resolve(), entry, env, out, omega)
+        native_launch(Path(binary).resolve(), out, omega)
+
+
+def native_input(lean, env, out, omega):
+    driver = omega / "source-rust/subsystems/compiler/psi-to-native/driver"
+    pending = {"driver.rs", "image/components/components.rs", "synchronization.rs"}
+    for line in (SOURCE / "PSISYNC-NATIVE-INPUT.sha256").read_text().splitlines():
+        digest, path = line.split()
+        if path not in pending or digest != hashlib.sha256((driver / path).read_bytes()).hexdigest():
+            raise RuntimeError(f"Review the native admission boundary: {path}")
+        pending.remove(path)
+    if pending:
+        raise RuntimeError(f"Missing native admission sources: {pending}")
+    rule = driver / "synchronization.rs"
+    check = [lean, "-DwarningAsError=true", "--run", "PsiNativeInputCheck.lean"]
+    print(verify.run([*check, rule], cwd=SOURCE, env=env).strip(), flush=True)
+    source = rule.read_text()
+    change = out / "native-rule.rs"
+    for old, new in (("Other(0) => true", "Other(121) => true"),
+                     ("Other(_) => false", "Other(_) => true"),
+                     ("MayBlock => true", "Other(121) => true"),
+                     ("BoundaryCall(_) => true", "Other(38) => true")):
+        if source.count(old) != 1:
+            raise RuntimeError(f"Unexpected native decision syntax for {old}")
+        change.write_text(source.replace(old, new))
+        result = verify.run([*check, change], cwd=SOURCE, env=env, expected=(1,))
+        if "Rust native" not in result:
+            raise RuntimeError(f"Unexpected native rule failure: {result}")
+
+
+def native_launch(binary, out, omega):
+    """Exercise the source and saved product paths under the same native profile."""
+    import subprocess
+
+    for label, source in (("neutral", "build/program_launch_grant/valid"),
+                          ("atomic", "language/atomic_boolean_store")):
+        main = omega / "samples/spec" / source / "main.omg"
+        artifact = out / f"native-{label}.psi"
+        base = [binary, "--target", "linux_x86_64"]
+        issued = verify.run([*base, "--emit-psi", artifact, main], cwd=omega)
+        [manifest] = re.findall(r"^Psi manifest ([a-f0-9]{64})$", issued, re.MULTILINE)
+        for mode, inputs in (("source", [main]), ("saved", ["--trusted-artifact", manifest, artifact])):
+            stage = out / f"native-{label}-{mode}"
+            run = subprocess.run([*base, "--build-dir", stage, *inputs], cwd=omega,
+                                 capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+            published = (stage / "omega-program").is_file()
+            if label == "neutral":
+                if run.returncode != 0 or not published:
+                    raise RuntimeError(f"Native {mode} neutral compilation failed: {run.stderr[:512]!r}")
+            elif (run.returncode != 1 or published or not re.search(
+                    rb"native synchronization admission refused machine [1-9][0-9]*, tag 76\b",
+                    run.stderr)):
+                raise RuntimeError(f"Missing {mode} native refusal: {run.stderr[:512]!r}")
+    print("Ordinary native source and saved builds accepted neutral code and refused atomics.", flush=True)
 
 
 def host_projection(lean, env, out, omega):
@@ -611,8 +714,9 @@ def host_projection(lean, env, out, omega):
 
 def self_projection(lean, env, out, omega):
     classifier = omega / "source/subsystems/compiler/psi/sync-executable/report.omg"
+    publisher = omega / "source/subsystems/interpreter/psi_wire_eval.omg"
     check = [lean, "-DwarningAsError=true", "--run", "PsiSelfProjectionCheck.lean"]
-    print(verify.run([*check, classifier], cwd=SOURCE, env=env).strip(), flush=True)
+    print(verify.run([*check, classifier, publisher], cwd=SOURCE, env=env).strip(), flush=True)
     altered = out / "changed-report.omg"
     source = classifier.read_text()
     for old, new in (("op == 58 -> 38", "op == 58 -> 0"),
@@ -620,13 +724,37 @@ def self_projection(lean, env, out, omega):
                      ("op == 188 -> 170", "op == 188 -> 0"),
                      ("17 -> 38", "17 -> 0"), ("6 -> 74", "6 -> 0"),
                      ("(imm >> 8) & 15", "(imm >> 8) & 7"),
+                     ("(imm >> 8) & 255", "(imm >> 8) & 15"),
+                     ("0 -> 121", "0 -> 124"), ("2 -> 123", "3 -> 123"),
+                     ("imm < 256", "imm < 512"),
+                     ("tag == 148", "tag == 149"),
                      ("_ -> 255", "_ -> 0")):
         if old not in source:
             raise ValueError(f"Missing classifier control: {old}")
         altered.write_text(source.replace(old, new, 1))
-        message = verify.run([*check, altered], cwd=SOURCE, env=env, expected=(1,))
+        message = verify.run([*check, altered, publisher], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected classifier syntax" not in message and "Classifier disagrees" not in message:
             raise RuntimeError(f"Unexpected classifier failure: {message}")
+
+    source = publisher.read_text()
+    for old, new in (("preserves_synchronization(ir, m, base) -> true", "true -> true"),
+                     ("let base: u64 = m.op_count", "let base: u64 = 0"),
+                     ("i == 0 && j == base", "i == 0 || j == base"),
+                     ("i == 0 || j == base || source != saved -> false", "source != saved -> true"),
+                     ("inst.arg0 != m.op_arg0[j]", "false"),
+                     ("!payload(source, inst.imm, m.op_imm[j])", "false"),
+                     ("ir.call_args[a + 1] == m.call_args[b + 1]", "true"),
+                     ("((wire >> 8) & 15) != 5", "false"),
+                     ("((wire >> 12) & 15)", "((wire >> 8) & 15)"),
+                     ("(ir.inst_flags[i] & |psi|::INST_ERASED) != 0 -> false", "false -> false"),
+                     ("compare(ir, m, base, i - 1, j - 1)", "true")):
+        if source.count(old) != 1:
+            raise ValueError(f"Review the ordinary Psi publisher control: {old}")
+        altered.write_text(source.replace(old, new))
+        message = verify.run([*check, classifier, altered], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected Psi publication gate" not in message:
+            raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
+    print("Rejected eleven changes to the self-host publication check.", flush=True)
 
 
 def dispatch_controls(entry, env, out):
@@ -864,7 +992,7 @@ def target_controls(lean, env, out, omega):
          "target_publishable", "publishable", 1),
         (emit / "wasm/lower_wasm.omg", "!|evidence|::target_rows(ir)", "false", 1),
         (evidence, "ordinary(ir, ir.inst_count)", "true", 1),
-        (evidence, "source_tag(ir.insts[i].op) == 255", "false", 1),
+        (evidence, "source_effect(ir.insts[i].op, ir.insts[i].imm) == 255", "false", 1),
         (evidence, "use sync-executable/report.omg as sync_report;",
          "use other.omg as sync_report;", 1),
         (evidence, "ir.insts[i].op <= |psi|::OP_LOCK_TRY", "ir.insts[i].op < |psi|::OP_LOCK_TRY", 1),

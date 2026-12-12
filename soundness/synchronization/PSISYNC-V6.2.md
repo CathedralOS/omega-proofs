@@ -65,8 +65,8 @@ The compiler and saved wire formats use different tag spaces. The
 [Lean reader](PsiSelfProjectionCheck.lean) parses the classifier bodies in
 `source/subsystems/compiler/psi/sync-executable/report.omg`. It interprets
 ordered ranges, equality, alternatives, the atomic event selector and the
-unknown fallback. It checks all 256 input tags, all 4,096 saved opcode and
-event combinations and all 256 terminator tags against the independent
+unknown fallback. It checks all 256 input tags, all 65,536 saved opcode and
+selector combinations and all 256 terminator tags against the independent
 [review table](PsiSelfProjection.lean). A grammar change requires review.
 
 `agrees` proves equality on every input after this check. `detects` proves
@@ -78,18 +78,46 @@ final terminator of each emitted and decoded block. Process exit has tag
 produce obligation 38. The four-operation saved worker has five rows,
 including the neutral return. Its wire bytes are unchanged.
 
+### Self-host translation check
+
+Before returning a newly appended machine, the ordinary Psi publisher
+compares the entire checked instruction tape to the new operation suffix.
+The check includes erased slots, unreferenced spans and instructions after
+an early exit. Every tracked source row must be live. Every emitted row
+must have a known classification. The two ordered sequences of tracked
+effects must agree, including destination and operand identities. A
+mismatch invalidates the module. Neither a valid progress snapshot nor
+a matching count is sufficient.
+
+The [publication proof](PsiPublishedEffects.lean) proves this sequence
+property and preservation of absence in both directions for the 21-tag
+inventory. It compares the two values of a relocated compare-and-exchange
+argument pair, distinguishes a prior-value result from a Boolean result
+and checks order fields in their respective layouts. Task control accepts
+only the exact immediates 1 and 2. Activation uses the full selector byte.
+The reader checks the gate's source and its position in the publisher.
+A regression puts a fence after process exit and verifies refusal even
+when the progress snapshot is fresh.
+
+This result concerns static operation sequences. It does not establish
+control flow, alias identity, memory visibility, pointer flags, the
+behavior of providers or preservation before the checked tape. The
+source audit still trusts the extraction of live tables and the execution
+of the reviewed Omega code. The check does not give any new operation
+a runtime deadlock-freedom theorem.
+
 ## Mandatory exclusions in ordinary self-host execution
 
 The ordinary native and Wasm paths now refuse any unreviewed compiler
-opcode, including in an erased row. The [target proof](PsiCompilerTargets.lean)
+opcode or unassigned task or activation selector, even in an erased row. The [target proof](PsiCompilerTargets.lean)
 shows that the combined check implies the previous worker exclusion and
 that each live instruction has a known classification. The source audit
 checks the classifier import and the new refusal arm. The v6 digest for
 that audit changed. The certified source grammar and kernel did not.
 
 For raw Psi, a known opcode alone is insufficient. Launch and resume now
-scan all live operations, including the four-bit event selector from the
-actual immediate, and every block terminator. A cached summary cannot
+scan all live operations, including the selected atomic event, activation byte
+and full task-control value, and every block terminator. A cached summary cannot
 override the result. [GuardSource](PsiGuardSource.lean) checks the
 additional conjunct and both complete scans, then projects the original
 v3 guard clauses. `wire_known` composes those route checks with the
