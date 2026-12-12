@@ -32,6 +32,17 @@ private def targetFile (p : System.FilePath) : IO GuardSource.Scope := do
 
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "Expected Omega checkout")
+  -- These are the only library imports in the v6 source grammar.
+  -- Resolution of the compiler intrinsic is still a trust boundary.
+  let library := System.FilePath.mk dir / "source/library/core/concurrency"
+  for (file, expected) in [
+    ("atomic.omg", "use concurrency/fence_ordering.omg;
+      public machine fence(ordering: |fence_ordering|::FenceOrdering);"),
+    ("fence_ordering.omg", "public data FenceOrdering [copy] {
+      case Receive; case Publish; case ReceivePublish; }")] do
+    let some actual := tokenize (← IO.FS.readFile (library / file))
+      | throw (IO.userError s!"lex {file}")
+    matchTokens file actual expected
   let root := System.FilePath.mk dir / "source/subsystems/compiler"
   let vocabulary ← readScope (root / "psi/psi.omg")
   matchTokens "capacity" (← row vocabulary "MAX_INSTS") "public const MAX_INSTS: u64 = 1024;"
@@ -74,8 +85,25 @@ def main (args : List String) : IO Unit := do
   let a := "(abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64)"
   let extend := " && |evidence|::extend_assembly(prog, ir, cs, !out.progress_bound, @mutable out.progress)"
   let commit := "{ true -> { |obuf|::bind_progress_root(out, cs.replay_root); "
-  check x64 "emit_x64_append_plan" ("transition " ++ gate ++ x ++
-    "{ true -> check_and_plan(prog, ir, cs, abi, plan, out), _ -> false }")
+  -- All six hosted target IDs route directly to a checked ready-plan
+  -- emitter. Reintroducing the removed x64 planner requires review.
+  unless (x64.declarations.lookup "emit_x64_append_plan").isNone do
+    throw (IO.userError "Unreviewed x64 planning entry")
+  let driver ← targetFile (root / "psi-to-native/driver/driver.omg")
+  for (alias, file) in [("x64", "emit"), ("arm64", "emit_arm64")] do
+    let [binding] := driver.imports.filter (fun ts => ["as", alias, ";"].isSuffixOf ts)
+      | throw (IO.userError "Changed emitter alias")
+    matchTokens alias binding
+      s!"use pipeline/03_emit/05_machine-program-to-verified-image/{file}.omg as {alias};"
+  check driver "emit_body_with_ready_plan" "transition target {
+    1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+    2 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
+    3 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
+    4 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
+    5 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
+    6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_MACOS_X64, plan, out),
+    _ -> false
+  }" true
   check x64 "emit_x64_with_ready_plan" ("transition out.scoped_entry == 0 && " ++ gate ++ x ++
     extend ++ commit ++ "record_decl(prog, ir, abi, plan, out) }, _ -> false }")
   check arm "emit_arm64_append_plan" ("transition " ++ gate ++ a ++
@@ -93,4 +121,4 @@ def main (args : List String) : IO Unit := do
       },
       _ -> do_lower(src, prog, ir, is_main, wprog, ws, body_bytes, fidx_rel)
     }"
-  IO.println "Reviewed six target guards and 21 synchronization-related Psi tags"
+  IO.println "Reviewed both v6 imports, six target guards and 21 synchronization-related Psi tags"

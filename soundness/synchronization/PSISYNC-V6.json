@@ -27,6 +27,7 @@
     "source projection and interpretation of opaque continuations"
   ],
   "certified": {
+    "application": [],
     "programs": [],
     "spec": [
       "samples/spec/language/atomic_boolean_store/local/main.omg",

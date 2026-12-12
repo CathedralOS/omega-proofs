@@ -127,15 +127,17 @@ def measure(entry, env, out, omega, epoch):
           f"{restricted} restricted ({100 * restricted/len(names):.2f}%). "
           f"Outside v6: {list(routes.values()).count('outside')}/{len(routes)} reviewed route families. "
           f"Trusted component groups: {len(trust)}.", flush=True)
-    for corpus in ("programs", "spec"):
-        files = sorted((omega / "samples" / corpus).rglob("main.omg"))
+    for corpus in ("programs", "spec", "application"):
+        root = omega / ("source" if corpus == "application" else "samples") / corpus
+        files = sorted(path for path in root.rglob("main.omg")
+                       if corpus != "application" or "tests" not in path.relative_to(root).parts)
         if not files:
             raise RuntimeError(f"Missing {corpus} corpus")
         manifest = out / f"{corpus}.files"
         manifest.write_text("".join(f"{path}\n" for path in files))
         report = verify.run([*entry, "measure", epoch, manifest], cwd=SOURCE, env=env)
         admitted = [Path(line).relative_to(omega).as_posix() for line in report.splitlines()]
-        print(f"V6 samples/{corpus}: {len(admitted)}/{len(files)} certified "
+        print(f"V6 {root.relative_to(omega)}: {len(admitted)}/{len(files)} certified "
               f"({100 * len(admitted)/len(files):.2f}%).", flush=True)
         if admitted != register["certified"][corpus]:
             raise RuntimeError(f"Review v6 admission changes for {corpus}: {admitted}")
@@ -161,11 +163,14 @@ def target_controls(lean, env, out, omega):
     pipeline = base / "psi-to-native/pipeline"
     emit = pipeline / "03_emit/05_machine-program-to-verified-image"
     evidence = base / "psi/progress_evidence.omg"
+    library = Path("source/library/core/concurrency")
     x64, arm = emit / "emit.omg", emit / "emit_arm64.omg"
     controls = [
         (path, "target_publishable", "publishable", i)
-        for path in (x64, arm) for i in (1, 2)
+        for path, i in ((x64, 1), (arm, 1), (arm, 2))
     ] + [
+        (base / "psi-to-native/driver/driver.omg", "1 -> |x64|::emit_x64_with_ready_plan",
+         "1 -> |x64|::emit_x64_append_plan", 1),
         (pipeline / "00_admit/00_published-psi-to-target-program/admit.omg",
          "target_publishable", "publishable", 1),
         (emit / "wasm/lower_wasm.omg", "!|evidence|::target_rows(ir)", "false", 1),
@@ -173,6 +178,8 @@ def target_controls(lean, env, out, omega):
         (evidence, "ir.insts[i].op <= |psi|::OP_LOCK_TRY", "ir.insts[i].op < |psi|::OP_LOCK_TRY", 1),
         (evidence, "target_rows(ir) && publishable", "target_rows(ir) || publishable", 1),
         (base / "psi/psi.omg", "OP_SIGNAL_WAIT: u8 = 173", "OP_SIGNAL_WAIT: u8 = 178", 1),
+        (library / "atomic.omg", "FenceOrdering);", "FenceOrdering) {}", 1),
+        (library / "fence_ordering.omg", "case Receive;", "case Relaxed;", 1),
     ]
     originals = {path: (omega / path).read_text() for path, *_ in controls}
     for path, text in originals.items():
@@ -181,7 +188,7 @@ def target_controls(lean, env, out, omega):
     for path, old, new, index in controls:
         original = originals[path]
         parts = original.split(old)
-        if len(parts) != (3 if path in (x64, arm) else 2):
+        if len(parts) != (3 if path == arm else 2):
             raise RuntimeError(f"Unexpected guard multiplicity in {path}")
         (root / path).write_text(old.join(parts[:index]) + new + old.join(parts[index:]))
         report = verify.run([lean, "-DwarningAsError=true", "--run", "PsiCompilerTargetsCheck.lean",

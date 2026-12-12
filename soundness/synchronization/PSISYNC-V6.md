@@ -83,17 +83,18 @@ and whitespace are insignificant for parsing.
 5. [Target guards](PsiCompilerTargets.lean) prove the one-based scan
    excludes every explicit synchronization tag in the live table.
    [The source audit](PsiCompilerTargetsCheck.lean) checks the complete
-   scan, outer target checks and refusal arms in six places in Omega.
-   These are common target admission, x86-64 and AArch64 plan and
-   ready-plan entry, and direct Wasm lowering. The separate saved Psi
+   declarations in both imported standard library files, the scan,
+   outer target checks and refusal arms in six places in Omega.
+   These are common admission, hosted target dispatch, both ready-plan
+   emitters, AArch64 planning and direct Wasm lowering. The separate saved Psi
    proposal route remains available. The file header also excludes
    ordinary Rust and self-host Psi headers.
 
 ## Tracking convergence
 
 The synchronization suite with an Omega checkout checks the
-[coverage register](PSISYNC-V6.json) and reruns v6 on each main.omg in
-two trees. A change in the set of admitted paths requires review. The
+[coverage register](PSISYNC-V6.json) and reruns v6 on sample and application
+entry files. A change in the set of admitted paths requires review. The
 standalone compiler suite is available with
 `python3 -B verify_soundness.py --psi-compiler "$OMEGA"`.
 
@@ -102,8 +103,16 @@ standalone compiler suite is available with
 | Source coverage | 0/21 full, 3/21 restricted (14.29%) | Restricted store, fence and load. The denominator is the reviewed Psi tag inventory for atomics, tasks, activations, IRQs and explicit workers. It is a proxy for language coverage. |
 | Outside mandatory v6 admission | 5/6 reviewed execution families | Rust interpreter and native, self-host Psi, native and Wasm. The six guarded target entry sites exclude tags 170–176, while general atomics and other obligations remain. |
 | Trust register | 8 component groups | Reviewed dependencies listed in the register. The [review manifest](PSISYNC-V6.sha256) pins lexical recognition, source auditing and host I/O. |
+| Omega applications | 0/4 (0%) | Every main.omg under source/application outside tests directories. This counts repository applications only. |
 | Program samples | 0/387 (0%) | All samples/programs main files including programs with no synchronization. This is a repository proxy. There is no production workload census. |
-| Specification samples | 2/1,576 (0.13%) | Two paths with identical Boolean-cell source. The denominator includes negative fixtures. |
+| Specification samples | 2/1,577 (0.13%) | Two paths with identical Boolean-cell source. The denominator includes negative fixtures. |
+
+To measure a deployment corpus locally, put one absolute entry file path
+per line in a manifest. Run `"$work/omega-certified" measure "$work/current" manifest`
+with the compiler and generation from the example above. On success each
+output line names an entry that compiled and completed a certified run.
+Divide the number of output lines by the number of nonempty input lines.
+An I/O error invalidates the measurement.
 
 The tag and route inventories are deliberately scoped. The suite checks
 for changes to names in the enumerated tag families, constants, guards
