@@ -1,0 +1,106 @@
+import PsiSerialDispatch
+
+namespace Omega.Synchronization.Compiler.SelfProjection
+
+-- Semantics of the first-match fragment used by the self-host classifier.
+-- Ranges are inclusive. None on the right hand side returns the input tag.
+structure Rule where
+  ranges : List (Nat × Nat)
+  result : Option Nat
+
+def evaluate (rules : List Rule) (op : Nat) : Nat :=
+  match rules.find? (fun r => r.ranges.any fun (lo, hi) => lo ≤ op && op ≤ hi) with
+  | some rule => rule.result.getD op
+  | none => 255
+
+-- Review decisions for the two different byte vocabularies. In particular
+-- 170 is MakeRecord in a saved body and LockAcquire in compiler Psi.
+def source (n : Nat) : Nat :=
+  if n = 58 then 38
+  else if n = 38 ∨ 71 ≤ n ∧ n ≤ 78 ∨ n = 111 ∨ 121 ≤ n ∧ n ≤ 126 ∨
+      132 ≤ n ∧ n ≤ 138 ∨ 140 ≤ n ∧ n ≤ 157 ∨ 170 ≤ n ∧ n ≤ 176 then n
+  else if n > 180 ∨ 107 ≤ n ∧ n ≤ 109 ∨ n = 139 ∨ n = 158 ∨ n = 159 then 255
+  else 0
+
+def saved (n event : Nat) : Nat :=
+  if n = 93 then [255, 71, 72, 75, 73, 74, 74][event]?.getD 255
+  else if 188 ≤ n ∧ n ≤ 191 then n - 18
+  else if 133 ≤ n ∧ n ≤ 137 then 141
+  else if [35, 185].contains n then 38
+  else if [36, 121, 126].contains n then 141
+  else if [127, 129, 130].contains n then 125
+  else if [1, 2, 3, 5, 9, 33, 34, 56, 62, 63, 65, 66, 69, 99, 101, 104, 115,
+      122, 123, 125, 138, 184, 186, 187, 192].contains n ∨
+      11 ≤ n ∧ n ≤ 16 ∨ 19 ≤ n ∧ n ≤ 28 ∨ 42 ≤ n ∧ n ≤ 47 ∨
+      141 ≤ n ∧ n ≤ 143 ∨ 147 ≤ n ∧ n ≤ 152 ∨ 155 ≤ n ∧ n ≤ 181 then 0
+  else ([(119, 76), (128, 126), (131, 124), (139, 111), (145, 77), (146, 78),
+         (153, 156), (154, 150), (182, 122), (183, 123)].lookup n).getD 255
+
+def terminator (n : Nat) : Nat :=
+  if n = 17 then 38 else if [2, 4, 13, 14, 15].contains n then 0 else 255
+
+structure Projection where
+  compiler : List Rule
+  wire : List Rule
+  atomic : List Rule
+  term : List Rule
+
+inductive Input where
+  | op (tag : UInt8)
+  | instruction (tag : UInt8) (event : Fin 16)
+  | ending (tag : UInt8)
+
+def project (p : Projection) : Input → Nat
+  | .op t => evaluate p.compiler t.toNat
+  | .instruction t e => if t.toNat = 93 then evaluate p.atomic e.val else evaluate p.wire t.toNat
+  | .ending t => evaluate p.term t.toNat
+
+def expected : Input → Nat
+  | .op t => source t.toNat
+  | .instruction t e => saved t.toNat e.val
+  | .ending t => terminator t.toNat
+
+def review (p : Projection) : Bool :=
+  (List.range 256).all fun n =>
+    evaluate p.compiler n == source n && evaluate p.term n == terminator n &&
+      (List.range 16).all fun e =>
+        (if n = 93 then evaluate p.atomic e else evaluate p.wire n) == saved n e
+
+theorem agrees {p : Projection} (ok : review p = true) (i : Input) :
+    project p i = expected i := by
+  simp only [review, List.all_eq_true, List.mem_range, Bool.and_eq_true, beq_iff_eq] at ok
+  cases i with
+  | op t => exact (ok t.toNat t.toNat_lt).1.1
+  | ending t => exact (ok t.toNat t.toNat_lt).1.2
+  | instruction t e => exact (ok t.toNat t.toNat_lt).2 e.val e.isLt
+
+theorem no_omission {p : Projection} (ok : review p = true) {xs : List Input}
+    {r : Compatibility.Summary} (neutral : Compatibility.check r (xs.map (project p)) = true)
+    {i : Input} (mem : i ∈ xs) : expected i = 0 := by
+  rw [← agrees ok]
+  exact (Compatibility.absence_iff.mp neutral).2.2 _ (List.mem_map_of_mem mem)
+
+-- Connect the interpreted source clauses to the common serial checker.
+-- The path is expressed using the reviewed meanings, independent of which
+-- equivalent classifier the self-host producer uses.
+theorem neutral_safe {p : Projection} (ok : review p = true) {xs : List Input}
+    {r : Compatibility.Summary} (neutral : Compatibility.check r (xs.map (project p)) = true)
+    (env : Serial.Environment) {s}
+    (path : Serial.Reachable env (Serial.neutralRows (xs.map expected)) s) :
+    s ≠ .internal ∧ s ≠ .reentered := by
+  rw [funext (agrees ok)] at neutral
+  exact Serial.neutral_safe neutral env path
+
+-- Including every member of the 21-tag synchronization inventory here
+-- only establishes detection. It does not establish operation safety.
+theorem detects {n : Nat} (sync : 71 ≤ n ∧ n ≤ 76 ∨ 121 ≤ n ∧ n ≤ 126 ∨
+    n = 147 ∨ n = 148 ∨ 170 ≤ n ∧ n ≤ 176) : source n = n ∧ source n ≠ 0 := by
+  unfold source
+  rw [ite_eq_right (by omega), ite_eq_left (by omega)]
+  omega
+
+#print axioms agrees
+#print axioms no_omission
+#print axioms detects
+#print axioms neutral_safe
+end Omega.Synchronization.Compiler.SelfProjection

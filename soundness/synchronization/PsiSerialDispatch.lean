@@ -1,0 +1,167 @@
+import PsiCompatibility
+
+namespace Omega.Synchronization.Compiler.Serial
+
+open Compatibility
+
+-- Each tag comes from the ordinary projection. The second byte identifies
+-- the origin or the installed dispatch, before any guest code runs.
+abbrev Row := Nat × Nat
+
+inductive Effect where
+  | localStep | declaration | provider | descriptor | exit | unknown
+  deriving DecidableEq, Repr
+
+def decode : Row → Effect
+  | (0, 0) => .localStep
+  | (121, 1) => .declaration
+  | (38, 2) | (38, 3) => .provider
+  | (38, 4) => .descriptor
+  | (38, 5) => .exit
+  | _ => .unknown
+
+def accepts (published : List Nat) (rows : List Row) : Bool :=
+  !published.isEmpty && decide (rows.map Prod.fst = published) &&
+    rows.all fun r => decide (decode r ≠ .unknown)
+
+theorem exact_rows {xs : List Nat} {rs : List Row} :
+    accepts xs rs = true ↔ xs ≠ [] ∧ rs.map Prod.fst = xs ∧
+      ∀ r ∈ rs, decode r ≠ .unknown := by
+  simp [accepts, and_assoc]
+
+theorem no_escape {xs : List Nat} {rs : List Row} {r : Row}
+    (mem : r ∈ rs) (bad : decode r = .unknown) : accepts xs rs = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  exact (exact_rows.mp ok).2.2 r mem bad
+
+theorem automatic {xs : List Nat} {summary : Summary} (ok : check summary xs = true) :
+    accepts xs (xs.map (fun x => (x, 0))) = true := by
+  obtain ⟨_, ne, zero⟩ := absence_iff.mp ok
+  refine exact_rows.mpr ⟨ne, by simp [Function.comp_def], ?_⟩
+  intro r mem
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp mem
+  simp [zero x hx, decode]
+
+-- Overapproximate control flow by allowing every row at every instruction
+-- boundary. Local provider bodies are part of the same projection. Metadata
+-- rows have no runtime action. A sponsor can pause at any point.
+inductive State where
+  | running | paused | outside | finished | internal | reentered
+  deriving DecidableEq
+
+-- An external wait need never complete. The provider cannot call back into
+-- guest code or acquire a dependency on an internal worker.
+structure Environment where
+  descriptor : State → Prop
+  contract : ∀ s, descriptor s → s = .running ∨ s = .outside ∨ s = .finished
+
+def targets (env : Environment) (effect : Effect) (s : State) : Prop :=
+  match effect with
+  | .localStep | .provider => s = .running ∨ s = .finished
+  | .descriptor => env.descriptor s
+  | .exit => s = .finished
+  | .declaration => False
+  | .unknown => True
+
+inductive Step (env : Environment) (rs : List Row) : State → State → Prop where
+  | execute {r s} : r ∈ rs → targets env (decode r) s → Step env rs .running s
+  | pause : Step env rs .running .paused
+  | resume : Step env rs .paused .running
+  | poll {s} : env.descriptor s → Step env rs .outside s
+
+inductive Reachable (env : Environment) (rs : List Row) : State → Prop where
+  | start : Reachable env rs .running
+  | next {s t} : Reachable env rs s → Step env rs s t → Reachable env rs t
+
+theorem serial_safe {xs : List Nat} {rs : List Row} (ok : accepts xs rs = true)
+    (env : Environment) {s} (path : Reachable env rs s) :
+    s ≠ .internal ∧ s ≠ .reentered := by
+  cases path with
+  | start => simp
+  | next _ step =>
+    cases step with
+    | pause | resume => simp
+    | poll reply => rcases env.contract _ reply with rfl | rfl | rfl <;> simp
+    | @execute r _ mem result =>
+      have known := (exact_rows.mp ok).2.2 r mem
+      cases h : decode r <;> simp [h, targets] at known result
+      all_goals first
+        | exact False.elim known
+        | rcases env.contract _ result with rfl | rfl | rfl <;> simp
+        | rcases result with rfl | rfl <;> simp
+        | subst s; simp
+
+-- No supplied origin facts are needed when the entire ordered map is
+-- neutral. Both producers can use this same decision and execution model.
+def neutralRows (xs : List Nat) : List Row := xs.map (fun x => (x, 0))
+
+theorem neutral_safe {xs : List Nat} {reported : Summary} (ok : check reported xs = true)
+    (env : Environment) {s} (path : Reachable env (neutralRows xs) s) :
+    s ≠ .internal ∧ s ≠ .reentered :=
+  serial_safe (automatic ok) env path
+
+-- A publication retains dormant helpers. Absence of a provider is only
+-- permitted in a body outside a closed set containing the actual entry.
+structure Body where
+  id : Nat
+  calls : List Nat
+  rows : List Row
+
+inductive Called (entry : Nat) (bs : List Body) : Nat → Prop where
+  | start : Called entry bs entry
+  | call {b target} : Called entry bs b.id → b ∈ bs → target ∈ b.calls →
+      Called entry bs target
+
+def selected (bs : List Body) (live : Nat → Bool) : List Row :=
+  (bs.filter (fun b => live b.id)).flatMap Body.rows
+
+def validate (published : List Nat) (entry : Nat) (bs : List Body) (live : Nat → Bool) : Bool :=
+  let ids := bs.map Body.id
+  let active := selected bs live
+  decide ((bs.flatMap Body.rows).map Prod.fst = published) &&
+    live entry && ids.contains entry &&
+    bs.all (fun b => b.calls.all fun target =>
+      ids.contains target && (!live b.id || live target)) &&
+    bs.all (fun b => b.rows.all fun r =>
+      decide (decode r ≠ .unknown) || (!live b.id && decide (r = (38, 253)))) &&
+    bs.all (fun b => (b.rows.countP fun r => decode r == .provider) ≤ b.calls.length) &&
+    accepts (active.map Prod.fst) active
+
+variable {published : List Nat} {entry : Nat} {bs : List Body} {live : Nat → Bool}
+
+theorem included (ok : validate published entry bs live = true)
+    {id} (path : Called entry bs id) : live id = true := by
+  simp only [validate, Bool.and_eq_true, List.all_eq_true] at ok
+  induction path with
+  | start => exact ok.1.1.1.1.1.2
+  | @call b target _ mem edge ih =>
+    have closed := (ok.1.1.1.2 b mem target edge).2
+    simpa [ih] using closed
+
+theorem exclusion (ok : validate published entry bs live = true)
+    {b : Body} (mem : b ∈ bs) {r} (occurs : r ∈ b.rows) (unknown : decode r = .unknown) :
+    r = (38, 253) ∧ ¬ Called entry bs b.id := by
+  have facts := ok
+  simp only [validate, Bool.and_eq_true, List.all_eq_true] at facts
+  have why := facts.1.1.2 b mem r occurs
+  simp [unknown] at why
+  exact ⟨why.2, fun path => Bool.false_ne_true (why.1.symm.trans (included ok path))⟩
+
+theorem graph_safe (ok : validate published entry bs live = true)
+    (env : Environment) {s} (path : Reachable env (selected bs live) s) :
+    (bs.flatMap Body.rows).map Prod.fst = published ∧ s ≠ .internal ∧ s ≠ .reentered := by
+  simp only [validate, Bool.and_eq_true] at ok
+  exact ⟨of_decide_eq_true ok.1.1.1.1.1.1, serial_safe ok.2 env path⟩
+
+#print axioms neutral_safe
+#print axioms included
+#print axioms exclusion
+#print axioms graph_safe
+
+#print axioms exact_rows
+#print axioms no_escape
+#print axioms automatic
+#print axioms serial_safe
+
+end Omega.Synchronization.Compiler.Serial

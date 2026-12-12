@@ -27,6 +27,16 @@ TARGETS = {
     "PsiCompatibility": {f"Compiler.Compatibility.{name}": psi.CLASSICAL for name in (
         "absence_iff", "unsupported", "append_iff", "no_witness",
     )},
+    "PsiSerialDispatch": {
+        **dict.fromkeys((f"Compiler.Serial.{n}" for n in ("exact_rows", "no_escape", "serial_safe",
+                                                       "included", "exclusion", "graph_safe")),
+                        ("propext", "Quot.sound")),
+        "Compiler.Serial.automatic": psi.CLASSICAL,
+        "Compiler.Serial.neutral_safe": psi.CLASSICAL,
+    },
+    "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
+        "agrees", "no_omission", "detects", "neutral_safe",
+    )},
     "PsiCompilerTargets": {f"Compiler.{name}": psi.CLASSICAL for name in (
         "ordinary_exact", "target_exclusion", "file_isolation",
     )},
@@ -163,11 +173,119 @@ def check(lean, check_theorems, args, *, build=False):
             psi_extension.publish(entry[0], Path(args[1]))
 
 
+def projection(text):
+    lines = [line for line in text.splitlines() if line.startswith("psisync-")]
+    if len(lines) != 1 or not lines[0].startswith("psisync-v6.1 report "):
+        raise ValueError("Expected exactly one ordinary synchronization projection")
+    return lines[0].partition(" scope=")[0]
+
+
+def check_dispatch(lean, check_theorems, args):
+    if len(args) != 2:
+        raise ValueError("Usage: --psi-dispatch PUBLICATION_OR_INSPECTION PSI_DISPATCH")
+    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
+    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        rows = out / "rows"
+        rows.write_text(projection(Path(args[0]).read_text()) + "\n")
+        print(verify.run([*entry, rows, Path(args[1]).resolve()], cwd=SOURCE, env=env).strip())
+
+
+def publish_sample(omega, compiler, reader, main, directory, seconds):
+    """Build in a private directory and inspect only this invocation's output."""
+    import subprocess
+    import tempfile
+
+    build = main.with_name("build.omg")
+    with tempfile.TemporaryDirectory(dir=directory) as stage:
+        artifact = Path(stage) / "image.psi"
+        cmd = [compiler, *(["build"] if build.is_file() else []),
+               "--emit-psi", artifact, "--target", "linux_x86_64",
+               (build if build.is_file() else main).relative_to(omega)]
+        for action, args in (("compile", cmd), ("inspect", [reader, "psi", "inspect",
+                                                           "--artifact", artifact])):
+            with tempfile.TemporaryFile(dir=stage) as output:
+                try:
+                    result = subprocess.run(args, cwd=omega, timeout=seconds, stdin=subprocess.DEVNULL,
+                                            stdout=output, stderr=subprocess.STDOUT)
+                except subprocess.TimeoutExpired:
+                    return action + "-timeout", ""
+                output.seek(0)
+                if result.returncode:
+                    reason = output.read(1024).decode(errors="replace").strip().split("\n", 1)[0]
+                    return f"{action}-error", reason
+                if action == "inspect":
+                    lines = [line.decode().strip() for line in output if line.startswith(b"psisync-")]
+                    if len(lines) != 1:
+                        raise RuntimeError(f"Expected one report from {main}, got {len(lines)}")
+                    return "report", lines[0]
+
+
+def classify_corpus(entry, env, out, records):
+    """Classify whole maps in bounded batches. Never count a failed build as neutral."""
+    records = list(records)
+    results = {}
+    if len({name for name, _, _ in records}) != len(records):
+        raise ValueError("Duplicate corpus entry")
+    good = [(name, data) for name, status, data in records if status == "report"]
+    manifest = out / "batch.rows"
+    for start in range(0, len(good), 24):
+        batch = good[start:start + 24]
+        manifest.write_text("".join(projection(data) + "\n" for _, data in batch))
+        groups = verify.run([*entry, manifest], cwd=SOURCE, env=env).splitlines()
+        for (name, data), group in zip(batch, groups, strict=True):
+            codes = frozenset(bytes.fromhex(data.partition(" map=")[2].partition(" scope=")[0])) - {0}
+            results[name] = (group, sorted(codes))
+    for name, status, data in records:
+        group, codes = results.get(name, (status, None))
+        yield {"source": name, "first": group, "tags": codes,
+               **({"diagnostic": data} if status != "report" else {})}
+
+
+def check_corpus(lean, check_theorems, args):
+    """Measure compatibility of real publications separately from v6 source parsing."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if len(args) != 2:
+        raise ValueError("Usage: --psi-corpus OMEGA NEW_DIRECTORY")
+    omega, directory = (Path(path).resolve() for path in args)
+    reader = Path(os.environ["PSISYNC_OMEGA_BIN"]).resolve(strict=True)
+    compiler = Path(os.environ.get("PSISYNC_PUBLISHER", reader)).resolve(strict=True)
+    directory.mkdir()
+    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
+    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        for corpus in ("programs", "application"):
+            app = corpus == "application"
+            root = omega / ("source" if app else "samples") / corpus
+            files = sorted(p for p in root.rglob("main.omg")
+                           if not app or "tests" not in p.relative_to(root).parts)
+            if not files:
+                raise ValueError(f"Missing {corpus} corpus")
+
+            def measure_one(main):
+                return (main.relative_to(omega).as_posix(),
+                        *publish_sample(omega, compiler, reader, main, out, 440 if app else 90))
+
+            records = []
+            with (directory / f"{corpus}.jsonl").open("x") as log, \
+                    ThreadPoolExecutor(max_workers=1 if app else 2) as pool:
+                for record in pool.map(measure_one, files):
+                    records.append(record)
+                    print(json.dumps(record), file=log, flush=True)
+            groups = list(classify_corpus(entry, env, out, records))
+            (directory / f"{corpus}.groups.json").write_text(json.dumps(groups, indent=2) + "\n")
+            print(f"{corpus} first outcomes: {dict(Counter(g['first'] for g in groups).most_common())}")
+            sets = Counter(tuple(g["tags"]) for g in groups if g["tags"] is not None)
+            print(f"{corpus} tag sets: {dict(sets.most_common())}", flush=True)
+
+
+
 def check_reports(lean, check_theorems, args):
     """Replay complete projection lines from existing CLI reports without compiling guest code."""
     if not args:
         raise ValueError("Usage: --psi-reports REPORT ...")
-    modules = {"PsiCompatibility": TARGETS["PsiCompatibility"]}
+    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
     with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
             out, env, entry):
         manifests = []
@@ -201,9 +319,11 @@ def compatibility(lean, env, out, omega):
         error = verify.run([*entry, path], cwd=SOURCE, env=env, expected=(1,))
         if "Incomplete or inconsistent report" not in error and "Empty compatibility input" not in error:
             raise RuntimeError(f"Unexpected compatibility failure: {error}")
+    dispatch_controls(entry, env, out)
     if omega is None:
         return
     register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+    self_projection(lean, env, out, omega)
     for corpus, certified in register["certified"].items():
         manifest = out / f"{corpus}.files"
         sources = manifest.read_text().splitlines()
@@ -218,6 +338,83 @@ def compatibility(lean, env, out, omega):
 
     if binary := os.environ.get("PSISYNC_OMEGA_BIN"):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
+        runner_projection(Path(binary).resolve(), entry, env, out, omega)
+
+
+def self_projection(lean, env, out, omega):
+    classifier = omega / "source/subsystems/compiler/psi/sync-executable/report.omg"
+    check = [lean, "-DwarningAsError=true", "--run", "PsiSelfProjectionCheck.lean"]
+    print(verify.run([*check, classifier], cwd=SOURCE, env=env).strip(), flush=True)
+    altered = out / "changed-report.omg"
+    source = classifier.read_text()
+    for old, new in (("op == 58 -> 38", "op == 58 -> 0"),
+                     ("op >= 170 && op <= 176", "op >= 170 && op <= 175"),
+                     ("op == 188 -> 170", "op == 188 -> 0"),
+                     ("17 -> 38", "17 -> 0"), ("6 -> 74", "6 -> 0"),
+                     ("(imm >> 8) & 15", "(imm >> 8) & 7"),
+                     ("_ -> 255", "_ -> 0")):
+        if old not in source:
+            raise ValueError(f"Missing classifier control: {old}")
+        altered.write_text(source.replace(old, new, 1))
+        message = verify.run([*check, altered], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected classifier syntax" not in message and "Classifier disagrees" not in message:
+            raise RuntimeError(f"Unexpected classifier failure: {message}")
+
+
+def dispatch_controls(entry, env, out):
+    report = out / "dispatch-report"
+    pairs = out / "dispatch-pairs"
+    report.write_text("psisync-v6.1 report rows=6 obligations=5 first_row=2 first_tag=121 "
+                      "map=007926262626")
+    good = "psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 pairs=000079012602260326042605"
+    pairs.write_text(good)
+    if verify.run([*entry, report, pairs], cwd=SOURCE, env=env).strip() != "serial-projection rows=6":
+        raise RuntimeError("Serial dispatch rejected supported rows")
+    # The last row is an unbound import. Its caller is outside the closed set.
+    dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
+    pairs.write_text(dormant)
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
+    for bad in ("", good[:-1], good[:-2], good[:-4], good + "0000", good + "\n" + good,
+                dormant.replace("2:3:1", "2:3:1:3"), dormant.replace("entry=1", "entry=3"),
+                dormant.replace("26fd", "26ff"), dormant.replace("26fd", "26fc"),
+                good.replace("1:0:2", "1:0"), good.replace("1:0:2", "1:1:2"), good.replace("1:0:2", "1:0:4"),
+                good.replace("2:3:1", "1:3:1"), good.replace("2:3:1", "2:0:1"),
+                good.replace("7901", "79ff"), good.replace("7901", "2604"),
+                good.replace("2604", "2600"), good.replace("2602", "26fc"),
+                good.replace("2602", "26fd"), good.replace("2602", "26fe"),
+                good.replace("2602", "26ff"), good.replace("2603", "4703")):
+        pairs.write_text(bad)
+        message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in message and "Expected one projection" not in message:
+            raise RuntimeError(f"Unexpected dispatch failure: {message}")
+
+
+def runner_projection(binary, entry, env, out, omega):
+    """Exercise the actual application and re-read exactly the retained program."""
+    import subprocess
+
+    scratch = out / "runner"
+    scratch.mkdir()
+    run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+    build = "source/application/psi-sync-runner/build.omg"
+    # The input exercises the decoder. Neither input nor output goes to the checker.
+    sample = b"\0" + (SOURCE / "examples/saved.psiterm").read_bytes()
+    result = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64", build],
+                            cwd=omega, env=run_env, input=sample, capture_output=True, timeout=600)
+    if result.returncode != 0:
+        raise RuntimeError(f"Runner failed ({result.returncode}): {result.stderr[:1024]!r}")
+    [dispatch] = scratch.glob("*/psi.dispatch")
+    expected = b"PSISYNC\x01\x01\x05\xaa\x01\xab\x01\xac\x02\xad\x02\x06\0"
+    if dispatch.with_name("terminal.stdout").read_bytes() != expected:
+        raise RuntimeError("Runner did not return the expected decoder projection")
+    retained = dispatch.with_name("program.oterm")
+    report = out / "runner.row"
+    report.write_text(projection(verify.run([binary, "psi", "inspect", "--artifact", retained],
+                                            cwd=omega)) + "\n")
+    status = verify.run([*entry, report, dispatch], cwd=SOURCE, env=env).strip()
+    if not status.startswith("serial-projection rows="):
+        raise RuntimeError(f"Runner installation did not pass the serial checker: {status}")
+    print(f"Runner installed dispatch: {status}. Reporting only.", flush=True)
 
 
 def ordinary_reports(binary, entry, env, out, omega):
@@ -227,17 +424,10 @@ def ordinary_reports(binary, entry, env, out, omega):
     report = out / "ordinary.txt"
     verify.run([binary, "--emit-psi", saved, "--report-file", report, src], cwd=omega)
 
-    def extract(text):
-        lines = [line.partition(" scope=")[0] for line in text.splitlines()
-                 if line.startswith("psisync-v6.1 report ")]
-        if len(lines) != 1:
-            raise RuntimeError("Expected one ordinary synchronization projection")
-        return lines[0]
-
     def inspect(path):
-        return extract(verify.run([binary, "psi", "inspect", "--artifact", path], cwd=omega))
+        return projection(verify.run([binary, "psi", "inspect", "--artifact", path], cwd=omega))
 
-    fresh = extract(report.read_text())
+    fresh = projection(report.read_text())
     reopened = inspect(saved)
     if fresh != reopened:
         raise RuntimeError("Ordinary Psi changed synchronization projection across publication")
@@ -248,7 +438,7 @@ def ordinary_reports(binary, entry, env, out, omega):
     pure_image = out / "pure.psi"
     pure_report = out / "pure.txt"
     verify.run([binary, "--emit-psi", pure_image, "--report-file", pure_report, pure], cwd=omega)
-    pure_rows = extract(pure_report.read_text())
+    pure_rows = projection(pure_report.read_text())
     if pure_rows != inspect(pure_image):
         raise RuntimeError("Ordinary Psi changed the pure projection across publication")
     cases = omega / "tests/fixtures/providers/pass/source_provider_choices"
@@ -263,6 +453,27 @@ def ordinary_reports(binary, entry, env, out, omega):
         else "obligation-38" for p in paths]
     if groups != expected:
         raise RuntimeError(f"Ordinary projection mismatch: {groups}")
+    # The receipt must come from the installation used by this invocation,
+    # even when no effect occurred. A previous report cannot fill in for it.
+    for index, (program, expected_rows, ok) in enumerate((
+            (pure, pure_rows, True), (pure_image, pure_rows, True), (saved, fresh, False))):
+        scratch = out / f"run-{index}"
+        scratch.mkdir()
+        run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+        verify.run([binary, "run", "--keep", program], cwd=omega, env=run_env)
+        [dispatch] = scratch.glob("*/psi.dispatch")
+        retained = dispatch.with_name("program.oterm")
+        if program.suffix == ".psi" and retained.read_bytes() != program.read_bytes():
+            raise RuntimeError("Retained Psi changed across saved execution")
+        if inspect(retained) != expected_rows:
+            raise RuntimeError("Retained image projection changed at invocation")
+        rows.write_text(expected_rows + "\n")
+        result = verify.run([*entry, rows, dispatch], cwd=SOURCE, env=env,
+                            expected=(0,) if ok else (1,))
+        if ((ok and not result.startswith("serial-projection rows=")) or
+                (not ok and "Unsupported or mismatched dispatch" not in result)):
+            raise RuntimeError(f"Unexpected installed dispatch result: {result}")
+    print("V6.2 direct and saved serial checks passed. Atomic dispatch stayed outside.", flush=True)
     print("V6.1 ordinary publication, reloading and six provider projections passed.", flush=True)
 
 
