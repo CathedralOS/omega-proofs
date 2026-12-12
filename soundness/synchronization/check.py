@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
+from . import psi
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -217,12 +218,7 @@ def check(lean, out, check_theorems, compiler=None):
             "Wire.observations_bounded": classical,
         },
         "Admission": {"Admission.published_read": classical},
-        "Workers": {
-            "Workers.preservation": classical,
-            "Workers.blocked_acquisition": classical,
-            "Workers.deadlock_free": classical,
-            "Workers.progress": classical,
-        },
+        **psi.MODULES,
         "Order": {"Order.strict_descent": classical, "Order.deadlock_free": classical},
         "Extraction": {"Extraction.coverage": classical, "Extraction.merged_edges": classical},
         "Interrupt": {
@@ -328,6 +324,7 @@ def check(lean, out, check_theorems, compiler=None):
             f"Omega.Synchronization.{name}": dependencies
             for name, dependencies in theorems.items()
         })
+    psi.exercise(lean, env, out)
     if compiler is not None:
         generated = out / "ProjectedSynchronization.lean"
         generated.write_text(project(compiler), encoding="utf-8")

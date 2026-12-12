@@ -1,5 +1,10 @@
 # Deadlock freedom for closed workers
 
+For the executable guarantee, start with [PSISYNC v1](PSISYNC.md).
+The checker, interpreter and byte-level admission theorem build without
+either compiler. The general compiler comparisons below have a wider
+scope and still require additional refinement proofs.
+
 A running thread can hide a deadlocked group. The theorem in
 [Workers.lean](Workers.lean) quantifies over every group of workers in
 every reachable state. It covers any finite number of workers and every
