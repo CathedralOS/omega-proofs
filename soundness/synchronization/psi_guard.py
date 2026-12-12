@@ -167,7 +167,7 @@ def predicates(src):
           _ -> scan(m, i - 1) }"""), "one-based scan")
     exact(PROGRESS, "ordinary_execution", """
         module.ok && live_layout(module) && |wire|::progress_entry_matches(module) &&
-        |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER""")
+        |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER && reviewed(module)""")
     exact(PROGRESS, "observations_bounded", """
         match { module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
           !has_observation(module, module.op_count) -> true, _ -> analyze(module) }""")
@@ -637,6 +637,7 @@ def exercise(lean, env, out, compiler, check_theorems):
         (WIRE, "voc.val != |sync_wire|::vocabulary(out)"),
         (PROGRESS, "count - 1 <= live - first"),
         (PROGRESS, "&& live_layout(module)"),
+        (PROGRESS, "&& reviewed(module)"),
         (PROGRESS, "|| !ordinary_execution(module)"),
         (SYNC, "scan(m, m.op_count)"),
         (SYNC, "|wire|::is_sync_op(m.op_tag[i])"),

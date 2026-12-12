@@ -77,6 +77,64 @@ final terminator of each emitted and decoded block. Process exit has tag
 produce obligation 38. The four-operation saved worker has five rows,
 including the neutral return. Its wire bytes are unchanged.
 
+## Mandatory exclusions in ordinary self-host execution
+
+The ordinary native and Wasm paths now refuse any unreviewed compiler
+opcode, including in an erased row. The [target proof](PsiCompilerTargets.lean)
+shows that the combined check implies the previous worker exclusion and
+that each live instruction has a known classification. The source audit
+checks the classifier import and the new refusal arm. The v6 digest for
+that audit changed. The certified source grammar and kernel did not.
+
+For raw Psi, a known opcode alone is insufficient. Launch and resume now
+scan all live operations, including the four-bit event selector from the
+actual immediate, and every block terminator. A cached summary cannot
+override the result. [GuardSource](PsiGuardSource.lean) checks the
+additional conjunct and both complete scans, then projects the original
+v3 guard clauses. `wire_known` composes those route checks with the
+additional scans. It excludes explicit worker operations, unknown events
+and unknown terminators in the model even when the other conditions on
+the route are permissive. A known tag can still have unproved obligations.
+These exclusions leave the full admission count unchanged.
+
+## Workload inventory
+
+The [per-entry results](PSISYNC-V6.2-workloads.tsv) cover all 387 program
+samples and four applications at [Omega e08c870](https://github.com/CathedralOS/Omega/commit/e08c870fb85f13e3664823c70171e6921ef5eada),
+before the additional exclusions above. The same Linux x86-64 Rust
+compiler published and reopened the samples. Lean checked all 293 returned
+maps. An outcome is the first nonzero row in publication order or the
+stage that failed. The last column records separate, strict v6 source
+admission.
+
+| First outcome for a program sample | Count |
+| --- | ---: |
+| Possible suspension or blocking (121) | 241 |
+| Compilation error | 92 |
+| Boundary call (38) | 32 |
+| No projected effects | 15 |
+| Unknown or incomplete entry (255) | 5 |
+| Saved inspection error | 2 |
+
+Of 278 non-neutral maps, 239 use exactly tags 38 and 121, 26 use only
+38 and two use only 121. Resolving provider choices and distinguishing
+declarations from actual suspension is relevant to 267 samples. This
+is an upper bound on the number that extension could admit. Five more
+maps need indirect calls, five have tag 255, and one also needs atomic
+operations. These last groups are disjoint when tag 255 takes precedence.
+
+All 15 neutral samples passed the serial dispatch checker for direct and
+saved launches. For each pair the retained images and dispatch files were
+byte-identical. The one-unit work limit probes installation only. The
+92 compile failures include negative controls. Two published images,
+`collections/inventory_lookup` and `text/masked_byte_scan`, failed
+semantic inspection. Neither failure establishes a synchronization error.
+
+For this snapshot, samples used 90 or 120 seconds per stage. A separate
+355-second compile limit and 155-second inspection limit resolved
+`algorithms/dutch_flag`. The retry of `games/dungeon_crawler_cli` also
+completed. The default run below can therefore report more timeouts.
+
 ## Runner measurement
 
 The Linux x86-64 application `source/application/psi-sync-runner/build.omg`
@@ -101,6 +159,38 @@ reloaded maps passed the Lean dispatch check against the installation. The older
 6,056-row measurement predates the terminator accounting change in the
 interpreter linked into the runner.
 
+## Application installations
+
+| Application | Rows | May-block | Local calls | Local completions | Descriptor | Exit | Dormant imports |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| psi-sync-runner | 6,093 | 14 | 3 | 9 | 2 | 1 | 3 |
+| ocreq | 34,230 | 69 | 5 | 3 | 2 | 1 | 42 |
+| construction | 129,889 | 102 | 7 | 10 | 2 | 1 | 44 |
+
+All three direct installations passed the serial projection check on
+bytes identical to their independent publication. The two larger ones
+used `omega run --keep --psi-work-budget 1 --target linux_x86_64` with
+the application's build.omg. Neither completed the guest computation.
+The standalone saved launches of **all three** images refused the
+unbound console read and write requirements before installation. Reading
+the saved map succeeds. It cannot replace the provider bindings selected
+by the build. No ordinary application received strict certification.
+
+The fourth application, the compiler itself, failed to allocate memory
+during contract checking of 19,100 machines. The build had a 12,500,000
+KiB address-space limit and a 1,550-second timeout. It produced no image.
+Its `compile-error` entry records an infrastructure limit. The effect
+count remains unknown.
+
+There is a concrete reason to require executable identity. Rebuilding
+the runner at [Omega b32bdfa](https://github.com/CathedralOS/Omega/commit/b32bdfa369c6d0382df8f8c527e61f37fad1250c)
+produced a different image of exactly the same size. Both the complete
+6,093-row projection and the installation file were byte-identical
+between revisions. The SHA-256 prefixes of these two measured images
+were `2a5eab453245dca3` and `ee966cf7603d64d5`. Each image matched its
+own independent build. A cached decision keyed by either report alone
+could be reused across distinct executables.
+
 ## Reproduce
 
 Use a paired Rust Omega binary on Linux x86-64. Run from the proof tree.
@@ -122,7 +212,9 @@ for samples and 440 seconds for applications. Two sample jobs or one
 application job run at a time. The JSONL files retain raw results. The
 grouped JSON files report the first obligation and the entire set of
 nonzero tags. The coverage.json summary separates the reviewed v6 source
-count from the number of neutral maps and groups exact tag combinations. Compilation errors, inspection errors and timeouts stay in
+count from the number of neutral maps and groups exact tag combinations.
+The workloads.tsv inventory contains one record per input.
+Compilation errors, inspection errors and timeouts stay in
 the denominator and never count as absence.
 
 For one retained run, set RUN to the directory printed by `omega run --keep`.

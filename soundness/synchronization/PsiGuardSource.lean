@@ -155,7 +155,7 @@ private def shape (s : Scope) : Option Unit := do
   for field in ["machine_count: u64", "blk_count: u64", "op_count: u64",
       "machine_first_blk: [u64;2048]", "machine_blk_count: [u64;2048]",
       "blk_first_op: [u64;2048]", "blk_op_count: [u64;2048]", "op_tag: [u8;4096]",
-      "ok: bool", "build_invocation: bool"] do
+      "op_imm: [u64;4096]", "blk_term_tag: [u8;2048]", "ok: bool", "build_invocation: bool"] do
     let wanted ← lex field
     -- Split field terminators only outside array dimensions.
     let mut part : Tokens := []
@@ -232,7 +232,28 @@ private def clause (ts : Tokens) : Option Clause := do
 
 private def progress (s : Scope) : Option (List Clause) := do
   inventory s ["live_layout", "ordinary_execution", "observations_bounded"]
-  uses s "use psi_wire_sync.omg as sync_wire; use psi_wire_codec.omg as wire;"
+  uses s "use psi_wire_sync.omg as sync_wire; use psi_wire_codec.omg as wire;
+    use {compiler_psi}/sync-executable/report.omg as sync_report;"
+  exactRow s "reviewed" "machine reviewed(module: @|wire|::PsiModule) -> bool {
+    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS &&
+    operations(module, module.op_count) && endings(module, module.blk_count)
+    machine operations(module: @|wire|::PsiModule, slot: u64) -> bool
+      requires slot < |wire|::PSI_MAX_OPS terminates by slot {
+      transition {
+        slot == 0 -> true,
+        |sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot]) == 255 -> false,
+        _ -> operations(module, slot - 1)
+      }
+    }
+    machine endings(module: @|wire|::PsiModule, slot: u64) -> bool
+      requires slot < |wire|::PSI_MAX_BLKS terminates by slot {
+      transition {
+        slot == 0 -> true,
+        |sync_report|::saved_terminator(module.blk_term_tag[slot]) == 255 -> false,
+        _ -> endings(module, slot - 1)
+      }
+    }
+  }"
   exactRow s "live_span" "machine live_span(first: u64, count: u64, live: u64) -> bool {
     count == 0 || (first > 0 && first <= live && count - 1 <= live - first) }"
   exactRow s "live_layout" "public machine live_layout(module: @|wire|::PsiModule) -> bool {
@@ -268,7 +289,10 @@ private def progress (s : Scope) : Option (List Clause) := do
   guard (sig.isPrefixOf actual && actual.getLast? == some "}")
   let terms := ((actual.drop sig.length).dropLast).splitOn "&&"
   guard (terms.length ≤ 8)
-  terms.mapM clause
+  -- Preserve the v3 projection of the original conjuncts. The mandatory
+  -- final conjunct is modeled separately by Compiler.wireGate.
+  guard (terms.getLast? == some (← lex "reviewed(module)"))
+  terms.dropLast.mapM clause
 
 private def startup (s : Scope) : Option Unit := do
   inventory s ["start_with_program"]

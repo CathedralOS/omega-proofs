@@ -59,12 +59,16 @@ def main (args : List String) : IO Unit := do
   let proof ← readScope (root / "psi/progress_evidence.omg")
   unless proof.imports.contains ["use", "psi", ".", "omg", ";"] do
     throw (IO.userError "Changed Psi binding")
+  let [report] := proof.imports.filter (fun ts => ["as", "sync_report", ";"].isSuffixOf ts)
+    | throw (IO.userError "Changed target guard classifier binding")
+  matchTokens "sync_report" report "use sync-executable/report.omg as sync_report;"
   check proof "target_rows" "ordinary(ir, ir.inst_count)
     machine ordinary(ir: @|psi|::TerminalMachine, i: u64) -> bool terminates by i {
       transition {
         i == 0 -> true,
         i >= |psi|::MAX_INSTS -> false,
         ir.insts[i].op >= |psi|::OP_LOCK_ACQUIRE && ir.insts[i].op <= |psi|::OP_LOCK_TRY -> false,
+        |sync_report|::source_tag(ir.insts[i].op) == 255 -> false,
         _ -> ordinary(ir, i - 1)
       }
     }" true

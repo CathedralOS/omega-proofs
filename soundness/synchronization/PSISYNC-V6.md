@@ -83,7 +83,9 @@ and whitespace are insignificant for parsing.
    The theorem excludes internal deadlocks. It makes no unconditional
    promise about scheduling, OS progress or external I/O.
 5. [Target guards](PsiCompilerTargets.lean) prove the one-based scan
-   excludes every explicit synchronization tag in the live table.
+   excludes every explicit worker tag in the live table. The strengthened
+   scan also excludes unknown opcodes. The [raw interpreter check](PSISYNC-V6.2.md)
+   covers saved operation selectors and block terminators.
    [The source audit](PsiCompilerTargetsCheck.lean) checks the complete
    declarations in both imported standard library files, the scan,
    outer target checks and refusal arms in six places in Omega.

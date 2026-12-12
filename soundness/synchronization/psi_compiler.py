@@ -37,9 +37,13 @@ TARGETS = {
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
     )},
-    "PsiCompilerTargets": {f"Compiler.{name}": psi.CLASSICAL for name in (
-        "ordinary_exact", "target_exclusion", "file_isolation",
-    )},
+    "PsiCompilerTargets": {
+        **{f"Compiler.{name}": psi.CLASSICAL for name in (
+            "ordinary_exact", "target_exclusion", "file_isolation", "target_known",
+            "reviewed_exact", "wire_known",
+        )},
+        "Compiler.screen_exact": ("propext", "Quot.sound"),
+    },
 }
 
 
@@ -276,6 +280,24 @@ def coverage(register, cohorts):
     return result
 
 
+def write_coverage(directory, register, cohorts):
+    """Keep a diffable inventory even when individual launches cannot be prepared."""
+    import csv
+
+    summary = coverage(register, cohorts)
+    (directory / "coverage.json").write_text(json.dumps(summary, indent=2) + "\n")
+    with (directory / "workloads.tsv").open("w", newline="") as output:
+        table = csv.writer(output, delimiter="\t", lineterminator="\n")
+        table.writerow(("source", "first_outcome", "nonzero_tags", "v6_source_certified"))
+        for corpus in sorted(cohorts):
+            strict = set(register["certified"][corpus])
+            for row in sorted(cohorts[corpus], key=lambda item: item["source"]):
+                tags = row["tags"]
+                values = "unavailable" if tags is None else ",".join(map(str, tags)) or "none"
+                name = row["source"]
+                table.writerow((name, row["first"], values, "yes" if name in strict else "no"))
+
+
 def check_corpus(lean, check_theorems, args):
     """Measure compatibility of real publications separately from v6 source parsing."""
     from concurrent.futures import ThreadPoolExecutor
@@ -315,8 +337,7 @@ def check_corpus(lean, check_theorems, args):
             sets = Counter(tuple(g["tags"]) for g in groups if g["tags"] is not None)
             print(f"{corpus} tag sets: {dict(sets.most_common())}", flush=True)
             cohorts[corpus] = groups
-    summary = coverage(register, cohorts)
-    (directory / "coverage.json").write_text(json.dumps(summary, indent=2) + "\n")
+    write_coverage(directory, register, cohorts)
 
 
 def check_reports(lean, check_theorems, args):
@@ -362,10 +383,18 @@ def compatibility(lean, env, out, omega):
         ("failure", "compile-error", "rejected"), ("unfinished", "inspect-timeout", ""),
     ]))
     register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
-    counts = coverage({**register, "certified": {"test": []}}, {"test": samples})["test"]
+    write_coverage(out, {**register, "certified": {"test": []}}, {"test": samples})
+    counts = json.loads((out / "coverage.json").read_text())["test"]
     if (counts["total"], counts["inspected"], counts["neutral_maps"],
             counts["registered_v6_sources"], samples[1]["tags"]) != (4, 2, 1, 0, [71, 255]):
         raise RuntimeError(f"Unexpected workload coverage: {counts}")
+    inventory = (out / "workloads.tsv").read_text().splitlines()
+    if inventory[1:] != [
+            "failure\tcompile-error\tunavailable\tno",
+            "mixed\tobligation-71\t71,255\tno",
+            "pure\tno-projected-effects\tnone\tno",
+            "unfinished\tinspect-timeout\tunavailable\tno"]:
+        raise RuntimeError(f"Unexpected workload inventory: {inventory}")
     dispatch_controls(entry, env, out)
     if omega is None:
         return
@@ -469,6 +498,28 @@ def runner_projection(binary, entry, env, out, omega):
         raise RuntimeError(f"Runner installation did not pass the serial checker: {status}")
     print(f"Runner installed dispatch: {status}. Reporting only.", flush=True)
 
+    # The build may have selected providers that a bare image cannot resolve.
+    # Never reuse the direct installation as a witness for a saved launch.
+    saved = out / "runner-saved"
+    saved.mkdir()
+    saved_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(saved))}
+    replay = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64", published],
+                            cwd=omega, env=saved_env, input=sample, capture_output=True, timeout=120)
+    bindings = list(saved.glob("*/psi.dispatch"))
+    if replay.returncode == 200 and b"has no provider on target" in replay.stderr:
+        if bindings or replay.stdout or list(saved.glob("*/terminal.stdout")):
+            raise RuntimeError("Saved runner emitted execution data despite missing providers")
+        print("Saved runner refused before installation due to missing providers.", flush=True)
+        return
+    if replay.returncode != 0 or len(bindings) != 1:
+        raise RuntimeError(f"Saved runner failed ({replay.returncode}): {replay.stderr[:1024]!r}")
+    [installed] = bindings
+    if (installed.with_name("program.oterm").read_bytes() != published.read_bytes() or
+            installed.with_name("terminal.stdout").read_bytes() != expected):
+        raise RuntimeError("Saved runner changed the published image or decoder response")
+    verify.run([*entry, report, installed], cwd=SOURCE, env=env)
+    print("Saved runner independently passed the serial projection check.", flush=True)
+
 
 def ordinary_reports(binary, entry, env, out, omega):
     """Exercise the actual compiler, decode its saved bytes and check both projections in Lean."""
@@ -549,6 +600,9 @@ def target_controls(lean, env, out, omega):
          "target_publishable", "publishable", 1),
         (emit / "wasm/lower_wasm.omg", "!|evidence|::target_rows(ir)", "false", 1),
         (evidence, "ordinary(ir, ir.inst_count)", "true", 1),
+        (evidence, "source_tag(ir.insts[i].op) == 255", "false", 1),
+        (evidence, "use sync-executable/report.omg as sync_report;",
+         "use other.omg as sync_report;", 1),
         (evidence, "ir.insts[i].op <= |psi|::OP_LOCK_TRY", "ir.insts[i].op < |psi|::OP_LOCK_TRY", 1),
         (evidence, "target_rows(ir) && publishable", "target_rows(ir) || publishable", 1),
         (base / "psi/psi.omg", "OP_SIGNAL_WAIT: u8 = 173", "OP_SIGNAL_WAIT: u8 = 178", 1),
