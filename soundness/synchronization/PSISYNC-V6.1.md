@@ -131,3 +131,18 @@ external call may re-enter the program, wait for internal work or invoke
 a provider. Proving which providers are external-only and which blockers
 are internal is necessary before lifting the restriction on these entries.
 No effect category is silently discharged.
+
+The fourth build, source/application/build.omg, exceeded a 215-second
+limit with default optimization and a 440-second limit with optimization
+disabled. Neither run produced a publication. Its ordinary effect count
+is unknown. Both attempts are excluded from the table. No application
+received a certified executable through ordinary compilation.
+
+The source register therefore remains at 3 of 21 restricted categories,
+1 of 6 reviewed execution families with mandatory v6 admission and eight
+reviewed trust groups for the strict path. The report reader and both
+producers are outside that path. Before enabling rejection on ordinary
+launches, bind the complete projection to the executed image, distinguish
+internal waits from declared host blocking, and establish preservation
+across ordinary optimizations and runtime dispatch. Retain the current
+source and generation checks throughout that work.
