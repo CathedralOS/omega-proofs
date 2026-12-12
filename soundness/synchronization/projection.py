@@ -810,16 +810,29 @@ def continuation_predicates(compiler: Path) -> str:
     )
     forward = re.fullmatch(
         r"ir:@\|psi\|::TerminalMachine,block:u64,first:u64,i:u64\)->bool"
-        r"requiresblock<\|psi\|::MAX_BLOCKS,i<\|psi\|::MAX_INSTSterminates\?\{"
+        r"requiresblock<\|psi\|::MAX_BLOCKS,i<\|psi\|::MAX_INSTSterminatesbyi\{"
         r"letoperation:\|psi\|::Inst=ir\.insts\[i\];letforward:bool=matchoperation\.op\{"
         r"\|psi\|::OP_JUMP->forward_target\(block,operation\.(arg0|arg1|imm),ir\.block_count\),"
         r"\|psi\|::OP_BRANCH->forward_target\(block,operation\.(arg0|arg1|imm),ir\.block_count\)"
         r"(&&|\|\|)forward_target\(block,operation\.(arg0|arg1|imm),ir\.block_count\),_->true\};"
         r"transition\{!forward->false,i>first->check_successors\(ir,block,first,i-1\),"
-        r"_->has_forward_control_flow\(ir,block\+1\)\}",
+        r"_->true\}",
         body(compiler / CHECK, "machine check_successors", ""),
     )
-    if not bound or not forward:
+    block_check = body(compiler / CHECK, "machine check_block", "") == (
+        "ir:@|psi|::TerminalMachine,block:u64)->boolrequiresblock<|psi|::MAX_BLOCKS{"
+        "letrow:|psi|::Block=ir.blocks[block];letterminator:u64=row.term_inst;"
+        "transitionterminator>0&&terminator<|psi|::MAX_INSTS&&terminator<=ir.inst_count"
+        "&&row.first_inst>0&&row.first_inst<=terminator&&row.inst_count==terminator-row.first_inst+1"
+        "{true->check_successors(ir,block,row.first_inst,terminator),_->false}"
+    )
+    traversal = body(compiler / CHECK, "machine has_forward_control_flow", "") == (
+        "ir:@|psi|::TerminalMachine,block:u64)->boolrequiresblock<=|psi|::MAX_BLOCKS"
+        "terminatesby|psi|::MAX_BLOCKS-block{transition{block>ir.block_count->true,"
+        "block<|psi|::MAX_BLOCKS->{transitioncheck_block(ir,block)"
+        "{true->has_forward_control_flow(ir,block+1),_->false}},_->false}"
+    )
+    if not (bound and forward and block_check and traversal):
         raise ValueError("Unsupported forward control-flow rule")
     jump, branch = (re.findall(rf"^public const OP_{name}: u8 = ([0-9]+);", source, re.MULTILINE)
                     for name in ("JUMP", "BRANCH"))
@@ -1059,7 +1072,8 @@ def entry_predicates(compiler: Path) -> str:
     )
     wasm_append = re.search(
         r"&&\(wprog\.func_count(==|!=)0(\|\||&&)wprog\.progress_root(==|!=)cs\.replay_root\)"
-        r"&&\(cs\.replay_root==0\|\|is_main==\(cs\.replay_root==ir\.decl_id\)\)\{"
+        r"&&\(cs\.replay_root==0\|\|is_main==\(cs\.replay_root==ir\.decl_id\)\)"
+        r"&&\|evidence\|::extend_assembly\(prog,ir,cs,wprog\.func_count==0,@mutablewprog\.progress\)\{"
         r"true->\{wprog\.progress_root=cs\.replay_root;",
         body(compiler / DRIVER, "public machine wasm_admit_and_lower_body_src", ""),
     )

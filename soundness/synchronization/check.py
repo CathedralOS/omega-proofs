@@ -279,6 +279,15 @@ def check(lean, out, check_theorems, compiler=None):
             "Refinement.preserves": (),
             "Refinement.compiled": classical,
         },
+        "Assembly": {
+            "Assembly.scope_exact": classical,
+            "Assembly.next_agrees": classical,
+            "Assembly.all_agree": classical,
+            "Assembly.edges_kept": classical,
+            "Assembly.coverage": classical,
+            "Assembly.deadlock_free": classical,
+            "Assembly.compiled": classical,
+        },
         "Continuation": {
             "PrivateReplay.reaches_root": classical,
             "PrivateReplay.compiled": classical,
