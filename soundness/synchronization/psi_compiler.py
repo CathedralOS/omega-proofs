@@ -227,6 +227,9 @@ def classify_corpus(entry, env, out, records):
     results = {}
     if len({name for name, _, _ in records}) != len(records):
         raise ValueError("Duplicate corpus entry")
+    stages = {"report", "compile-error", "compile-timeout", "inspect-error", "inspect-timeout"}
+    if any(status not in stages for _, status, _ in records):
+        raise ValueError("Unknown corpus stage")
     good = [(name, data) for name, status, data in records if status == "report"]
     manifest = out / "batch.rows"
     for start in range(0, len(good), 24):
@@ -242,6 +245,37 @@ def classify_corpus(entry, env, out, records):
                **({"diagnostic": data} if status != "report" else {})}
 
 
+def coverage(register, cohorts):
+    """Keep ordinary compatibility and the independently reviewed v6 register separate."""
+    operations = Counter(register["operations"].values())
+    routes = Counter(register["routes"].values())
+    result = {
+        "reviewed_operations": len(register["operations"]),
+        "restricted": operations["restricted"], "full": operations["full"],
+        "mandatory_families": routes["mandatory"], "outside": routes["outside"],
+        "strict_trust_groups": len(register["trusted"]),
+    }
+    for corpus, groups in cohorts.items():
+        names = {g["source"] for g in groups}
+        if len(names) != len(groups) or not names:
+            raise ValueError(f"Duplicate or missing entries in {corpus}")
+        first = Counter(g["first"] for g in groups)
+        sets = Counter(tuple(g["tags"]) for g in groups if g["tags"] is not None)
+        strict = set(register["certified"][corpus])
+        if not strict.issubset(names):
+            raise ValueError(f"Missing reviewed entries in {corpus}")
+        result[corpus] = {
+            "total": len(names), "inspected": sum(sets.values()),
+            "neutral_maps": first["no-projected-effects"],
+            "registered_v6_sources": len(strict),
+            "registered_v6_percent": round(100 * len(strict) / len(names), 2),
+            "first_outcomes": dict(first.most_common()),
+            "exact_tag_sets": [{"tags": list(tags), "count": count}
+                               for tags, count in sets.most_common()],
+        }
+    return result
+
+
 def check_corpus(lean, check_theorems, args):
     """Measure compatibility of real publications separately from v6 source parsing."""
     from concurrent.futures import ThreadPoolExecutor
@@ -252,6 +286,8 @@ def check_corpus(lean, check_theorems, args):
     reader = Path(os.environ["PSISYNC_OMEGA_BIN"]).resolve(strict=True)
     compiler = Path(os.environ.get("PSISYNC_PUBLISHER", reader)).resolve(strict=True)
     directory.mkdir()
+    register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+    cohorts = {}
     modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
     with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
             out, env, entry):
@@ -278,7 +314,9 @@ def check_corpus(lean, check_theorems, args):
             print(f"{corpus} first outcomes: {dict(Counter(g['first'] for g in groups).most_common())}")
             sets = Counter(tuple(g["tags"]) for g in groups if g["tags"] is not None)
             print(f"{corpus} tag sets: {dict(sets.most_common())}", flush=True)
-
+            cohorts[corpus] = groups
+    summary = coverage(register, cohorts)
+    (directory / "coverage.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 def check_reports(lean, check_theorems, args):
@@ -319,10 +357,18 @@ def compatibility(lean, env, out, omega):
         error = verify.run([*entry, path], cwd=SOURCE, env=env, expected=(1,))
         if "Incomplete or inconsistent report" not in error and "Empty compatibility input" not in error:
             raise RuntimeError(f"Unexpected compatibility failure: {error}")
+    samples = list(classify_corpus(entry, env, out, [
+        ("pure", "report", clean), ("mixed", "report", mixed),
+        ("failure", "compile-error", "rejected"), ("unfinished", "inspect-timeout", ""),
+    ]))
+    register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+    counts = coverage({**register, "certified": {"test": []}}, {"test": samples})["test"]
+    if (counts["total"], counts["inspected"], counts["neutral_maps"],
+            counts["registered_v6_sources"], samples[1]["tags"]) != (4, 2, 1, 0, [71, 255]):
+        raise RuntimeError(f"Unexpected workload coverage: {counts}")
     dispatch_controls(entry, env, out)
     if omega is None:
         return
-    register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
     self_projection(lean, env, out, omega)
     for corpus, certified in register["certified"].items():
         manifest = out / f"{corpus}.files"
@@ -408,9 +454,16 @@ def runner_projection(binary, entry, env, out, omega):
     if dispatch.with_name("terminal.stdout").read_bytes() != expected:
         raise RuntimeError("Runner did not return the expected decoder projection")
     retained = dispatch.with_name("program.oterm")
+    published, fresh = out / "runner.psi", out / "runner.txt"
+    verify.run([binary, "build", "--emit-psi", published, "--report-file", fresh,
+                "--target", "linux_x86_64", build], cwd=omega, env=run_env)
+    if published.read_bytes() != retained.read_bytes():
+        raise RuntimeError("Independent publication differs from the retained runner")
+    inspected = projection(verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega))
+    if inspected != projection(fresh.read_text()):
+        raise RuntimeError("Runner publication and reload projections differ")
     report = out / "runner.row"
-    report.write_text(projection(verify.run([binary, "psi", "inspect", "--artifact", retained],
-                                            cwd=omega)) + "\n")
+    report.write_text(inspected + "\n")
     status = verify.run([*entry, report, dispatch], cwd=SOURCE, env=env).strip()
     if not status.startswith("serial-projection rows="):
         raise RuntimeError(f"Runner installation did not pass the serial checker: {status}")

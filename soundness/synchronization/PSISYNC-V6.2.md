@@ -95,8 +95,9 @@ nonzero rows were accounted for.
 
 The full image and pre-invocation file were byte-identical across EOF
 (exit status 1) and the zero selector followed by `examples/saved.psiterm`
-(exit status 0 with the expected 20-byte decoder reply). Reinspection of
-the retained image and the Lean dispatch check succeeded. The older
+(exit status 0 with the expected 20-byte decoder reply). A separate
+ordinary build emitted the same 2,472,158 bytes. Both the fresh and
+reloaded maps passed the Lean dispatch check against the installation. The older
 6,056-row measurement predates the terminator accounting change in the
 interpreter linked into the runner.
 
@@ -120,7 +121,8 @@ compilation and each inspection has a separate time limit of 90 seconds
 for samples and 440 seconds for applications. Two sample jobs or one
 application job run at a time. The JSONL files retain raw results. The
 grouped JSON files report the first obligation and the entire set of
-nonzero tags. Compilation errors, inspection errors and timeouts stay in
+nonzero tags. The coverage.json summary separates the reviewed v6 source
+count from the number of neutral maps and groups exact tag combinations. Compilation errors, inspection errors and timeouts stay in
 the denominator and never count as absence.
 
 For one retained run, set RUN to the directory printed by `omega run --keep`.
