@@ -1,0 +1,36 @@
+{
+  "operations": {
+    "ATOMIC_LOAD": "restricted", "ATOMIC_STORE": "restricted", "ATOMIC_FENCE": "restricted",
+    "ATOMIC_SWAP": "outside", "ATOMIC_CAS": "outside", "ATOMIC_RMW": "outside",
+    "PARK": "outside", "TASK_START": "outside", "TASK_CONTROL": "outside",
+    "ACT_OP": "outside", "ACT_CLAIM": "outside", "ACT_RELEASE": "outside",
+    "IRQ_MASK": "outside", "IRQ_ACK": "outside",
+    "LOCK_ACQUIRE": "outside", "LOCK_RELEASE": "outside", "SIGNAL_COMPLETE": "outside",
+    "SIGNAL_WAIT": "outside", "SYNC_CALLBACK": "outside", "IRQ_LOCK_USE": "outside", "LOCK_TRY": "outside"
+  },
+  "routes": {
+    "v6 source executable": "mandatory",
+    "Rust interpreter": "outside",
+    "Rust native": "outside",
+    "self-host Psi": "outside",
+    "self-host native": "outside",
+    "self-host Wasm": "outside"
+  },
+  "trusted": [
+    "Lean kernel and core definitions",
+    "Omega lexical and source semantics correspondence",
+    "standard library import and entry resolution",
+    "Lean code generation and runtime",
+    "host compiler and linker",
+    "loader and process isolation",
+    "file IO and deployment selection",
+    "source projection and interpretation of opaque continuations"
+  ],
+  "certified": {
+    "programs": [],
+    "spec": [
+      "samples/spec/language/atomic_boolean_store/local/main.omg",
+      "samples/spec/language/atomic_boolean_store/main.omg"
+    ]
+  }
+}

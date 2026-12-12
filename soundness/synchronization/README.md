@@ -1,5 +1,9 @@
 # Deadlock freedom for closed workers
 
+[PSISYNC v6](PSISYNC-V6.md) compiles a restricted Omega source profile
+through verified admission. It records [coverage and remaining trust](PSISYNC-V6.json)
+and checks the self-host target gates against the compiler sources.
+
 [PSISYNC v4.2 and v5](PSISYNC-PARALLEL.md) run dedicated worker threads
 on Linux x86-64 and AArch64 LSE under explicit memory and host contracts.
 The extensions include [scoped locks and repetition](PSI_SCOPES.md)
