@@ -1,5 +1,8 @@
 # Deadlock freedom for closed workers
 
+For the restricted Linux x86-64 backend, see [PSISYNC v4](PSISYNC-V4.md).
+It validates each proposed ELF against the frozen v3 kernel.
+
 For production execution, use [PSISYNC v3](PSISYNC-V3.md). It binds the
 complete input and deployment generation to a certificate and requires
 admission before the first guest step.
