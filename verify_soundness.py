@@ -89,6 +89,7 @@ from soundness.term_levels.check import check as check_term_levels
 from soundness.term_substitution.check import check as check_term_substitution
 from soundness.signature.check import check as check_signature
 from soundness.structural.check import check as check_structural
+from soundness.synchronization.check import check as check_synchronization
 from soundness.typing.check import check as check_leaf_typing
 
 
@@ -105,6 +106,13 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
+    if sys.argv[1:2] == ["--synchronization"]:
+        if len(sys.argv) > 3:
+            raise ValueError("Usage: verify_soundness.py --synchronization [Omega-checkout]")
+        compiler = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+        with tempfile.TemporaryDirectory(prefix="omega-synchronization-") as directory:
+            check_synchronization(lean, Path(directory), check_theorems, compiler)
+        return
     omega = verify.prepare_compiler()
     base = ROOT / ".out"
     base.mkdir(exist_ok=True)
@@ -112,6 +120,7 @@ def checks():
     revision = verify.run(["git", "rev-parse", "HEAD"], cwd=verify.COMPILER).strip()
     (out / "pins.txt").write_text(f"{version}\nOmega {revision}\n", encoding="utf-8")
     print(f"Soundness evidence: {out}", flush=True)
+    check_synchronization(lean, out / "synchronization", check_theorems)
     check_reduction(lean, verify.COMPILER, out / "reduction")
     check_dependent(lean, out / "dependent")
     check_parametric_constant(lean, verify.COMPILER, out / "parametric-constant")
