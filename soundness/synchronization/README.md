@@ -1,5 +1,10 @@
 # Deadlock freedom for closed workers
 
+[PSISYNC v4.2 and v5](PSISYNC-PARALLEL.md) run dedicated worker threads
+on Linux x86-64 and AArch64 LSE under explicit memory and host contracts.
+The extensions include [scoped locks and repetition](PSI_SCOPES.md)
+and [direct Lean checks of the remaining dispatch wrappers](PSI_GUARD_RESIDUAL.md).
+
 [PSISYNC v4.1](PSISYNC-V4.1.md) supports all seven structured operations
 across 2–16 cooperative workers on one Linux x86-64 execution thread.
 

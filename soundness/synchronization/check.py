@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
-from . import psi, psi_coop, psi_guard, psi_native, psi_nested, psi_portable, psi_production
+from . import psi, psi_coop, psi_guard, psi_native, psi_nested, psi_parallel, psi_portable, psi_production
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -170,6 +170,7 @@ def check(lean, out, check_theorems, compiler=None):
     """Check the language-level progress rules independently of a compiler build."""
     psi_native.check_baseline()
     psi_coop.check_boundary()
+    psi_parallel.check_boundary()
     source = Path(__file__).resolve().parent
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "LEAN_PATH": str(out)}
@@ -226,6 +227,7 @@ def check(lean, out, check_theorems, compiler=None):
         **psi_production.MODULES,
         **psi_native.MODULES,
         **psi_coop.MODULES,
+        **psi_parallel.MODULES,
         **psi_guard.MODULES,
         "PsiGuardSource": {f"Psi.GuardSource.{k}": classical for k in (
             "check_exact", "mark_matches", "ordinary_matches", "start_guarded",
@@ -235,6 +237,13 @@ def check(lean, out, check_theorems, compiler=None):
             "accept_exact", "file_covered", "public_exact", "call_counts",
             "restricted_path", "public_root",
         )},
+        "PsiGuardResidual": {
+            **{f"Psi.GuardResidual.{k}": classical for k in (
+                "coverage", "reviewed", "gate_clear", "provider",
+            )},
+            "Psi.GuardResidual.tag_exact": ("propext", "Quot.sound"),
+            "Psi.GuardResidual.header": ("propext", "Quot.sound"),
+        },
         "PsiIsolation": {
             "Psi.V3.routes_disjoint": classical,
             "Psi.V3.raw_gate_clear": classical,
@@ -347,6 +356,8 @@ def check(lean, out, check_theorems, compiler=None):
             f"Omega.Synchronization.{name}": dependencies
             for name, dependencies in theorems.items()
         })
+    print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiScopesTest.lean"],
+                     cwd=source, env=env).strip(), flush=True)
     psi.exercise(lean, env, out)
     psi_production.exercise([lean, "-DwarningAsError=true", "--run", "PsiProductionKernel.lean"], env, out)
     psi_nested.exercise([lean, "-DwarningAsError=true", "--run", "PsiNestedKernel.lean"], env, out)
@@ -356,6 +367,8 @@ def check(lean, out, check_theorems, compiler=None):
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardCheck.lean",
                           "--test", compiler], cwd=source, env=env).strip(), flush=True)
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardInventoryCheck.lean",
+                          "--test", compiler], cwd=source, env=env).strip(), flush=True)
+        print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardResidualCheck.lean",
                           "--test", compiler], cwd=source, env=env).strip(), flush=True)
         psi_guard.exercise(lean, env, out, compiler, check_theorems)
         generated = out / "ProjectedSynchronization.lean"
