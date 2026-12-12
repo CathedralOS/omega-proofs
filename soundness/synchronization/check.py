@@ -110,7 +110,7 @@ def negatives(compiler, lean, out, env):
         (EVIDENCE, "witness.handlers) &&", "witness.handlers) ||", "projectedRetention"),
         (EVIDENCE, "witness.exposed) &&", "witness.exposed) ||", "projectedRetention"),
         (EVIDENCE, "retained_rows(graph, witness, 15)", "retained_rows(graph, witness, 14)", "projectedRetention"),
-        (EVIDENCE, "&& retains_order(@prog", "|| retains_order(@prog", "projectedPublication"),
+        (EVIDENCE, "&& retains_order(@prog.deadlock, @cs.order_evidence)", "|| retains_order(@prog.deadlock, @cs.order_evidence)", "projectedPublication"),
         (EVIDENCE, "h.blocks as u64 == ir.block_count", "h.blocks as u64 != ir.block_count", "projectedHeader"),
         (EVIDENCE, "x.imm == y.imm", "x.imm != y.imm", "projectedStep"),
         (EVIDENCE, "row.term as u64 == b.term_inst", "row.term as u64 != b.term_inst", "projectedBlock"),
