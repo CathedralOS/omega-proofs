@@ -1,5 +1,9 @@
 # Deadlock freedom for closed workers
 
+For production execution, use [PSISYNC v3](PSISYNC-V3.md). It binds the
+complete input and deployment generation to a certificate and requires
+admission before the first guest step.
+
 For the executable guarantee, start with [PSISYNC v1](PSISYNC.md).
 [PSISYNC v2](PSISYNC-V2.md) adds conditional lock attempts, nested
 callbacks and explicit preemption sites in a separate kernel.
