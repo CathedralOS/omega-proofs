@@ -107,6 +107,8 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
+    if sys.argv[1:2] == ["--psi-reports"]:
+        return psi_compiler.check_reports(lean, check_theorems, sys.argv[2:])
     if sys.argv[1:2] in (["--psi-compiler"], ["--psi-build-compiler"]):
         return psi_compiler.check(lean, check_theorems, sys.argv[2:], build=sys.argv[1] == "--psi-build-compiler")
     if sys.argv[1:2] in (["--psi-parallel"], ["--psi-build-parallel"]):

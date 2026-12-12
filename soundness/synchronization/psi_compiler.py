@@ -1,6 +1,8 @@
 """Build the checked source compiler and measure its actual acceptance."""
+from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
@@ -21,9 +23,14 @@ MODULES = {
 }
 MODULES = {module: {f"Compiler.{name}": axioms for name, axioms in checks.items()}
            for module, checks in MODULES.items()}
-TARGETS = {"PsiCompilerTargets": {"Compiler.ordinary_exact": psi.CLASSICAL,
-                                  "Compiler.target_exclusion": psi.CLASSICAL,
-                                  "Compiler.file_isolation": psi.CLASSICAL}}
+TARGETS = {
+    "PsiCompatibility": {f"Compiler.Compatibility.{name}": psi.CLASSICAL for name in (
+        "absence_iff", "unsupported", "append_iff", "no_witness",
+    )},
+    "PsiCompilerTargets": {f"Compiler.{name}": psi.CLASSICAL for name in (
+        "ordinary_exact", "target_exclusion", "file_isolation",
+    )},
+}
 
 
 def check_boundary():
@@ -154,6 +161,109 @@ def check(lean, check_theorems, args, *, build=False):
         exercise(entry, env, out, Path(args[0]).resolve())
         if build:
             psi_extension.publish(entry[0], Path(args[1]))
+
+
+def check_reports(lean, check_theorems, args):
+    """Replay complete projection lines from existing CLI reports without compiling guest code."""
+    if not args:
+        raise ValueError("Usage: --psi-reports REPORT ...")
+    modules = {"PsiCompatibility": TARGETS["PsiCompatibility"]}
+    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        manifests = []
+        names = []
+        for name in args:
+            lines = [line for line in Path(name).read_text().splitlines() if line.startswith("psisync-")]
+            if not lines:
+                raise ValueError(f"No synchronization projection in {name}")
+            manifests.extend(lines)
+            names.extend([name] * len(lines))
+        rows = out / "reports"
+        rows.write_text("\n".join(manifests) + "\n")
+        groups = verify.run([*entry, rows], cwd=SOURCE, env=env).splitlines()
+        for name, group in zip(names, groups, strict=True):
+            print(f"{name} {group}")
+
+
+def compatibility(lean, env, out, omega):
+    """Cross-check the independent summary and group source failures without granting authority."""
+    entry = [lean, "-DwarningAsError=true", "--run", "PsiCompatibilityCheck.lean"]
+    path = out / "compatibility.tsv"
+    clean = "psisync-v6.1 report rows=2 obligations=0 first_row=0 first_tag=0 map=0000"
+    mixed = "psisync-v6.1 report rows=3 obligations=2 first_row=2 first_tag=71 map=0047ff"
+    path.write_text(clean + "\n" + mixed + "\n")
+    result = verify.run([*entry, path], cwd=SOURCE, env=env)
+    if result.splitlines() != ["no-projected-effects", "obligation-71"]:
+        raise RuntimeError(f"Unexpected compatibility results: {result}")
+    for invalid in ("", clean[:-2], clean + "00", clean[:-1] + "x", clean[:-2] + "ff",
+                    mixed.replace("first_tag=71", "first_tag=0"), mixed.replace("rows=3", "rows=2")):
+        path.write_text(invalid + "\n")
+        error = verify.run([*entry, path], cwd=SOURCE, env=env, expected=(1,))
+        if "Incomplete or inconsistent report" not in error and "Empty compatibility input" not in error:
+            raise RuntimeError(f"Unexpected compatibility failure: {error}")
+    if omega is None:
+        return
+    register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+    for corpus, certified in register["certified"].items():
+        manifest = out / f"{corpus}.files"
+        sources = manifest.read_text().splitlines()
+        result = verify.run([lean, "-DwarningAsError=true", "--run",
+                             "PsiCompatibilitySources.lean", manifest], cwd=SOURCE, env=env)
+        groups = result.splitlines()
+        accepted = [Path(name).relative_to(omega).as_posix()
+                    for name, group in zip(sources, groups, strict=True) if group == "certified-v6"]
+        if accepted != certified:
+            raise RuntimeError(f"Diagnostic mismatch for {corpus}: {accepted}")
+        print(f"V6.1 {corpus} source groups: {dict(Counter(groups).most_common())}", flush=True)
+
+    if binary := os.environ.get("PSISYNC_OMEGA_BIN"):
+        ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
+
+
+def ordinary_reports(binary, entry, env, out, omega):
+    """Exercise the actual compiler, decode its saved bytes and check both projections in Lean."""
+    src = omega / "samples/spec/language/atomic_boolean_store/main.omg"
+    saved = out / "published.psi"
+    report = out / "ordinary.txt"
+    verify.run([binary, "--emit-psi", saved, "--report-file", report, src], cwd=omega)
+
+    def extract(text):
+        lines = [line.partition(" scope=")[0] for line in text.splitlines()
+                 if line.startswith("psisync-v6.1 report ")]
+        if len(lines) != 1:
+            raise RuntimeError("Expected one ordinary synchronization projection")
+        return lines[0]
+
+    def inspect(path):
+        return extract(verify.run([binary, "psi", "inspect", "--artifact", path], cwd=omega))
+
+    fresh = extract(report.read_text())
+    reopened = inspect(saved)
+    if fresh != reopened:
+        raise RuntimeError("Ordinary Psi changed synchronization projection across publication")
+    effects = [tag for tag in bytes.fromhex(fresh.partition(" map=")[2]) if tag]
+    if sorted(effects) != [71, 72, 76]:
+        raise RuntimeError(f"Review emitted Boolean effects: {effects}")
+    pure = omega / "samples/spec/build/program_launch_grant/valid/main.omg"
+    pure_image = out / "pure.psi"
+    pure_report = out / "pure.txt"
+    verify.run([binary, "--emit-psi", pure_image, "--report-file", pure_report, pure], cwd=omega)
+    pure_rows = extract(pure_report.read_text())
+    if pure_rows != inspect(pure_image):
+        raise RuntimeError("Ordinary Psi changed the pure projection across publication")
+    cases = omega / "tests/fixtures/providers/pass/source_provider_choices"
+    paths = sorted(cases.glob("*.psi"))
+    if len(paths) != 6:
+        raise RuntimeError("Review the saved provider inventory")
+    rows = out / "published.rows"
+    rows.write_text("\n".join([pure_rows, fresh, reopened, *(inspect(p) for p in paths)]) + "\n")
+    groups = verify.run([*entry, rows], cwd=SOURCE, env=env).splitlines()
+    expected = ["no-projected-effects"] + [f"obligation-{effects[0]}"] * 2 + [
+        "no-projected-effects" if p.name in {"unreached_default.psi", "unreached_helper.psi"}
+        else "obligation-38" for p in paths]
+    if groups != expected:
+        raise RuntimeError(f"Ordinary projection mismatch: {groups}")
+    print("V6.1 ordinary publication, reloading and six provider projections passed.", flush=True)
 
 
 def target_controls(lean, env, out, omega):

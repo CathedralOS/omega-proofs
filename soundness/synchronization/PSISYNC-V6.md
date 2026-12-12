@@ -1,5 +1,7 @@
 # PSISYNC v6 compiler closure
 
+[Ordinary compiler compatibility](PSISYNC-V6.1.md) tracks the reporting phase.
+
 The [compiler theorem](PsiCompilerSafety.lean) applies to the executable
 produced by the v6 source compiler. It accepts an Omega source file and a
 deployment generation. No hand-written synchronization reference, rank
