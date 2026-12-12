@@ -107,7 +107,7 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
-    if sys.argv[1:2] in (["--psi-sync"], ["--psi-saved"], ["--psi-publish"]):
+    if sys.argv[1:2] in (["--psi-sync"], ["--psi-saved"], ["--psi-publish"], ["--psi-build"]):
         return psi.check(lean, check_theorems, sys.argv[2:], mode=sys.argv[1].removeprefix("--psi-"))
     if sys.argv[1:2] == ["--synchronization"]:
         if len(sys.argv) > 3:

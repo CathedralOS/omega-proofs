@@ -13,7 +13,7 @@ theorem omega_completes (p : Executable) (h : admitted p) :
     ∃ s, execute (program p.code) = some s ∧ Reachable p s ∧ ∀ i, finished (s i) = true :=
   completes fun s path => progress (omega_deadlock_free p h s path)
 
--- The only runnable entry point takes the reference and the two byte
+-- The compact launch check takes the reference and the two byte
 -- strings once. The scheduler consumes the very rows returned by load.
 def launch (reference : Rows) (image cert : Bytes) : Bool :=
   match load reference image cert with

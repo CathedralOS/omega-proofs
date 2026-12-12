@@ -28,14 +28,48 @@ def reference? (data : ByteArray) : Option Rows := do
   rows.mapM parseRow
 
 
--- Pure boundary called by the file runner. Every failure is terminal.
-def runBytes (source image ranks : ByteArray) : Option Nat :=
+-- The standalone host and the file runner share this pre-execution gate.
+def admitCompact (source image ranks : ByteArray) : Option Executable :=
   if source.size > 16384 || image.size > 2073 || ranks.size != 15 then none
-  else
-    match reference? source with
-    | none => none
-    | some rows =>
-      if launch rows image.data.toList ranks.data.toList then some rows.length else none
+  else (reference? source).bind fun rows => load rows image.data.toList ranks.data.toList
+
+def runBytes (source image ranks : ByteArray) : Option Nat := do
+  let p ← admitCompact source image ranks
+  let _ ← execute (program p.code)
+  return p.code.length
+
+theorem compact_exact {source image ranks : ByteArray} {p : Executable}
+    (ok : admitCompact source image ranks = some p) :
+    reference? source = some p.code ∧ encode p.code = image.data.toList ∧
+      p.certificate = ranks.data.toList ∧ admitted p := by
+  unfold admitCompact at ok
+  split at ok <;> try contradiction
+  obtain ⟨rows, parsed, loaded⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨same, bytes, cert, valid⟩ := validated loaded
+  exact ⟨by rw [same, parsed], bytes, cert, valid⟩
+
+-- A maximal schedule cannot stall early or advance forever. A host
+-- suspension is outside the relation, which contains actual guest steps.
+theorem omega_compact_deadlock_free {source image ranks : ByteArray} {p : Executable}
+    (ok : admitCompact source image ranks = some p) :
+    runBytes source image ranks = some p.code.length ∧
+    (∀ s, Reachable p s → ¬ InternalDeadlock s ∧
+      ((∀ i, next? s i = none) → ∀ i, finished (s i) = true)) ∧
+    (∀ states : Nat → State p.code.length,
+      ¬ ∀ k, ∃ i t, next? (states k) i = some t ∧ states (k+1) = update (states k) i t) := by
+  have valid := (compact_exact ok).2.2.2
+  obtain ⟨s, done, _⟩ := omega_completes p valid
+  refine ⟨by simp [runBytes, ok, done], ?_, scheduler_terminates⟩
+  intro state path
+  have safe := omega_deadlock_free p valid state path
+  refine ⟨safe, ?_⟩
+  intro terminal i
+  cases pending : finished (state i) with
+  | true => rfl
+  | false =>
+    obtain ⟨j, t, step⟩ := progress safe ⟨i, pending⟩
+    rw [terminal] at step
+    contradiction
 
 theorem runBytes_sound {source image ranks : ByteArray} {count : Nat}
     (success : runBytes source image ranks = some count) :
@@ -43,17 +77,15 @@ theorem runBytes_sound {source image ranks : ByteArray} {count : Nat}
       encode p.code = image.data.toList ∧ p.certificate = ranks.data.toList ∧ admitted p ∧
       (∀ s, Reachable p s → ¬ InternalDeadlock s) ∧
       ∃ s, execute (program p.code) = some s ∧ Reachable p s ∧ ∀ i, finished (s i) = true := by
-  unfold runBytes at success
-  split at success
-  · contradiction
-  cases src : reference? source with
-  | none => simp [src] at success
-  | some rows =>
-    simp [src] at success
-    obtain ⟨p, validatedImage, same, bytes, cert, safe, done⟩ :=
-      (launch_iff _ _ _).mp success.1
-    exact ⟨p, by rw [same], by rw [same, success.2], bytes, cert,
-           (validated validatedImage).2.2.2, safe, done⟩
+  cases ok : admitCompact source image ranks with
+  | none => simp [runBytes, ok] at success
+  | some p =>
+    obtain ⟨same, bytes, cert, valid⟩ := compact_exact ok
+    rw [(omega_compact_deadlock_free ok).1] at success
+    exact ⟨p, same, Option.some.inj success, bytes, cert, valid, omega_deadlock_free p valid,
+      omega_completes p valid⟩
 
+#print axioms compact_exact
+#print axioms omega_compact_deadlock_free
 #print axioms runBytes_sound
 end Omega.Synchronization.Psi

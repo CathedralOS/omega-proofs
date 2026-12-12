@@ -57,7 +57,7 @@ theorem flag_agreement (code : (s 0).code = op :: tail) (unique : (s 0).held.Nod
     simp_all [flags, funext_iff, unique.mem_erase_iff, eq_comm] <;>
     exact fun _ => rfl
 
-private theorem consumes_one {t : Thread} (code : (s 0).code = op :: tail)
+theorem consumes_one {t : Thread} (code : (s 0).code = op :: tail)
     (unique : (s 0).held.Nodup) (step : next? s 0 = some t) :
     t.code = tail ∧ t.held.Nodup := by
   cases op <;> simp [next?, code, free_single, ready_single] at step

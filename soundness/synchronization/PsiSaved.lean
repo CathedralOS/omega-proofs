@@ -64,44 +64,6 @@ theorem saved_refines {source image ranks : ByteArray} {row : List Op}
   exact ⟨parsed, same, accepted, omega_deadlock_free _ accepted,
     production_refines accepted, production_complete _ _ accepted⟩
 
--- Each observation contains both full tables, then the next instruction,
--- if any. Recompute from the prefix to make every comparison independent.
-def snapshot (f : Flags) : Bytes :=
-  (List.range 16).flatMap fun x => [(f.held x).toUInt8, (f.sent x).toUInt8]
-
-def instruction : List Op → Bytes
-  | [] => []
-  | op :: _ => [(wireTag op).toUInt8, (operand op).toUInt8]
-
-def frame (row : List Op) (pc : Nat) : Bytes :=
-  match (row.take pc).foldlM flagStep emptyFlags with
-  | some f => snapshot f ++ instruction (row.drop pc)
-  | none => []
-
-def receipt (row : List Op) : Bytes :=
-  (List.range (row.length + 1)).flatMap (frame row)
-
-def verifyReceipt (row : List Op) (status : UInt32) (observed : ByteArray) : Bool :=
-  decide (status = 0 ∧ observed.data.toList = receipt row)
-
-theorem receipt_sound {source image ranks : ByteArray} {row : List Op}
-    (ok : validateBytes source image ranks = some row)
-    {status : UInt32} {observed : ByteArray}
-    (verified : verifyReceipt row status observed = true) :
-    status = 0 ∧ ∃ frames : List Bytes, observed.data.toList = frames.flatten ∧ frames.length = row.length + 1 ∧
-      ∀ i, i ≤ row.length → ∃ s : State 1, Reaches (program [row]) s ∧
-        (s 0).code = row.drop i ∧
-        frames[i]? = some (snapshot (flags (s 0)) ++ instruction (s 0).code) := by
-  obtain ⟨exitOk, same⟩ := of_decide_eq_true verified
-  refine ⟨exitOk, (List.range (row.length + 1)).map (frame row), same, by simp, ?_⟩
-  intro i hi
-  obtain ⟨s, run, path, code, _⟩ :=
-    (saved_refines ok).2.2.2.2.1 (row.take i) (row.drop i) (List.take_append_drop i row).symm
-  refine ⟨s, path, code, ?_⟩
-  have lt : i < row.length + 1 := Nat.lt_succ_of_le hi
-  simp [lt, frame, run, code]
-
 #print axioms saved_exact
 #print axioms saved_refines
-#print axioms receipt_sound
 end Omega.Synchronization.Psi

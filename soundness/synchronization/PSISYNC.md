@@ -1,161 +1,152 @@
 # Deadlock freedom for closed Psi workers
 
-Both compilers can supply PSISYNC v1 evidence for a closed interpreter.
-One nonempty worker can also run through the ordinary self-host PSITERM
-decoder and step function. Both paths check the same independent reference
-and ranks. The production run additionally checks an observation after
-every operation. A producer's success never grants admission.
+The kernel executes the same transition functions Lean checks. It accepts
+PSISYNC v1 from either evidence producer and a restricted self-host PSITERM
+image. Both require an independent reference and 15 rank bytes. No trace,
+observer, compiler verdict or successful run appears in the safety premise.
 
-## Run the boundary
+## Run the kernel
 
-Use the repository's pinned Lean from the repository root. The first
-command builds the Lean modules in a fresh directory, checks axiom
-reports, runs an example and exercises the rejection paths. The second
-runs a single program. It exits successfully only after all workers finish.
-
-```sh
-python3 -B verify_soundness.py --psi-sync
-ex=soundness/synchronization/examples/two-workers
-python3 -B verify_soundness.py --psi-sync "$ex.sync" "$ex.psisync" "$ex.ranks"
-```
-
-The [example](examples/two-workers.sync) has two workers contending for
-lock 2. Worker one can acquire lock 2 while holding lock 1. The proposed
-rank of 1 is 2 and the rank of 2 is 1. Reversing the ranks fails admission.
-Omitting a worker from the binary also fails even if the remainder is safe.
-
-Each reference line is one worker. Use single spaces, LF line breaks and a
-final `return` on every line. The other tokens are `acquire:N`, `release:N`,
-`complete:N` and `wait:N`. Lock and signal IDs each range from 1 to 15.
-Obtain the reference independently of the translation being checked.
-If both inputs come from a faulty front end, the theorem still covers the
-executed program, but correspondence to the intended source is open.
-
-## Ordinary saved Psi on Linux x86-64
-
-Set `OMEGA` to the companion Omega checkout. From the proofs repository
-build the observer, run the integration suite and execute the saved example.
+From the proof repository on Linux x86-64 with the pinned Lean toolchain,
+build the standalone host into a new file. It checks inputs before taking
+any guest step. A format error is final.
 
 ```sh
 build=$(mktemp -d)
-(cd "$OMEGA" && omega --no-opt --target linux_x86_64 --build-dir "$build" source/application/psi-sync-runner/build.omg)
-runner="$build/omega-program"
-python3 -B verify_soundness.py --psi-sync --interpreter "$runner"
-ex=soundness/synchronization/examples/saved
-python3 -B verify_soundness.py --psi-saved "$ex.sync" "$ex.psiterm" "$ex.ranks" "$runner"
+python3 -B verify_soundness.py --psi-build "$build/omega-psi-kernel"
+ex=soundness/synchronization/examples
+"$build/omega-psi-kernel" psisync "$ex/two-workers.sync" "$ex/two-workers.psisync" "$ex/two-workers.ranks"
+"$build/omega-psi-kernel" psiterm "$ex/saved.sync" "$ex/saved.psiterm" "$ex/saved.ranks"
 ```
 
-Omit the runner to check bytes only. To publish a one-worker PSISYNC
-file from either compiler, use a fresh output path and run the saved
-validator on the result. Publication checks that the complete original
-executable, independent reference and saved module all agree.
+[PsiKernel](PsiKernel.lean) is the entire standalone I/O wrapper. The build
+checks axiom reports, compiles the checked modules, tests both formats
+and their rejection paths, then publishes the host. This compiles the
+interpreter itself. Guest native translation and linking are separate work.
+
+For the interpreted checks, use the following commands.
 
 ```sh
-python3 -B verify_soundness.py --psi-publish "$ref" "$compact" "$ranks" "$build/new.psiterm"
-python3 -B verify_soundness.py --psi-saved "$ref" "$build/new.psiterm" "$ranks" "$runner"
+python3 -B verify_soundness.py --psi-sync
+python3 -B verify_soundness.py --psi-sync "$ex/two-workers.sync" "$ex/two-workers.psisync" "$ex/two-workers.ranks"
+python3 -B verify_soundness.py --psi-saved "$ex/saved.sync" "$ex/saved.psiterm" "$ex/saved.ranks" --kernel
 ```
 
-The ordinary self-host publisher can also emit this format directly.
-The shared 238-byte example contains entry 1, one block, no parameters,
-four effect rows and a unit return. The verifier admits 1–63 operations
-in this shape. Format 321 and vocabulary 144 assign 188–191 to acquire,
-release, complete and wait. Each 36-byte operation includes its sequential
-ID, header, tag, resource and reserved fields. The validator compares the
-entire image including the header, empty tables, return and end of file.
+Omit `--kernel` to validate saved bytes only. To publish a single nonempty
+compact worker from either producer, use
+`--psi-publish REFERENCE PSISYNC RANKS NEW-PSITERM`. The output path must
+be new. [PsiPublish](PsiPublish.lean) proves both encodings contain the
+same worker and satisfy admission.
 
-[PsiSavedRun](PsiSavedRun.lean) reads the input once. After validation it
-pipes that same buffer to the selected executable. The observer uses
-`decode_psi_module`, `psi_exec_init_host` and `psi_exec_step_or_host`.
-It checks the frame and program counter and reports the initial lock
-and signal tables, then each decoded tag and operand and the next tables.
-The verifier requires a successful unit return and exact byte equality
-with the expected trace. A failed run or mismatch cannot yield success.
-The integration suite exercises both four and 63 operations.
+## The universal result
 
-## Proof boundary
-
-[PsiAdmission.lean](PsiAdmission.lean) states the central theorem.
+[PsiAdmission](PsiAdmission.lean) keeps the original theorem.
 
 ```lean
 theorem omega_deadlock_free (p : Executable) (h : admitted p) :
     ∀ s, Reachable p s → ¬ InternalDeadlock s
 ```
 
-Reachability starts with empty hands and no signals. Any enabled worker
-may step. A nonempty group is internally deadlocked if each member is
-unfinished, has no enabled step, and any lock it awaits is held inside
-the group. This includes invalid releases, stranded returns and unready
-signal waits. Unrelated running workers cannot hide a blocked subset.
-The theorem assumes neither fairness nor eventual external responses.
+[PsiCore](PsiCore.lean) starts all workers with empty hands and no signals.
+Any enabled worker may step. An internally deadlocked group is nonempty.
+Every member is unfinished and disabled, and every lock a member awaits
+is held within the group. Unrelated running threads cannot conceal a blocked
+subset. [Workers](Workers.lean) checks ownership, strict rank descent,
+prior publication and empty return. [PsiRefinement](PsiRefinement.lean)
+relates concrete steps and refusals to that model. [PsiRuntime](PsiRuntime.lean)
+proves the first-enabled driver completes and that **no infinite sequence
+of advancing steps** exists in any worker order. This is independent of
+fairness. The host could still suspend a process indefinitely.
 
-| Obligation | Evidence in the kernel | Limit |
-| --- | --- | --- |
-| Semantics | [PsiCore](PsiCore.lean) defines the state and actual step function independently of rank evidence. | Closed workers, atomic instruction steps, no external resources. |
-| Certificate | [Workers](Workers.lean) checks every held-to-requested edge, ownership, empty return and prior publication. Strict descent rules out a blocked group. | An earlier publication by the same worker must justify a wait. Ranks are byte-sized. |
-| Extraction and translation | [PsiImage](PsiImage.lean) proves round-trip decoding. `launch_exact` requires the image to equal the canonical encoding of the entire reference and that reference to pass admission. | Exact identity of worker order and operations. No general source lowering or optimization proof. |
-| Execution | [PsiRefinement](PsiRefinement.lean) simulates each real step and transfers actual refusals. [PsiRuntime](PsiRuntime.lean) proves the first-enabled scheduler finishes by counting remaining instructions. | The executable is interpreted directly in Lean. The saved profile uses a separate refinement below. |
-| Byte admission | [PsiBoundary](PsiBoundary.lean) proves `runBytes_sound` from success on three byte arrays to the exact code and certificate, all-schedule safety, and a completed reachable run. | The [file runner](PsiRun.lean) handles OS reads, reporting and exit status. |
-| Saved publication | [PsiPublish](PsiPublish.lean) proves `publish_exact`. [PsiSaved](PsiSaved.lean) proves `saved_exact` and `saved_refines` from the input bytes, reusing the same admission theorem. | One worker, exact byte identity. |
-| Production steps | [PsiProduction](PsiProduction.lean) proves flag transitions agree with the thread semantics, including refusal, and proves progress through every prefix to an unlocked return. | The model represents the ordinary interpreter's two 16-element tables. |
-| Observation | [PsiSaved](PsiSaved.lean) proves `receipt_sound`. A successful receipt contains a snapshot of a reachable state at every instruction boundary and the exact remaining instruction head. | The executable, decoder, host I/O and accuracy of observations are trusted. An absent or forged trace cannot establish behavior of an arbitrary binary. |
+For ordinary saved images, [PsiDispatch](PsiDispatch.lean) proves
+`omega_production_deadlock_free` from **only**
+`validateBytes source image ranks = some row`. The result includes
+successful execution through the internal decoder, an exact criterion for
+accepting any decoder proposal, and a universal statement about every
+reachable program counter and pair of tables. At each state there is a
+corresponding reachable abstract state free of internal deadlock. The next
+step advances or returns. Execution from that point completes within the
+remaining number of operations. No infinite chain of advances exists.
 
-The exact validator recomputes the entire synchronization program. It
-never accepts a supplied list of dependencies as complete. A compiler
-cannot set an acceptance flag, replace an operation with a different safe
-one, or add a hidden worker to the executable tail. Failure has no fallback
-to another interpreter. `runBytes` checks sizes after reading the files.
-The proof gives no resource guarantee about reading arbitrarily large files.
+| Obligation | Machine-checked evidence |
+| --- | --- |
+| Artifact identity | [PsiSaved](PsiSaved.lean) checks the entire encoding against the independent reference. [PsiFetch](PsiFetch.lean) proves fetching opcodes and operands from those bytes yields precisely the compact program. |
+| No omitted effects | [PsiImage](PsiImage.lean) proves round-trip decoding. `dispatch_exact` equates the rows actually dispatched with the validated image and the full proposed program. |
+| Step correspondence | [PsiMachine](PsiMachine.lean) proves `advance_exact`. Every advance increments the program counter by one and corresponds to an abstract step from the same related state. `machine_refusal` reflects blocked states, including a stranded unit return. |
+| Mandatory admission | `mandatory_admission` proves every successful saved launch came through byte validation and certification. `external_exact` quantifies over arbitrary decoder outputs and exit statuses. For compact input, [PsiBoundary](PsiBoundary.lean) proves `omega_compact_deadlock_free` from pre-execution admission, including completion of the driver and every maximal schedule. |
+| Capacity | [PsiLimits](PsiLimits.lean) proves the saved size is exactly `94 + 36n` bytes and the single-worker compact size is `10 + 2(n + 1)`. The 2,362-byte and 138-byte limits are each equivalent to at most 63 effects. All well-formed compact images fit in 2,073 bytes. |
 
-## Format
+## Optional self-host decoder
 
-All fields are bytes. The image starts with ASCII `PSISYNC`, version 1,
-then a worker count from 1 to 16. Each worker has a count from 1 to 64
-including its return, then that many opcode and operand pairs. The allowed
-pairs are acquire (170), release (171), complete (172), wait (173), and
-exactly one final unit return (6, 0). The first four take a nonzero ID.
-No optional fields or trailing bytes are allowed. The separate certificate
-is exactly 15 bytes. Byte `i - 1` ranks lock `i`. Acquiring while holding
-another lock requires the new rank to be strictly smaller.
+Set `OMEGA` to the companion Omega checkout. Run the decoder comparison
+from the proof repository.
 
-## Coverage and assumptions
+```sh
+decoder=$(mktemp -d)
+(cd "$OMEGA" && omega --no-opt --target linux_x86_64 --build-dir "$decoder" source/application/psi-sync-runner/build.omg)
+python3 -B verify_soundness.py --psi-sync --interpreter "$decoder/omega-program"
+python3 -B verify_soundness.py --psi-saved "$ex/saved.sync" "$ex/saved.psiterm" "$ex/saved.ranks" "$decoder/omega-program"
+```
 
-* There are zero project axioms or unproved simulation premises in the
-  restricted result. The build checks the exact Lean dependencies
-  `propext`, `Classical.choice` and `Quot.sound`. The theorem depends on the
-  Lean kernel and the stated definitions representing the intended model.
-  Running the code additionally trusts the pinned Lean evaluator and
-  runtime, file I/O, host environment and invocation. The Python driver
-  builds and invokes the runner. Its success report is outside the proof.
-  The focused build checks ten Lean modules. Three small entry modules
-  perform I/O. The compact interpreter has no production compiler dependency.
-  For saved execution the observer and its compilation remain trusted.
-  Runtime trace comparison can detect a divergent run after it executes.
-  It cannot prove the observer will return or will report faithfully.
-* Four of seven lowered operations are represented. Callback (174) needs
-  callee and reentry semantics, IRQ use (175) needs preemption and masking
-  semantics, and try-lock (176) needs its success and failure branches.
-  Admission rejects all three, signal reset, rank references, atomics,
-  branching, calls, tasks, foreign providers and other effects.
-* The dedicated compact interpreter is proved. Of six production families,
-  one has a checked trace path for a restricted program. Raw self-host
-  interpretation bypasses the independent checker. Rust interpretation,
-  native execution in both compilers and both Wasm paths remain outside.
-  No production family has a complete implementation refinement proof.
-* The eight tracked Omega `*.psi` fixtures exercise the Rust portable
-  artifact envelope. Seven decode after regenerating six provider fixtures
-  at marker 323. One obsolete marker 289 is intentionally rejected.
-  **0/8** qualify for this synchronization profile. The shared examples
-  are synthetic. Real program coverage remains unmeasured.
+The Omega adapter calls the ordinary decoder and submits the complete
+PSISYNC worker **before execution**. Its transport adds a leading zero
+to the original PSITERM bytes so an old observer rejects the request.
+Neither artifact format changes. [PsiSavedRun](PsiSavedRun.lean) checks the
+original buffer before invoking the adapter. It bounds the reply, requires
+a successful exit, and compares every byte to the independently proved
+fetch. Only the verified kernel executes the decoded row. A different
+safe worker also fails. The standalone host has no adapter dependency.
 
-## Remaining obligations
+The general Omega interpreter refuses these synchronization modules at
+entry, stepping and resumption. Its independent implementation of the four
+synchronization operations was removed. Parity tests cover bypass attempts.
+The proof covers the kernel, including admission of any proposed bytes.
+It does not prove the Omega source, its compiler or all unrelated launchers
+implement those guards correctly.
 
-1. Bind ordinary source lowering to the independent reference, including
-   worker discovery, control flow, effects and exact resource identities.
-2. Prove the production decoder and step implementation refine the model,
-   including every blocking or fault outcome. Bind the observer binary
-   and route every claimed verified launch through admission.
-3. Extend operations only with a checked meaning and proof of coverage.
-   Bind linked entries, call targets and providers for each backend and
-   reflect blocked groups as in [Refinement](Refinement.lean).
-4. Account for memory ordering, interrupts, scheduler capacity and provider
-   failure or blocking. Track admissions against a fixed source corpus.
+## Frozen formats and scope
+
+Each reference line is one worker. Use single spaces, LF line breaks and a
+final `return`. The other tokens are `acquire:N`, `release:N`, `complete:N`
+and `wait:N`. Lock and signal IDs separately range from 1 to 15. An earlier
+publication by the same worker must justify each wait. Byte `i - 1` of
+the certificate ranks lock `i`. A newly acquired lock must rank strictly
+below all current holds. The [two workers](examples/two-workers.sync)
+contend for lock 2, with ranks 2 and 1 for locks 1 and 2.
+
+* PSISYNC starts with ASCII `PSISYNC`, version 1 and 1–16 workers. Each
+  has 1–64 pairs including unit return (6, 0). Opcodes 170–173 denote the
+  four effects in the order above. Each takes one nonzero ID byte.
+* PSITERM format 321, vocabulary 144 admits one nonempty worker, entry 1,
+  one unit machine, one block, no parameters, effects 188–191 and a unit
+  return. The validator checks headers, all fields, empty tables and EOF.
+  The [example](examples/saved.sync) has four operations and 238 bytes.
+* Callback (174), interrupt use (175) and try-lock (176) need reentry,
+  preemption and conditional ownership semantics respectively. Admission
+  rejects them along with resets, masked acquisition, branches, tasks,
+  atomics and providers. The capacity proof justifies the fixed bound.
+  It gives no unbounded-program guarantee.
+
+## Trusted assumptions and coverage
+
+1. The Lean kernel and definitions specify the intended computation.
+   There are no project axioms or assumed simulations. The build checks
+   dependencies against `propext`, `Classical.choice` and `Quot.sound`.
+2. Running the standalone host trusts the pinned Lean compiler, C toolchain,
+   linker, runtime, machine and OS to execute the checked definitions
+   faithfully. Interpreted execution trusts the Lean evaluator and runtime.
+   Host scheduling, memory availability, file I/O and reporting are outside
+   the guest model. Inputs are read before size checks.
+3. Host I/O must supply the intended immutable file contents. The optional
+   decoder runs as a separate process. Its isolation and availability are
+   host obligations. No decoder correctness assumption grants admission.
+   Supply a reference independent of compiler output for any claim about
+   source intent. The proof starts at the executable bytes.
+4. The two producers share the checker. General Rust portable execution,
+   the general Omega interpreter outside this profile, both guest native
+   routes and both Wasm routes remain outside this guarantee. The Rust
+   coverage test decodes seven current fixtures and rejects historical
+   marker 289. Four require provider boundaries, one calls a helper, one
+   retains an extra declaration and one uses scalar control flow. **0/8**
+   qualify for saved admission. The admitted examples are synthetic and
+   do not estimate real application coverage.

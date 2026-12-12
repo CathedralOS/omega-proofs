@@ -80,6 +80,26 @@ private theorem decreases {s : State n} {i : Fin n} {t : Thread}
         omega
   simpa [Nat.lt_iff_add_one_le] using aux (List.finRange n)
 
+-- This measure is independent of the driver's first-enabled policy.
+-- Every sequence of actual advances must end, under any worker order.
+theorem scheduler_terminates (states : Nat → State n) :
+    ¬ ∀ k, ∃ i t, next? (states k) i = some t ∧ states (k+1) = update (states k) i t := by
+  intro advances
+  let work := fun k => remaining (states k) (List.finRange n)
+  have smaller (k : Nat) : work (k+1) < work k := by
+    obtain ⟨_, _, step, after⟩ := advances k
+    unfold work
+    rw [after]
+    exact decreases step
+  have bound (k : Nat) : work k + k ≤ work 0 := by
+    induction k with
+    | zero => simp
+    | succ k ih => have := smaller k; omega
+  have := bound (work 0 + 1)
+  omega
+
+#print axioms scheduler_terminates
+
 theorem completes {p : Program n}
     (progress : ∀ s, Reaches p s → (∃ i, finished (s i) = false) → ∃ i t, next? s i = some t) :
     ∃ s, execute p = some s ∧ Reaches p s ∧ ∀ i, finished (s i) = true := by
