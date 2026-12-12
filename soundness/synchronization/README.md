@@ -1,5 +1,8 @@
 # Deadlock freedom for closed workers
 
+[PSISYNC v4.1](PSISYNC-V4.1.md) supports all seven structured operations
+across 2–16 cooperative workers on one Linux x86-64 execution thread.
+
 For the restricted Linux x86-64 backend, see [PSISYNC v4](PSISYNC-V4.md).
 It validates each proposed ELF against the frozen v3 kernel.
 
