@@ -31,8 +31,23 @@ TARGETS = {
         **dict.fromkeys((f"Compiler.Serial.{n}" for n in ("exact_rows", "no_escape", "serial_safe",
                                                        "included", "exclusion", "graph_safe")),
                         ("propext", "Quot.sound")),
+        "Compiler.Serial.numeric_refines": ("propext",),
         "Compiler.Serial.automatic": psi.CLASSICAL,
         "Compiler.Serial.neutral_safe": psi.CLASSICAL,
+    },
+    "PsiHostedAdmission": {
+        **{f"Compiler.Hosted.{name}": psi.CLASSICAL for name in (
+            "row_iff", "refines", "standalone_safe", "neutral_auto", "unknown_refused",
+        )},
+        "Compiler.Hosted.identity": ("propext", "Quot.sound"),
+        "Compiler.Hosted.mismatch": ("propext", "Quot.sound"),
+    },
+    "PsiHostedExecution": {
+        "Compiler.Hosted.policy_reviewed": (),
+        "Compiler.Hosted.launch_iff": ("propext", "Quot.sound"),
+        "Compiler.Hosted.execution_admitted": ("propext", "Quot.sound"),
+        "Compiler.Hosted.stack_refines": psi.CLASSICAL,
+        "Compiler.Hosted.hosted_deadlock_free": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
@@ -45,6 +60,11 @@ TARGETS = {
         "Compiler.screen_exact": ("propext", "Quot.sound"),
     },
 }
+
+
+HOST_MODULES = {name: TARGETS[name] for name in (
+    "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution",
+)}
 
 
 def check_boundary():
@@ -184,11 +204,18 @@ def projection(text):
     return lines[0].partition(" scope=")[0]
 
 
+def machine_entry(inspection):
+    roots = re.findall(r"^psi selected_machine=artifact entry=Some\(Machine\(MachineId\(([0-9]+)\)\)\)$",
+                       inspection, re.MULTILINE)
+    if len(roots) != 1 or int(roots[0]) == 0:
+        raise ValueError("Expected one machine entry from whole-artifact inspection")
+    return roots[0]
+
+
 def check_dispatch(lean, check_theorems, args):
     if len(args) != 2:
         raise ValueError("Usage: --psi-dispatch PUBLICATION_OR_INSPECTION PSI_DISPATCH")
-    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
-    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         rows = out / "rows"
         rows.write_text(projection(Path(args[0]).read_text()) + "\n")
@@ -310,8 +337,7 @@ def check_corpus(lean, check_theorems, args):
     directory.mkdir()
     register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
     cohorts = {}
-    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
-    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         for corpus in ("programs", "application"):
             app = corpus == "application"
@@ -340,12 +366,140 @@ def check_corpus(lean, check_theorems, args):
     write_coverage(directory, register, cohorts)
 
 
+def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
+    """Test an actual standalone launch. Only the retained inputs go to Lean."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    def measure(program, root, mode):
+        scratch = root / mode
+        scratch.mkdir()
+        guest = scratch / "empty"
+        guest.mkdir()
+        run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+        run = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64",
+                              "--run-directories-readonly", f"{guest}::/",
+                              "--psi-work-budget", "1", program], cwd=omega, env=run_env,
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds)
+        witnesses = list(scratch.glob("*/psi.dispatch"))
+        artifacts = list(scratch.glob("*/program.oterm"))
+        if len(witnesses) > 1 or len(artifacts) > 1:
+            raise RuntimeError(f"Ambiguous {mode} observation: {source}")
+        image = root / "image.psi"
+        if artifacts:
+            [retained] = artifacts
+            if mode == "direct":
+                # A failed direct launch can still retain a published image.
+                shutil.copyfile(retained, image)
+            elif retained.read_bytes() != image.read_bytes():
+                raise RuntimeError(f"Saved invocation substituted another executable: {source}")
+        if not witnesses:
+            if run.returncode == 0:
+                raise RuntimeError(f"Unobserved successful {mode} launch: {source}")
+            if run.returncode != 200:
+                return f"launch-error-{run.returncode}"
+            detail = re.search(rb"Psi synchronization admission refused machine [0-9]+, "
+                               rb"tag ([0-9]+), fact ([0-9]+)", run.stderr)
+            if detail:
+                tag, fact = map(int, detail.groups())
+                return f"refused-{tag}-{fact}"
+            if b"Psi synchronization admission refused" in run.stderr:
+                return "refused"
+            if b"has no provider on target" in run.stderr:
+                return "missing-provider"
+            return "unavailable"
+        [dispatch] = witnesses
+        if not artifacts or retained != dispatch.with_name("program.oterm"):
+            raise RuntimeError(f"Missing {mode} image for dispatch: {source}")
+        if run.returncode < 0 or b"Psi synchronization admission refused" in run.stderr:
+            raise RuntimeError(f"Ambiguous {mode} admission result: {source}")
+        scan = subprocess.run([binary, "psi", "inspect", "--artifact", retained],
+                              stdin=subprocess.DEVNULL, cwd=omega, env=run_env, check=True,
+                              capture_output=True, text=True, timeout=seconds)
+        actual = projection(scan.stdout)
+        if actual != projection(prior):
+            raise RuntimeError(f"Rebuild changed the projection for {source}. Refresh the census.")
+        report = scratch / "report"
+        report.write_text(actual + "\n")
+        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), image, retained],
+                            cwd=SOURCE, env=env)
+        if not result.startswith("serial-installation rows="):
+            raise RuntimeError(f"Missing independent dispatch result: {source}")
+        return "checked"
+
+    with tempfile.TemporaryDirectory(dir=stage) as folder:
+        root = Path(folder)
+        build = source.with_name("build.omg")
+        try:
+            direct = measure(build if (omega / build).is_file() else source, root, "direct")
+        except subprocess.TimeoutExpired:
+            return "timeout", "no-image"
+        if not (root / "image.psi").is_file():
+            return direct, "no-image"
+        try:
+            return direct, measure(root / "image.psi", root, "saved")
+        except subprocess.TimeoutExpired:
+            return direct, "timeout"
+
+
+def check_installations(lean, check_theorems, args):
+    """Replay the closed corpus, respecting build failures and missing provisions."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if len(args) != 3:
+        raise ValueError("Usage: --psi-installations OMEGA CORPUS_DIRECTORY NEW_DIRECTORY")
+    omega, census, directory = (Path(path).resolve() for path in args)
+    binary = Path(os.environ["PSISYNC_OMEGA_BIN"]).resolve(strict=True)
+    directory.mkdir()
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            stage, env, entry):
+        host_projection(lean, env, stage, omega)
+        results = {}
+        # A reporting-only binary must never produce a passing inventory.
+        ordinary_reports(binary, entry, env, stage, omega)
+        for corpus in ("application", "programs"):
+            app = corpus == "application"
+            root = omega / ("source" if app else "samples") / corpus
+            expected = sorted(p.relative_to(omega).as_posix() for p in root.rglob("main.omg")
+                              if not app or "tests" not in p.relative_to(root).parts)
+            records = [json.loads(row) for row in (census / f"{corpus}.jsonl").read_text().splitlines()]
+            if not expected or [row[0] for row in records] != expected:
+                raise ValueError(f"Missing or unexpected {corpus} source paths")
+            groups = list(classify_corpus(entry, env, stage, records))
+            outcomes, launches, reloads = Counter(), Counter(), Counter()
+
+            def run_one(row):
+                name, status, report = row
+                if status != "report":
+                    return "no-report", "no-report"
+                return installed_sample(omega, binary, entry, env, stage, Path(name), report,
+                                        440 if app else 360)
+
+            with (directory / f"{corpus}.tsv").open("x") as log, \
+                    ThreadPoolExecutor(max_workers=1 if app else 2) as pool:
+                print("source", "first", "direct", "saved", sep="\t", file=log)
+                for group, (direct, saved) in zip(groups, pool.map(run_one, records), strict=True):
+                    print(group["source"], group["first"], direct, saved,
+                          sep="\t", file=log, flush=True)
+                    outcomes[direct, saved] += 1
+                    launches[direct] += 1
+                    reloads[saved] += 1
+            print(f"{corpus} direct and saved results: {dict(outcomes.most_common())}", flush=True)
+            results[corpus] = {
+                "inputs": len(records),
+                "both_checked": outcomes["checked", "checked"],
+                "direct": dict(launches.most_common()),
+                "saved": dict(reloads.most_common()),
+            }
+        (directory / "installations.json").write_text(json.dumps(results, indent=2) + "\n")
+
+
 def check_reports(lean, check_theorems, args):
     """Replay complete projection lines from existing CLI reports without compiling guest code."""
     if not args:
         raise ValueError("Usage: --psi-reports REPORT ...")
-    modules = {k: TARGETS[k] for k in ("PsiCompatibility", "PsiSerialDispatch")}
-    with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompatibilityCheck") as (
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         manifests = []
         names = []
@@ -398,6 +552,7 @@ def compatibility(lean, env, out, omega):
     dispatch_controls(entry, env, out)
     if omega is None:
         return
+    host_projection(lean, env, out, omega)
     self_projection(lean, env, out, omega)
     for corpus, certified in register["certified"].items():
         manifest = out / f"{corpus}.files"
@@ -414,6 +569,44 @@ def compatibility(lean, env, out, omega):
     if binary := os.environ.get("PSISYNC_OMEGA_BIN"):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
         runner_projection(Path(binary).resolve(), entry, env, out, omega)
+        numeric_projection(Path(binary).resolve(), entry, env, out, omega)
+
+
+def host_projection(lean, env, out, omega):
+    # Review tripwire for changes to the unproved implementation. This
+    # neither verifies rustc nor establishes that a supplied binary is fresh.
+    root = omega / "source-rust/subsystems"
+    execution = root / "interpreter/host/src/execution"
+    path = execution / "serial.rs"
+    expected = {root / "compiler/psi/artifact/codec/synchronization.rs",
+                root / "interpreter/embedding/instance/instance.rs",
+                root / "interpreter/numeric-imports/numeric_imports.rs",
+                execution / "execution.rs", execution / "host_imports/host_imports.rs", path}
+    for line in (SOURCE / "PSISYNC-HOST.sha256").read_text().splitlines():
+        digest, name = line.split()
+        file = omega / name
+        if file not in expected or digest != hashlib.sha256(file.read_bytes()).hexdigest():
+            raise RuntimeError(f"Review the hosted admission boundary: {name}")
+        expected.remove(file)
+    if expected:
+        raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
+    check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
+    print(verify.run([*check, path], cwd=SOURCE, env=env).strip(), flush=True)
+    source = path.read_text()
+    altered = out / "changed-serial.rs"
+    for old, new in (("(38, 253) => !live", "(38, 253) => true"),
+                     ("(38, 4) => true", "(38, 252) => true"),
+                     ("(38, 6) => true", "(38, 7) => true"),
+                     ("(38, 2) => true", "(38, 3) => true"),
+                     ("(121, 1) => true", "(121, 255) => true"),
+                     ("_ => false,", "_ => true,"),
+                     ("match (tag, fact)", "match (fact, tag)")):
+        if source.count(old) != 1:
+            raise ValueError(f"Missing Rust admission control: {old}")
+        altered.write_text(source.replace(old, new))
+        message = verify.run([*check, altered], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected Rust decision syntax" not in message and "Unreviewed Rust" not in message:
+            raise RuntimeError(f"Unexpected host table failure: {message}")
 
 
 def self_projection(lean, env, out, omega):
@@ -445,6 +638,22 @@ def dispatch_controls(entry, env, out):
     pairs.write_text(good)
     if verify.run([*entry, report, pairs], cwd=SOURCE, env=env).strip() != "serial-projection rows=6":
         raise RuntimeError("Serial dispatch rejected supported rows")
+    # The graph and tags still validate if we swap roots or images.
+    # Exact invocation replay must additionally reject each substitution.
+    requested, retained = out / "requested", out / "installed"
+    requested.write_bytes(b"first")
+    retained.write_bytes(b"first")
+    replay = [*entry, report, pairs, "1", requested, retained]
+    if verify.run(replay, cwd=SOURCE, env=env).strip() != "serial-installation rows=6":
+        raise RuntimeError("Failed exact replay")
+    for root, image in (("2", b"first"), ("1", b"other")):
+        retained.write_bytes(image)
+        message = verify.run([*entry, report, pairs, root, requested, retained],
+                             cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in message:
+            raise RuntimeError("Expected rejection of a substituted invocation")
+    pairs.write_text(good.replace("2604", "2606"))
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
     # The last row is an unbound import. Its caller is outside the closed set.
     dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
     pairs.write_text(dormant)
@@ -456,12 +665,42 @@ def dispatch_controls(entry, env, out):
                 good.replace("2:3:1", "1:3:1"), good.replace("2:3:1", "2:0:1"),
                 good.replace("7901", "79ff"), good.replace("7901", "2604"),
                 good.replace("2604", "2600"), good.replace("2602", "26fc"),
+                good.replace("2604", "2607"), good.replace("2604", "2601"),
                 good.replace("2602", "26fd"), good.replace("2602", "26fe"),
                 good.replace("2602", "26ff"), good.replace("2603", "4703")):
         pairs.write_text(bad)
         message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
         if "Unsupported or mismatched dispatch" not in message and "Expected one projection" not in message:
             raise RuntimeError(f"Unexpected dispatch failure: {message}")
+
+
+def numeric_projection(binary, entry, env, out, omega):
+    """Require actual bound arithmetic and independently replay the retained installation."""
+    import subprocess
+
+    scratch = out / "sensor"
+    scratch.mkdir()
+    run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+    build = "samples/programs/arithmetic/sensor_min_max/build.omg"
+    run = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64", build],
+                         cwd=omega, env=run_env, stdin=subprocess.DEVNULL, capture_output=True,
+                         timeout=180)
+    if run.returncode != 33:
+        raise RuntimeError(f"Unexpected sensor result ({run.returncode}): {run.stderr[:512]!r}")
+    [dispatch] = scratch.glob("*/psi.dispatch")
+    pairs = bytes.fromhex(dispatch.read_text().split(" pairs=")[1])
+    numbers = sum(row == (38, 6) for row in zip(pairs[::2], pairs[1::2], strict=True))
+    if not numbers:
+        raise RuntimeError("No actual numeric adapter in the installed program")
+    retained = dispatch.with_name("program.oterm")
+    image, report = scratch / "sensor.psi", scratch / "sensor.row"
+    verify.run([binary, "build", "--emit-psi", image, "--target", "linux_x86_64", build],
+               cwd=omega, env=run_env)
+    inspection = verify.run([binary, "psi", "inspect", "--artifact", image], cwd=omega)
+    report.write_text(projection(inspection) + "\n")
+    verify.run([*entry, report, dispatch, machine_entry(inspection), image, retained],
+               cwd=SOURCE, env=env)
+    print(f"Checked {numbers} installed arithmetic sites and sensor result 33.", flush=True)
 
 
 def runner_projection(binary, entry, env, out, omega):
@@ -488,15 +727,18 @@ def runner_projection(binary, entry, env, out, omega):
                 "--target", "linux_x86_64", build], cwd=omega, env=run_env)
     if published.read_bytes() != retained.read_bytes():
         raise RuntimeError("Independent publication differs from the retained runner")
-    inspected = projection(verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega))
+    inspection = verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega)
+    root = machine_entry(inspection)
+    inspected = projection(inspection)
     if inspected != projection(fresh.read_text()):
         raise RuntimeError("Runner publication and reload projections differ")
     report = out / "runner.row"
     report.write_text(inspected + "\n")
-    status = verify.run([*entry, report, dispatch], cwd=SOURCE, env=env).strip()
-    if not status.startswith("serial-projection rows="):
+    status = verify.run([*entry, report, dispatch, root, published, retained],
+                        cwd=SOURCE, env=env).strip()
+    if not status.startswith("serial-installation rows="):
         raise RuntimeError(f"Runner installation did not pass the serial checker: {status}")
-    print(f"Runner installed dispatch: {status}. Reporting only.", flush=True)
+    print(f"Runner passed mandatory hosted admission and independent replay ({status}).", flush=True)
 
     # The build may have selected providers that a bare image cannot resolve.
     # Never reuse the direct installation as a witness for a saved launch.
@@ -517,7 +759,8 @@ def runner_projection(binary, entry, env, out, omega):
     if (installed.with_name("program.oterm").read_bytes() != published.read_bytes() or
             installed.with_name("terminal.stdout").read_bytes() != expected):
         raise RuntimeError("Saved runner changed the published image or decoder response")
-    verify.run([*entry, report, installed], cwd=SOURCE, env=env)
+    verify.run([*entry, report, installed, root, published, installed.with_name("program.oterm")],
+               cwd=SOURCE, env=env)
     print("Saved runner independently passed the serial projection check.", flush=True)
 
 
@@ -557,27 +800,48 @@ def ordinary_reports(binary, entry, env, out, omega):
         else "obligation-38" for p in paths]
     if groups != expected:
         raise RuntimeError(f"Ordinary projection mismatch: {groups}")
-    # The receipt must come from the installation used by this invocation,
-    # even when no effect occurred. A previous report cannot fill in for it.
-    for index, (program, expected_rows, ok) in enumerate((
-            (pure, pure_rows, True), (pure_image, pure_rows, True), (saved, fresh, False))):
+    # The CLI has no certification mode. A retained run and a streaming
+    # run both enter through the same standalone admission boundary.
+    for index, program in enumerate((pure, pure_image)):
         scratch = out / f"run-{index}"
         scratch.mkdir()
         run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
         verify.run([binary, "run", "--keep", program], cwd=omega, env=run_env)
         [dispatch] = scratch.glob("*/psi.dispatch")
         retained = dispatch.with_name("program.oterm")
-        if program.suffix == ".psi" and retained.read_bytes() != program.read_bytes():
-            raise RuntimeError("Retained Psi changed across saved execution")
-        if inspect(retained) != expected_rows:
-            raise RuntimeError("Retained image projection changed at invocation")
-        rows.write_text(expected_rows + "\n")
-        result = verify.run([*entry, rows, dispatch], cwd=SOURCE, env=env,
-                            expected=(0,) if ok else (1,))
-        if ((ok and not result.startswith("serial-projection rows=")) or
-                (not ok and "Unsupported or mismatched dispatch" not in result)):
-            raise RuntimeError(f"Unexpected installed dispatch result: {result}")
-    print("V6.2 direct and saved serial checks passed. Atomic dispatch stayed outside.", flush=True)
+        inspection = verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega)
+        if retained.read_bytes() != pure_image.read_bytes() or projection(inspection) != pure_rows:
+            raise RuntimeError("Neutral program changed across standalone admission")
+        rows.write_text(pure_rows + "\n")
+        verify.run([*entry, rows, dispatch, machine_entry(inspection), pure_image, retained],
+                   cwd=SOURCE, env=env)
+        verify.run([binary, "run", program], cwd=omega, env=run_env)
+
+    refusal = "Psi synchronization admission refused"
+    for index, program in enumerate((src, saved)):
+        scratch = out / f"refuse-{index}"
+        scratch.mkdir()
+        run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+        for flags in ([], ["--keep"]):
+            reason = verify.run([binary, "run", *flags, program], cwd=omega, env=run_env,
+                                expected=(200,))
+            if (refusal not in reason or f", tag {effects[0]}, fact 255" not in reason
+                    or any(scratch.glob("*/psi.dispatch"))
+                    or any(scratch.glob("*/terminal.stdout"))):
+                raise RuntimeError(f"Expected pre-invocation refusal of atomic input: {reason}")
+    cases = out / "case-inputs"
+    cases.mkdir()
+    for name in ["first", "second"]:
+        (cases / (name + ".stdin")).write_bytes(b"")
+    for index, program in enumerate((src, saved)):
+        outputs = out / f"refused-cases-{index}"
+        verify.run([binary, "run", "--inputs", cases, "--outputs", outputs, program],
+                   cwd=omega, env=env, expected=(200,))
+        results = (outputs / "results.tsv").read_text().splitlines()
+        if (len(results) != 3 or any(refusal not in row for row in results[1:])
+                or any(outputs.glob("*.stdout"))):
+            raise RuntimeError(f"Unexpected case-mode admission results: {results}")
+    print("Standalone source and saved admission passed, including atomic refusal.", flush=True)
     print("V6.1 ordinary publication, reloading and six provider projections passed.", flush=True)
 
 

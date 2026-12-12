@@ -15,10 +15,11 @@ the projection of that image and the installation. It never reads a guest
 event log. The installation is computed for the ordinary host run even
 when the user does not request retained files.
 
-This is a reporting phase. A positive result establishes a property of
-the projected serial machine. It does not authorize a launch. The ordinary
-host can run programs outside this profile. The existing [v6 compiler](PSISYNC-V6.md)
-still requires admission, generation and source identity at load.
+These publication measurements preceded enforcement. A report has no
+authority to launch code. [Hosted admission](PSISYNC-HOST.md) now checks
+the actual installation at the Rust runtime boundary. The existing
+[v6 compiler](PSISYNC-V6.md) still requires admission, generation and
+source identity at load.
 
 ## What is checked
 
@@ -246,8 +247,9 @@ boundaries. None is a new Lean axiom.
   effects require trust. Self-host summaries alone cannot establish that
   a complete list reached the checker.
 - A retained file can be replaced. Two executables can have the same
-  tag map. A durable admission decision needs exact executable and
-  installation identity and a mandatory check before each launch.
+  tag map. The host now checks the exact semantic bytes and
+  installation on each launch. Offline projection replay alone has no
+  equivalent authority.
 
 Native and Wasm lowering, raw Rust embedding, general self-host execution
 and source-to-executable preservation remain outside this result.

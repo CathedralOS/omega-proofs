@@ -18,6 +18,7 @@ def decode : Row → Effect
   | (38, 2) | (38, 3) => .provider
   | (38, 4) => .descriptor
   | (38, 5) => .exit
+  | (38, 6) => .localStep
   | _ => .unknown
 
 def accepts (published : List Nat) (rows : List Row) : Bool :=
@@ -63,6 +64,24 @@ def targets (env : Environment) (effect : Effect) (s : State) : Prop :=
   | .exit => s = .finished
   | .declaration => False
   | .unknown => True
+
+-- A closed numeric adapter can return a scalar or a classification
+-- aggregate, trap, or reject an invalid request. There is no pending
+-- operation, continuation into the guest or descriptor wait.
+inductive NumericReply where
+  | scalar | aggregate | trap | rejected
+
+def numericState : NumericReply → State
+  | .scalar | .aggregate => .running
+  | .trap | .rejected => .finished
+
+theorem numeric_refines (env : Environment) (reply : NumericReply) :
+    targets env (decode (38, 6)) (numericState reply) ∧
+    numericState reply ≠ .outside ∧ numericState reply ≠ .internal ∧
+    numericState reply ≠ .reentered := by
+  cases reply <;> simp [numericState, targets, decode]
+
+#print axioms numeric_refines
 
 inductive Step (env : Environment) (rs : List Row) : State → State → Prop where
   | execute {r s} : r ∈ rs → targets env (decode r) s → Step env rs .running s

@@ -4,6 +4,10 @@ V6.1 measures what an ordinary publication would need to prove. It keeps
 [v6](PSISYNC-V6.md) strict. Ordinary launches still obey their existing
 trust and progress checks. A report has no authority to launch code.
 
+[Hosted admission](PSISYNC-HOST.md) now applies a separate serial gate
+when Rust installs a program for ordinary Psi execution. The table below
+tracks the stronger end-to-end v6 source guarantee.
+
 ## Boundaries
 
 | Family | Where the report is produced | Mandatory v6 admission |

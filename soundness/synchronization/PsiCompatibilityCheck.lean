@@ -1,4 +1,4 @@
-import PsiSerialDispatch
+import PsiHostedAdmission
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -76,7 +76,12 @@ private def closure (entry : Nat) (bs : List Serial.Body) : Std.HashSet Nat := I
       todo := edges.getD id [] ++ todo
   return live
 
-private def validateDispatch (report dispatch : String) : Option Nat := do
+private structure Expected where
+  root : Nat
+  published : ByteArray
+  installed : ByteArray
+
+private def validateDispatch (report dispatch : String) (image : Option Expected) : Option Nat := do
   let (_, xs) ← parseReport report
   let ["psisync-v6.2", "dispatch", start, graph, data] := dispatch.splitOn " " | none
   let entry ← field "entry=" start
@@ -94,18 +99,34 @@ private def validateDispatch (report dispatch : String) : Option Nat := do
   let rows := rev.reverse
   let bs ← bodies graph rows.toArray
   let live := closure entry bs
+  match image with
+  | none => guard (Hosted.checkRows Hosted.reviewed entry bs live.contains)
+  | some target =>
+    guard (target.root == entry)
+    let _ ← Hosted.prepare Hosted.reviewed target.published
+      ⟨target.installed, entry, bs⟩ live.contains
   guard (Serial.validate xs entry bs live.contains)
   return rows.length
 
 def main (args : List String) : IO Unit := do
-  if let [file, bindings] := args then
+  if let file :: bindings :: extra := args then
+    let expected ← match extra with
+      | [] => pure none
+      | [root, published, installed] => do
+        let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
+        let before ← IO.FS.readBinFile published
+        let after ← IO.FS.readBinFile installed
+        if before.isEmpty then throw (IO.userError "Missing executable")
+        pure (some (Expected.mk id before after))
+      | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")
     let report := (← IO.FS.readFile file).trimAscii.toString
     let facts := (← IO.FS.readFile bindings).trimAscii.toString
     if report.contains '\n' || facts.contains '\n' then
       throw (IO.userError "Expected one projection and dispatch")
-    let some n := validateDispatch report facts |
+    let some n := validateDispatch report facts expected |
       throw (IO.userError "Unsupported or mismatched dispatch")
-    IO.println s!"serial-projection rows={n}"
+    let result := if expected.isSome then "serial-installation" else "serial-projection"
+    IO.println s!"{result} rows={n}"
     return
   let [file] := args | throw (IO.userError "Expected projection manifest")
   let mut results := #[]

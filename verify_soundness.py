@@ -107,6 +107,8 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
+    if sys.argv[1:2] == ["--psi-installations"]:
+        return psi_compiler.check_installations(lean, check_theorems, sys.argv[2:])
     if sys.argv[1:2] == ["--psi-corpus"]:
         return psi_compiler.check_corpus(lean, check_theorems, sys.argv[2:])
     if sys.argv[1:2] == ["--psi-dispatch"]:
