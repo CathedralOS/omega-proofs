@@ -64,6 +64,8 @@ def constants(src):
 
     codes = [number(CODEC, "P_OP_" + op, "u8") for op in
              ("LOCK_ACQUIRE", "LOCK_RELEASE", "SIGNAL_COMPLETE", "SIGNAL_WAIT")]
+    require(number(CODEC, "P_OP_FSQRT", "u8") == "192" and
+            number(CODEC, "WIRE_FSQRT", "u8") == "188", "square root tag")
     require(codes == ["188", "189", "190", "191"], "wire synchronization constants")
     for field, ty, size in (("op_tag", "u8", 4096), ("blk_first_op", "u64", 2048),
                             ("blk_op_count", "u64", 2048), ("machine_first_blk", "u64", 2048),
@@ -121,8 +123,27 @@ def predicates(src):
     require(re.fullmatch(r"transition tag \{ (?:[0-9]{1,3} -> true, )+_ -> false \}", valid),
             "wire tag validity")
     codes = [int(x) for x in re.findall(r"(\d+) -> true", valid)]
-    require(len(codes) == len(set(codes)) and min(codes) > 0 and max(codes) <= 191,
+    require(len(codes) == len(set(codes)) and min(codes) > 0 and max(codes) == 192,
             "valid wire opcode range")
+    # Ordinary scalar square root and saved acquisition share a wire
+    # number, but the frozen lock row has no scalar result.
+    _, decode = machine(src[EVAL], "decode_op_row")
+    read, _ = machine(decode, "read_op_tag", False, local=True)
+    require(read == norm("""
+        let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
+        transition {
+            !t.ok -> false,
+            t.val == |pw_cod|::P_OP_FSQRT -> fail_tag(buf),
+            t.val == |pw_cod|::WIRE_FSQRT && dst > 0 && |psi|::is_float_type(rty) ->
+                validate_op_tag(buf, m, dst, rty, |pw_cod|::P_OP_FSQRT),
+            !sync_header && |pw_cod|::is_sync_op(t.val) -> fail_tag(buf),
+            _ -> validate_op_tag(buf, m, dst, rty, t.val)
+        }"""), "wire opcode disambiguation")
+    encode, _ = machine(src[EVAL], "encode_op_row", False)
+    require(norm("""let wire_tag: u8 = match tag == |pw_cod|::P_OP_FSQRT {
+        true -> |pw_cod|::WIRE_FSQRT, _ -> tag };
+        let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, wire_tag);""") in encode,
+        "internal scalar tag on wire")
     exact(PROGRESS, "live_span",
           "count == 0 || (first > 0 && first <= live && count - 1 <= live - first)", False)
     layout = exact(PROGRESS, "live_layout", """
@@ -156,6 +177,18 @@ open Omega.Synchronization
 open Omega.Synchronization.Psi.RawGuard
 
 def sourceSync (t : UInt8) := decide (t ≥ {lo}) && decide (t ≤ {hi})
+def sourceTag (t : UInt8) (dst : UInt64) (float canonical : Bool) : Option UInt8 :=
+  if t = 192 then none
+  else if t = 188 ∧ dst > 0 ∧ float then some 192
+  else if !canonical && sourceSync t then none else some t
+
+theorem sourceTagExact (t : UInt8) (float : Bool) (h : sourceSync t = true) :
+    sourceTag t 0 float true = some t ∧ sourceTag t 0 float false = none ∧
+    sourceTag 192 0 float true = none ∧ sourceTag 188 1 true false = some 192 := by
+  have ne : t ≠ 192 := by intro bad; subst t; contradiction
+  simp [sourceTag, ne, h]
+
+#print axioms sourceTagExact
 def sourceSpan (first count live : UInt64) :=
   count == 0 || (decide (first > 0) && decide (first ≤ live) && decide (count - 1 ≤ live - first))
 def sourceSpans (t : Table) (live : UInt64) : Nat → Bool
@@ -585,6 +618,7 @@ def exercise(lean, env, out, compiler, check_theorems):
     generated = out / "ProjectedRawGuard.lean"
     generated.write_text(predicates(src), encoding="utf-8")
     report = verify.run([lean, "-DwarningAsError=true", generated.name], cwd=out, env=env)
+    check_theorems(report, {"sourceTagExact": ("propext", "Quot.sound")})
     check_theorems(report, {name: psi.CLASSICAL for name in
                             ("ordinaryMatches", "boundedMatches", "sourceGuarded",
                              "sourceStartupGuarded", "sourceLoopPlain")})
@@ -596,6 +630,8 @@ def exercise(lean, env, out, compiler, check_theorems):
         (LOOP, "pc < ocnt"),
         (LOOP, "pc < |pw_cod|::PSI_MAX_OPS - fop"),
         (CODEC, "tag <= P_OP_SIGNAL_WAIT"),
+        (EVAL, "t.val == |pw_cod|::P_OP_FSQRT"),
+        (EVAL, "dst > 0 && |psi|::is_float_type(rty)"),
         (WIRE, "buf.bytes[3] == 84"),
         (WIRE, "buf.bytes[7] == 0"),
         (WIRE, "voc.val != |sync_wire|::vocabulary(out)"),

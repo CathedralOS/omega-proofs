@@ -84,6 +84,18 @@ another load, callback to the host or untrusted resume state.
   finite trees. This says nothing about starvation or livelock of a host,
   arbitrary loops, interrupt hardware or external providers.
 
+## Saved tag disambiguation
+
+Self-host vocabulary 143 uses wire tag 188 for scalar square root.
+Vocabulary 144 uses the same number for a unit lock acquisition. The
+reader maps a square root with a nonzero floating-point destination to
+internal tag 192 and rejects 192 on the wire. A canonical lock has no
+destination. The projected `sourceTagExact` theorem proves that every
+canonical synchronization tag with zero destination survives unchanged,
+and that noncanonical zero-destination synchronization headers fail.
+The loader recomputes the vocabulary from the whole table before use.
+Both frozen wire encodings remain unchanged.
+
 ## Raw entry inventory and trust boundary
 
 [RawGuard](PsiRawGuard.lean) proves that the one-based scan covers the
