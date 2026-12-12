@@ -93,10 +93,14 @@ auxiliary predicate cannot override the scan. [Isolation](PsiIsolation.lean)
 proves that no admitted image has the required Rust PSIART or bare PSITERM
 323 header. For self-host PSITERM the required magic and recomputed
 vocabulary imply raw refusal. `raw_gate_clear` also covers arbitrary
-in-memory modules independently of any certificate.
+in-memory modules independently of any certificate. The shared dispatch
+loop supports Application, Host, BuildRequests and BuildPlan. Even when
+called without startup, `no_raw_resume` excludes a certified image and
+`loop_plain` requires each fetched row to be live and ordinary for every
+supplied block and program counter.
 
-The [source projection](psi_guard.py) inventories 53 public interpreter
-machines with literal `PsiModule` signatures. It recognizes 23 dispatch
+The [source projection](psi_guard.py) inventories 55 public interpreter
+machines with literal `PsiModule` signatures. It recognizes 25 dispatch
 APIs, including delegated wrappers, and classifies 30 construction, codec,
 inspection and storage APIs. A new unclassified signature fails the check.
 It checks the private evaluator callers and decoder marker checks as well.

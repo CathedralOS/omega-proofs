@@ -72,6 +72,17 @@ theorem raw_gate_clear {m : RawGuard.Module} {other build obs analysis : Bool}
   have denied := (routes_disjoint admitted).2 m decoded
   simp [clear] at denied
 
+-- The shared interpreter resume loop is callable without startup.
+-- Admission is disjoint even for an arbitrary supplied frame and mode.
+theorem no_raw_resume {m : RawGuard.Module} {build : Bool} {mode : RawGuard.Mode}
+    (ran : RawGuard.resumeGate m build mode = true) :
+    (∀ i, 0 < i → i ≤ m.ops.toNat → RawGuard.plain m i) ∧
+    (∀ p : ProductionArtifact, RawHeader p.input.image.data.toList m → ¬ productionAdmitted p) := by
+  simp only [RawGuard.resumeGate, Bool.and_eq_true] at ran
+  exact raw_gate_clear (other := true) (build := build) (obs := false) (analysis := false)
+    (index := 0) (route := .resume) (by simp [RawGuard.gate, ran.2])
+
+#print axioms no_raw_resume
 #print axioms raw_gate_clear
 #print axioms routes_disjoint
 #print axioms evidence_disjoint

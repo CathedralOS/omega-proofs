@@ -140,8 +140,8 @@ inductive Gate where
 
 def gate (m : Module) (other build observes analyze : Bool) (i : Nat) : Gate → Bool
   | .launch => other && bounded m observes analyze
-  | .untilHost => !(build || !ordinary m)
-  | .buildStep => build && ordinary m
+  | .untilHost => !build && ordinary m
+  | .buildStep => (build && m.ok) && ordinary m
   | .resume => other && ordinary m
   | .provider | .indexed =>
     other && decide (i > 0) && decide (i ≤ m.ops.toNat) && ordinary m
@@ -159,6 +159,42 @@ theorem leaf_plain {m : Module} {p build obs analysis : Bool} {i : Nat}
   simp [gate] at h
   exact ordinary_live ok (by omega) (by omega)
 
+-- All four modes enter the same loop. The caller chooses the frame on
+-- resume, and the preceding operation may change it on every iteration.
+-- Quantification over every slot and PC avoids assuming frame provenance.
+inductive Mode where
+  | application | host | buildRequests | buildPlan
+
+def resumeGate (m : Module) (build : Bool) (mode : Mode) :=
+  let accepted := match mode with
+    | .buildRequests => build && m.ok
+    | _ => !build
+  accepted && ordinary m
+
+def fetch (m : Module) (slot pc : Nat) : Option Nat :=
+  if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < 2048 ∧ pc ≤ (m.block.count slot).toNat then
+    let first := (m.block.first slot).toNat
+    if pc < (m.block.count slot).toNat ∧ first < 4096 ∧ pc < 4096 - first
+    then some (first + pc) else none
+  else none
+
+theorem loop_plain {m : Module} {build : Bool} {mode : Mode}
+    (entered : resumeGate m build mode = true) {slot pc index : Nat}
+    (got : fetch m slot pc = some index) :
+    index < 4096 ∧ plain m index := by
+  simp only [resumeGate, Bool.and_eq_true] at entered
+  unfold fetch at got
+  split at got
+  · rename_i ok
+    simp only at got
+    split at got
+    · rename_i live
+      cases got
+      exact ⟨by omega, resumed_plain entered.2 ok.1 ok.2.1 live.1⟩
+    contradiction
+  contradiction
+
+#print axioms loop_plain
 #print axioms resumed_plain
 #print axioms gate_ordinary
 #print axioms leaf_plain

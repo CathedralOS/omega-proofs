@@ -226,6 +226,7 @@ def check(lean, out, check_theorems, compiler=None):
         "PsiIsolation": {
             "Psi.V3.routes_disjoint": classical,
             "Psi.V3.raw_gate_clear": classical,
+            "Psi.V3.no_raw_resume": classical,
             "Psi.V3.evidence_disjoint": ("propext", "Quot.sound"),
             "Psi.V3.raw_exclusion": classical,
         },

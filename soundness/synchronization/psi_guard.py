@@ -13,10 +13,12 @@ MODULES = {"PsiRawGuard": {
     "Psi.RawGuard.scan_exact": ("propext", "Quot.sound"),
     **{"Psi.RawGuard." + k: psi.CLASSICAL for k in
        ("ordinary_live", "dispatch_plain", "bounded_ordinary", "sync_refused",
-        "resumed_plain", "gate_ordinary", "leaf_plain")},
+        "resumed_plain", "gate_ordinary", "leaf_plain", "loop_plain")},
 }}
 
-CODEC, PROGRESS, SYNC, WIRE, EVAL, EXEC, HOST = FILES = (
+STARTUP = "instructions/execution/startup"
+LOOP = "instructions/execution/execution"
+CODEC, PROGRESS, SYNC, WIRE, EVAL, EXEC, HOST = (
     "psi_wire_codec", "psi_wire_progress", "psi_wire_sync",
     "psi_wire", "psi_wire_eval", "psi_wire_exec", "psi_host",
 )
@@ -78,21 +80,21 @@ def constants(src):
 
 
 def bindings(src):
+    for dep in (STARTUP, LOOP):
+        require(src[WIRE].count(f"use {dep}.omg;") == 1, dep)
     for file, dep, alias in (
         (PROGRESS, SYNC, "sync_wire"), (PROGRESS, CODEC, "wire"), (SYNC, CODEC, "wire"),
+        (STARTUP, CODEC, "wire"), (STARTUP, EVAL, "frames"), (LOOP, EXEC, "pw_exe"),
         (WIRE, SYNC, "sync_wire"), (WIRE, EVAL, "pw_evl"), (WIRE, EXEC, "pw_exe"),
-        *((f, CODEC, "pw_cod") for f in (WIRE, EVAL, HOST, EXEC)),
-        *((f, PROGRESS, "progress") for f in (WIRE, EVAL, HOST, EXEC)),
+        *((f, CODEC, "pw_cod") for f in (WIRE, EVAL, HOST, EXEC, LOOP)),
+        *((f, PROGRESS, "progress") for f in (WIRE, EVAL, HOST, EXEC, LOOP, STARTUP)),
     ):
         require(src[file].count(f"use {dep}.omg as {alias};") == 1, alias)
 
     # Every call to a package-private dispatcher must still occur under
     # one of the guarded entries or a recursive call in its continuation.
     targets = {
-        "exec_one_step": [(WIRE, "run_psi_module", 1), (WIRE, "run_psi_build_module", 2),
-                          (WIRE, "step_external_call", 1)],
-        "step_external_call": [(WIRE, "psi_exec_until_host", 1), (WIRE, "psi_exec_step_for_build", 1)],
-        "eval_simple_inner": [(EXEC, "eval_simple_op", 1), (WIRE, "exec_one_step", 1)],
+        "eval_simple_inner": [(EXEC, "eval_simple_op", 1), (LOOP, "resume_until", 1)],
         "run_host_steps": [(HOST, "psi_run_module_with_host", 1),
                            (HOST, "psi_resume_native_provider_with_host", 1),
                            (HOST, "psi_resume_after_output", 1), (HOST, "run_host_steps", 2)],
@@ -193,8 +195,8 @@ theorem boundedMatches : sourceBounded = bounded := by
 def sourceGate (m : Module) (p build obs analysis : Bool) (i : Nat) (g : Gate) :=
   match g with
   | .launch => p && sourceBounded m obs analysis
-  | .untilHost => !(build || !sourceOrdinary m)
-  | .buildStep => build && sourceOrdinary m
+  | .untilHost => !build && sourceOrdinary m
+  | .buildStep => (build && m.ok) && sourceOrdinary m
   | .resume => p && sourceOrdinary m
   | .provider | .indexed =>
     p && decide (i > 0) && decide (i ≤ m.ops.toNat) && sourceOrdinary m
@@ -203,6 +205,38 @@ theorem sourceGuarded (m : Module) (p build obs analysis : Bool) (i : Nat) (g : 
     (ran : sourceGate m p build obs analysis i g = true) : ordinary m = true := by
   apply gate_ordinary (p := p) (build := build) (obs := obs) (analysis := analysis) (i := i) (g := g)
   cases g <;> simpa only [sourceGate, gate, ordinaryMatches, boundedMatches] using ran
+-- Every possible entry supply must pass the observation guard, even
+-- when its argument checks and frame allocation are assumed to succeed.
+def sourceStartup (m : Module) (hasEntry admitted observes analyze frame : Bool) :=
+  if !m.ok || !hasEntry || !admitted then false
+  else if !sourceBounded m observes analyze then false else frame
+theorem sourceStartupGuarded (m : Module) (hasEntry admitted observes analyze frame : Bool)
+    (ready : sourceStartup m hasEntry admitted observes analyze frame = true) :
+    ordinary m = true := by
+  unfold sourceStartup at ready
+  rw [boundedMatches] at ready
+  by_cases ok : bounded m observes analyze = true
+  · exact bounded_ordinary ok
+  simp [ok] at ready
+#print axioms sourceStartupGuarded
+def sourceResume (m : Module) (build : Bool) (mode : Mode) :=
+  let accepted := match mode with
+    | .buildRequests => build && m.ok
+    | _ => !build
+  accepted && sourceOrdinary m
+def sourceFetch (m : Module) (slot pc : Nat) : Option Nat :=
+  if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < {blocks} ∧ pc ≤ (m.block.count slot).toNat then
+    let first := (m.block.first slot).toNat
+    if pc < (m.block.count slot).toNat ∧ first < {ops} ∧ pc < {ops} - first
+    then some (first + pc) else none
+  else none
+theorem sourceLoopPlain (m : Module) (build : Bool) (mode : Mode) (slot pc index : Nat)
+    (ran : sourceResume m build mode = true) (fetched : sourceFetch m slot pc = some index) :
+    index < 4096 ∧ plain m index := by
+  unfold sourceResume at ran
+  rw [ordinaryMatches] at ran
+  exact loop_plain (build := build) (mode := mode) (slot := slot) (pc := pc) ran fetched
+#print axioms sourceLoopPlain
 #print axioms sourceGuarded
 #print axioms ordinaryMatches
 #print axioms boundedMatches
@@ -245,14 +279,31 @@ def sites(src):
             checked.append((file, name))
         return raw
 
-    reset = """st.frame_depth = 0; |pw_cod|::reset_shapes(st, 0);"""
-    budget = """ st.work_budget = budget; st.steps = 0; st.pending_native_provider_step = 0;
-                st.retained_provider_home_count = 0;"""
     fault = """|pw_cod|::PsiExecResult {
         outcome: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }"""
-    site(WIRE, "run_psi_module", reset + budget + """
-        transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && |progress|::observations_bounded(m) {
-        true -> start_entry(m, budget, st), _ -> """ + fault + " }")
+    site(STARTUP, "start_with_program", """
+        state.frame_depth = 0; |wire|::reset_shapes(state, 0);
+        |wire|::reset_act_pool(@mutable state.act_pool);
+        state.work_budget = budget; state.steps = 0; state.pending_native_provider_step = 0;
+        state.retained_provider_home_count = 0;
+        let admitted: bool = match entry {
+          Entry::Host -> true,
+          Entry::BuildPlanToken { ticket } -> !program.build_invocation && ticket != 0,
+          _ -> !program.build_invocation };
+        transition {
+          !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
+          !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+          _ -> {
+            let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
+            transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
+              true -> start_frame(program, entry, slot, state), _ -> Start::InvalidEntry } } }""")
+    site(WIRE, "run_psi_module", """
+        transition |startup|::start_with_program(m, |startup|::Entry::Application, budget, st) {
+        |startup|::Start::Ready -> {
+            let completed: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::Application);
+            |pw_cod|::PsiExecResult {
+                outcome: completed.status, exit_code: completed.exit_code, steps_used: st.steps } },
+        _ -> """ + fault + " }")
     site(WIRE, "run_psi_module_with_env", """
         transition m.ok && |pw_cod|::psi_env_supports_module(m, env) {
         true -> run_psi_module(m, budget, st), _ -> """ + fault + " }")
@@ -266,38 +317,77 @@ def sites(src):
         _ -> """ + fault + " }")) and
             run.startswith("let res: |pw_cod|::PsiExecResult = run_psi_module(m, budget, st);"),
             "activation launch")
-    build = site(WIRE, "run_psi_build_module",
-                 "|pw_cod|::reset_build_plan_host(host, ticket); " + reset + budget + """
-        transition {
-        !m.ok || m.build_invocation || m.entry_machine_id == 0 || ticket == 0 -> fail_start(host, |chk|::CHK_BUILD_EVAL_TICKET),
-        !|progress|::observations_bounded(m) -> fail_start(host, |chk|::CHK_PRIVATE_PROGRESS_UNPROVED),
-        _ -> start_entry(m, budget, ticket, st, host) }""")
+    build = site(WIRE, "run_psi_build_module", """
+        |pw_cod|::reset_build_plan_host(host, ticket);
+        let entry: |startup|::Entry = |startup|::Entry::BuildPlanToken { ticket: ticket };
+        transition |startup|::start_with_program(m, entry, budget, st) {
+          |startup|::Start::Ready -> serve(m, budget, st, host),
+          |startup|::Start::UnprovedProgress -> fail_start(host, |chk|::CHK_PRIVATE_PROGRESS_UNPROVED),
+          |startup|::Start::InvalidEntry -> fail_start(host, |chk|::CHK_BUILD_EVAL_TICKET) }""")
+    require(machine(build, "serve", False, local=True)[0].startswith(
+        "let event: |pw_cod|::PsiHostStep = |execution|::resume(m, st, |execution|::Mode::BuildPlan);"),
+        "Build execution")
     require(machine(build, "fail_start", False, local=True)[0] ==
             norm("host.err_code = reason; host.ok = false; " + fault), "Build refusal")
-    site(WIRE, "psi_exec_step_or_host", "psi_exec_until_host(m, st, 0)")
-    site(WIRE, "psi_exec_until_host", """
-        transition m.build_invocation || !|progress|::ordinary_execution(m) {
-        true -> |pw_cod|::PsiHostStep { status: |pw_cod|::PSI_OUTCOME_FAULTED, .. },
-        _ -> advance(m, st, additional) }""")
-    site(WIRE, "psi_exec_step_for_build", """
-        transition m.build_invocation && |progress|::ordinary_execution(m) {
-        true -> step_external_call(m, st),
-        _ -> |pw_cod|::PsiHostStep { status: |pw_cod|::PSI_OUTCOME_FAULTED,
-          frame: 0, oidx: 0, cid: 0, exit_code: 0 } }""")
-    _, external = machine(src[WIRE], "step_external_call", False)
-    step, _ = machine(external, "run_step", False, local=True)
-    require(step.startswith(norm("""
+    site(WIRE, "psi_exec_step_or_host", "|execution|::resume(m, st, |execution|::Mode::Host)")
+    site(WIRE, "psi_exec_until_host", "|execution|::resume_until(m, st, |execution|::Mode::Host, additional)")
+    site(WIRE, "psi_exec_step_for_build", "|execution|::resume(m, st, |execution|::Mode::BuildRequests)")
+    site(WIRE, "psi_exec_init_host", """
+        let entry: |startup|::Entry = match has_ram {
+          true -> |startup|::Entry::EntryRam { slot: ram_slot, position: ram_pos, value: ram_val },
+          _ -> |startup|::Entry::Host };
+        transition |startup|::start_with_program(m, entry, budget, st) {
+          |startup|::Start::Ready -> true, _ -> false }""")
+    require("public data Mode [copy] { case Application; case Host; case BuildRequests; case BuildPlan; }"
+            in norm(src[LOOP]), "execution modes")
+    site(LOOP, "resume", "resume_until(m, st, mode, 0)")
+    loop = site(LOOP, "resume_until", """
+        let accepted: bool = match mode {
+          Mode::BuildRequests -> m.build_invocation && m.ok, _ -> !m.build_invocation };
+        let budget: u64 = match {
+          mode in Mode::Host && additional < 18446744073709551615u64 -> additional + 1,
+          mode in Mode::Host -> additional, _ -> st.work_budget };
+        transition accepted && |progress|::ordinary_execution(m) {
+          true -> resume_operations(m, st, mode, budget),
+          _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0) }""")
+    site(LOOP, "resume_operations", """
+        let used: u64 = st.steps;
+        transition {
+          st.frame_depth == 0 || st.frame_depth > |pw_cod|::PSI_MAX_FRAMES -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0),
+          remaining == 0 || used >= st.work_budget || used >= 18446744073709551615u64 -> stopped(|pw_cod|::PSI_OUTCOME_PAUSED, 0),
+          _ -> { let result_step: |pw_cod|::PsiHostStep = run_step(m, st, mode, used);
+            transition result_step.status == 0 && (mode in Mode::Application || mode in Mode::BuildPlan || (mode in Mode::Host && remaining > 1)) {
+              true -> resume_operations(m, st, mode, remaining - 1), _ -> result_step } } }""", False, loop)
+    require(machine(loop, "stopped", False, local=True)[0] ==
+            "|pw_cod|::PsiHostStep { status: status, exit_code: 0, frame: frame, oidx: 0, cid: 0 }",
+            "shared dispatch refusal")
+    site(LOOP, "run_step", """
         st.steps = cur_steps + 1; let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f]; let pc: u64 = st.frame_pc[f];
         let step: |pw_cod|::PsiHostStep = match bslot > 0 && bslot <= m.blk_count &&
         bslot < |pw_cod|::PSI_MAX_BLKS && pc <= m.blk_op_count[bslot] {
-        true -> chk_op(m, st, f, bslot, pc), _ -> |pw_cod|::PsiHostStep {
-        status: |pw_cod|::PSI_OUTCOME_FAULTED,""")), "resumed block")
-    site(WIRE, "psi_exec_init_host",
-         "|pw_evl|::psi_exec_init_host(m, budget, has_ram, ram_slot, ram_pos, ram_val, st)")
-    site(EVAL, "psi_exec_init_host", reset + " |pw_cod|::reset_act_pool(@mutable st.act_pool); " + budget + """
-        transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) && |progress|::observations_bounded(m) {
-        true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st), _ -> false }""")
+        true -> dispatch_block(m, st, mode, f, bslot, pc),
+        _ -> |pw_cod|::PsiHostStep { status: |pw_cod|::PSI_OUTCOME_FAULTED,
+        exit_code: 0, frame: f, oidx: 0, cid: 0 } };
+        match {
+          step.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && st.pending_native_provider_step != 0 -> {
+            st.steps = cur_steps; },
+          step.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER -> { st.pending_native_provider_step = st.steps; },
+          step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST -> { st.steps = cur_steps; },
+          _ -> { } }; step""", False, loop)
+    site(LOOP, "dispatch_block", """
+        let ocnt: u64 = m.blk_op_count[bslot]; let fop: u64 = m.blk_first_op[bslot];
+        transition pc < ocnt && fop < |pw_cod|::PSI_MAX_OPS && pc < |pw_cod|::PSI_MAX_OPS - fop {
+          true -> maybe_host(m, st, mode, f, fop + pc),
+          _ -> { transition pc >= ocnt { true -> completed(f, run_term(m, st, f, bslot)),
+          _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, f) } } }""", False, loop)
+    site(LOOP, "do_simple", """
+        transition |pw_exe|::eval_simple_inner(m, st, f, oidx) {
+          true -> |pw_cod|::StepRes { status: 0, exit_code: 0 },
+          _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 } }""", False, loop)
+    for helper, occurrences in (("resume_operations", 3), ("run_step", 2),
+                                ("dispatch_block", 2), ("maybe_host", 2)):
+        require(len(re.findall(rf"\b{helper}\s*\(", loop)) == occurrences, helper + " callers")
     direct = "oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m)"
     for name, args, helper, refused in (
             ("psi_host_read_arg", "(m, st, f, oidx, arg_idx)", "do_rd", "0"),
@@ -496,8 +586,15 @@ def exercise(lean, env, out, compiler, check_theorems):
     generated.write_text(predicates(src), encoding="utf-8")
     report = verify.run([lean, "-DwarningAsError=true", generated.name], cwd=out, env=env)
     check_theorems(report, {name: psi.CLASSICAL for name in
-                            ("ordinaryMatches", "boundedMatches", "sourceGuarded")})
+                            ("ordinaryMatches", "boundedMatches", "sourceGuarded",
+                             "sourceStartupGuarded", "sourceLoopPlain")})
     for file, guard in (
+        (STARTUP, "!|progress|::observations_bounded(program)"),
+        (LOOP, "accepted && |progress|::ordinary_execution(m)"),
+        (LOOP, "bslot <= m.blk_count"),
+        (LOOP, "pc <= m.blk_op_count[bslot]"),
+        (LOOP, "pc < ocnt"),
+        (LOOP, "pc < |pw_cod|::PSI_MAX_OPS - fop"),
         (CODEC, "tag <= P_OP_SIGNAL_WAIT"),
         (WIRE, "buf.bytes[3] == 84"),
         (WIRE, "buf.bytes[7] == 0"),
@@ -511,8 +608,11 @@ def exercise(lean, env, out, compiler, check_theorems):
     ):
         try:
             altered = {**src, file: src[file].replace(guard, "true", 1)}
-            decoder(altered)
-            predicates(altered)
+            if file in (STARTUP, LOOP):
+                sites(altered)
+            else:
+                decoder(altered)
+                predicates(altered)
         except ValueError:
             continue
         raise RuntimeError(f"Raw guard mutation escaped: {guard}")
