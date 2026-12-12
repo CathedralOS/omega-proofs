@@ -1,6 +1,8 @@
 # Deadlock freedom for closed workers
 
 For the executable guarantee, start with [PSISYNC v1](PSISYNC.md).
+[PSISYNC v2](PSISYNC-V2.md) adds conditional lock attempts, nested
+callbacks and explicit preemption sites in a separate kernel.
 The checker, interpreter and byte-level admission theorem build without
 either compiler. The general compiler comparisons below have a wider
 scope and still require additional refinement proofs.

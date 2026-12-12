@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
-from . import psi
+from . import psi, psi_nested, psi_portable
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -219,6 +219,8 @@ def check(lean, out, check_theorems, compiler=None):
         },
         "Admission": {"Admission.published_read": classical},
         **psi.MODULES,
+        **psi_nested.MODULES,
+        **psi_portable.MODULES,
         "Order": {"Order.strict_descent": classical, "Order.deadlock_free": classical},
         "Extraction": {"Extraction.coverage": classical, "Extraction.merged_edges": classical},
         "Interrupt": {
@@ -325,7 +327,10 @@ def check(lean, out, check_theorems, compiler=None):
             for name, dependencies in theorems.items()
         })
     psi.exercise(lean, env, out)
+    psi_nested.exercise([lean, "-DwarningAsError=true", "--run", "PsiNestedKernel.lean"], env, out)
     if compiler is not None:
+        psi_portable.exercise([lean, "-DwarningAsError=true", "--run", "PsiPortableKernel.lean"],
+                              env, out, compiler)
         generated = out / "ProjectedSynchronization.lean"
         generated.write_text(project(compiler), encoding="utf-8")
         report = verify.run([lean, "-DwarningAsError=true", generated.name], cwd=out, env=env)
