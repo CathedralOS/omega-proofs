@@ -1,0 +1,3 @@
+acquire:1 callback:3 irq:2 acquire:2 complete:4 release:2 return return release:1 return
+try:1 complete:2 wait:2 release:1 return complete:3 wait:3 return
+acquire:1 release:1 return

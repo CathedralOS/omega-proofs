@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
-from . import psi, psi_guard, psi_native, psi_nested, psi_portable, psi_production
+from . import psi, psi_coop, psi_guard, psi_native, psi_nested, psi_portable, psi_production
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -169,6 +169,7 @@ def negatives(compiler, lean, out, env):
 def check(lean, out, check_theorems, compiler=None):
     """Check the language-level progress rules independently of a compiler build."""
     psi_native.check_baseline()
+    psi_coop.check_boundary()
     source = Path(__file__).resolve().parent
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "LEAN_PATH": str(out)}
@@ -224,10 +225,15 @@ def check(lean, out, check_theorems, compiler=None):
         **psi_portable.MODULES,
         **psi_production.MODULES,
         **psi_native.MODULES,
+        **psi_coop.MODULES,
         **psi_guard.MODULES,
         "PsiGuardSource": {f"Psi.GuardSource.{k}": classical for k in (
             "check_exact", "mark_matches", "ordinary_matches", "start_guarded",
             "dispatch_plain", "raw_denied",
+        )},
+        "PsiGuardInventory": {f"Psi.GuardInventory.{k}": classical for k in (
+            "accept_exact", "file_covered", "public_exact", "call_counts",
+            "restricted_path", "public_root",
         )},
         "PsiIsolation": {
             "Psi.V3.routes_disjoint": classical,
@@ -348,6 +354,8 @@ def check(lean, out, check_theorems, compiler=None):
         psi_portable.exercise([lean, "-DwarningAsError=true", "--run", "PsiPortableKernel.lean"],
                               env, out, compiler)
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardCheck.lean",
+                          "--test", compiler], cwd=source, env=env).strip(), flush=True)
+        print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardInventoryCheck.lean",
                           "--test", compiler], cwd=source, env=env).strip(), flush=True)
         psi_guard.exercise(lean, env, out, compiler, check_theorems)
         generated = out / "ProjectedSynchronization.lean"
