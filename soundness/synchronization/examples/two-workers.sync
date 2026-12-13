@@ -1,0 +1,2 @@
+acquire:1 acquire:2 release:2 release:1 return
+acquire:2 release:2 complete:1 wait:1 return

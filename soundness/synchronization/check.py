@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
+from . import psi, psi_guard, psi_nested, psi_portable, psi_production
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -217,11 +218,17 @@ def check(lean, out, check_theorems, compiler=None):
             "Wire.observations_bounded": classical,
         },
         "Admission": {"Admission.published_read": classical},
-        "Workers": {
-            "Workers.preservation": classical,
-            "Workers.blocked_acquisition": classical,
-            "Workers.deadlock_free": classical,
-            "Workers.progress": classical,
+        **psi.MODULES,
+        **psi_nested.MODULES,
+        **psi_portable.MODULES,
+        **psi_production.MODULES,
+        **psi_guard.MODULES,
+        "PsiIsolation": {
+            "Psi.V3.routes_disjoint": classical,
+            "Psi.V3.raw_gate_clear": classical,
+            "Psi.V3.no_raw_resume": classical,
+            "Psi.V3.evidence_disjoint": ("propext", "Quot.sound"),
+            "Psi.V3.raw_exclusion": classical,
         },
         "Order": {"Order.strict_descent": classical, "Order.deadlock_free": classical},
         "Extraction": {"Extraction.coverage": classical, "Extraction.merged_edges": classical},
@@ -328,7 +335,13 @@ def check(lean, out, check_theorems, compiler=None):
             f"Omega.Synchronization.{name}": dependencies
             for name, dependencies in theorems.items()
         })
+    psi.exercise(lean, env, out)
+    psi_production.exercise([lean, "-DwarningAsError=true", "--run", "PsiProductionKernel.lean"], env, out)
+    psi_nested.exercise([lean, "-DwarningAsError=true", "--run", "PsiNestedKernel.lean"], env, out)
     if compiler is not None:
+        psi_portable.exercise([lean, "-DwarningAsError=true", "--run", "PsiPortableKernel.lean"],
+                              env, out, compiler)
+        psi_guard.exercise(lean, env, out, compiler, check_theorems)
         generated = out / "ProjectedSynchronization.lean"
         generated.write_text(project(compiler), encoding="utf-8")
         report = verify.run([lean, "-DwarningAsError=true", generated.name], cwd=out, env=env)

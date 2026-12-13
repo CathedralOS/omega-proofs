@@ -89,6 +89,7 @@ from soundness.term_levels.check import check as check_term_levels
 from soundness.term_substitution.check import check as check_term_substitution
 from soundness.signature.check import check as check_signature
 from soundness.structural.check import check as check_structural
+from soundness.synchronization import psi, psi_nested, psi_portable, psi_production
 from soundness.synchronization.check import check as check_synchronization
 from soundness.typing.check import check as check_leaf_typing
 
@@ -106,6 +107,14 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
+    if sys.argv[1:2] in (["--psi-production"], ["--psi-build-production"]):
+        return psi_production.check(lean, check_theorems, sys.argv[2:], build=sys.argv[1] == "--psi-build-production")
+    if sys.argv[1:2] in (["--psi-portable"], ["--psi-build-portable"]):
+        return psi_portable.check(lean, check_theorems, sys.argv[2:], build=sys.argv[1] == "--psi-build-portable")
+    if sys.argv[1:2] in (["--psi-nested"], ["--psi-build-nested"]):
+        return psi_nested.check(lean, check_theorems, sys.argv[2:], build=sys.argv[1] == "--psi-build-nested")
+    if sys.argv[1:2] in (["--psi-sync"], ["--psi-saved"], ["--psi-publish"], ["--psi-build"]):
+        return psi.check(lean, check_theorems, sys.argv[2:], mode=sys.argv[1].removeprefix("--psi-"))
     if sys.argv[1:2] == ["--synchronization"]:
         if len(sys.argv) > 3:
             raise ValueError("Usage: verify_soundness.py --synchronization [Omega-checkout]")

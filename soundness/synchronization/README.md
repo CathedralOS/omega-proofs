@@ -1,5 +1,16 @@
 # Deadlock freedom for closed workers
 
+For production execution, use [PSISYNC v3](PSISYNC-V3.md). It binds the
+complete input and deployment generation to a certificate and requires
+admission before the first guest step.
+
+For the executable guarantee, start with [PSISYNC v1](PSISYNC.md).
+[PSISYNC v2](PSISYNC-V2.md) adds conditional lock attempts, nested
+callbacks and explicit preemption sites in a separate kernel.
+The checker, interpreter and byte-level admission theorem build without
+either compiler. The general compiler comparisons below have a wider
+scope and still require additional refinement proofs.
+
 A running thread can hide a deadlocked group. The theorem in
 [Workers.lean](Workers.lean) quantifies over every group of workers in
 every reachable state. It covers any finite number of workers and every
