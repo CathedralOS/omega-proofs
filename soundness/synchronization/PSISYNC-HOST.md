@@ -256,6 +256,14 @@ entries and one rejected calling policy. That last sample,
 `terminal_suspend_markers`, now fails before a saved image is available.
 Resolving the first refusal may expose another.
 
+The independent replay on Omega `17ffc9d1232` preserved every direct and
+saved classification in the 391-record inventory. A separate publisher
+produced 298 images. Inspection yielded 296 reports and two failures.
+Every retained image in this run matched the corresponding publication
+byte for byte. The three applications and 276 samples that passed direct
+admission also passed the local provider candidate check. The compiler
+root still uses the earlier memory-limited publication result.
+
 The three directly checked applications were construction, ocreq and
 psi-sync-runner. None had the necessary providers on bare reload. The
 runner and ocreq also passed unrestricted invocations with independent

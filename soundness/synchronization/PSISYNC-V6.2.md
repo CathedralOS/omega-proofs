@@ -300,6 +300,22 @@ still requires its own envelope and host authorization.
 
 ## Application installations
 
+The independent publication and launch checks for Omega `17ffc9d1232`
+gave the following results on Linux x86-64. Every direct installation
+matched a separate image and passed the hosted checker. None obtained
+the required providers on standalone saved reload.
+
+| Application | Image bytes | Machines | Rows | Nonzero rows |
+| --- | ---: | ---: | ---: | ---: |
+| construction | 66,850,162 | 735 | 129,889 | 166 |
+| ocreq | 23,286,650 | 992 | 38,933 | 122 |
+| psi-sync-runner | 2,480,074 | 243 | 6,142 | 32 |
+
+The table below records the earlier breakdown on `7942a508d86`.
+Two neutral rows were added to both applications that include the
+self-host decoder. The ordered nonzero tags and boundary slots remained
+identical in all three applications.
+
 | Application | Rows | May-block | Local calls | Local completions | Descriptor | Exit | Dormant imports |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | psi-sync-runner | 6,140 | 14 | 3 | 9 | 2 | 1 | 3 |
