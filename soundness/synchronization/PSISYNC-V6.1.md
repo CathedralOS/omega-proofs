@@ -121,7 +121,9 @@ compares the publication and reload maps byte for byte. It checks a
 unit entry and an AtomicBool program, followed by all six saved provider
 fixtures. Four contain external calls. Two have no projected effects.
 
-The following measurements are for Linux x86-64. The new Rust compiler
+The following initial measurements are for Linux x86-64. See the
+[current installations](PSISYNC-V6.2.md#application-installations) for the
+updated runner and compiler request images. The new Rust compiler
 produced the sample and runner images. The existing workspace compiler
 produced the other application images. The newly built reader processed
 the saved bytes. Every recorded map was checked independently in Lean.

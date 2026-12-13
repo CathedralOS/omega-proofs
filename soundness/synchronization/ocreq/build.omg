@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+use request_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_request_products" };
+    let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi" }));
+    let foundation: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/foundation" })
+    );
+    _ = builder.tests.group::<|request_test|::RequestTests::run>();
+}

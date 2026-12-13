@@ -48,6 +48,23 @@ private def publication (text : String) : Option Unit := do
   let pieces ← (code.splitOn "^").mapM lex
   let s ← parseScope (List.intercalate ["^"] pieces)
   guard (s.imports.contains (← lex "use {compiler_psi}/sync-executable/report.omg as sync_report;"))
+  let decoder ← s.declarations.lookup "decode_op_row"
+  let locals ← parseScope (decoder.dropLast.drop 2 |>.dropWhile (· != "machine"))
+  exactMachine locals "store_op" "machine store_op(
+    buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16,
+    tag: u8, a0: u64, a1: u64, imm: u64, sk: u8, susp: u8) -> bool
+    requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 {
+      transition (sk == 1 || sk == 2) && susp == 0 {
+        true -> commit_op(m, dst, rty, tag, a0, a1, imm), _ -> fail_tag(buf) } }"
+  exactMachine locals "read_int_const" "machine read_int_const(
+    buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_cod|::PsiModule, dst: u64, rty: u16,
+    tag: u8) -> bool requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1 {
+      let sk: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
+      let lo: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
+      let hi: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
+      let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
+      transition sk.ok && lo.ok && hi.ok && susp.ok {
+        true -> store_op(buf, m, dst, rty, tag, 0, 0, lo.val, sk.val, susp.val), _ -> false } }"
   exactMachine s "preserves_synchronization" "machine preserves_synchronization( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base:
     u64 ) -> bool { ir.inst_count < |psi|::MAX_INSTS && base <= m.op_count && m.op_count <
     |pw_cod|::PSI_MAX_OPS && compare(ir, m, base, ir.inst_count, m.op_count) machine compare( ir:

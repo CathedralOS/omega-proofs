@@ -209,18 +209,52 @@ reloaded maps passed the Lean dispatch check against the installation. The older
 6,056-row measurement predates the terminator accounting change in the
 interpreter linked into the runner.
 
+## Compiler request products
+
+Ordinary OCREQ publication now reopens the actual product bytes with
+the self-host decoder before returning success. The request supports
+one parameterless entry and one block. A unit product has just a
+return-unit terminator. A byte product must define the expected unsigned
+byte with one constant and return that value. Both require the complete
+neutral report, with one or two rows respectively. Decode failure, extra
+instructions, unknown effects, substituted values, unsupported suspension
+flags and trailing bytes prevent publication. Check-only requests do
+not produce an executable.
+
+[The product proof](PsiRequestProduct.lean) derives the shared
+`Compatibility.check` predicate from the reviewed classifier, decoded
+shape and summary. It excludes suspension and applies serial safety
+to all modeled executions. [The reader](PsiRequestProductCheck.lean)
+checks the two final emission gates and the copy and admission
+expressions. The self-host source reader also inspects the saved integer
+decoder and its suspension guard. The result relies on correct decoding
+of the complete operation list, summary construction, the implementation
+of the source expressions and unchanged transfer to the consumer.
+It does not verify request parsing, source lowering or native code.
+
+The comparison suite builds a separate test package with the application's
+unchanged emitter and the ordinary decoder and interpreter. Both engines
+must round-trip 42 and unit and refuse altered product shapes. This keeps
+the interpreter execution test's providers outside the application. The
+application itself uses the decoder. Its native and interpreted runs on
+a sealed byte request for `40 + 2` emitted identical 151-byte products.
+These are raw self-host PSITERM programs. Rust's saved PSIART entry
+still requires its own envelope and host authorization.
+
 ## Application installations
 
 | Application | Rows | May-block | Local calls | Local completions | Descriptor | Exit | Dormant imports |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| psi-sync-runner | 6,093 | 14 | 3 | 9 | 2 | 1 | 3 |
-| ocreq | 34,230 | 69 | 5 | 3 | 2 | 1 | 42 |
+| psi-sync-runner | 6,140 | 14 | 3 | 9 | 2 | 1 | 3 |
+| ocreq | 38,931 | 69 | 5 | 3 | 2 | 1 | 42 |
 | construction | 129,889 | 102 | 7 | 10 | 2 | 1 | 44 |
 
 All three direct installations passed the serial projection check on
-bytes identical to their independent publication. The two larger ones
-used `omega run --keep --psi-work-budget 1 --target linux_x86_64` with
-the application's build.omg. Neither completed the guest computation.
+bytes identical to their independent publication. The corpus probe
+uses `omega run --keep --psi-work-budget 1 --target linux_x86_64` with
+the application's build.omg. The runner and ocreq additionally completed
+full runs. The ocreq decoder added 4,701 local rows and left its 122
+obligations unchanged.
 The standalone saved launches of **all three** images refused the
 unbound console read and write requirements before installation. Reading
 the saved map succeeds. It cannot replace the provider bindings selected

@@ -66,6 +66,11 @@ TARGETS = {
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
     )},
+    "PsiRequestProduct": {
+        "Compiler.RequestProduct.no_suspension": ("propext",),
+        "Compiler.RequestProduct.neutral": psi.CLASSICAL,
+        "Compiler.RequestProduct.deadlock_free": psi.CLASSICAL,
+    },
     "PsiPublishedEffects": {f"Compiler.Publication.{name}": psi.CLASSICAL for name in (
         "compare_sound", "exact_effects", "no_effects", "resolved", "control_exact", "activation_exact",
     )},
@@ -673,6 +678,7 @@ def compatibility(lean, env, out, omega):
     host_projection(lean, env, out, omega)
     self_projection(lean, env, out, omega)
     native_input(lean, env, out, omega)
+    request_admission(lean, env, out, omega)
     for corpus, certified in register["certified"].items():
         manifest = out / f"{corpus}.files"
         sources = manifest.read_text().splitlines()
@@ -692,6 +698,7 @@ def compatibility(lean, env, out, omega):
         numeric_projection(Path(binary).resolve(), entry, env, out, omega)
         timer_projection(Path(binary).resolve(), entry, env, out, omega)
         native_launch(Path(binary).resolve(), out, omega)
+        request_products(Path(binary).resolve(), out, omega)
         self_host_comparisons(Path(binary).resolve(), out, omega)
 
 
@@ -705,6 +712,45 @@ def comparison_results(output, required):
             len(set(planned)) != len(planned) or Counter(planned) != Counter(passed)):
         raise RuntimeError(f"Incomplete self-host comparison: {planned!r}, {passed!r}")
     return len(passed)
+
+
+def request_admission(lean, env, out, omega):
+    path = omega / "source/application/ocreq/emit_psi.omg"
+    check = [lean, "-DwarningAsError=true", "--run", "PsiRequestProductCheck.lean"]
+    print(verify.run([*check, path], cwd=SOURCE, env=env).strip(), flush=True)
+    source = path.read_text()
+    changed = out / "altered-request.omg"
+    for old, new in (("&& admitted(out, true, val)", "&& true"),
+                     ("&& admitted(out, false, 0)", "|| admitted(out, false, 0)"),
+                     ("dst.bytes[i] = src.bytes[i]", "dst.bytes[i] = 0"),
+                     ("program.synchronization.obligations == 0", "true"),
+                     ("program.op_count == 1", "program.op_count >= 1"),
+                     ("program.op_imm[1] == value as u64", "true")):
+        if source.count(old) != 1:
+            raise ValueError(f"Review the OCREQ admission control: {old}")
+        changed.write_text(source.replace(old, new))
+        error = verify.run([*check, changed], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected OCREQ admission syntax" not in error:
+            raise RuntimeError(f"Unexpected product admission failure: {error}")
+
+
+def request_products(binary, out, omega):
+    """Run the unmodified emitter and interpreter in a test-only package."""
+    import shutil
+
+    project = out / "request-products"
+    package = project / "requests"
+    # Keep interpreter tests and their provider set out of the application.
+    for path in ("foundation/wire", "subsystems/compiler/foundation",
+                 "subsystems/compiler/psi", "subsystems/interpreter"):
+        shutil.copytree(omega / "source" / path, project / path)
+    shutil.copytree(SOURCE / "ocreq", package)
+    for unit in ("emit_psi.omg", "outcome.omg"):
+        shutil.copyfile(omega / "source/application/ocreq" / unit, package / unit)
+    output = verify.run([binary, "build", "--compare-tests", "--target", "linux_x86_64",
+                         "--build-dir", project / "result", "build.omg"], cwd=package)
+    count = comparison_results(output, {"request_byte", "request_unit", "refused_product"})
+    print(f"OCREQ: {count} product admission comparisons agreed.", flush=True)
 
 
 def self_host_comparisons(binary, out, omega):
@@ -882,6 +928,8 @@ def self_projection(lean, env, out, omega):
 
     source = publisher.read_text()
     for old, new in (("preserves_synchronization(ir, m, base) -> true", "true -> true"),
+                     ("&& susp == 0 {", "&& susp <= 1 {"),
+                     ("lo.val, sk.val, susp.val)", "lo.val, sk.val, 0)"),
                      ("let base: u64 = m.op_count", "let base: u64 = 0"),
                      ("i == 0 && j == base", "i == 0 || j == base"),
                      ("i == 0 || j == base || source != saved -> false", "source != saved -> true"),
@@ -898,7 +946,7 @@ def self_projection(lean, env, out, omega):
         message = verify.run([*check, classifier, altered, evaluator], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Psi publication gate" not in message:
             raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
-    print("Rejected eleven changes to the self-host publication check.", flush=True)
+    print("Rejected thirteen changes to self-host publication and decoding.", flush=True)
 
 
 def dispatch_controls(entry, env, out):

@@ -246,7 +246,7 @@ samples/programs/scientific/pareto_experiment_selection/main.omg	obligation-121	
 samples/programs/scientific/pedigree_allele_constraints/controls/bounds/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
 samples/programs/scientific/pedigree_allele_constraints/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/scientific/pedigree_allele_constraints/validation/reproductions/terminal_block_call/main.omg	obligation-121	checked	checked	checked	checked	checked
-samples/programs/scientific/pedigree_allele_constraints/validation/reproductions/terminal_suspend_markers/main.omg	obligation-121	refused	refused	refused	refused	refused
+samples/programs/scientific/pedigree_allele_constraints/validation/reproductions/terminal_suspend_markers/main.omg	obligation-121	refused	refused	refused	refused-calling-policy	no-image
 samples/programs/scientific/phase_change_calorimetry/controls/observation/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
 samples/programs/scientific/phase_change_calorimetry/main.omg	obligation-121	refused	checked	missing-provider	checked	missing-provider
 samples/programs/scientific/piston_cycle_work/controls/intended_invalid/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
@@ -347,7 +347,7 @@ samples/programs/simulation/traffic_light/controls/wrong_final/main.omg	obligati
 samples/programs/simulation/traffic_light/cycle/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
 samples/programs/simulation/traffic_light/main.omg	obligation-121	refused	refused-111-255	missing-provider	refused-111-255	missing-provider
 samples/programs/systems/account_ledger/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
-samples/programs/systems/atomics_cross/main.omg	obligation-121	refused	refused-72-255	missing-provider	refused-72-255	missing-provider
+samples/programs/systems/atomics_cross/main.omg	obligation-121	refused	refused-72-255	missing-provider	checked	missing-provider
 samples/programs/systems/bank_ledger/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/systems/elapsed_timer/main.omg	obligation-121	refused	refused-38-252	missing-provider	refused-38-252	missing-provider
 samples/programs/systems/event_log/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider

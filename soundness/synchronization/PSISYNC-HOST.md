@@ -138,37 +138,43 @@ No project axioms were added.
 The [per-source inventory](PSISYNC-HOST-workloads.tsv) separates
 publication, hosted admission and bare reload on Linux x86-64. The
 arithmetic census used Omega `b0dd6462c24`. The timer census used the
-code in `66129d21589`. After the interpreter changes the runner
-published 6,140 rows and 32 obligations. The other two application
-projections were unchanged. The compiler root remained unavailable after
-the bounded reporting run exhausted memory.
+code in `66129d21589`. The local atomic census used `3873eaeae80`.
+The refresh at `b8171684c03` included the
+[compiler request decoder](PSISYNC-V6.2.md#compiler-request-products).
+The compiler root retained its earlier publication failure under the
+12,500,000 KiB address-space limit. That result says nothing about the
+program's safety.
 
-| Corpus | Inputs | Initial direct | With arithmetic | With timers | Direct and saved with timers |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Applications | 4 | 3 | 3 | 3 | 0 |
-| Programs | 387 | 185 | 259 | 270 | 42 |
+| Corpus | Inputs | Initial direct | With arithmetic | With timers | With local atomics | Direct and saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Applications | 4 | 3 | 3 | 3 | 3 | 0 |
+| Programs | 387 | 185 | 259 | 270 | 271 | 42 |
 
 All 185 initial direct passes survived the arithmetic extension. Of
 the 259 then checked directly, 42 passed on reload and 217 lacked
 providers. The timer extension retained all 259 and added 11, including
 two algorithm visualizations, five rendering programs and four simulations.
-All 11 still lacked providers on reload. This brings direct admission to
-69.77% and paired admission to 10.85% of all program samples.
+All 11 still lacked providers on reload. The local cell check retained
+all 270 and added `systems/atomics_cross`. Its full invocation returned
+the expected 70. The 4,650 installed rows matched a separate publication.
+Of 387 samples, 271 (70.03%) passed direct admission and 42 (10.85%)
+passed both checks. The other 229 direct passes lacked providers on reload.
 
-Among the 117 remaining programs, 92 failed compilation, two failed
+Among the 116 remaining programs, 92 failed compilation, two failed
 inspection and nine could not prepare an invocation. A second run of
 those nine identified five without a unique checked target entry and
 four without a trusted host implementation (three audio samples and
 one GUI sample). The ledger keeps the earlier arithmetic run's broader
-classification. The 14 admission refusals comprised six unclassified
+classification. The 13 admission refusals comprised six unclassified
 provider bindings, five indirect calls, one boundary with synchronous
-entries, one atomic store and one incomplete installation.
+entries and one rejected calling policy. That last sample,
+`terminal_suspend_markers`, now fails before a saved image is available.
 Resolving the first refusal may expose another.
 
 The three directly checked applications were construction, ocreq and
 psi-sync-runner. None had the necessary providers on bare reload. The
-runner also passed an unrestricted invocation and independent byte
-and entry comparison. No application or program sample receives strict
+runner and ocreq also passed unrestricted invocations with independent
+byte and entry comparisons. No application or program sample receives strict
 v6 source credit from these measurements.
 
 ## Reproduce
