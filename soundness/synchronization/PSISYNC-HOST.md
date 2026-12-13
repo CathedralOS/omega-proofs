@@ -197,10 +197,10 @@ The compiler root retained its earlier publication failure under the
 12,500,000 KiB address-space limit. That result says nothing about the
 program's safety.
 
-| Corpus | Inputs | Initial direct | With arithmetic | With timers | With local atomics | Direct and saved |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Applications | 4 | 3 | 3 | 3 | 3 | 0 |
-| Programs | 387 | 185 | 259 | 270 | 271 | 42 |
+| Corpus | Inputs | Initial direct | With arithmetic | With timers | With local atomics | With catalog calls | Direct and saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Applications | 4 | 3 | 3 | 3 | 3 | 3 | 0 |
+| Programs | 387 | 185 | 259 | 270 | 271 | 276 | 42 |
 
 All 185 initial direct passes survived the arithmetic extension. Of
 the 259 then checked directly, 42 passed on reload and 217 lacked
@@ -209,16 +209,24 @@ two algorithm visualizations, five rendering programs and four simulations.
 All 11 still lacked providers on reload. The local cell check retained
 all 270 and added `systems/atomics_cross`. Its full invocation returned
 the expected 70. The 4,650 installed rows matched a separate publication.
-Of 387 samples, 271 (70.03%) passed direct admission and 42 (10.85%)
-passed both checks. The other 229 direct passes lacked providers on reload.
 
-Among the 116 remaining programs, 92 failed compilation, two failed
+Omega `7942a508d86` retained the 271 direct passes and added
+`simulation/traffic_light` and four of its controls. The unrestricted
+traffic light run exited with the expected status 70 after four advances.
+The 4,647 rows and selected catalog matched an independent publication
+of the same 2,564,035 bytes. A control may have an intentionally wrong
+application result and still pass synchronization admission.
+
+Of 387 samples, 276 (71.32%) passed direct admission and 42 (10.85%)
+passed both checks. The other 234 direct passes lacked providers on reload.
+
+Among the 111 remaining programs, 92 failed compilation, two failed
 inspection and nine could not prepare an invocation. A second run of
 those nine identified five without a unique checked target entry and
 four without a trusted host implementation (three audio samples and
 one GUI sample). The ledger keeps the earlier arithmetic run's broader
-classification. The 13 admission refusals comprised six unclassified
-provider bindings, five indirect calls, one boundary with synchronous
+classification. The eight admission refusals comprised six unclassified
+provider bindings, one boundary with synchronous
 entries and one rejected calling policy. That last sample,
 `terminal_suspend_markers`, now fails before a saved image is available.
 Resolving the first refusal may expose another.
