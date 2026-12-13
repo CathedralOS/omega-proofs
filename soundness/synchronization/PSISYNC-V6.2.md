@@ -37,7 +37,7 @@ cleanups and installed local provider calls contribute edges.
 | 0 | 0 | Ordinary local computation |
 | 121 | 1 | May-block declaration only |
 | 71–75 | 9 | Typed and legally ordered atomic access with a runtime local backing check |
-| 111 | 10 | Local catalog call, with every body checked as live if the caller is live |
+| 111 | 10 | Local catalog call, with every descriptor target and its callees checked when the caller is live |
 | 38 | 2 | Call to a selected local provider |
 | 38 | 3 | Completion routed to a local provider |
 | 38 | 4 | Bound descriptor adapter |

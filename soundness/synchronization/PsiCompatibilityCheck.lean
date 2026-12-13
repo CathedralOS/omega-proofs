@@ -1,4 +1,4 @@
-import PsiHostedAdmission
+import PsiHostedLink
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -25,18 +25,59 @@ private def field (key value : String) : Option Nat := do
   guard (value.startsWith key)
   (value.drop key.length).toString.toNat?
 
-private def parseReport (line : String) : Option (Summary × List Nat) := do
-  let ["psisync-v6.1", "report", n, count, row, tag, data] :=
+-- Preserve descriptor ordinals and repeated selections. A legacy report
+-- can be counted without a table, but cannot authorize a computed call.
+private def trailing : List String → Option (List Nat × String)
+  | [data] => some ([], data)
+  | [table, data] => do
+    guard (table.startsWith "catalog=")
+    let ids ← ((table.drop 8).toString.splitOn ",").mapM fun token => do
+      let n ← token.toNat?
+      guard (n != 0 && toString n == token)
+      return n
+    guard (!ids.isEmpty)
+    return (ids, data)
+  | _ => none
+
+private def splitField (key : String) (xs : List String) : Option (Option String × List String) := do
+  if let x :: tail := xs then
+    if x.startsWith key then
+      let field := (x.drop key.length).toString
+      guard (!field.isEmpty)
+      return (some field, tail)
+  return (none, xs)
+
+private def records (field : Option String) : Option (List (List Nat)) := do
+  let some raw := field | return []
+  (raw.splitOn ",").mapM fun item => (item.splitOn ":").mapM fun token => do
+    let n ← token.toNat?
+    guard (toString n == token && n < 2^64)
+    return n
+
+private def key (id kind : Nat) : Option Nat := do
+  guard (id != 0 && kind < 2)
+  return 2 * id + kind
+
+private def parseReport (line : String) :
+    Option (Summary × List Nat × List Nat × Option String × List Nat) := do
+  let "psisync-v6.1" :: "report" :: n :: count :: row :: tag :: rest :=
     ((line.splitOn " scope=").headD "").splitOn " " | none
+  let (layout, rest) ← splitField "layout=" rest
+  let (slots, rest) ← splitField "slots=" rest
+  let slots ← (← records slots).mapM fun row => do
+    let [id, kind] := row | none
+    key id kind
+  let (catalog, data) ← trailing rest
   guard (data.startsWith "map=")
   let xs ← bytes (data.drop 4).toString
   let r := Summary.mk (← field "rows=" n) (← field "obligations=" count)
     (← field "first_row=" row) (← field "first_tag=" tag)
   guard (!xs.isEmpty && decide (r = summarize xs))
-  return (r, xs)
+  guard (catalog.isEmpty || xs.contains 111)
+  return (r, xs, catalog, layout, slots)
 
 private def validate (line : String) : Option String := do
-  let (r, xs) ← parseReport line
+  let (r, xs, _) ← parseReport line
   if check r xs then
     guard (Serial.accepts xs (Serial.neutralRows xs))
     return "no-projected-effects"
@@ -44,7 +85,7 @@ private def validate (line : String) : Option String := do
 
 -- Each segment starts at a zero-based row offset. No overlap, gaps,
 -- empty segments or duplicate machine IDs. The first offset must be zero.
-private def bodies (graph : String) (rows : Array Serial.Row) : Option (List Serial.Body) := do
+private def bodies (catalog : Std.HashSet Nat) (graph : String) (rows : Array Serial.Row) : Option (List Serial.Body) := do
   guard (graph.startsWith "graph=")
   let mut stop := rows.size
   let mut seen : Std.HashSet Nat := {}
@@ -53,21 +94,21 @@ private def bodies (graph : String) (rows : Array Serial.Row) : Option (List Ser
     let id :: first :: calls ← (item.splitOn ":").mapM String.toNat? | none
     guard (id != 0 && !seen.contains id && first < stop)
     seen := seen.insert id
-    bs := Serial.Body.mk id calls (rows.extract first stop).toList :: bs
+    bs := Serial.Body.mk id calls (rows.extract first stop).toList (catalog.contains id) :: bs
     stop := first
   guard (stop == 0)
   return bs
 
 -- Only a proposal. Even if the search were to miss a caller, validate
 -- independently checks that every successor of a live body is live.
-private def closure (entry : Nat) (bs : List Serial.Body) : Std.HashSet Nat := Id.run do
+private def closure (roots : List Nat) (bs : List Serial.Body) : Std.HashSet Nat := Id.run do
   let mut edges : Std.HashMap Nat (List Nat) := {}
-  let mut fuel := 1
+  let mut fuel := roots.length
   for b in bs do
     edges := edges.insert b.id b.calls
     fuel := fuel + b.calls.length
   let mut live : Std.HashSet Nat := {}
-  let mut todo := [entry]
+  let mut todo := roots
   for _ in [:fuel] do
     let id :: rest := todo | break
     todo := rest
@@ -82,8 +123,14 @@ private structure Expected where
   installed : ByteArray
 
 private def validateDispatch (report dispatch : String) (image : Option Expected) : Option Nat := do
-  let (_, xs) ← parseReport report
-  let ["psisync-v6.2", "dispatch", start, graph, data] := dispatch.splitOn " " | none
+  let (_, xs, published, some layout, slots) ← parseReport report | none
+  let "psisync-v6.2" :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
+  let (bindings, rest) ← splitField "bindings=" rest
+  let table ← (← records bindings).mapM fun row => do
+    let [id, kind, fact, target] := row | none
+    return (← key id kind, fact, target)
+  let (catalog, data) ← trailing rest
+  guard (published == catalog && (xs.contains 111 == !catalog.isEmpty))
   let entry ← field "entry=" start
   guard (data.startsWith "pairs=")
   let raw ← bytes (data.drop 6).toString
@@ -97,16 +144,30 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
       tag := none
   guard tag.isNone
   let rows := rev.reverse
-  let bs ← bodies graph rows.toArray
-  let reached := closure entry bs
-  let computed := bs.any fun b => reached.contains b.id && b.rows.any (fun r => decide (r = (111,10)))
-  let live := fun id => computed || reached.contains id
+  let candidates := Std.HashSet.ofList catalog
+  let mut remaining := slots
+  let mut rawRows := #[]
+  for t in xs do
+    if t == 38 then
+      let k :: rest := remaining | none
+      remaining := rest
+      rawRows := rawRows.push (t,k)
+    else
+      rawRows := rawRows.push (t,0)
+  guard remaining.isEmpty
+  let source ← bodies candidates ("graph=" ++ layout) rawRows
+  let bs ← bodies candidates graph rows.toArray
+  let reached := closure [entry] bs
+  let indirect := bs.any fun b => reached.contains b.id && Serial.computed b
+  let active := if indirect then closure (entry :: catalog) bs else reached
+  let live := active.contains
   match image with
-  | none => guard (Hosted.checkRows Hosted.reviewed entry bs live)
+  | none =>
+    let installed : Hosted.Installation := ⟨ByteArray.empty, entry, bs, catalog⟩
+    guard (Hosted.Link.linked source table installed && Hosted.check Hosted.reviewed installed live)
   | some target =>
-    guard (target.root == entry)
-    let _ ← Hosted.prepare Hosted.reviewed target.published
-      ⟨target.installed, entry, bs⟩ live
+    guard (Hosted.Link.admit ⟨target.published, target.root⟩ source table
+      ⟨target.installed, entry, bs, catalog⟩ live)
   guard (Serial.validate xs entry bs live)
   return rows.length
 

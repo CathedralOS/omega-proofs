@@ -26,7 +26,7 @@ inductive Execution (rules : Policy) (q : Request) (p : Installation)
       b ∈ p.bodies → target ∈ b.calls →
       Execution rules q p live env (target :: b.id :: tail) .running
   | indirect {b tail target} : Execution rules q p live env (b.id :: tail) .running →
-      b ∈ p.bodies → (111,10) ∈ b.rows → target ∈ p.bodies →
+      b ∈ p.bodies → (111,10) ∈ b.rows → target ∈ p.bodies → target.candidate = true →
       Execution rules q p live env (target.id :: b.id :: tail) .running
   | transfer {b tail target} : Execution rules q p live env (b.id :: tail) .running →
       b ∈ p.bodies → target ∈ b.calls →
@@ -65,13 +65,13 @@ theorem execution_admitted (path : Execution rules q p live env stack s) :
 -- independent replay. No trace or preselected live frame is required.
 theorem launch_iff :
     Execution rules q p live env [p.entry] .running ↔
-      q.entry = p.entry ∧ q.bytes = p.bytes ∧ checkRows rules p.entry p.bodies live = true := by
+      q.entry = p.entry ∧ q.bytes = p.bytes ∧ check rules p live = true := by
   constructor
   · intro path
     obtain ⟨bytes, entry, ok⟩ := execution_admitted path
     exact ⟨entry, bytes, ok⟩
   · rintro ⟨entry, bytes, ok⟩
-    exact .start (v := ⟨p,live⟩) (by simp [install, entry, prepare, bytes, check, ok])
+    exact .start (v := ⟨p,live⟩) (by simp [install, entry, prepare, bytes, ok])
 
 theorem stack_refines (table : review rules = true)
     (path : Execution rules q p live env stack s) :
@@ -86,11 +86,11 @@ theorem stack_refines (table : review rules = true)
     rcases List.mem_cons.mp mem with rfl | rest
     · exact .call (ih.1 _ (by simp)) body edge
     · exact ih.1 _ rest
-  | indirect _ body occurrence target ih =>
+  | indirect _ body occurrence target marked ih =>
     refine ⟨?_, ih.2⟩
     intro id mem
     rcases List.mem_cons.mp mem with rfl | rest
-    · exact .indirect (ih.1 _ (by simp)) body occurrence target
+    · exact .indirect (ih.1 _ (by simp)) body occurrence target marked
     · exact ih.1 _ rest
   | transfer _ body edge ih =>
     refine ⟨?_, ih.2⟩
@@ -117,23 +117,28 @@ theorem hosted_deadlock_free (table : review rules = true)
 -- Contracts and descriptor indices can depend on the caller. Even a
 -- widened contract can only succeed by selecting a machine from this
 -- installation. Missing or invalid descriptors stop locally.
-def localCatalog (bs : List Body) (targets : List Nat) : Bool :=
-  !targets.isEmpty && targets.all fun id => (bs.map Body.id).contains id
-
-theorem catalog_successor {b : Body} {tail : List Nat} {ids : List Nat}
+theorem catalog_successor {b : Body} {tail : List Nat}
     (path : Execution rules q p live env (b.id :: tail) .running)
     (body : b ∈ p.bodies) (site : (111,10) ∈ b.rows)
-    (closed : localCatalog p.bodies ids = true) (index : Nat) (valid : Bool) :
-    match if valid then ids[index]? else none with
+    (index : Nat) (valid : Bool) :
+    match if valid then p.descriptors[index]? else none with
     | some id => Execution rules q p live env (id :: b.id :: tail) .running
     | none => Execution rules q p live env (b.id :: tail) .finished := by
+  have admitted := (execution_admitted path).2.2
+  have h := ((Bool.and_eq_true _ _).mp admitted).1
+  have closed : localCatalog p.bodies p.descriptors = true := by
+    rcases (Bool.or_eq_true _ _).mp h with none | present
+    · have found : computed b = true := List.any_eq_true.mpr ⟨_, site, rfl⟩
+      have missing := List.all_eq_true.mp none b body
+      simp [found] at missing
+    · exact present
   split
   next id selected =>
     split at selected
     · have member := List.mem_of_getElem? selected
       have found := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp closed).2 id member
       obtain ⟨t, target, rfl⟩ := List.mem_map.mp (List.contains_iff_mem.mp found)
-      exact .indirect path body site target
+      exact .indirect path body site (List.mem_filter.mp target).1 (List.mem_filter.mp target).2
     · contradiction
   next => exact .row path body site (Or.inr rfl)
 

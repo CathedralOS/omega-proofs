@@ -38,6 +38,10 @@ structure Installation where
   bytes : ByteArray
   entry : Nat
   bodies : List Body
+  descriptors : List Nat
+
+def localCatalog (bs : List Body) (targets : List Nat) : Bool :=
+  !targets.isEmpty && targets.all fun id => ((bs.filter Body.candidate).map Body.id).contains id
 
 def projection (p : Installation) : List Nat :=
   (p.bodies.flatMap Body.rows).map Prod.fst
@@ -52,13 +56,15 @@ def checkRows (rules : Policy) (entry : Nat) (bodies : List Body) (live : Nat �
     decide ((b.rows.countP fun r => decode r == .provider) ≤ b.calls.length)
 
 def check (rules : Policy) (p : Installation) (live : Nat → Bool) : Bool :=
-  checkRows rules p.entry p.bodies live
+  ((p.bodies.all fun b => !computed b) || localCatalog p.bodies p.descriptors) &&
+    checkRows rules p.entry p.bodies live
 
 variable {rules : Policy} {p : Installation} {live : Nat → Bool}
 
 theorem refines (table : review rules = true) (ok : check rules p live = true) :
     validate (projection p) p.entry p.bodies live = true := by
-  simp only [check, checkRows, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+  replace ok := ((Bool.and_eq_true _ _).mp ok).2
+  simp only [checkRows, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
     Bool.not_eq_true', Bool.or_eq_true] at ok
   have per := ok.2
   have known : ∀ b ∈ p.bodies, ∀ r ∈ b.rows,
@@ -125,21 +131,21 @@ theorem neutral_auto (table : review rules = true) (shape : closed p live)
     have member : r ∈ p.bodies.flatMap Body.rows := List.mem_flatMap.mpr ⟨b,body,row⟩
     exact Prod.ext ((Compatibility.absence_iff.mp absence).2.2 _
       (List.mem_map_of_mem (f := Prod.fst) member)) (facts b body r row)
+  have none : (p.bodies.all fun b => !computed b) = true := by
+    apply List.all_eq_true.mpr
+    intro b mem
+    have absent : (111,10) ∉ b.rows := fun h => by cases zero b mem _ h
+    have empty : computed b = false := by
+      apply Bool.eq_false_iff.mpr
+      intro found
+      obtain ⟨r, row, same⟩ := List.any_eq_true.mp found
+      exact absent (of_decide_eq_true same ▸ row)
+    simp [empty]
   have ok : check rules p live = true := by
-    simp only [check, checkRows, Bool.and_eq_true, List.all_eq_true,
+    refine (Bool.and_eq_true _ _).mpr ⟨(Bool.or_eq_true _ _).mpr (.inl none), ?_⟩
+    simp only [checkRows, Bool.and_eq_true, List.all_eq_true,
       Bool.not_eq_true', Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem]
-    refine ⟨⟨⟨⟨⟨?_, ?_⟩, unique⟩, entry⟩, root⟩, ?_⟩
-    · apply (Bool.or_eq_true _ _).mpr
-      left
-      apply List.all_eq_true.mpr
-      intro b mem
-      have absent : (111,10) ∉ b.rows := fun h => by cases zero b mem _ h
-      have none : (b.rows.any fun r => decide (r = (111,10))) = false := by
-        apply Bool.eq_false_iff.mpr
-        intro found
-        obtain ⟨r, row, same⟩ := List.any_eq_true.mp found
-        exact absent (of_decide_eq_true same ▸ row)
-      simp [none]
+    refine ⟨⟨⟨⟨⟨(Bool.or_eq_true _ _).mpr (.inl none), ?_⟩, unique⟩, entry⟩, root⟩, ?_⟩
     · simpa using valid
     intro b mem
     refine ⟨⟨⟨by simpa using (bounds b mem).1, ?_⟩, ?_⟩, ?_⟩

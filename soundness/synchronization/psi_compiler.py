@@ -55,6 +55,9 @@ TARGETS = {
         "Compiler.Hosted.stack_refines": psi.CLASSICAL,
         "Compiler.Hosted.hosted_deadlock_free": psi.CLASSICAL,
     },
+    "PsiHostedLink": {f"Compiler.Hosted.Link.{name}": psi.CLASSICAL for name in (
+        "exact_link", "edges", "site", "automatic", "safe",
+    )},
     "PsiNativeInput": {
         **{f"Compiler.NativeInput.{name}": ("propext", "Quot.sound") for name in (
             "passes", "refusal", "local_check", "local_safe",
@@ -87,7 +90,7 @@ TARGETS = {
 
 
 HOST_MODULES = {name: TARGETS[name] for name in (
-    "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution",
+    "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
 )}
 
 
@@ -542,8 +545,12 @@ def check_installations(lean, check_theorems, args):
     omega, census, directory = (Path(path).resolve() for path in args)
     binary = Path(os.environ["PSISYNC_OMEGA_BIN"]).resolve(strict=True)
     directory.mkdir()
-    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
-            stage, env, entry):
+    # Check the theory once in a fresh directory. Reuse its executable
+    # across the corpus when the Lean toolchain includes the C driver.
+    prefix = Path(verify.run([lean, "--print-prefix"]).strip())
+    compiled = (prefix / "bin" / "leanc").is_file()
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES,
+                                    "PsiCompatibilityCheck", build=compiled) as (stage, env, entry):
         host_projection(lean, env, stage, omega)
         results = {}
         # A reporting-only binary must never produce a passing inventory.
@@ -881,28 +888,53 @@ def host_projection(lean, env, out, omega):
     if expected:
         raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
-    print(verify.run([*check, path], cwd=SOURCE, env=env).strip(), flush=True)
+    caller = execution / "execution.rs"
+    print(verify.run([*check, path, caller], cwd=SOURCE, env=env).strip(), flush=True)
     source = path.read_text()
     altered = out / "changed-serial.rs"
     for old, new in (("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
                      ("(111, 10) => true", "(111, 255) => true"),
-                     ("live.fill(true)", "live.fill(false)"),
-                     ("live[slot] && !all_live", "false && !all_live"),
+                     ("self.catalog.iter().filter_map", "self.catalog.iter().take(1).filter_map"),
+                     ("required |= live[slot]", "required = live[slot]"),
+                     ("!required || live[target]", "true || live[target]"),
+                     ("present == self.catalog.is_empty()", "false"),
                      ("(71, 9) => true", "(71, 255) => true"),
                      ("(75, 9) => true", "(76, 9) => true"),
                      ("(38, 8) => true", "(38, 7) => true"),
                      ("(38, 2) => true", "(38, 3) => true"),
                      ("(121, 1) => true", "(121, 255) => true"),
-                     ("_ => false,", "_ => true,"),
+                     ("(38, 253) => !live,\n        _ => false,", "(38, 253) => !live,\n        _ => true,"),
+                     ("(true, 3) => target != 0", "(true, 3) => true"),
+                     ("(true, 5) => target == 0", "(true, 5) => true"),
+                     ("|old| old != value", "|old| false"),
+                     ("body.calls.push(target);", "body.calls.push(1);"),
+                     ("if !resolution(key.1, fact, target)", "if false"),
+                     ("self.bodies == expected", "true"),
+                     ("complete && same_catalog", "complete"),
+                     ("if !projection.matches(artifact.closed_module().module())", "if false"),
+                     ("closed.semantic_bytes() != artifact.semantic_bytes()", "false"),
+                     ("self.instance.invoke(work)", "other.invoke(work)"),
                      ("match (tag, fact)", "match (fact, tag)")):
         if source.count(old) != 1:
             raise ValueError(f"Missing Rust admission control: {old}")
         altered.write_text(source.replace(old, new))
-        message = verify.run([*check, altered], cwd=SOURCE, env=env, expected=(1,))
+        message = verify.run([*check, altered, caller], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Rust decision syntax" not in message and "Unreviewed Rust" not in message:
             raise RuntimeError(f"Unexpected host table failure: {message}")
+    loop = caller.read_text()
+    for old, new in (("serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?",
+                      "instance"),
+                     (".invoke(&mut work)", ".invoke_unchecked(&mut work)"),
+                     ("let first_quantum =", "let _ = raw.invoke(&mut work); let first_quantum ="),
+                     ("work.replenish(additional)", "replace_and_replenish(additional)")):
+        if loop.count(old) != 1:
+            raise ValueError(f"Missing Rust loop control: {old}")
+        altered.write_text(loop.replace(old, new))
+        message = verify.run([*check, path, altered], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected Rust invocation" not in message:
+            raise RuntimeError(f"Unexpected host invocation failure: {message}")
 
 
 def self_projection(lean, env, out, omega):
@@ -973,8 +1005,9 @@ def dispatch_controls(entry, env, out):
     report = out / "dispatch-report"
     pairs = out / "dispatch-pairs"
     report.write_text("psisync-v6.1 report rows=6 obligations=5 first_row=2 first_tag=121 "
-                      "map=007926262626")
-    good = "psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 pairs=000079012602260326042605"
+                      "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 map=007926262626")
+    good = ("psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 "
+            "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 pairs=000079012602260326042605")
     pairs.write_text(good)
     if verify.run([*entry, report, pairs], cwd=SOURCE, env=env).strip() != "serial-projection rows=6":
         raise RuntimeError("Serial dispatch rejected supported rows")
@@ -992,25 +1025,63 @@ def dispatch_controls(entry, env, out):
                              cwd=SOURCE, env=env, expected=(1,))
         if "Unsupported or mismatched dispatch" not in message:
             raise RuntimeError("Expected rejection of a substituted invocation")
-    pairs.write_text(good.replace("2604", "2606"))
+    ordinary = report.read_text()
+    retained.write_bytes(b"first")
+    # Bind the direct prefix separately from the local-provider suffix.
+    direct = ordinary.replace("layout=1:0,", "layout=1:0:1,")
+    report.write_text(direct)
+    pairs.write_text(good.replace("1:0:2,", "1:0:1:2,"))
+    verify.run(replay, cwd=SOURCE, env=env)
+    for bad in (good, good.replace("1:0:2,", "1:0:2:1,"), good.replace("1:0:2,", "1:0:1:1,")):
+        pairs.write_text(bad)
+        verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    pairs.write_text(good)
+    for bad in (ordinary.replace("layout=1:0,2:3 ", ""), ordinary.replace("2:3 ", "2:2 "),
+                ordinary.replace("7:0,", "7:1,"), ordinary.replace("8:1,", "8:0,"),
+                ordinary.replace("9:0,", ""), ordinary.replace("10:1 ", "10:1,7:0 ")):
+        report.write_text(bad)
+        verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    report.write_text(ordinary)
+    for bad in ("7:0:2:1", "7:0:2:0", "7:0:2:2,7:0:2:2", "7:0:2:2,99:0:4:0",
+                "7:1:2:2", "0:0:2:2", "7:0:3:2"):
+        pairs.write_text(good.replace("7:0:2:2", bad))
+        verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    pairs.write_text(good.replace("2604", "2606").replace("9:0:4:0", "9:0:6:0"))
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
     # The last row is an unbound import. Its caller is outside the closed set.
     dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
+    isolated = ordinary.replace("2:3 slots", "2:3,3:5 slots").replace("10:1 map", "10:0 map")
+    report.write_text(isolated)
+    dormant = dormant.replace("10:1:5:0", "10:0:253:0")
     pairs.write_text(dormant)
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
-    # The live caller has no direct edge to the third body. An indirect
-    # call still makes the unresolved slot reachable.
-    ordinary = report.read_text()
-    report.write_text(ordinary.replace("007926", "006f26").replace("tag=121", "tag=111"))
-    indirect = dormant.replace("7901", "6f0a")
-    pairs.write_text(indirect.replace("26fd", "2605"))
-    verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
-    for bad in (indirect, indirect.replace("6f0a", "6fff").replace("26fd", "2605"),
-                indirect.replace("1:0:2", "1:0").replace("26fd", "2605")):
-        pairs.write_text(bad)
-        message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
-        if "Unsupported or mismatched dispatch" not in message:
+    # The caller's only direct edge is a loop. Reaching body 2 requires a
+    # descriptor. Body 3 must stay outside the entire closure.
+    tagged = isolated.replace("007926", "006f26").replace("tag=121", "tag=111")
+    indirect = dormant.replace("7901", "6f0a").replace("1:0:2", "1:0:1").replace("7:0:2:2", "7:0:2:1")
+
+    def catalog_case(published, installed, graph=indirect, *, success=False):
+        report.write_text(tagged.replace(" map=", f"{published} map="))
+        pairs.write_text(graph.replace(" pairs=", f"{installed} pairs="))
+        message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(0,) if success else (1,))
+        if not success and "Unsupported or mismatched dispatch" not in message:
             raise RuntimeError(f"Unexpected catalog failure: {message}")
+
+    table = " catalog=2,1,2"
+    catalog_case(table, table, success=True)
+    for bad in ("", " catalog=", " catalog=0", " catalog=2,9", " catalog=01", " catalog=2,3"):
+        catalog_case(bad, bad)
+    for changed in ("", " catalog=1,2,2", " catalog=2,1", " catalog=1"):
+        catalog_case(table, changed)
+        catalog_case(changed, table)
+    for bad in (indirect.replace("6f0a", "6fff"), indirect.replace("1:0:1", "1:0"),
+                indirect.replace("2:3:1", "2:3:1:3")):
+        catalog_case(table, table, bad)
+    # A correctly recorded edge from a descriptor into the dormant body
+    # must be refused by closure, even with exact graph correspondence.
+    report.write_text(tagged.replace("2:3,3:5", "2:3:3,3:5").replace(" map=", f"{table} map="))
+    pairs.write_text(indirect.replace("2:3:1", "2:3:3:1").replace(" pairs=", f"{table} pairs="))
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
     report.write_text(ordinary)
     for bad in ("", good[:-1], good[:-2], good[:-4], good + "0000", good + "\n" + good,
                 dormant.replace("2:3:1", "2:3:1:3"), dormant.replace("entry=1", "entry=3"),
@@ -1171,7 +1242,36 @@ def runner_projection(binary, entry, env, out, omega):
                         cwd=SOURCE, env=env).strip()
     if not status.startswith("serial-installation rows="):
         raise RuntimeError(f"Runner installation did not pass the serial checker: {status}")
-    print(f"Runner passed mandatory hosted admission and independent replay ({status}).", flush=True)
+    # A second ordinary compilation stops at its first budget boundary.
+    # No test input or output should determine the installed bindings.
+    short = out / "runner-sliced"
+    short.mkdir()
+    short_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(short))}
+    sliced = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64",
+                             "--psi-work-budget", "1", build], cwd=omega, env=short_env,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+    [early] = short.glob("*/psi.dispatch")
+    if (sliced.returncode < 0 or early.read_bytes() != dispatch.read_bytes() or
+            early.with_name("program.oterm").read_bytes() != published.read_bytes()):
+        raise RuntimeError("A new budget or different input changed the runner installation")
+
+    # Exercise a substitution on this application, independently of its
+    # result. Preserve all body offsets, fact bytes and provider counts.
+    fields = dispatch.read_text().split(" bindings=")
+    if len(fields) != 2:
+        raise RuntimeError("Missing installed runner bindings")
+    bindings, _, rest = fields[1].partition(" ")
+    entries = bindings.split(",")
+    slot, kind, fact, target = entries[0].split(":")
+    entries[0] = ":".join((slot, str(1 - int(kind)), fact, target))
+    altered = out / "runner-altered"
+    altered.write_text(fields[0] + " bindings=" + ",".join(entries) + " " + rest)
+    message = verify.run([*entry, report, altered, root, published, retained],
+                         cwd=SOURCE, env=env, expected=(1,))
+    if "Unsupported or mismatched dispatch" not in message:
+        raise RuntimeError(f"Unexpected runner binding failure: {message}")
+    print(f"Runner passed mandatory admission and independent replay ({status}, "
+          f"{len(entries)} bindings). Altered binding refused.", flush=True)
 
     # The build may have selected providers that a bare image cannot resolve.
     # Never reuse the direct installation as a witness for a saved launch.

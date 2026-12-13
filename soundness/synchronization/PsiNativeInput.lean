@@ -101,7 +101,8 @@ theorem hosted_passes {rules p live} {rows : List (Input × Nat)}
     (table : Hosted.review rules = true) (ok : Hosted.check rules p live = true)
     (same : rows.map boundRow = p.bodies.flatMap Body.rows) :
     first none (rows.map Prod.fst) = none := by
-  simp only [Hosted.check, Hosted.checkRows, Bool.and_eq_true, List.all_eq_true] at ok
+  replace ok := ((Bool.and_eq_true _ _).mp ok).2
+  simp only [Hosted.checkRows, Bool.and_eq_true, List.all_eq_true] at ok
   refine (passes _ _).mpr ⟨rfl, ?_⟩
   intro r mem
   obtain ⟨⟨input, fact⟩, occurs, rfl⟩ := List.mem_map.mp mem
@@ -142,7 +143,7 @@ theorem isolated_local (ok : isolated main entry globals bs live = true)
     intro id path
     induction path with
     | start => exact ok.1.1.2
-    | @indirect b _ _ present site _ ih =>
+    | @indirect b _ _ present site _ _ ih =>
       have impossible := ((ok.2 b present).2 _ site).2
       simp [ih] at impossible
     | @call caller target _ present edge ih =>

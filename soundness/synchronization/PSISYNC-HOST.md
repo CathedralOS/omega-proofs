@@ -24,7 +24,10 @@ the root used for the check. All bodies and global obligations are visited.
    from the installed entry, then checks the entry, unique nonzero machine
    IDs, nonempty rows, existence of targets, closure and the
    [row policy](PSISYNC-V6.2.md#what-is-checked). A call to an uninstalled
-   import is permitted only outside that closed set.
+   import is permitted only outside that closed set. Before releasing the
+   instance the host independently rebuilds the bodies from the requested
+   artifact and the actual bindings. It compares all rows and call edges
+   in order. Each boundary ID and call kind has one resolution.
 3. The checked owner consumes the instance. The loop can invoke and resume
    only this instance. It has no operation for replacing code or rebinding
    a provider. A fresh launch constructs a new owner.
@@ -81,17 +84,16 @@ finishes or that native atomics implement a particular memory model.
 
 Tag 111 with fact 10 identifies a call through a local machine value.
 The input screen requires a nonempty descriptor catalog whose targets
-all belong to this module. A live computed call makes **every** machine
-live. This deliberately overestimates both exact and widened contracts.
-The independent closure check repeats this obligation and still requires
-separate direct edges for checked providers. An unbound import can no
-longer hide behind an omitted edge when a computed call is reachable.
+all belong to this module. Every descriptor target becomes live at the
+first reachable computed call. Closure then follows direct calls,
+provider transfers and further selections. A dormant body reached through
+any of these edges can no longer contain an unbound import.
 
 `catalog_successor` covers any descriptor index, including an invalid
-index or failed contract check. The execution relation permits recursion
-into any installed body. The argument relies on the interpreter using
-only the installed catalog, trapping on failed lookups, and never
-dispatching a computed call through a foreign function pointer.
+index or failed contract check. The checker compares the ordered catalog,
+including repetitions, with the one in the installation. The argument
+requires the interpreter to select only from that immutable catalog and
+to trap on a failed lookup.
 
 The hosted profile rejects fences, actual suspensions, component providers,
 unresolved indirect calls and unknown effects, including in dormant code. The
@@ -122,11 +124,34 @@ results hold for every schedule in this model.
   A descriptor may wait externally forever. There is no termination,
   fairness, starvation or livelock claim.
 
-The [Lean source reader](PsiHostedAdmissionCheck.lean) checks all Rust
-policy arms and the default refusal. Independent replay also checks the
-installed rows against the published projection. When given both images,
-it compares the entire supplied envelopes and checks the selected root.
-It trusts whole-artifact inspection to extract the entry and rows.
+[The link checker](PsiHostedLink.lean) instantiates the ordered publication
+with the table supplied by the host. Each `layout` record identifies
+one machine, its first row and its direct callees. Each `slots` record
+identifies a boundary and whether the corresponding row is a call or a
+completion. The optional `catalog` lists all computed targets in order.
+The dispatch `bindings` table gives exactly one fact and local target for
+each distinct slot. Zero target means no guest transfer. Only the
+installed host can identify its winning adapters. No retained report
+can be supplied to the ordinary launch path as authorization.
+
+- `exact_link` proves equality of the images, entry and reconstructed
+  bodies, with a valid resolution for every published boundary.
+- `site` and `edges` prove preservation of each occurrence, every direct
+  call and every selected local target. An existing direct edge cannot
+  discharge the separate provider obligation.
+- `automatic` establishes admission of a closed, neutral installation
+  without a provider table. `safe` gives a launch and excludes internal
+  blocking and reentry under every schedule of the hosted model.
+
+The [Lean source reader](PsiHostedAdmissionCheck.lean) checks the Rust
+decision table, the private invocation owner and selected admission
+clauses. It also checks that the caller prepares the instance before
+its first quantum and invokes the same owner after replenishment.
+The five-input replay
+also compares the entire supplied envelopes and checks the selected root.
+It relies on the inspector for the publication and on the installer for
+the binding table. Editing a retained projection and its accompanying
+evidence together is outside this diagnostic's trust boundary.
 
 ## Trust ledger
 
@@ -146,6 +171,19 @@ at the admission boundary. It is a review aid. It cannot verify the compiler
 binary or detect omitted effects upstream. The source-to-executable
 preservation proof and language-wide mandatory admission remain open.
 No project axioms were added.
+
+## Application binding check
+
+With Omega `7942a508d86` on Linux x86-64 the ordinary psi-sync-runner
+launch installed 6,140 rows across 243 machines. The host resolved eight
+distinct slots, including two local calls and a local completion. These
+three resolutions account for twelve sites. The 2,476,698-byte retained
+image matched a separate publication in the same checkout. A second
+launch with a one-unit budget and different input produced identical
+installation evidence. The Lean checker rejected a call changed to a
+completion. A standalone saved launch failed before execution because
+it had no console providers. The test does not grant new authority to
+the saved executable.
 
 ## Installation measurements
 

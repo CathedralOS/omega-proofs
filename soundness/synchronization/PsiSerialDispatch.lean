@@ -235,6 +235,8 @@ structure Body where
   id : Nat
   calls : List Nat
   rows : List Row
+  candidate : Bool
+  deriving DecidableEq
 
 inductive Called (entry : Nat) (bs : List Body) : Nat → Prop where
   | start : Called entry bs entry
@@ -242,13 +244,17 @@ inductive Called (entry : Nat) (bs : List Body) : Nat → Prop where
       Called entry bs target
 
   | indirect {b target} : Called entry bs b.id → b ∈ bs → (111,10) ∈ b.rows →
-      target ∈ bs → Called entry bs target.id
+      target ∈ bs → target.candidate = true → Called entry bs target.id
 
--- No guest-supplied candidate list. Once any live body contains a
--- computed call we admit only if every local machine was checked live.
+-- Marked targets come from the complete descriptor table of the
+-- installed module, independently of the selected operand or contract.
+def computed (b : Body) : Bool :=
+  b.rows.any fun r => decide (r = (111,10))
+
 def catalogClosed (bs : List Body) (live : Nat → Bool) : Bool :=
-  (bs.all fun b => !live b.id || !b.rows.any (fun r => decide (r = (111,10)))) ||
-    bs.all fun b => live b.id
+  (bs.all fun b => !computed b) ||
+    (bs.any Body.candidate && ((bs.all fun b => !live b.id || !computed b) ||
+      bs.all fun b => !b.candidate || live b.id))
 
 def selected (bs : List Body) (live : Nat → Bool) : List Row :=
   (bs.filter (fun b => live b.id)).flatMap Body.rows
@@ -272,16 +278,21 @@ theorem included (ok : validate published entry bs live = true)
   simp only [validate, Bool.and_eq_true, List.all_eq_true] at ok
   induction path with
   | start => exact ok.1.1.1.1.1.2
-  | @indirect b t _ mem row target ih =>
+  | @indirect b t _ mem row target marked ih =>
+    have has : computed b = true := List.any_eq_true.mpr ⟨_, row, rfl⟩
     have closed := ok.1.1.1.1.1.1.1
     unfold catalogClosed at closed
-    rcases (Bool.or_eq_true _ _).mp closed with none | all
+    rcases (Bool.or_eq_true _ _).mp closed with none | someCall
     · have h := List.all_eq_true.mp none b mem
-      have has : (b.rows.any fun r => decide (r = (111,10))) = true :=
-        List.any_eq_true.mpr ⟨_, row, rfl⟩
+      rw [has] at h
+      exact False.elim (Bool.false_ne_true h)
+    rcases (Bool.or_eq_true _ _).mp ((Bool.and_eq_true _ _).mp someCall).2 with dormant | all
+    · have h := List.all_eq_true.mp dormant b mem
       rw [ih, has] at h
       exact False.elim (Bool.false_ne_true h)
-    · exact List.all_eq_true.mp all t target
+    · have h := List.all_eq_true.mp all t target
+      rw [marked] at h
+      exact h
   | @call b target _ mem edge ih =>
     have closed := (ok.1.1.1.2 b mem target edge).2
     rw [ih] at closed
