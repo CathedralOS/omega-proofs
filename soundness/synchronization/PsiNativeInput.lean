@@ -109,6 +109,61 @@ theorem hosted_passes {rules p live} {rows : List (Input × Nat)}
     · simp [boundRow, zero, decode] at known
   | _ => rfl
 
+-- An ABI policy may share a module with the program it prepares. Its
+-- entry must differ from the default. Hardware, provider and suspension
+-- rows must be absent on every path from that entry. Unknown rows and
+-- global effects are always fatal. An empty body emits an unknown row.
+def isolated (main : Option Nat) (entry : Nat) (globals : List Row)
+    (bs : List Body) (live : Nat → Bool) : Bool :=
+  let ids := bs.map Body.id
+  decide (main ≠ some entry) && globals.isEmpty && live entry && ids.contains entry &&
+    bs.all fun b =>
+      !b.rows.isEmpty &&
+      b.calls.all (fun t => !live b.id || (live t && ids.contains t)) &&
+      b.rows.all (fun r => decide (r.1 ≠ 255) &&
+        (!live b.id || decide (r = (0, 0) ∨ r = (121, 1))))
+
+variable {main : Option Nat} {entry : Nat} {globals : List Row} {bs : List Body} {live : Nat → Bool}
+
+theorem isolated_local (ok : isolated main entry globals bs live = true)
+    {b : Body} (called : Called entry bs b.id) (member : b ∈ bs)
+    {r} (row : r ∈ b.rows) :
+    main ≠ some entry ∧ globals = [] ∧ (r = (0,0) ∨ r = (121,1)) := by
+  simp only [isolated, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    List.isEmpty_iff] at ok
+  have included : ∀ {id}, Called entry bs id → live id = true := by
+    intro id path
+    induction path with
+    | start => exact ok.1.1.2
+    | @call caller target _ present edge ih =>
+      have closed := (ok.2 caller present).1.2 target edge
+      simp [ih] at closed
+      exact closed.1
+  refine ⟨ok.1.1.1.1, ok.1.1.1.2, ?_⟩
+  simpa [included called] using ((ok.2 b member).2 r row).2
+
+theorem isolated_safe (ok : isolated main entry globals bs live = true)
+    (env : Environment) {s} (path : Reachable env (selected bs live) s) :
+    s ≠ .internal ∧ s ≠ .reentered := by
+  apply serial_safe (xs := (selected bs live).map Prod.fst) _ env path
+  apply exact_rows.mpr
+  simp only [isolated, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at ok
+  refine ⟨?_, rfl, ?_⟩
+  · obtain ⟨b, member, same⟩ := List.mem_map.mp (List.contains_iff_mem.mp ok.1.2)
+    have present : b ∈ bs.filter (fun b => live b.id) :=
+      List.mem_filter.mpr ⟨member, same.symm ▸ ok.1.1.2⟩
+    obtain ⟨r, row⟩ := List.exists_mem_of_ne_nil b.rows (by simpa using (ok.2 b member).1.1)
+    have occurs : r ∈ selected bs live := List.mem_flatMap.mpr ⟨b, present, row⟩
+    exact List.ne_nil_of_mem (List.mem_map_of_mem (f := Prod.fst) occurs)
+  · intro r mem
+    obtain ⟨b, present, row⟩ := List.mem_flatMap.mp mem
+    obtain ⟨member, active⟩ := List.mem_filter.mp present
+    have h := ((ok.2 b member).2 r row).2
+    simp [active] at h
+    rcases h with rfl | rfl <;> decide
+
+#print axioms isolated_local
+#print axioms isolated_safe
 #print axioms hosted_passes
 #print axioms passes
 #print axioms refusal

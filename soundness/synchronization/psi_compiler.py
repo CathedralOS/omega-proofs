@@ -58,6 +58,8 @@ TARGETS = {
         )},
         "Compiler.NativeInput.automatic": psi.CLASSICAL,
         "Compiler.NativeInput.hosted_passes": psi.CLASSICAL,
+        "Compiler.NativeInput.isolated_local": psi.CLASSICAL,
+        "Compiler.NativeInput.isolated_safe": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
