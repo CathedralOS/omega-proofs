@@ -65,7 +65,7 @@ TARGETS = {
         "Compiler.NativeInput.isolated_safe": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
-        "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row",
+        "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row", "leaf_safe",
     )},
     "PsiRequestProduct": {
         "Compiler.RequestProduct.no_suspension": ("propext",),

@@ -138,6 +138,21 @@ including erased rows, task immediates and activation selectors. Raw
 Psi launch and resume repeat the inspection for the live operation
 and terminator arrays. A cached summary cannot override either check.
 
+When any slot can observe an atomic value, launch and resume also
+recompute the progress graph. Every frame, including every pending
+caller, must name a nonzero machine and a block assigned to that machine
+by the graph. Launch resets the stack before the check. `frames_live`
+and `resume_bounded` in [the source reader](PsiGuardSource.lean) prove
+these conditions are necessary on resume. The graph builder, fixed-point
+solver and preservation of state across host handoffs remain obligations.
+
+The public single-instruction evaluator has no control-flow witness.
+It requires zero from the saved classifier for the selected tag and
+immediate, even when the entire module passes the vocabulary check.
+`leaf_safe` composes this test with the absence rule for any nonempty
+set of allowed selections in the serial model. The private evaluator
+used inside the checked loop retains its ordinary atomic behavior.
+
 | Category | Remaining obligation after the shared screen |
 | --- | --- |
 | 0 | Complete extraction and preservation of local behavior |

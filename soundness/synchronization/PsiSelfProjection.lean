@@ -146,6 +146,24 @@ theorem neutral_safe {p : Projection} (ok : review p = true) {xs : List Input}
   rw [funext (agrees ok)] at neutral
   exact Serial.neutral_safe neutral env path
 
+-- A direct caller selects a saved instruction without a continuation or
+-- provider contract. Only a zero result on its own tag and immediate
+-- permits this route. Repeated choices need not follow a single CFG.
+def leaf (args : UInt8 × UInt64) : Input :=
+  .instruction args.1 (selector args.1 args.2)
+
+theorem leaf_safe {p : Projection} (ok : review p = true)
+    {ops : List (UInt8 × UInt64)} (ne : ops ≠ [])
+    (passed : ∀ a ∈ ops, project p (leaf a) = 0) (env : Serial.Environment) {s}
+    (path : Serial.Reachable env (Serial.neutralRows ((ops.map leaf).map expected)) s) :
+    s ≠ .internal ∧ s ≠ .reentered := by
+  apply neutral_safe ok (r := Compatibility.summarize ((ops.map leaf).map (project p))) _ env path
+  refine Compatibility.absence_iff.mpr ⟨rfl, by simpa using ne, ?_⟩
+  intro x hx
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hi
+  exact passed a ha
+
 -- Including every member of the 21-tag synchronization inventory here
 -- only establishes detection. It does not establish operation safety.
 theorem detects {n : Nat} (sync : 71 ≤ n ∧ n ≤ 76 ∨ 121 ≤ n ∧ n ≤ 126 ∨
@@ -160,4 +178,5 @@ theorem detects {n : Nat} (sync : 71 ≤ n ∧ n ≤ 76 ∨ 121 ≤ n ∧ n ≤ 
 #print axioms no_omission
 #print axioms detects
 #print axioms neutral_safe
+#print axioms leaf_safe
 end Omega.Synchronization.Compiler.SelfProjection

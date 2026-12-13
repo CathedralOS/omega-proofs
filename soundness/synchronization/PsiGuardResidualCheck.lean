@@ -22,6 +22,9 @@ private def test (p : Parsed) : IO Unit := do
       "resume_until", "resume", "run_psi_module", "complete_native_provider_result",
       "read_native_provider_argument", "psi_run_module_with_host", "pw_evl", "chk_step"]
     mutate p r.file r.name targets (checkRoute · r)
+    if r.name == "eval_simple_op" then
+      mutate p r.file r.name ["saved_tag"] (checkRoute · r)
+      mutate p r.file r.name ["op_imm"] (checkRoute · r)
   let controls := [
     (host, "pending_provider_request", "ordinary_execution", pendingGuard),
     (host, "pending_provider_request", "pending_native_provider_step", pendingGuard),
@@ -46,7 +49,7 @@ private def test (p : Parsed) : IO Unit := do
     let some ts := tokenize bad | throw (IO.userError "Bad test template")
     if (matchesBody ts (.block "guard" "reject")).isSome then
       throw (IO.userError "Unbounded branch hole")
-  IO.println s!"Rejected {routes.length + controls.length} declaration mutations and 3 branch mutations"
+  IO.println s!"Rejected {routes.length + controls.length + 2} declaration mutations and 3 branch mutations"
 
 private def run (root : String) (controls : Bool) : IO UInt32 := do
   let dir := System.FilePath.mk root / "source" / "subsystems" / "interpreter"

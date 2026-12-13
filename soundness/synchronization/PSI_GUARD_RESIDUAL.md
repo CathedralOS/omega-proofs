@@ -27,7 +27,7 @@ done
 The residual runner reads five files under `source/subsystems/interpreter`.
 It rejects missing or malformed input and reports the first affected
 groups. The test mode changes tokens in each of the 22 parsed wrapper
-declarations, exercises 18 additional guard and constant mutations and
+declarations, exercises 20 additional guard and constant mutations and
 rejects three malformed substitutions for an opaque branch.
 
 ## Scope
@@ -51,7 +51,11 @@ The successful-path model assigns a gate to each matching wrapper.
 `PsiGuardSource`. For any modelled successful gate, every live opcode
 belongs to that table and is outside the synchronization range. The
 `provider` theorem also establishes that the requested index is live
-and plain under the corresponding `RawGuard` predicate.
+and plain under the corresponding `RawGuard` predicate. The raw
+single-operation wrapper additionally requires zero from the saved
+classifier on the selected tag and immediate. The residual check tests
+both operands. [The self-host rule](PsiSelfProjection.lean) connects
+that additional test to the serial model for arbitrary selections.
 
 `tag_exact` distinguishes a canonical destination-free synchronization
 row from a malformed header and from scalar square root on wire byte

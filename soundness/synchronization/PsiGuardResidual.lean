@@ -124,6 +124,7 @@ private def directRoutes : List Route := [
        _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET) }"⟩,
   ⟨exec, "eval_simple_op", .leaf, .exactText
     "transition { oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        |sync_report|::saved_tag(m.op_tag[oidx], m.op_imm[oidx]) != 0 -> false,
        _ -> eval_simple_inner(m, st, f, oidx) }"⟩]
 
 
@@ -427,8 +428,8 @@ theorem reviewed {files : List Source} {report : Report}
 def delegated (program : GuardSource.Program) (m : Module)
     (aux build obs analysis : Bool) (i : Nat) : Gate → Bool
   | .launch => GuardSource.start program m aux obs analysis true
-  | .untilHost => GuardSource.resume program m build .host
-  | .buildStep => GuardSource.resume program m build .buildRequests
+  | .untilHost => GuardSource.resume program m build .host obs analysis
+  | .buildStep => GuardSource.resume program m build .buildRequests obs analysis
   | .resume => aux && GuardSource.evaluate program m
   | .provider | .indexed =>
     aux && decide (i > 0) && decide (i ≤ m.ops.toNat) && GuardSource.evaluate program m

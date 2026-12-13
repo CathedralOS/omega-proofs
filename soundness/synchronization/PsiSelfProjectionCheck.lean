@@ -89,9 +89,9 @@ private def publication (text : String) : Option Unit := do
     ir.call_args[a + 1] == m.call_args[b + 1] } } machine call_arguments( ir: @|psi|::TerminalMachine,
     m: @|pw_cod|::PsiModule, a: u64, b: u64, count: u64 ) -> bool terminates by count { transition {
     count == 0 -> true, a == 0 || a > ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS ->
-    false, b == 0 || b > m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, a
-    >= |psi|::MAX_CALL_ARGS || b >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, ir.call_args[a] !=
-    m.call_args[b] -> false, _ -> call_arguments(ir, m, a + 1, b + 1, count - 1) } }    machine payload(
+    false, b == 0 || b > m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false,
+    ir.call_args[a] !=
+    m.call_args[b] -> false, _ -> call_arguments(ir, m, a + 1, b + 1, count - 1) } } machine payload(
     tag: u8, source: u64, wire: u64 ) -> bool { match { tag == 74 && ((wire >> 8) & 15) != 5 -> false,
     tag == 74 || tag == 75 -> (source & 15) == (wire & 255) && ((source >> 4) & 15) == ((wire >> 12) &
     15), tag >= 71 && tag <= 73 -> (source & 255) == (wire & 255), _ -> source == wire } } }"

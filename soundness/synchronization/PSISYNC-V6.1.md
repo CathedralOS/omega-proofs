@@ -18,7 +18,7 @@ compares the checked tape and appended operations. The table below tracks the st
 | v6 compiler | Exact source, generation, translation and proposal at compile and load | Covered within the restricted grammar |
 | Rust interpreter | Shared module screen at direct start and scoped invocation, plus installation admission for hosted launches | Raw provider behavior, source preservation and Rust implementation refinement |
 | Rust native | Shared module screen before lowering roots and new components, for both source and saved products | Provider and cache contracts, machine code, linking and deployment |
-| Self-host Psi | Checked tape comparison on append and live operation and terminator checks on launch and resume | Source extraction, ordinary interpreter semantics and providers |
+| Self-host Psi | Checked tape comparison on append, live tables and atomic progress on launch and resume, neutral raw evaluation | Source extraction, ordinary interpreter semantics and providers |
 | Self-host native | Operation screen at common admission and ready-plan emission | Remaining progress obligations and native lowering through deployment |
 | Self-host Wasm | Operation screen before lowering each function | Remaining progress obligations, translation and Wasm host |
 

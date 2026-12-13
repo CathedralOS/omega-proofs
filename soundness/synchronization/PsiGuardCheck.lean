@@ -32,12 +32,16 @@ private def tests (s : Sources) : IO Unit := do
     ("rebound review", { s with progress := s.progress.replace "report.omg as sync_report" "fake.omg as sync_report" }),
     ("guard disjunction", { s with progress := s.progress.replace "module.ok &&" "module.ok ||" }),
     ("unsupported syntax", { s with progress := s.progress ++ "\nconst x: u8 = \"invalid\";" }),
-    ("startup", { s with startup := s.startup.replace "!|progress|::observations_bounded(program)" "false" }),
+    ("startup", { s with startup := s.startup.replace "!|progress|::observations_bounded(program, state)" "false" }),
     ("call swap", { s with codec := (s.codec.replace "P_OP_CALL: u8 = 33;" "P_OP_CALL: u8 = 34;").replace "P_OP_CALL_UNIT: u8 = 34;" "P_OP_CALL_UNIT: u8 = 33;" }),
     ("unchecked call", { s with execution := s.execution.replace "(is_call || tag == |pw_cod|::P_OP_IO_CALL) && |sync_report|::saved_tag" "false && |sync_report|::saved_tag" }),
     ("redirect local", { s with execution := s.execution.replace "is_call && is_service" "is_service" }),
-    ("resume", { s with execution := s.execution.replace "accepted && |progress|::ordinary_execution(m)" "accepted" }),
+    ("resume", { s with execution := s.execution.replace "accepted && |progress|::observations_bounded(m, st)" "accepted" }),
     ("stale block", { s with execution := s.execution.replace "bslot <= m.blk_count" "true" }),
+    ("resume bypass", { s with execution := s.execution.replace "observations_bounded(m, st)" "ordinary_execution(m)" }),
+    ("unchecked caller", { s with progress := s.progress.replace "frames(graph, state, depth - 1)" "true" }),
+    ("unreachable frame", { s with progress := s.progress.replace "graph.owner[block] as u64 != owner" "false" }),
+    ("observation selector", { s with progress := s.progress.replace ">> 8) & 15) != 2" ">> 8) & 15) != 1" }),
     ("stale PC", { s with execution := s.execution.replace "pc < ocnt &&" "pc <= ocnt &&" }),
     ("address addition", { s with execution := s.execution.replace "mode, f, fop + pc)" "mode, f, fop + pc + 1)" })
   ]

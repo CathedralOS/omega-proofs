@@ -233,7 +233,7 @@ def check(lean, out, check_theorems, compiler=None):
         **psi_guard.MODULES,
         "PsiGuardSource": {f"Psi.GuardSource.{k}": classical for k in (
             "check_exact", "mark_matches", "ordinary_matches", "start_guarded",
-            "dispatch_plain", "raw_denied",
+            "dispatch_plain", "raw_denied", "frames_live", "resume_bounded",
         )},
         "PsiGuardInventory": {f"Psi.GuardInventory.{k}": classical for k in (
             "accept_exact", "file_covered", "public_exact", "call_counts",

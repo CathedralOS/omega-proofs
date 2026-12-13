@@ -280,13 +280,66 @@ private def progress (s : Scope) : Option (List Clause) := do
       }
     }
   }"
-  let _ ← outer s "observations_bounded"
-    "public machine observations_bounded(module: @|wire|::PsiModule) -> bool {
-      match {
+  exactRow s "observes" "machine observes(
+    module: @|wire|::PsiModule,
+    index: u64
+) -> bool
+    requires index < |wire|::PSI_MAX_OPS
+{
+    module.op_tag[index] == |wire|::P_OP_ATOMIC_ACCESS && ((module.op_imm[index] >> 8) & 15) != 2
+}"
+  exactRow s "has_observation" "machine has_observation(
+    module: @|wire|::PsiModule,
+    count: u64
+) -> bool
+    requires count < |wire|::PSI_MAX_OPS
+    terminates by count
+{
+    transition {
+        count == 0 -> false,
+        observes(module, count) -> true,
+        _ -> has_observation(module, count - 1)
+    }
+}"
+  exactRow s "observations_bounded" "public machine observations_bounded(
+    module: @|wire|::PsiModule,
+    state: @|wire|::PsiExecState
+) -> bool {
+    match {
         module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
         !has_observation(module, module.op_count) -> true,
-        _ -> analyze(module)
-      }"
+        _ -> analyze(module, state)
+    }
+    machine analyze(
+        module: @|wire|::PsiModule,
+        state: @|wire|::PsiExecState
+    ) -> bool {
+        mutable graph: Graph;
+        entry(module, @mutable graph, module.entry_machine_id) != 0 && collect(module, @mutable graph, 0) && settle(module, @mutable graph, module.blk_count)
+            && frames(@graph, state, state.frame_depth)
+    }
+    machine frames(
+        graph: @Graph,
+        state: @|wire|::PsiExecState,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition {
+            depth == 0 -> true,
+            depth > |wire|::PSI_MAX_FRAMES -> false,
+            _ -> {
+                let block: u64 = state.frame_blk[depth - 1];
+                let owner: u64 = state.frame_mid[depth - 1];
+                transition {
+                    block == 0 || block >= |wire|::PSI_MAX_BLKS || owner == 0 -> false,
+                    graph.owner[block] as u64 != owner -> false,
+                    _ -> frames(graph, state, depth - 1)
+                }
+            }
+        }
+    }
+}"
   let actual ← row s "ordinary_execution"
   let sig ← lex "public machine ordinary_execution(module: @|wire|::PsiModule) -> bool {"
   guard (sig.isPrefixOf actual && actual.getLast? == some "}")
@@ -324,7 +377,7 @@ private def startup (s : Scope) : Option Unit := do
       };
       transition {
         !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
-        !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+        !|progress|::observations_bounded(program, state) -> Start::UnprovedProgress,
         _ -> {
           let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
           transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
@@ -358,7 +411,7 @@ private def execution (s : Scope) : Option Unit := do
         mode in Mode::Host -> additional,
         _ -> st.work_budget
       };
-      transition accepted && |progress|::ordinary_execution(m) {
+      transition accepted && |progress|::observations_bounded(m, st) {
         true -> resume_operations(m, st, mode, budget),
         _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0)
       }"
@@ -488,6 +541,8 @@ private def readScope (s : String) : Option Scope := do parseScope (← lex s)
 def project (src : Sources) : Option Program := do
   let codec ← readScope src.codec
   let limits ← tables codec (← readScope src.syncWire)
+  guard ((← constant codec "PSI_MAX_FRAMES" "u64") == 1024)
+  guard ((← constant codec "P_OP_ATOMIC_ACCESS" "u8") == 93)
   let tags ← opTable codec
   let checks ← progress (← readScope src.progress)
   startup (← readScope src.startup)
@@ -598,11 +653,87 @@ theorem start_guarded (accepted : check src = some p)
   · exact ordinary_matches accepted m ▸ ok
   simp [start, ok] at ran
 
-def resume (p : Program) (m : Module) (build : Bool) (mode : Mode) :=
+def resume (p : Program) (m : Module) (build : Bool) (mode : Mode) (observes analysis : Bool) :=
   let allowed := match mode with
     | .buildRequests => build && m.ok
     | _ => !build
-  allowed && evaluate p m
+  allowed && (if decide (m.ops ≥ p.limits.ops.toUInt64) || !evaluate p m then false
+              else if !observes then true else analysis)
+
+-- Graph construction and the fixed-point solver are separate obligations.
+-- The continuation check consumes their fresh ownership table. Slot zero
+-- is reserved. The active stack is indexed from zero, including callers.
+structure Frames where
+  block : Nat → Nat
+  machine : Nat → Nat
+  assigned : Nat → Nat
+
+def covered (f : Frames) (i : Nat) : Prop :=
+  0 < f.block i ∧ f.block i < 2048 ∧ f.machine i ≠ 0 ∧ f.assigned (f.block i) = f.machine i
+
+def frames (f : Frames) : Nat → Bool
+  | 0 => true
+  | i+1 => if i+1 > 1024 then false
+    else if f.block i = 0 ∨ f.block i ≥ 2048 ∨ f.machine i = 0 then false
+    else if f.assigned (f.block i) ≠ f.machine i then false
+    else frames f i
+
+theorem frames_live (f : Frames) (n : Nat) :
+    frames f n = true ↔ n ≤ 1024 ∧ ∀ i < n, covered f i := by
+  induction n with
+  | zero => simp [frames]
+  | succ n ih =>
+    rw [frames]
+    split
+    · simp; omega
+    next fits =>
+      have step : (∀ i < n+1, covered f i) ↔ (∀ i < n, covered f i) ∧ covered f n := by
+        constructor
+        · exact fun h => ⟨fun i lt => h i (by omega), h n (by omega)⟩
+        · rintro ⟨prior, last⟩ i lt
+          by_cases h : i = n
+          · exact h.symm ▸ last
+          exact prior i (by omega)
+      rw [step]
+      unfold covered
+      unfold covered at ih
+      split
+      · simp; omega
+      split
+      · simp; omega
+      rw [ih]
+      constructor
+      · exact fun h => ⟨by omega, h.2, by omega, by omega, by omega, by omega⟩
+      · exact fun h => ⟨by omega, h.2.1⟩
+
+def observation (m : Module) (imm : Nat → UInt64) (i : Nat) : Bool :=
+  m.tag i == 93 && ((imm i >>> 8) &&& 15) != 2
+
+def scans (m : Module) (imm : Nat → UInt64) : Nat → Bool
+  | 0 => false
+  | n+1 => if observation m imm (n+1) then true else scans m imm n
+
+theorem resume_bounded {m : Module} {build analysis : Bool} {mode : Mode} {imm : Nat → UInt64}
+    {i depth : Nat} {f : Frames}
+    (entered : resume p m build mode (scans m imm m.ops.toNat) (analysis && frames f depth) = true)
+    (live : 0 < i ∧ i ≤ m.ops.toNat) (observed : observation m imm i = true) :
+    analysis = true ∧ depth ≤ 1024 ∧ ∀ j < depth, covered f j := by
+  have scan : ∀ n, i ≤ n → scans m imm n = true := by
+    intro n
+    induction n with
+    | zero => omega
+    | succ n ih =>
+      intro lt
+      rw [scans]
+      split
+      · rfl
+      next absent =>
+        by_cases last : i = n+1
+        · subst i; contradiction
+        exact ih (by omega)
+  have checked := (Bool.and_eq_true _ _ |>.mp entered).2
+  simp [scan _ live.2, frames_live] at checked
+  exact checked.2
 
 def dispatch (p : Program) (m : Module) (slot pc : Nat) : Option Nat :=
   if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < p.limits.blocks ∧ pc ≤ (m.block.count slot).toNat then
@@ -615,23 +746,28 @@ def dispatch (p : Program) (m : Module) (slot pc : Nat) : Option Nat :=
 -- the immutable-module guard once, without assuming continuity of the PC.
 theorem dispatch_plain (accepted : check src = some p)
     {m : Module} {build : Bool} {mode : Mode} {slot pc index : Nat}
-    (entered : resume p m build mode = true)
+    {observes analysis : Bool} (entered : resume p m build mode observes analysis = true)
     (fetched : dispatch p m slot pc = some index) :
     0 < index ∧ index ≤ m.ops.toNat ∧ index < 4096 ∧
     m.tag index ∈ p.tags ∧ sync (m.tag index) = false := by
-  unfold resume at entered
-  rw [ordinary_matches accepted] at entered
+  have passed : evaluate p m = true := by
+    by_cases h : evaluate p m = true
+    · exact h
+    simp [resume, h] at entered
+  have gate := (Bool.and_eq_true _ _).mp entered
+  have original := (Bool.and_eq_true _ _).mpr ⟨gate.1, passed⟩
+  rw [ordinary_matches accepted] at original
   unfold dispatch at fetched
   rw [(check_exact.mp accepted).2.1] at fetched
   have h := loop_plain (m := bindTable p m) (build := build) (mode := mode)
-    (slot := slot) (pc := pc) (index := index) entered fetched
+    (slot := slot) (pc := pc) (index := index) original fetched
   obtain ⟨fits, lo, hi, valid, clear⟩ := h
   exact ⟨lo, hi, fits, by simpa [bindTable] using valid, clear⟩
 
 theorem raw_denied (accepted : check src = some p) {m : Module} {i : Nat}
     (lo : 0 < i) (hi : i ≤ m.ops.toNat) (op : sync (m.tag i) = true) :
     (∀ a b c d, start p m a b c d = false) ∧
-    (∀ build mode, resume p m build mode = false) := by
+    (∀ build mode observes analysis, resume p m build mode observes analysis = false) := by
   have denied := sync_refused (m := bindTable p m) lo hi op
   simp [start, resume, ordinary_matches accepted, denied]
 
@@ -639,6 +775,8 @@ theorem raw_denied (accepted : check src = some p) {m : Module} {i : Nat}
 #print axioms mark_matches
 #print axioms ordinary_matches
 #print axioms start_guarded
+#print axioms frames_live
+#print axioms resume_bounded
 #print axioms dispatch_plain
 #print axioms raw_denied
 end Omega.Synchronization.Psi.GuardSource

@@ -170,7 +170,7 @@ def predicates(src):
         |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER && reviewed(module)""")
     exact(PROGRESS, "observations_bounded", """
         match { module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
-          !has_observation(module, module.op_count) -> true, _ -> analyze(module) }""")
+          !has_observation(module, module.op_count) -> true, _ -> analyze(module, state) }""")
     return f"""
 import PsiRawGuard
 open Omega.Synchronization
@@ -252,11 +252,11 @@ theorem sourceStartupGuarded (m : Module) (hasEntry admitted observes analyze fr
   · exact bounded_ordinary ok
   simp [ok] at ready
 #print axioms sourceStartupGuarded
-def sourceResume (m : Module) (build : Bool) (mode : Mode) :=
+def sourceResume (m : Module) (build : Bool) (mode : Mode) (obs analysis : Bool) :=
   let accepted := match mode with
     | .buildRequests => build && m.ok
     | _ => !build
-  accepted && sourceOrdinary m
+  accepted && sourceBounded m obs analysis
 def sourceFetch (m : Module) (slot pc : Nat) : Option Nat :=
   if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < {blocks} ∧ pc ≤ (m.block.count slot).toNat then
     let first := (m.block.first slot).toNat
@@ -264,11 +264,13 @@ def sourceFetch (m : Module) (slot pc : Nat) : Option Nat :=
     then some (first + pc) else none
   else none
 theorem sourceLoopPlain (m : Module) (build : Bool) (mode : Mode) (slot pc index : Nat)
-    (ran : sourceResume m build mode = true) (fetched : sourceFetch m slot pc = some index) :
+    (obs analysis : Bool) (ran : sourceResume m build mode obs analysis = true) (fetched : sourceFetch m slot pc = some index) :
     index < 4096 ∧ plain m index := by
   unfold sourceResume at ran
-  rw [ordinaryMatches] at ran
-  exact loop_plain (build := build) (mode := mode) (slot := slot) (pc := pc) ran fetched
+  rw [boundedMatches] at ran
+  have checked := (Bool.and_eq_true _ _).mp ran
+  exact loop_plain (build := build) (mode := mode) (slot := slot) (pc := pc)
+    ((Bool.and_eq_true _ _).mpr ⟨checked.1, bounded_ordinary checked.2⟩) fetched
 #print axioms sourceLoopPlain
 #print axioms sourceGuarded
 #print axioms ordinaryMatches
@@ -325,7 +327,7 @@ def sites(src):
           _ -> !program.build_invocation };
         transition {
           !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
-          !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+          !|progress|::observations_bounded(program, state) -> Start::UnprovedProgress,
           _ -> {
             let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
             transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
@@ -380,7 +382,7 @@ def sites(src):
         let budget: u64 = match {
           mode in Mode::Host && additional < 18446744073709551615u64 -> additional + 1,
           mode in Mode::Host -> additional, _ -> st.work_budget };
-        transition accepted && |progress|::ordinary_execution(m) {
+        transition accepted && |progress|::observations_bounded(m, st) {
           true -> resume_operations(m, st, mode, budget),
           _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0) }""")
     site(LOOP, "resume_operations", """
@@ -442,6 +444,7 @@ def sites(src):
         _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET) }""")
     site(EXEC, "eval_simple_op", """
         transition { oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        |sync_report|::saved_tag(m.op_tag[oidx], m.op_imm[oidx]) != 0 -> false,
         _ -> eval_simple_inner(m, st, f, oidx) }""")
     site(EXEC, "eval_simple_inner", """
         let tag: u8 = m.op_tag[oidx]; let rty: u16 = m.op_res_ty[oidx]; let dst: u64 = m.op_dst[oidx];
@@ -623,8 +626,8 @@ def exercise(lean, env, out, compiler, check_theorems):
                             ("ordinaryMatches", "boundedMatches", "sourceGuarded",
                              "sourceStartupGuarded", "sourceLoopPlain")})
     for file, guard in (
-        (STARTUP, "!|progress|::observations_bounded(program)"),
-        (LOOP, "accepted && |progress|::ordinary_execution(m)"),
+        (STARTUP, "!|progress|::observations_bounded(program, state)"),
+        (LOOP, "accepted && |progress|::observations_bounded(m, st)"),
         (LOOP, "bslot <= m.blk_count"),
         (LOOP, "pc <= m.blk_op_count[bslot]"),
         (LOOP, "pc < ocnt"),
