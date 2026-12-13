@@ -138,6 +138,9 @@ private def opTable (s : Scope) : Option (List UInt8) := do
       guard (0 < n && n ≤ 192 && result.contains n.toUInt8 && !declared.contains n.toUInt8)
       declared := n.toUInt8 :: declared
   guard (result.length == declared.length)
+  for (key, tag) in [("P_OP_CALL",33), ("P_OP_CALL_UNIT",34), ("P_OP_BOUND_CALL",35),
+      ("P_OP_IO_CALL",185)] do
+    guard ((← constant s key "u8") == tag)
   return result
 
 -- The scope is exactly the named files, not arbitrary package discovery.
@@ -155,7 +158,7 @@ private def shape (s : Scope) : Option Unit := do
   for field in ["machine_count: u64", "blk_count: u64", "op_count: u64",
       "machine_first_blk: [u64;2048]", "machine_blk_count: [u64;2048]",
       "blk_first_op: [u64;2048]", "blk_op_count: [u64;2048]", "op_tag: [u8;4096]",
-      "ok: bool", "build_invocation: bool"] do
+      "op_imm: [u64;4096]", "blk_term_tag: [u8;2048]", "ok: bool", "build_invocation: bool"] do
     let wanted ← lex field
     -- Split field terminators only outside array dimensions.
     let mut part : Tokens := []
@@ -232,7 +235,28 @@ private def clause (ts : Tokens) : Option Clause := do
 
 private def progress (s : Scope) : Option (List Clause) := do
   inventory s ["live_layout", "ordinary_execution", "observations_bounded"]
-  uses s "use psi_wire_sync.omg as sync_wire; use psi_wire_codec.omg as wire;"
+  uses s "use psi_wire_sync.omg as sync_wire; use psi_wire_codec.omg as wire;
+    use {compiler_psi}/sync-executable/report.omg as sync_report;"
+  exactRow s "reviewed" "machine reviewed(module: @|wire|::PsiModule) -> bool {
+    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS &&
+    operations(module, module.op_count) && endings(module, module.blk_count)
+    machine operations(module: @|wire|::PsiModule, slot: u64) -> bool
+      requires slot < |wire|::PSI_MAX_OPS terminates by slot {
+      transition {
+        slot == 0 -> true,
+        module.op_tag[slot] != 126 && !|sync_report|::executable_tag(|sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot])) -> false,
+        _ -> operations(module, slot - 1)
+      }
+    }
+    machine endings(module: @|wire|::PsiModule, slot: u64) -> bool
+      requires slot < |wire|::PSI_MAX_BLKS terminates by slot {
+      transition {
+        slot == 0 -> true,
+        !|sync_report|::executable_tag(|sync_report|::saved_terminator(module.blk_term_tag[slot])) -> false,
+        _ -> endings(module, slot - 1)
+      }
+    }
+  }"
   exactRow s "live_span" "machine live_span(first: u64, count: u64, live: u64) -> bool {
     count == 0 || (first > 0 && first <= live && count - 1 <= live - first) }"
   exactRow s "live_layout" "public machine live_layout(module: @|wire|::PsiModule) -> bool {
@@ -256,19 +280,75 @@ private def progress (s : Scope) : Option (List Clause) := do
       }
     }
   }"
-  let _ ← outer s "observations_bounded"
-    "public machine observations_bounded(module: @|wire|::PsiModule) -> bool {
-      match {
+  exactRow s "observes" "machine observes(
+    module: @|wire|::PsiModule,
+    index: u64
+) -> bool
+    requires index < |wire|::PSI_MAX_OPS
+{
+    module.op_tag[index] == |wire|::P_OP_ATOMIC_ACCESS && ((module.op_imm[index] >> 8) & 15) != 2
+}"
+  exactRow s "has_observation" "machine has_observation(
+    module: @|wire|::PsiModule,
+    count: u64
+) -> bool
+    requires count < |wire|::PSI_MAX_OPS
+    terminates by count
+{
+    transition {
+        count == 0 -> false,
+        observes(module, count) -> true,
+        _ -> has_observation(module, count - 1)
+    }
+}"
+  exactRow s "observations_bounded" "public machine observations_bounded(
+    module: @|wire|::PsiModule,
+    state: @|wire|::PsiExecState
+) -> bool {
+    match {
         module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
         !has_observation(module, module.op_count) -> true,
-        _ -> analyze(module)
-      }"
+        _ -> analyze(module, state)
+    }
+    machine analyze(
+        module: @|wire|::PsiModule,
+        state: @|wire|::PsiExecState
+    ) -> bool {
+        mutable graph: Graph;
+        entry(module, @mutable graph, module.entry_machine_id) != 0 && collect(module, @mutable graph, 0) && settle(module, @mutable graph, module.blk_count)
+            && frames(@graph, state, state.frame_depth)
+    }
+    machine frames(
+        graph: @Graph,
+        state: @|wire|::PsiExecState,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition {
+            depth == 0 -> true,
+            depth > |wire|::PSI_MAX_FRAMES -> false,
+            _ -> {
+                let block: u64 = state.frame_blk[depth - 1];
+                let owner: u64 = state.frame_mid[depth - 1];
+                transition {
+                    block == 0 || block >= |wire|::PSI_MAX_BLKS || owner == 0 -> false,
+                    graph.owner[block] as u64 != owner -> false,
+                    _ -> frames(graph, state, depth - 1)
+                }
+            }
+        }
+    }
+}"
   let actual ← row s "ordinary_execution"
   let sig ← lex "public machine ordinary_execution(module: @|wire|::PsiModule) -> bool {"
   guard (sig.isPrefixOf actual && actual.getLast? == some "}")
   let terms := ((actual.drop sig.length).dropLast).splitOn "&&"
   guard (terms.length ≤ 8)
-  terms.mapM clause
+  -- Preserve the v3 projection of the original conjuncts. The mandatory
+  -- final conjunct is modeled separately by Compiler.wireGate.
+  guard (terms.getLast? == some (← lex "reviewed(module)"))
+  terms.dropLast.mapM clause
 
 private def startup (s : Scope) : Option Unit := do
   inventory s ["start_with_program"]
@@ -297,7 +377,7 @@ private def startup (s : Scope) : Option Unit := do
       };
       transition {
         !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
-        !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+        !|progress|::observations_bounded(program, state) -> Start::UnprovedProgress,
         _ -> {
           let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
           transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
@@ -311,6 +391,7 @@ private def startup (s : Scope) : Option Unit := do
 private def execution (s : Scope) : Option Unit := do
   inventory s ["resume", "resume_until"]
   uses s "use {compiler_foundation}/program.omg as arena; use {compiler_psi}/psi.omg;
+    use {compiler_psi}/sync-executable/report.omg as sync_report;
     use psi_wire_codec.omg as pw_cod; use psi_wire_eval.omg as pw_evl;
     use psi_wire_exec.omg as pw_exe; use psi_wire_progress.omg as progress;"
   exactRow s "Mode" "public data Mode [copy] {
@@ -330,7 +411,7 @@ private def execution (s : Scope) : Option Unit := do
         mode in Mode::Host -> additional,
         _ -> st.work_budget
       };
-      transition accepted && |progress|::ordinary_execution(m) {
+      transition accepted && |progress|::observations_bounded(m, st) {
         true -> resume_operations(m, st, mode, budget),
         _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0)
       }"
@@ -402,6 +483,54 @@ private def execution (s : Scope) : Option Unit := do
       }
     }"
 
+  exactRow loop "maybe_host" "machine maybe_host(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        mode: Mode,
+        f: u64,
+        oidx: u64
+    ) -> |pw_cod|::PsiHostStep
+        requires st.frame_depth >= 1, st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES, f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+    {
+        let tag: u8 = m.op_tag[oidx];
+        let cid: u64 = m.op_arg0[oidx];
+        let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
+        let is_service: bool = (cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX) || cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV || cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET;
+        transition {
+            (is_call || tag == |pw_cod|::P_OP_IO_CALL) && |sync_report|::saved_tag(tag, m.op_imm[oidx]) != 38 -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, f),
+            mode in Mode::Application -> completed(f, dispatch_op(m, st, f, oidx)),
+            mode in Mode::BuildPlan && is_call && cid >= |pw_cod|::HOST_BUILD_PRODUCT && cid <= |pw_cod|::HOST_BUILD_OPT_ENABLE -> yield_host(st, f, oidx, cid),
+            mode in Mode::BuildPlan -> completed(f, dispatch_op(m, st, f, oidx)),
+            m.build_invocation && is_call && m.op_build_request[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_BUILD_REQUEST,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_source_boundary[oidx] as u64
+                },
+            m.build_invocation && (tag == |pw_cod|::P_OP_IO_CALL || (is_call && m.op_source_boundary[oidx] != 0 && m.op_source_boundary[oidx] as u64 == cid)) ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_OUTCOME_FAULTED,
+                    frame: f,
+                    oidx: oidx,
+                    cid: cid,
+                    exit_code: 0
+                },
+            !m.build_invocation && tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
+            !m.build_invocation && is_call && m.has_native_provider_calls && m.op_native_provider_import[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_NATIVE_PROVIDER,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_native_provider_import[oidx] as u64
+                },
+            !m.build_invocation && is_call && is_service -> yield_host(st, f, oidx, cid),
+            _ -> completed(f, dispatch_op(m, st, f, oidx))
+        }
+    }"
+
 structure Program where
   limits : Limits
   tags : List UInt8
@@ -412,6 +541,8 @@ private def readScope (s : String) : Option Scope := do parseScope (← lex s)
 def project (src : Sources) : Option Program := do
   let codec ← readScope src.codec
   let limits ← tables codec (← readScope src.syncWire)
+  guard ((← constant codec "PSI_MAX_FRAMES" "u64") == 1024)
+  guard ((← constant codec "P_OP_ATOMIC_ACCESS" "u8") == 93)
   let tags ← opTable codec
   let checks ← progress (← readScope src.progress)
   startup (← readScope src.startup)
@@ -522,11 +653,87 @@ theorem start_guarded (accepted : check src = some p)
   · exact ordinary_matches accepted m ▸ ok
   simp [start, ok] at ran
 
-def resume (p : Program) (m : Module) (build : Bool) (mode : Mode) :=
+def resume (p : Program) (m : Module) (build : Bool) (mode : Mode) (observes analysis : Bool) :=
   let allowed := match mode with
     | .buildRequests => build && m.ok
     | _ => !build
-  allowed && evaluate p m
+  allowed && (if decide (m.ops ≥ p.limits.ops.toUInt64) || !evaluate p m then false
+              else if !observes then true else analysis)
+
+-- Graph construction and the fixed-point solver are separate obligations.
+-- The continuation check consumes their fresh ownership table. Slot zero
+-- is reserved. The active stack is indexed from zero, including callers.
+structure Frames where
+  block : Nat → Nat
+  machine : Nat → Nat
+  assigned : Nat → Nat
+
+def covered (f : Frames) (i : Nat) : Prop :=
+  0 < f.block i ∧ f.block i < 2048 ∧ f.machine i ≠ 0 ∧ f.assigned (f.block i) = f.machine i
+
+def frames (f : Frames) : Nat → Bool
+  | 0 => true
+  | i+1 => if i+1 > 1024 then false
+    else if f.block i = 0 ∨ f.block i ≥ 2048 ∨ f.machine i = 0 then false
+    else if f.assigned (f.block i) ≠ f.machine i then false
+    else frames f i
+
+theorem frames_live (f : Frames) (n : Nat) :
+    frames f n = true ↔ n ≤ 1024 ∧ ∀ i < n, covered f i := by
+  induction n with
+  | zero => simp [frames]
+  | succ n ih =>
+    rw [frames]
+    split
+    · simp; omega
+    next fits =>
+      have step : (∀ i < n+1, covered f i) ↔ (∀ i < n, covered f i) ∧ covered f n := by
+        constructor
+        · exact fun h => ⟨fun i lt => h i (by omega), h n (by omega)⟩
+        · rintro ⟨prior, last⟩ i lt
+          by_cases h : i = n
+          · exact h.symm ▸ last
+          exact prior i (by omega)
+      rw [step]
+      unfold covered
+      unfold covered at ih
+      split
+      · simp; omega
+      split
+      · simp; omega
+      rw [ih]
+      constructor
+      · exact fun h => ⟨by omega, h.2, by omega, by omega, by omega, by omega⟩
+      · exact fun h => ⟨by omega, h.2.1⟩
+
+def observation (m : Module) (imm : Nat → UInt64) (i : Nat) : Bool :=
+  m.tag i == 93 && ((imm i >>> 8) &&& 15) != 2
+
+def scans (m : Module) (imm : Nat → UInt64) : Nat → Bool
+  | 0 => false
+  | n+1 => if observation m imm (n+1) then true else scans m imm n
+
+theorem resume_bounded {m : Module} {build analysis : Bool} {mode : Mode} {imm : Nat → UInt64}
+    {i depth : Nat} {f : Frames}
+    (entered : resume p m build mode (scans m imm m.ops.toNat) (analysis && frames f depth) = true)
+    (live : 0 < i ∧ i ≤ m.ops.toNat) (observed : observation m imm i = true) :
+    analysis = true ∧ depth ≤ 1024 ∧ ∀ j < depth, covered f j := by
+  have scan : ∀ n, i ≤ n → scans m imm n = true := by
+    intro n
+    induction n with
+    | zero => omega
+    | succ n ih =>
+      intro lt
+      rw [scans]
+      split
+      · rfl
+      next absent =>
+        by_cases last : i = n+1
+        · subst i; contradiction
+        exact ih (by omega)
+  have checked := (Bool.and_eq_true _ _ |>.mp entered).2
+  simp [scan _ live.2, frames_live] at checked
+  exact checked.2
 
 def dispatch (p : Program) (m : Module) (slot pc : Nat) : Option Nat :=
   if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < p.limits.blocks ∧ pc ≤ (m.block.count slot).toNat then
@@ -539,23 +746,28 @@ def dispatch (p : Program) (m : Module) (slot pc : Nat) : Option Nat :=
 -- the immutable-module guard once, without assuming continuity of the PC.
 theorem dispatch_plain (accepted : check src = some p)
     {m : Module} {build : Bool} {mode : Mode} {slot pc index : Nat}
-    (entered : resume p m build mode = true)
+    {observes analysis : Bool} (entered : resume p m build mode observes analysis = true)
     (fetched : dispatch p m slot pc = some index) :
     0 < index ∧ index ≤ m.ops.toNat ∧ index < 4096 ∧
     m.tag index ∈ p.tags ∧ sync (m.tag index) = false := by
-  unfold resume at entered
-  rw [ordinary_matches accepted] at entered
+  have passed : evaluate p m = true := by
+    by_cases h : evaluate p m = true
+    · exact h
+    simp [resume, h] at entered
+  have gate := (Bool.and_eq_true _ _).mp entered
+  have original := (Bool.and_eq_true _ _).mpr ⟨gate.1, passed⟩
+  rw [ordinary_matches accepted] at original
   unfold dispatch at fetched
   rw [(check_exact.mp accepted).2.1] at fetched
   have h := loop_plain (m := bindTable p m) (build := build) (mode := mode)
-    (slot := slot) (pc := pc) (index := index) entered fetched
+    (slot := slot) (pc := pc) (index := index) original fetched
   obtain ⟨fits, lo, hi, valid, clear⟩ := h
   exact ⟨lo, hi, fits, by simpa [bindTable] using valid, clear⟩
 
 theorem raw_denied (accepted : check src = some p) {m : Module} {i : Nat}
     (lo : 0 < i) (hi : i ≤ m.ops.toNat) (op : sync (m.tag i) = true) :
     (∀ a b c d, start p m a b c d = false) ∧
-    (∀ build mode, resume p m build mode = false) := by
+    (∀ build mode observes analysis, resume p m build mode observes analysis = false) := by
   have denied := sync_refused (m := bindTable p m) lo hi op
   simp [start, resume, ordinary_matches accepted, denied]
 
@@ -563,6 +775,8 @@ theorem raw_denied (accepted : check src = some p) {m : Module} {i : Nat}
 #print axioms mark_matches
 #print axioms ordinary_matches
 #print axioms start_guarded
+#print axioms frames_live
+#print axioms resume_bounded
 #print axioms dispatch_plain
 #print axioms raw_denied
 end Omega.Synchronization.Psi.GuardSource

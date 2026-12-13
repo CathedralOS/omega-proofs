@@ -1,0 +1,116 @@
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as codec;
+use emit_psi.omg as emit;
+
+public trait RequestTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_product(
+    product: @|emit|::ArtifactBuffer,
+    expected: u64,
+    rows: u64
+)
+    crashes? Trap
+{
+    mutable bytes: |codec|::PsiBuffer;
+    mutable program: |codec|::PsiModule;
+    mutable state: |codec|::PsiExecState;
+    copy(product, @mutable bytes, 0);
+    expect(|psi_wire|::decode_psi_module(@mutable bytes, |codec|::PSI_MAX_BYTES, @mutable program));
+    expect(program.synchronization.rows == rows && program.synchronization.obligations == 0);
+    let result: |codec|::PsiExecResult = |psi_wire|::run_psi_module(@program, 1000, @mutable state);
+    expect(result.outcome == |codec|::PSI_OUTCOME_RETURNED && result.exit_code == expected);
+    machine copy(
+        src: @|emit|::ArtifactBuffer,
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    )
+        requires i <= |emit|::ARTIFACT_CAP
+        terminates by 2 * (|emit|::ARTIFACT_CAP - i) + 1
+    {
+        transition i < src.len && i < |emit|::ARTIFACT_CAP {
+            true -> step(src, dst, i),
+            _ -> done(dst, i)
+        }
+    }
+    machine step(
+        src: @|emit|::ArtifactBuffer,
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    )
+        requires i < |emit|::ARTIFACT_CAP
+        terminates by 2 * (|emit|::ARTIFACT_CAP - i)
+    {
+        dst.bytes[i] = src.bytes[i];
+        transition {
+            _ -> copy(src, dst, i + 1)
+        }
+    }
+    machine done(
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    ) {
+        dst.len = i;
+    }
+}
+
+machine request_byte()
+    satisfies RequestTests::run
+    crashes? Trap
+{
+    mutable product: |emit|::ArtifactBuffer;
+    expect(|emit|::emit_u8_const_psi(42, @mutable product));
+    check_product(@product, 42, 2);
+}
+
+machine request_unit()
+    satisfies RequestTests::run
+    crashes? Trap
+{
+    mutable product: |emit|::ArtifactBuffer;
+    expect(|emit|::emit_unit_psi(@mutable product));
+    check_product(@product, 0, 1);
+}
+
+machine refused_product()
+    satisfies RequestTests::run
+    crashes? Trap
+{
+    mutable product: |emit|::ArtifactBuffer;
+    expect(|emit|::emit_u8_const_psi(42, @mutable product));
+    expect(product.len == 151);
+    expect(!|emit|::admitted(@product, true, 41));
+    expect(!|emit|::admitted(@product, false, 0));
+    // IntegerConstant followed by its suspension flag.
+    product.bytes[129] = 1;
+    expect(!|emit|::admitted(@product, true, 42));
+    product.bytes[129] = 0;
+    // Claim an extra instruction and then substitute a call for the constant.
+    product.bytes[77] = 2;
+    expect(!|emit|::admitted(@product, true, 42));
+    product.bytes[77] = 1;
+    product.bytes[111] = 33;
+    expect(!|emit|::admitted(@product, true, 42));
+    expect(|emit|::emit_unit_psi(@mutable product));
+    expect(product.len == 94);
+    product.len = 95;
+    expect(!|emit|::admitted(@product, false, 0));
+    product.len = 93;
+    expect(!|emit|::admitted(@product, false, 0));
+}

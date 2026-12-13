@@ -26,8 +26,8 @@ done
 
 The residual runner reads five files under `source/subsystems/interpreter`.
 It rejects missing or malformed input and reports the first affected
-groups. The test mode changes tokens in each of the 22 parsed wrapper
-declarations, exercises 18 additional guard and constant mutations and
+groups. The test mode changes tokens in each of the 24 parsed wrapper
+declarations, exercises 20 additional guard and constant mutations and
 rejects three malformed substitutions for an opaque branch.
 
 ## Scope
@@ -35,12 +35,12 @@ rejects three malformed substitutions for an opaque branch.
 | File | Checked fragment |
 | --- | --- |
 | `psi_wire.omg` | Ten launch, step, activation, build and argument wrappers, magic, format, vocabulary, support, error and trailing-byte checks |
-| `psi_host.omg` | Eight host, batch and provider wrappers, complete pending-request predicate and distinct success and refusal codes |
+| `psi_host.omg` | Ten host, stream, batch and provider wrappers, complete pending-request predicate and distinct success and refusal codes |
 | `psi_wire_eval.omg` | Three index-guarded host helpers, row header emission suffix, row header and scalar parsing, opcode disambiguation, validity, capacity and generic payload checks |
 | `psi_wire_exec.omg` | Public evaluator wrapper and private evaluator's layout and synchronization branch order |
 | `psi_wire_codec.omg` | Format, vocabulary, buffer and opcode constants, synchronization payload predicate, little-endian marker read with truncation checks |
 
-`coverage` proves that the multiset of those 22 dispatch names together
+`coverage` proves that the multiset of those 24 dispatch names together
 with the three core startup and execution names equals the dispatch
 inventory. For an accepted inventory and successful residual projection
 of the same files, `reviewed` gives a matching body check for every
@@ -51,7 +51,11 @@ The successful-path model assigns a gate to each matching wrapper.
 `PsiGuardSource`. For any modelled successful gate, every live opcode
 belongs to that table and is outside the synchronization range. The
 `provider` theorem also establishes that the requested index is live
-and plain under the corresponding `RawGuard` predicate.
+and plain under the corresponding `RawGuard` predicate. The raw
+single-operation wrapper additionally requires zero from the saved
+classifier on the selected tag and immediate. The residual check tests
+both operands. [The self-host rule](PsiSelfProjection.lean) connects
+that additional test to the serial model for arbitrary selections.
 
 `tag_exact` distinguishes a canonical destination-free synchronization
 row from a malformed header and from scalar square root on wire byte

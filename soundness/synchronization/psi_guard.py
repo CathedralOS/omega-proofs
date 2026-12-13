@@ -99,7 +99,8 @@ def bindings(src):
         "eval_simple_inner": [(EXEC, "eval_simple_op", 1), (LOOP, "resume_until", 1)],
         "run_host_steps": [(HOST, "psi_run_module_with_host", 1),
                            (HOST, "psi_resume_native_provider_with_host", 1),
-                           (HOST, "psi_resume_after_output", 1), (HOST, "run_host_steps", 2)],
+                           (HOST, "psi_resume_after_output", 1), (HOST, "psi_resume_after_line", 1),
+                           (HOST, "psi_resume_after_byte", 1), (HOST, "run_host_steps", 2)],
     }
     for target, uses in targets.items():
         calls = re.compile(rf"\b{target}\s*\(")
@@ -167,10 +168,10 @@ def predicates(src):
           _ -> scan(m, i - 1) }"""), "one-based scan")
     exact(PROGRESS, "ordinary_execution", """
         module.ok && live_layout(module) && |wire|::progress_entry_matches(module) &&
-        |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER""")
+        |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER && reviewed(module)""")
     exact(PROGRESS, "observations_bounded", """
         match { module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
-          !has_observation(module, module.op_count) -> true, _ -> analyze(module) }""")
+          !has_observation(module, module.op_count) -> true, _ -> analyze(module, state) }""")
     return f"""
 import PsiRawGuard
 open Omega.Synchronization
@@ -252,11 +253,11 @@ theorem sourceStartupGuarded (m : Module) (hasEntry admitted observes analyze fr
   · exact bounded_ordinary ok
   simp [ok] at ready
 #print axioms sourceStartupGuarded
-def sourceResume (m : Module) (build : Bool) (mode : Mode) :=
+def sourceResume (m : Module) (build : Bool) (mode : Mode) (obs analysis : Bool) :=
   let accepted := match mode with
     | .buildRequests => build && m.ok
     | _ => !build
-  accepted && sourceOrdinary m
+  accepted && sourceBounded m obs analysis
 def sourceFetch (m : Module) (slot pc : Nat) : Option Nat :=
   if 0 < slot ∧ slot ≤ m.blocks.toNat ∧ slot < {blocks} ∧ pc ≤ (m.block.count slot).toNat then
     let first := (m.block.first slot).toNat
@@ -264,11 +265,13 @@ def sourceFetch (m : Module) (slot pc : Nat) : Option Nat :=
     then some (first + pc) else none
   else none
 theorem sourceLoopPlain (m : Module) (build : Bool) (mode : Mode) (slot pc index : Nat)
-    (ran : sourceResume m build mode = true) (fetched : sourceFetch m slot pc = some index) :
+    (obs analysis : Bool) (ran : sourceResume m build mode obs analysis = true) (fetched : sourceFetch m slot pc = some index) :
     index < 4096 ∧ plain m index := by
   unfold sourceResume at ran
-  rw [ordinaryMatches] at ran
-  exact loop_plain (build := build) (mode := mode) (slot := slot) (pc := pc) ran fetched
+  rw [boundedMatches] at ran
+  have checked := (Bool.and_eq_true _ _).mp ran
+  exact loop_plain (build := build) (mode := mode) (slot := slot) (pc := pc)
+    ((Bool.and_eq_true _ _).mpr ⟨checked.1, bounded_ordinary checked.2⟩) fetched
 #print axioms sourceLoopPlain
 #print axioms sourceGuarded
 #print axioms ordinaryMatches
@@ -325,7 +328,7 @@ def sites(src):
           _ -> !program.build_invocation };
         transition {
           !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
-          !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+          !|progress|::observations_bounded(program, state) -> Start::UnprovedProgress,
           _ -> {
             let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
             transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {
@@ -380,7 +383,7 @@ def sites(src):
         let budget: u64 = match {
           mode in Mode::Host && additional < 18446744073709551615u64 -> additional + 1,
           mode in Mode::Host -> additional, _ -> st.work_budget };
-        transition accepted && |progress|::ordinary_execution(m) {
+        transition accepted && |progress|::observations_bounded(m, st) {
           true -> resume_operations(m, st, mode, budget),
           _ -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, 0) }""")
     site(LOOP, "resume_operations", """
@@ -442,6 +445,7 @@ def sites(src):
         _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET) }""")
     site(EXEC, "eval_simple_op", """
         transition { oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        |sync_report|::saved_tag(m.op_tag[oidx], m.op_imm[oidx]) != 0 -> false,
         _ -> eval_simple_inner(m, st, f, oidx) }""")
     site(EXEC, "eval_simple_inner", """
         let tag: u8 = m.op_tag[oidx]; let rty: u16 = m.op_res_ty[oidx]; let dst: u64 = m.op_dst[oidx];
@@ -509,6 +513,21 @@ def sites(src):
         transition status == CHK_HOST_OK {
         true -> run_host_steps(module, previous.entry_ram_slot, answered_calls, remaining_steps, state, memory, environment),
         _ -> """ + resume_fault + "status" + tail)
+    site(HOST, "psi_resume_after_byte", """
+        transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        input_pending(environment) && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget && tag <= 2 &&
+        (tag == 1 || value == 0) && |progress|::ordinary_execution(module) {
+        true -> $, _ -> """ + resume_fault + "CHK_HOST_DENIED" + tail)
+    site(HOST, "psi_resume_after_line", """
+        let slot: u64 = environment.pending_line_result; let capacity: u64 = environment.line_capacity;
+        let valid: bool = match tag { 1 -> count > 0 && count <= capacity, 2 -> count < capacity,
+        3 -> count == capacity, 4 -> count < capacity, _ -> false };
+        transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        line_pending(environment) && valid && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget &&
+        slot <= |pw_cod|::PSI_MAX_MEM - 16 && |progress|::ordinary_execution(module) {
+        true -> $, _ -> """ + resume_fault + "CHK_HOST_DENIED" + tail)
     site(HOST, "psi_resume_after_output", """
         transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
         output_pending(environment) && previous.steps_used == state.steps &&
@@ -577,7 +596,7 @@ def decoder(src):
 # Module construction, inspection and frame storage operations without
 # guest dispatch. An added, duplicated or moved public API needs a review.
 NON_DISPATCH = {
-    WIRE: """encode_psi_module decode_psi_module encode_psi_with_summary load_psi_interface_summary
+    WIRE: """publication_error prepare_execution encode_psi_module decode_psi_module encode_psi_with_summary load_psi_interface_summary
              append_checked_ir_to_psi psi_env_supports_module reset_psi_module""",
     CODEC: """reset_psi_module progress_entry_matches find_machine_slot find_block_slot measure_frame
               is_boundary_stub_m type_byte_size_m lookup_big_place_size psi_env_supports_module""",
@@ -585,6 +604,7 @@ NON_DISPATCH = {
     EXEC: "decode_blk_row",
     PROGRESS: "live_layout ordinary_execution observations_bounded",
     SYNC: "vocabulary closed supported admission_request",
+    "execution_layouts": "declaration_sizes boundary_stub place_size resolve",
     "psi_wire_parity_test": "reset_clean",
 }
 
@@ -623,8 +643,8 @@ def exercise(lean, env, out, compiler, check_theorems):
                             ("ordinaryMatches", "boundedMatches", "sourceGuarded",
                              "sourceStartupGuarded", "sourceLoopPlain")})
     for file, guard in (
-        (STARTUP, "!|progress|::observations_bounded(program)"),
-        (LOOP, "accepted && |progress|::ordinary_execution(m)"),
+        (STARTUP, "!|progress|::observations_bounded(program, state)"),
+        (LOOP, "accepted && |progress|::observations_bounded(m, st)"),
         (LOOP, "bslot <= m.blk_count"),
         (LOOP, "pc <= m.blk_op_count[bslot]"),
         (LOOP, "pc < ocnt"),
@@ -637,6 +657,7 @@ def exercise(lean, env, out, compiler, check_theorems):
         (WIRE, "voc.val != |sync_wire|::vocabulary(out)"),
         (PROGRESS, "count - 1 <= live - first"),
         (PROGRESS, "&& live_layout(module)"),
+        (PROGRESS, "&& reviewed(module)"),
         (PROGRESS, "|| !ordinary_execution(module)"),
         (SYNC, "scan(m, m.op_count)"),
         (SYNC, "|wire|::is_sync_op(m.op_tag[i])"),

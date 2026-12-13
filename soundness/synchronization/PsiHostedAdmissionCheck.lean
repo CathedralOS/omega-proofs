@@ -1,0 +1,249 @@
+import PsiHostedAdmission
+
+open Omega.Synchronization.Compiler.Hosted
+
+-- Accept only the exact signature, one match, numeric literal pairs,
+-- two result expressions and the mandatory catch-all. This reader is
+-- deliberately narrower than Rust's pattern language.
+private def byte (s : String) : Option Nat := do
+  let n ← s.toNat?
+  guard (n < 256 && toString n == s)
+  return n
+
+private def arm (line : String) : Option ((Nat × Nat) × Bool) := do
+  let [key, result] := line.splitOn ") => " | none
+  let [tag, fact] := key.splitOn ", " | none
+  guard (tag.startsWith "        (")
+  let dormant ← match result with
+    | "true," => some false
+    | "!live," => some true
+    | _ => none
+  return ((← byte (tag.drop 9).toString, ← byte fact), dormant)
+
+private def parse (source : String) : Option Policy := do
+  let [_, _] := source.splitOn r#"        let catalog = if computed {
+            module
+                .execution
+                .callables
+                .descriptors
+                .iter()
+                .map(|d| d.machine.get())
+                .collect()
+        } else {
+            Vec::new()
+        };
+"# | none
+  let [_, _] := source.splitOn r#"            if !expanded && self.bodies[slot].rows.contains(&(111, 10)) {
+                pending.extend(self.catalog.iter().filter_map(|id| lookup(*id)));
+                expanded = true;
+            }
+"# | none
+  let [_, _] := source.splitOn r#"        let mut present = false;
+        let mut required = false;
+        for (slot, body) in self.bodies.iter().enumerate() {
+            if body.rows.contains(&(111, 10)) {
+                present = true;
+                required |= live[slot];
+            }
+"# | none
+  let [_, _] := source.splitOn r#"        if present == self.catalog.is_empty()
+            || !self
+                .catalog
+                .iter()
+                .all(|id| lookup(*id).is_some_and(|target| !required || live[target]))
+        {
+            return Err(invalid);
+        }
+"# | none
+  let [_, _] := source.splitOn r#"fn resolution(exit: bool, fact: u8, target: u64) -> bool {
+    match (exit, fact) {
+        (false, 2) | (true, 3) => target != 0,
+        (false, 4 | 6 | 8 | 253) | (true, 5) => target == 0,
+        _ => false,
+    }
+}
+
+"# | none
+  let [_, _] := source.splitOn r#"                if let Some(key) = row.boundary_slot() {
+                    let value = (fact, provider.map_or(0, |machine| machine.get()));
+                    if bindings.insert(key, value).is_some_and(|old| old != value) {
+                        complete = false;
+                    }
+                }
+"# | none
+  let [_, _] := source.splitOn r#"        let offers: std::collections::BTreeSet<_> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .map(|row| (row.boundary.get(), row.candidate.get()))
+            .collect();
+        let mut used = std::collections::BTreeSet::new();
+"# | none
+  let [_, _] := source.splitOn r#"                        let key = row.boundary_slot().expect("boundary row");
+                        let Some(&(fact, target)) = self.bindings.get(&key) else {
+                            complete = false;
+                            return;
+                        };
+                        used.insert(key);
+                        if !resolution(key.1, fact, target) {
+                            complete = false;
+                        }
+                        if target != 0 {
+                            if !offers.contains(&(key.0, target)) {
+                                complete = false;
+                            }
+                            body.calls.push(target);
+                        }
+"# | none
+  let [_, _] := source.splitOn r#"        let computed = expected.iter().any(|body| body.rows.contains(&(111, 10)));
+        let same_catalog = if computed {
+            self.catalog.iter().copied().eq(module
+                .execution
+                .callables
+                .descriptors
+                .iter()
+                .map(|d| d.machine.get()))
+        } else {
+            self.catalog.is_empty()
+        };
+        complete && same_catalog && used.len() == self.bindings.len() && self.bodies == expected
+    }
+
+"# | none
+  let [_, _] := source.splitOn r#"pub(super) struct Invocation<'host, 'artifact> {
+    instance: TerminalInstance<'host, 'artifact>,
+    report: String,
+}
+
+impl<'host, 'artifact> Invocation<'host, 'artifact> {
+    pub(super) fn prepare(
+        instance: TerminalInstance<'host, 'artifact>,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        cohort: Option<semantic_vocabulary::MachineId>,
+        adapters: &InstalledAdapters,
+    ) -> Result<Self, TerminalRuntimeError> {
+        let program = instance.program();
+        let closed = program
+            .closed_module()
+            .map_err(TerminalRuntimeError::Requirements)?;
+        if !std::ptr::eq(program.module(), closed.module())
+            || closed.semantic_bytes() != artifact.semantic_bytes()
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires the exact installed program",
+            ));
+        }
+        let projection = Projection::capture(&instance, cohort, adapters).ok_or(
+            TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission refused an incomplete installation",
+            ),
+        )?;
+        projection.check()?;
+        if !projection.matches(artifact.closed_module().module()) {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires matching calls and provider bindings",
+            ));
+        }
+        Ok(Self {
+            instance,
+            report: projection.report(),
+        })
+    }
+
+    pub(super) fn invoke(
+        &mut self,
+        work: &mut terminal_work::WorkMeter,
+    ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
+        self.instance.invoke(work)
+    }
+
+    pub(super) fn instance(&self) -> &TerminalInstance<'host, 'artifact> {
+        &self.instance
+    }
+
+    pub(super) fn finish(self) -> String {
+        self.report
+    }
+}
+"# | none
+  let [_, body] := source.splitOn "\nfn allowed(" | none
+  let [rules, _] := body.splitOn "\n        _ => false,\n    }\n}\n" | none
+  let "tag: u8, fact: u8, live: bool) -> bool {" :: "    match (tag, fact) {" :: lines :=
+    rules.splitOn "\n" | none
+  lines.mapM arm
+
+def main (args : List String) : IO Unit := do
+  let [path, caller] := args | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  let host ← IO.FS.readFile caller
+  let [_, _] := host.splitOn r#"pub(crate) fn execute_installed_mode(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+    mode: ObservationMode,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    // Public embedders may pass supplies admitted for a different request.
+    // Rebuild the expected selection from this host. Only the linked code
+    // observations come from the embedder, and admission rechecks them.
+    if host.admit_runtime_supplies(installation.native_code_layouts())? != installation {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "installed Psi supplies differ from the receiving host request",
+        ));
+    }
+    let cohort_entry = host.cohort_entry;
+    let scalar_admission = host
+        .request
+        .provisions
+        .and_then(|provisions| provisions.scalar_applications());
+    let program = host
+        .program()
+        .with_execution_context(Some(&installation), scalar_admission);
+    let request = host.into_request();
+    let callable_analysis = program.callable_analysis_for_installation(Some(&installation));
+    execute_installed_with_analysis_mode(
+        &program,
+        cohort_entry,
+        request,
+        installation,
+        &callable_analysis,
+        quantum,
+        mode,
+    )
+}
+"# | throw (IO.userError "Unexpected Rust invocation supplies")
+  let [_, _] := host.splitOn r#"    let mut invocation =
+        serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?;
+    let first_quantum = request.work_budget.min(quantum.get());
+    let mut remaining = request.work_budget - first_quantum;
+    let mut work = terminal_work::WorkMeter::with_budget(first_quantum);
+    if matches!(mode, ObservationMode::Branches) {
+        work.profile_branches(
+            request.artifact.view().identity(),
+            request.artifact.semantic_module(),
+        );
+    }
+    let mut work_suspensions = 0u64;
+    let mut component_suspensions = 0u64;
+    let status = loop {
+        let status = invocation
+            .invoke(&mut work)
+            .map_err(TerminalRuntimeError::Execution)?;
+        if !matches!(status, TerminalExecutionStatus::SponsorExhausted(_)) || remaining == 0 {
+            break status;
+        }
+        work_suspensions += 1;
+        component_suspensions +=
+            u64::from(invocation.instance().active_component_invocation_count() != 0);
+        let additional = remaining.min(quantum.get());
+        remaining -= additional;
+        work.replenish(additional).map_err(|_| {
+            TerminalRuntimeError::InvalidProvision("sponsor work replenishment overflows")
+        })?;
+    };
+"# | throw (IO.userError "Unexpected Rust invocation loop")
+  unless (host.splitOn ".invoke(").length == 2 &&
+      (host.splitOn "serial::Invocation::prepare(").length == 2 do
+    throw (IO.userError "Unexpected Rust invocation site")
+  let source ← IO.FS.readFile path
+  let some rules := parse source | throw (IO.userError "Unexpected Rust decision syntax")
+  unless review rules do throw (IO.userError "Unreviewed Rust admission table")
+  IO.println "Reviewed Rust serial admission, ownership and invocation loop."

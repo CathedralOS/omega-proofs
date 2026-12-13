@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 import verify
-from . import psi, psi_coop, psi_guard, psi_native, psi_nested, psi_parallel, psi_portable, psi_production
+from . import psi, psi_compiler, psi_coop, psi_guard, psi_native, psi_nested, psi_parallel, psi_portable, psi_production
 from .projection import RUST, COMPACT, HELD, CONTINUATION, ACTIVATION, STORAGE, LOCATION, TRANSFER, ANALYZER, CHECK, SEAL, EXTRACT, WIRE, FOUNDATION, PROGRESS, PSI, CODEC, OUTPUT, WASM, DRIVER, EVIDENCE, ENCODER, project
 
 
@@ -63,6 +63,7 @@ def negatives(compiler, lean, out, env):
         (CHECK, "forward_target(block, operation.arg0,", "forward_target(block, operation.arg1,", "projectedForward"),
         (CHECK, "op == |psi|::OP_TASK_START", "op == |psi|::OP_TASK_CONTROL", "projectedReentry"),
         (CHECK, "op == |psi|::OP_ACT_OP", "op == |psi|::OP_PARK", "projectedReentry"),
+        (CHECK, "row.owner as u64 == callee", "row.owner as u64 != callee", "projectedUnit"),
         (CHECK, "calls || (live && call)", "calls && (live && call)", "projectedCall"),
         (CHECK, "!found.calls && has_forward_control_flow", "found.calls && has_forward_control_flow", "projectedLeaf"),
         (CONTINUATION, "(machine_id, block_id, first),", "(machine_id, block_id, 0),", "projectedSuffix"),
@@ -102,7 +103,7 @@ def negatives(compiler, lean, out, env):
         (EVIDENCE, "(row & 1) == 0", "(row & 1) != 0", "projectedRows"),
         (EVIDENCE, "graph.edge_adj[0] == 0", "graph.edge_adj[0] != 0", "projectedOrder"),
         (EVIDENCE, "closed_order(@prog.deadlock) &&", "closed_order(@prog.deadlock) ||", "projectedPublication"),
-        (EVIDENCE, "op <= |psi|::OP_LOCK_TRY", "op < |psi|::OP_LOCK_TRY", "projectedProtocol"),
+        (EVIDENCE, "&& op <= |psi|::OP_LOCK_TRY", "&& op < |psi|::OP_LOCK_TRY", "projectedProtocol"),
         (EVIDENCE, "op >= |psi|::OP_ATOMIC_LOAD", "op > |psi|::OP_ATOMIC_LOAD", "projectedProtocol"),
         (EVIDENCE, "local.owner == did", "local.owner != did", "projectedLocal"),
         (EVIDENCE, "local.owner == 0", "local.owner != 0", "projectedLocal"),
@@ -171,6 +172,7 @@ def check(lean, out, check_theorems, compiler=None):
     psi_native.check_baseline()
     psi_coop.check_boundary()
     psi_parallel.check_boundary()
+    psi_compiler.check_boundary()
     source = Path(__file__).resolve().parent
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "LEAN_PATH": str(out)}
@@ -228,10 +230,11 @@ def check(lean, out, check_theorems, compiler=None):
         **psi_native.MODULES,
         **psi_coop.MODULES,
         **psi_parallel.MODULES,
+        **psi_compiler.MODULES,
         **psi_guard.MODULES,
         "PsiGuardSource": {f"Psi.GuardSource.{k}": classical for k in (
             "check_exact", "mark_matches", "ordinary_matches", "start_guarded",
-            "dispatch_plain", "raw_denied",
+            "dispatch_plain", "raw_denied", "frames_live", "resume_bounded",
         )},
         "PsiGuardInventory": {f"Psi.GuardInventory.{k}": classical for k in (
             "accept_exact", "file_covered", "public_exact", "call_counts",
@@ -251,6 +254,7 @@ def check(lean, out, check_theorems, compiler=None):
             "Psi.V3.evidence_disjoint": ("propext", "Quot.sound"),
             "Psi.V3.raw_exclusion": classical,
         },
+        **psi_compiler.TARGETS,
         "Order": {"Order.strict_descent": classical, "Order.deadlock_free": classical},
         "Extraction": {"Extraction.coverage": classical, "Extraction.merged_edges": classical},
         "Interrupt": {
@@ -329,6 +333,8 @@ def check(lean, out, check_theorems, compiler=None):
             "Continuation.parents_exact": classical,
             "Continuation.all_whole": classical,
             "Continuation.calls_exact": expected,
+            "Continuation.checked_exact": ("propext",),
+            "Continuation.leaf_exception": classical,
             "Continuation.worker_not_leaf": expected,
             "Continuation.compiled": classical,
             "Continuation.skip_exact": classical,
@@ -358,6 +364,9 @@ def check(lean, out, check_theorems, compiler=None):
         })
     print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiScopesTest.lean"],
                      cwd=source, env=env).strip(), flush=True)
+    psi_compiler.exercise([lean, "-DwarningAsError=true", "--run", "PsiCompilerKernel.lean"],
+                          env, out, compiler)
+    psi_compiler.compatibility(lean, env, out, compiler)
     psi.exercise(lean, env, out)
     psi_production.exercise([lean, "-DwarningAsError=true", "--run", "PsiProductionKernel.lean"], env, out)
     psi_nested.exercise([lean, "-DwarningAsError=true", "--run", "PsiNestedKernel.lean"], env, out)
@@ -370,6 +379,9 @@ def check(lean, out, check_theorems, compiler=None):
                           "--test", compiler], cwd=source, env=env).strip(), flush=True)
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiGuardResidualCheck.lean",
                           "--test", compiler], cwd=source, env=env).strip(), flush=True)
+        print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCompilerTargetsCheck.lean",
+                          compiler], cwd=source, env=env).strip(), flush=True)
+        psi_compiler.target_controls(lean, env, out, compiler)
         psi_guard.exercise(lean, env, out, compiler, check_theorems)
         generated = out / "ProjectedSynchronization.lean"
         generated.write_text(project(compiler), encoding="utf-8")
@@ -401,7 +413,7 @@ def check(lean, out, check_theorems, compiler=None):
             "targetMatches": (), "forwardMatches": (),
             "wholeMatches": (), "markMatches": (), "externalMatches": (), "asyncMatches": (),
             "parentMatches": (), "borrowMatches": (), "reentryMatches": (),
-            "callMatches": (), "leafMatches": (),
+            "unitMatches": ("propext",), "callMatches": ("propext",), "leafMatches": (),
             "suffixMatches": (), "skipMatches": (), "mergeMatches": (),
             "rustMatches": ("propext",),
             "compactMatches": expected,

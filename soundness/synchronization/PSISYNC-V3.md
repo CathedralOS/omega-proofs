@@ -111,9 +111,9 @@ called without startup, `no_raw_resume` excludes a certified image and
 `loop_plain` requires each fetched row to be live and ordinary for every
 supplied block and program counter.
 
-The [source projection](psi_guard.py) inventories 55 public interpreter
-machines with literal `PsiModule` signatures. It recognizes 25 dispatch
-APIs, including delegated wrappers, and classifies 30 construction, codec,
+The [source projection](psi_guard.py) inventories 63 public interpreter
+machines with literal `PsiModule` signatures. It recognizes 27 dispatch
+APIs, including delegated wrappers, and classifies 36 construction, codec,
 inspection and storage APIs. A new unclassified signature fails the check.
 It checks the private evaluator callers and decoder marker checks as well.
 
@@ -123,6 +123,7 @@ It checks the private evaluator callers and decoder marker checks as well.
 | Direct step, host loop and build step | The module is immutable for one guarded dispatch. A resumed block and instruction must be live. |
 | Direct evaluation, build calls, host argument and return access | Public indexed helpers check the live module. The internal fast path has restricted callers. |
 | Provider request, result, argument, resume and output continuation | Ordinary module checks precede guest continuation. Pending provider replies also need the matching live cursor. |
+| Byte and line input resumes | Check ordinary execution before writing a reply into guest memory or consuming a pending read. |
 | Batch and environment wrappers | Delegate to checked entry points. |
 | Rust inspection, saved run, embedding and backend inputs | Distinct artifact formats and custody checks. Ordinary authorization never returns a v3 completion. |
 | Earlier v1/v2 hosts and Rust unit-graph reader | Retain their separate guarantees. They cannot issue a v3 completion. |

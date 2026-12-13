@@ -124,6 +124,7 @@ private def directRoutes : List Route := [
        _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET) }"⟩,
   ⟨exec, "eval_simple_op", .leaf, .exactText
     "transition { oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        |sync_report|::saved_tag(m.op_tag[oidx], m.op_imm[oidx]) != 0 -> false,
        _ -> eval_simple_inner(m, st, f, oidx) }"⟩]
 
 
@@ -182,6 +183,21 @@ private def hostRoutes : List Route := [
      transition status == CHK_HOST_OK {
        true -> run_host_steps(module, previous.entry_ram_slot, answered_calls, remaining_steps,
          state, memory, environment), _ -> " ++ resumeFault "status")⟩,
+  ⟨host, "psi_resume_after_byte", .resume, .block
+    "transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        input_pending(environment) && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget && tag <= 2 &&
+        (tag == 1 || value == 0) && |progress|::ordinary_execution(module) { true ->"
+    (", _ -> " ++ resumeFault "CHK_HOST_DENIED")⟩,
+  ⟨host, "psi_resume_after_line", .resume, .block
+    "let slot: u64 = environment.pending_line_result; let capacity: u64 = environment.line_capacity;
+        let valid: bool = match tag { 1 -> count > 0 && count <= capacity, 2 -> count < capacity,
+        3 -> count == capacity, 4 -> count < capacity, _ -> false };
+        transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        line_pending(environment) && valid && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget &&
+        slot <= |pw_cod|::PSI_MAX_MEM - 16 && |progress|::ordinary_execution(module) { true ->"
+    (", _ -> " ++ resumeFault "CHK_HOST_DENIED")⟩,
   ⟨host, "psi_resume_after_output", .resume, .block
     "transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
        output_pending(environment) && previous.steps_used == state.steps &&
@@ -427,8 +443,8 @@ theorem reviewed {files : List Source} {report : Report}
 def delegated (program : GuardSource.Program) (m : Module)
     (aux build obs analysis : Bool) (i : Nat) : Gate → Bool
   | .launch => GuardSource.start program m aux obs analysis true
-  | .untilHost => GuardSource.resume program m build .host
-  | .buildStep => GuardSource.resume program m build .buildRequests
+  | .untilHost => GuardSource.resume program m build .host obs analysis
+  | .buildStep => GuardSource.resume program m build .buildRequests obs analysis
   | .resume => aux && GuardSource.evaluate program m
   | .provider | .indexed =>
     aux && decide (i > 0) && decide (i ≤ m.ops.toNat) && GuardSource.evaluate program m

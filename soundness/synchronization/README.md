@@ -1,5 +1,9 @@
 # Deadlock freedom for closed workers
 
+[PSISYNC v6](PSISYNC-V6.md) compiles a restricted Omega source profile
+through verified admission. It records [coverage and remaining trust](PSISYNC-V6.json)
+and checks the self-host target gates against the compiler sources.
+
 [PSISYNC v4.2 and v5](PSISYNC-PARALLEL.md) run dedicated worker threads
 on Linux x86-64 and AArch64 LSE under explicit memory and host contracts.
 The extensions include [scoped locks and repetition](PSI_SCOPES.md)
@@ -205,6 +209,14 @@ It does not verify how all argument paths or worker effects are computed.
 
 For the self-hosted local leaf rule, `Continuation.worker_not_leaf` rules
 out a live task or activation boundary anywhere in the scanned list.
+`Continuation.checked_exact` reduces the closed replay scan to that
+same rule with matched unit calls masked out. `Continuation.leaf_exception`
+proves that a live reentrant instruction omitted in an accepted leaf
+must be a direct call with matching arity and a single owned, live
+return of unit. The source check requires closed mode, checked progress
+and a body match before allowing this exception. The proof assumes the
+image represents the actual callee and the body match is faithful.
+
 `Continuation.Forward.bounded` bounds every execution prefix in the
 modeled graph by a decreasing rank. Each instruction consumes a position
 or jumps to a later block. The comparison checks call classification,
