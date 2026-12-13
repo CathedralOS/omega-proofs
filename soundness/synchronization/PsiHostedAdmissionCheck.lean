@@ -175,11 +175,11 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
 def main (args : List String) : IO Unit := do
   let [path, caller] := args | throw (IO.userError "Expected the Rust host decision and invocation sources")
   let host ← IO.FS.readFile caller
-  let [_, _] := host.splitOn r#"fn execute_installed_mode(
+  let [_, _] := host.splitOn r#"pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
-    stream_to_host_stdio: bool,
+    mode: ObservationMode,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     // Public embedders may pass supplies admitted for a different request.
     // Rebuild the expected selection from this host. Only the linked code
@@ -206,7 +206,7 @@ def main (args : List String) : IO Unit := do
         installation,
         &callable_analysis,
         quantum,
-        stream_to_host_stdio,
+        mode,
     )
 }
 "# | throw (IO.userError "Unexpected Rust invocation supplies")
@@ -215,6 +215,12 @@ def main (args : List String) : IO Unit := do
     let first_quantum = request.work_budget.min(quantum.get());
     let mut remaining = request.work_budget - first_quantum;
     let mut work = terminal_work::WorkMeter::with_budget(first_quantum);
+    if matches!(mode, ObservationMode::Branches) {
+        work.profile_branches(
+            request.artifact.view().identity(),
+            request.artifact.semantic_module(),
+        );
+    }
     let mut work_suspensions = 0u64;
     let mut component_suspensions = 0u64;
     let status = loop {

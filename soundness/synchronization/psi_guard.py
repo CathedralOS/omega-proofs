@@ -99,7 +99,8 @@ def bindings(src):
         "eval_simple_inner": [(EXEC, "eval_simple_op", 1), (LOOP, "resume_until", 1)],
         "run_host_steps": [(HOST, "psi_run_module_with_host", 1),
                            (HOST, "psi_resume_native_provider_with_host", 1),
-                           (HOST, "psi_resume_after_output", 1), (HOST, "run_host_steps", 2)],
+                           (HOST, "psi_resume_after_output", 1), (HOST, "psi_resume_after_line", 1),
+                           (HOST, "psi_resume_after_byte", 1), (HOST, "run_host_steps", 2)],
     }
     for target, uses in targets.items():
         calls = re.compile(rf"\b{target}\s*\(")
@@ -512,6 +513,21 @@ def sites(src):
         transition status == CHK_HOST_OK {
         true -> run_host_steps(module, previous.entry_ram_slot, answered_calls, remaining_steps, state, memory, environment),
         _ -> """ + resume_fault + "status" + tail)
+    site(HOST, "psi_resume_after_byte", """
+        transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        input_pending(environment) && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget && tag <= 2 &&
+        (tag == 1 || value == 0) && |progress|::ordinary_execution(module) {
+        true -> $, _ -> """ + resume_fault + "CHK_HOST_DENIED" + tail)
+    site(HOST, "psi_resume_after_line", """
+        let slot: u64 = environment.pending_line_result; let capacity: u64 = environment.line_capacity;
+        let valid: bool = match tag { 1 -> count > 0 && count <= capacity, 2 -> count < capacity,
+        3 -> count == capacity, 4 -> count < capacity, _ -> false };
+        transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
+        line_pending(environment) && valid && host_has_cap( environment, HOST_CAP_STDIN ) &&
+        previous.steps_used == state.steps && state.steps <= state.work_budget &&
+        slot <= |pw_cod|::PSI_MAX_MEM - 16 && |progress|::ordinary_execution(module) {
+        true -> $, _ -> """ + resume_fault + "CHK_HOST_DENIED" + tail)
     site(HOST, "psi_resume_after_output", """
         transition previous.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && previous.host_err == CHK_HOST_OK &&
         output_pending(environment) && previous.steps_used == state.steps &&
@@ -580,7 +596,7 @@ def decoder(src):
 # Module construction, inspection and frame storage operations without
 # guest dispatch. An added, duplicated or moved public API needs a review.
 NON_DISPATCH = {
-    WIRE: """encode_psi_module decode_psi_module encode_psi_with_summary load_psi_interface_summary
+    WIRE: """publication_error prepare_execution encode_psi_module decode_psi_module encode_psi_with_summary load_psi_interface_summary
              append_checked_ir_to_psi psi_env_supports_module reset_psi_module""",
     CODEC: """reset_psi_module progress_entry_matches find_machine_slot find_block_slot measure_frame
               is_boundary_stub_m type_byte_size_m lookup_big_place_size psi_env_supports_module""",
@@ -588,6 +604,7 @@ NON_DISPATCH = {
     EXEC: "decode_blk_row",
     PROGRESS: "live_layout ordinary_execution observations_bounded",
     SYNC: "vocabulary closed supported admission_request",
+    "execution_layouts": "declaration_sizes boundary_stub place_size resolve",
     "psi_wire_parity_test": "reset_clean",
 }
 

@@ -8,6 +8,10 @@ retained file, observed trace or developer-supplied certificate is needed.
 
 ## Execution boundary
 
+The branch profiler uses the same receiving-host and invocation checks as
+streaming and captured execution. It enables branch counting on the work
+meter only after preparing the checked invocation.
+
 The check runs inside the common hosted invocation loop. It covers streaming,
 retained and sliced execution, source and saved requests, case inputs and
 prepared test images. The receiver checks the existing entry and provider

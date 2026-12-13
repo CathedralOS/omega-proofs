@@ -32,11 +32,11 @@ of its location and role.
 The checker compares multisets, so file enumeration order is immaterial.
 It records the exact path and name of each top-level public machine whose
 signature contains the `PsiModule` token, including generic machines and
-result types. The current catalog has 25 dispatch entries and 30 inspection,
+result types. The current catalog has 27 dispatch entries and 36 inspection,
 construction, storage or test entries. Moving a declaration, adding one
 or declaring an entry twice changes the inventory.
 
-The two package-private definitions have seven approved call occurrences.
+The two package-private definitions have nine approved call occurrences.
 
 | Target | Enclosing top-level machine | Count |
 | --- | --- | ---: |
@@ -45,6 +45,8 @@ The two package-private definitions have seven approved call occurrences.
 | `run_host_steps` | `psi_run_module_with_host` | 1 |
 | `run_host_steps` | `psi_resume_native_provider_with_host` | 1 |
 | `run_host_steps` | `psi_resume_after_output` | 1 |
+| `run_host_steps` | `psi_resume_after_byte` | 1 |
+| `run_host_steps` | `psi_resume_after_line` | 1 |
 | `run_host_steps` | `run_host_steps` | 2 |
 
 Every use of either identifier must match an approved token pattern, even

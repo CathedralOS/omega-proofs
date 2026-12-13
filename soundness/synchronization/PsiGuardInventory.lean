@@ -28,10 +28,11 @@ def dispatch : List Key :=
   names exec ["eval_simple_op"] ++
   names host ["complete_native_provider_result", "pending_native_provider_signature",
     "read_native_provider_argument", "retain_native_provider_argument", "psi_run_module_with_host",
-    "psi_resume_native_provider_with_host", "psi_resume_after_output", "psi_host_run_batch_inputs"]
+    "psi_resume_native_provider_with_host", "psi_resume_after_output",
+    "psi_resume_after_line", "psi_resume_after_byte", "psi_host_run_batch_inputs"]
 
 def other : List Key :=
-  names wire ["encode_psi_module", "decode_psi_module", "encode_psi_with_summary",
+  names wire ["publication_error", "prepare_execution", "encode_psi_module", "decode_psi_module", "encode_psi_with_summary",
     "load_psi_interface_summary", "append_checked_ir_to_psi", "psi_env_supports_module",
     "reset_psi_module"] ++
   names codec ["reset_psi_module", "progress_entry_matches", "find_machine_slot",
@@ -42,6 +43,7 @@ def other : List Key :=
   names exec ["decode_blk_row"] ++
   names progress ["live_layout", "ordinary_execution", "observations_bounded"] ++
   names syncWire ["vocabulary", "closed", "supported", "admission_request"] ++
+  names "execution_layouts.omg" ["declaration_sizes", "boundary_stub", "place_size", "resolve"] ++
   names "psi_wire_parity_test.omg" ["reset_clean"]
 
 def leaf : Key := (exec, "eval_simple_inner")
@@ -55,6 +57,8 @@ def direct : List Edge := [
   ((host, "psi_run_module_with_host"), hostLoop),
   ((host, "psi_resume_native_provider_with_host"), hostLoop),
   ((host, "psi_resume_after_output"), hostLoop),
+  ((host, "psi_resume_after_line"), hostLoop),
+  ((host, "psi_resume_after_byte"), hostLoop),
   (hostLoop, hostLoop), (hostLoop, hostLoop)]
 
 structure Report where
@@ -183,7 +187,8 @@ private def forms (caller : Key) : List String :=
     ["true -> run_host_steps(m, ram_slot, 0, cfg.budget, st, mem, env)"]
   else if caller == (host, "psi_resume_native_provider_with_host") then
     ["true -> run_host_steps(module, previous.entry_ram_slot, answered_calls, remaining_steps, state, memory, environment)"]
-  else if caller == (host, "psi_resume_after_output") then
+  else if caller == (host, "psi_resume_after_output") || caller == (host, "psi_resume_after_line") ||
+      caller == (host, "psi_resume_after_byte") then
     ["; run_host_steps(module, previous.entry_ram_slot, previous.host_calls, remaining, state, memory, environment)"]
   else if caller == hostLoop then
     ["_ -> run_host_steps(m, ram_slot, host_calls, remaining_steps - 1, st, mem, env)",
