@@ -209,6 +209,14 @@ It does not verify how all argument paths or worker effects are computed.
 
 For the self-hosted local leaf rule, `Continuation.worker_not_leaf` rules
 out a live task or activation boundary anywhere in the scanned list.
+`Continuation.checked_exact` reduces the closed replay scan to that
+same rule with matched unit calls masked out. `Continuation.leaf_exception`
+proves that a live reentrant instruction omitted in an accepted leaf
+must be a direct call with matching arity and a single owned, live
+return of unit. The source check requires closed mode, checked progress
+and a body match before allowing this exception. The proof assumes the
+image represents the actual callee and the body match is faithful.
+
 `Continuation.Forward.bounded` bounds every execution prefix in the
 modeled graph by a decreasing rank. Each instruction consumes a position
 or jumps to a later block. The comparison checks call classification,

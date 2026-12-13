@@ -313,6 +313,7 @@ private def constants (root : System.FilePath) : IO Unit := do
       unless Omega.Synchronization.Psi.GuardInventory.tokenize s!"public const {name}: {ty} = {value};" == some actual do
         throw (IO.userError s!"Unreviewed service constant {name}")
   check "compiler/psi/psi.omg" [("OP_CALL","u8","13"),("OP_IO_CALL","u8","38"),
+    ("OP_RETURN","u8","6"), ("TY_UNIT","u16","1"),
     ("OP_PROCESS_EXIT","u8","58"),("INST_ERASED","u8","1"),("OP_UNREACHABLE","u8","47"),
     ("MAX_BLOCKS","u64","512"), ("MAX_INSTS","u64","1024"), ("MAX_VALS","u64","1024"), ("TY_SLICE","u16","10"),
     ("IO_CONSOLE_WRITE","u64","6"), ("IO_ERROR_WRITE_LINE","u64","21"),

@@ -79,6 +79,82 @@ theorem worker_not_leaf (code : List (Bool × Nat)) (retained forward : Bool) (o
 #print axioms calls_exact
 #print axioms worker_not_leaf
 
+-- A closed replay may elide a direct call from the reentry scan only
+-- when the matching image contains exactly one live unit return.
+structure Header where
+  first : Nat
+  count : Nat
+  blocks : Nat
+  result : Nat
+  params : Nat
+
+structure ProgressRow where
+  owner : Nat
+  op : Nat
+  arg : Nat
+  flags : Nat
+
+structure Image where
+  count : Nat
+  headers : Nat → Header
+  insts : Nat → ProgressRow
+
+structure Call where
+  live : Bool
+  op : Nat
+  result : Nat
+  callee : Nat
+  argc : Nat
+
+def unitReturn (image : Image) (x : Call) : Bool :=
+  let h := image.headers x.callee
+  let r := image.insts h.first
+  x.op == 13 && x.result == 1 && decide (0 < x.callee) && decide (x.callee < 4096) &&
+    h.count == 1 && h.blocks == 1 && h.result == 1 && h.params == x.argc &&
+    decide (0 < h.first) && decide (h.first ≤ image.count) && decide (h.first < 2048) &&
+    r.owner == x.callee && r.op == 6 && r.arg == 0 && (r.flags &&& 1) == 0
+
+def checkedStep (image : Image) (matched calls : Bool) (x : Call) : Bool :=
+  calls || (x.live && (reenters x.op && !(matched && unitReturn image x)))
+
+def checkedScan (image : Image) (matched : Bool) (code : List Call) (initial : Bool) : Bool :=
+  code.foldl (checkedStep image matched) initial
+
+theorem checked_exact (image : Image) (matched : Bool) (code : List Call) (initial : Bool) :
+    checkedScan image matched code initial =
+      scanCalls (code.map fun x => (x.live && !(matched && unitReturn image x), x.op)) initial := by
+  induction code generalizing initial with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.map_cons]
+    change checkedScan _ _ xs (checkedStep _ _ _ _) = scanCalls _ (observe _ _ _)
+    rw [ih]
+    unfold checkedStep observe
+    cases x.live <;> cases reenters x.op <;> cases (matched && unitReturn image x) <;> rfl
+
+theorem leaf_exception {image : Image} {matched retained forward : Bool} {code : List Call}
+    (ok : leaf retained (checkedScan image matched code false) forward = true)
+    {x : Call} (mem : x ∈ code) (live : x.live = true) (enters : reenters x.op = true) :
+    let h := image.headers x.callee
+    let r := image.insts h.first
+    matched = true ∧ x.op = 13 ∧ x.result = 1 ∧ 0 < x.callee ∧ x.callee < 4096 ∧
+    h.count = 1 ∧ h.blocks = 1 ∧ h.result = 1 ∧ h.params = x.argc ∧
+    0 < h.first ∧ h.first ≤ image.count ∧ h.first < 2048 ∧ r.owner = x.callee ∧
+    r.op = 6 ∧ r.arg = 0 ∧ (r.flags &&& 1) = 0 := by
+  have exactRow : (matched && unitReturn image x) = true := by
+    apply Classical.byContradiction
+    intro missing
+    rw [checked_exact] at ok
+    have seen := (calls_exact
+      (code.map fun y => (y.live && !(matched && unitReturn image y), y.op)) false).mpr
+      (.inr ⟨x.op, List.mem_map.mpr ⟨x, mem, by rw [live, Bool.eq_false_iff.mpr missing]; rfl⟩, enters⟩)
+    rw [seen] at ok
+    simp [leaf] at ok
+  simpa [unitReturn, and_assoc] using exactRow
+
+#print axioms checked_exact
+#print axioms leaf_exception
+
 -- Allocation-level facts are guarantees. A choice describes all homes
 -- still possible on this path. An external input has no local ID.
 namespace Homes

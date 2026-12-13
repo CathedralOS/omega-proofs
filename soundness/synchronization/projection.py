@@ -796,12 +796,41 @@ def continuation_predicates(compiler: Path) -> str:
         raise ValueError("Unsupported structural edge transfer")
     observed = body(compiler / CHECK, "machine observations", "")
     close = body(compiler / CHECK, "machine close_progress", "")
-    call = re.findall(
-        r"letcall:bool=may_reenter\(op\);letnext:u64=matchlive&&reads\{true->remaining,_->first\};"
-        r"observations\(ir,remaining-1,next,calls(\|\||&&)\(live(&&|\|\|)call\)\)", observed)
+    # Main's closed replay treats a matched, one-row unit return as
+    # transparent. Check the complete exception before using the masked scan.
+    unit = body(compiler / CHECK, "machine calls_unit_return", "")
+    owner = re.findall(r"row.ownerasu64(==|!=)callee", unit)
+    if len(owner) != 1 or unit != (
+        "image:@|pops|::ProgressImage,call:|psi|::Inst)->bool{letcallee:u64=call.arg0;"
+        "transitioncall.op==|psi|::OP_CALL&&call.type_id==|psi|::TY_UNIT&&callee>0&&callee<|arena|::MAX_DECLS{"
+        "true->{letheader:|pops|::ProgressHeader=image.headers[callee];letstart:u64=header.firstasu64;"
+        "transitionheader.count==1&&header.blocks==1&&header.result==|psi|::TY_UNIT&&header.paramsasu64==call.imm"
+        "&&start>0&&start<=image.count&&start<2048{true->{letrow:|pops|::ProgressInst=image.insts[start];"
+        f"row.ownerasu64{owner[0]}callee&&row.op==|psi|::OP_RETURN&&row.a==0&&(row.flags&|psi|::INST_ERASED)==0}},"
+        "_->false}},_->false}"
+    ):
+        raise ValueError("Unsupported closed unit return")
+    call = re.findall(r"calls(\|\||&&)\(live(&&|\|\|)call\)", observed)
+    if len(call) != 1 or observed != (
+        "image:@|pops|::ProgressImage,matched:bool,ir:@|psi|::TerminalMachine,remaining:u64,first:u64,"
+        "calls:bool)->Observationsrequiresremaining<|psi|::MAX_INSTSterminatesbyremaining{"
+        "transitionremaining>0{true->{letop:u8=ir.insts[remaining].op;"
+        "letlive:bool=(ir.inst_flags[remaining]&|psi|::INST_ERASED)==0;"
+        "letreads:bool=|progress|::reads_atomic(op);"
+        "letcall:bool=may_reenter(op)&&!(matched&&calls_unit_return(image,ir.insts[remaining]));"
+        "letnext:u64=matchlive&&reads{true->remaining,_->first};"
+        f"observations(image,matched,ir,remaining-1,next,calls{call[0][0]}(live{call[0][1]}call))}},"
+        "_->Observations{first_read:first,calls:calls}}"
+    ) or close.count(
+        "letreplay:bool=mode!=CHECK_RETAIN&&prog.private_progress_checked;"
+        "letmatches:bool=replay&&|evidence|::matches_body(prog,ir);"
+        "letfound:Observations=observations(@prog.private_image,matches&&mode==CHECK_CLOSED,"
+        "ir,ir.inst_count,0,false);"
+    ) != 1:
+        raise ValueError("Unsupported closed observation scan")
     leaf = re.findall(
         r"mode(!=|==)CHECK_RETAIN&&(!?)found.calls&&has_forward_control_flow\(ir,1\)->true,", close)
-    if prior is None or borrow is None or len(call) != 1 or len(leaf) != 1:
+    if prior is None or borrow is None or len(leaf) != 1:
         raise ValueError("Unsupported alias or leaf rule")
     source = (compiler / PSI).read_text(encoding="utf-8")
     bound = re.fullmatch(
@@ -876,18 +905,27 @@ theorem forwardMatches : projectedForward = Continuation.Forward.check := by rfl
 #print axioms targetMatches
 #print axioms forwardMatches
 def projectedReentry (op : Nat) : Bool := {" || ".join(tests)}
-def projectedCall (calls live : Bool) (op : Nat) :=
-  calls {call[0][0]} (live {call[0][1]} projectedReentry op)
+def projectedUnit (image : Continuation.Image) (x : Continuation.Call) : Bool :=
+  let h := image.headers x.callee
+  let r := image.insts h.first
+  x.op == 13 && x.result == 1 && decide (0 < x.callee) && decide (x.callee < 4096) &&
+    h.count == 1 && h.blocks == 1 && h.result == 1 && h.params == x.argc &&
+    decide (0 < h.first) && decide (h.first ≤ image.count) && decide (h.first < 2048) &&
+    r.owner {owner[0]} x.callee && r.op == 6 && r.arg == 0 && (r.flags &&& 1) == 0
+def projectedCall (image : Continuation.Image) (matched calls : Bool) (x : Continuation.Call) :=
+  calls {call[0][0]} (x.live {call[0][1]} (projectedReentry x.op && !(matched && projectedUnit image x)))
 def projectedLeaf (retained calls forward : Bool) : Bool :=
   {neg[leaf[0][0]]}retained && {leaf[0][1]}calls && forward
 theorem parentMatches : projectedParent = Continuation.parentStep := by rfl
 theorem borrowMatches : projectedBorrow = Continuation.wholeBorrow := by rfl
 theorem reentryMatches : projectedReentry = Continuation.reenters := by rfl
-theorem callMatches : projectedCall = Continuation.observe := by rfl
+theorem unitMatches : projectedUnit = Continuation.unitReturn := by rfl
+theorem callMatches : projectedCall = Continuation.checkedStep := by rfl
 theorem leafMatches : projectedLeaf = Continuation.leaf := by rfl
 #print axioms parentMatches
 #print axioms borrowMatches
 #print axioms reentryMatches
+#print axioms unitMatches
 #print axioms callMatches
 #print axioms leafMatches
 def projectedSuffix (k : Continuation.Key) : Continuation.Key :=
