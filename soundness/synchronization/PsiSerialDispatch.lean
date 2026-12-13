@@ -9,7 +9,7 @@ open Compatibility
 abbrev Row := Nat × Nat
 
 inductive Effect where
-  | localStep | declaration | provider | descriptor | exit | unknown
+  | localStep | declaration | provider | descriptor | exit | timer | unknown
   deriving DecidableEq, Repr
 
 def decode : Row → Effect
@@ -19,6 +19,7 @@ def decode : Row → Effect
   | (38, 4) => .descriptor
   | (38, 5) => .exit
   | (38, 6) => .localStep
+  | (38, 8) => .timer
   | _ => .unknown
 
 def accepts (published : List Nat) (rows : List Row) : Bool :=
@@ -61,6 +62,7 @@ def targets (env : Environment) (effect : Effect) (s : State) : Prop :=
   match effect with
   | .localStep | .provider => s = .running ∨ s = .finished
   | .descriptor => env.descriptor s
+  | .timer => s = .running ∨ s = .outside ∨ s = .finished
   | .exit => s = .finished
   | .declaration => False
   | .unknown => True
@@ -82,6 +84,53 @@ theorem numeric_refines (env : Environment) (reply : NumericReply) :
   cases reply <;> simp [numericState, targets, decode]
 
 #print axioms numeric_refines
+
+-- A timer poll is either refused or descriptor-free and finite. The
+-- arithmetic guard corresponds to checked conversion and multiplication.
+def duration (count : Nat) (ms : Int) : Option Nat :=
+  if count ≠ 0 ∨ ms < 0 ∨ ms.toNat > UInt64.size - 1 then none
+  else if ms.toNat * 1000000 ≥ UInt64.size then none
+  else some (ms.toNat * 1000000)
+
+theorem duration_exact (count : Nat) (ms : Int) (ns : Nat) :
+    duration count ms = some ns ↔
+      count = 0 ∧ 0 ≤ ms ∧ ns = ms.toNat * 1000000 ∧ ns < UInt64.size := by
+  unfold duration
+  split
+  · simp [UInt64.size] at *; omega
+  · split <;> simp [UInt64.size] at * <;> omega
+
+inductive Clock where
+  | virtualTime
+  | live
+  | limited (remaining : Nat)
+
+-- Failure includes a busy clock, poison, malformed operands, a rejected
+-- status result or an unrepresentable virtual time. A live delay can
+-- finish or remain external. It cannot park on a descriptor.
+def timerState (count : Nat) (ms : Int) (ready : Bool) (clock : Clock) (done : Bool) : State :=
+  if !ready then .finished else
+  match duration count ms with
+  | none => .finished
+  | some ns =>
+    let sleep := if done then State.running else State.outside
+    match clock with
+    | .virtualTime => .running
+    | .live => sleep
+    | .limited budget => if ns ≤ budget then sleep else .finished
+
+theorem timer_refines (env : Environment) (count : Nat) (ms : Int)
+    (ready : Bool) (clock : Clock) (done : Bool) :
+    let s := timerState count ms ready clock done
+    targets env (decode (38, 8)) s ∧ s ≠ .internal ∧ s ≠ .reentered ∧
+      (s = .outside → ∃ ns, duration count ms = some ns ∧ clock ≠ .virtualTime ∧
+        ∀ limit, clock = .limited limit → ns ≤ limit) := by
+  cases clock <;> cases ready <;> cases done <;>
+    cases h : duration count ms <;> simp [timerState, h, targets, decode] <;>
+    split <;> simp_all
+
+#print axioms duration_exact
+#print axioms timer_refines
 
 inductive Step (env : Environment) (rs : List Row) : State → State → Prop where
   | execute {r s} : r ∈ rs → targets env (decode r) s → Step env rs .running s
@@ -108,6 +157,7 @@ theorem serial_safe {xs : List Nat} {rs : List Row} (ok : accepts xs rs = true)
       all_goals first
         | exact False.elim known
         | rcases env.contract _ result with rfl | rfl | rfl <;> simp
+        | rcases result with rfl | rfl | rfl <;> simp
         | rcases result with rfl | rfl <;> simp
         | subst s; simp
 

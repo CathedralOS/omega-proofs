@@ -40,6 +40,8 @@ cleanups and installed local provider calls contribute edges.
 | 38 | 3 | Completion routed to a local provider |
 | 38 | 4 | Bound descriptor adapter |
 | 38 | 5 | Process exit bound to the isolated domain |
+| 38 | 6 | Bound built-in arithmetic adapter |
+| 38 | 8 | Bound clock poll with descriptor-free, finite delays only |
 | 38 | 253 | Uninstalled import in a provably unreachable body only |
 
 Every other combination fails even in a dormant body. In particular, a

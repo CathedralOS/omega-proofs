@@ -31,7 +31,15 @@ the root used for the check. All bodies and global obligations are visited.
 4. The host can retain a diagnostic copy of the rows. A refusal may leave
    a published program on disk. Its presence is no evidence of admission.
 
-The workload extension adds one fact to the prior policy. Tag 38 with
+An installation can retain a host selection for another member of the
+same test cohort. A selection alone cannot serve a call. Fact 253
+requires no adapter, demand, clock, numeric, descriptor or completion
+binding. Only an absent selection or a host selection is eligible. The
+closed set must exclude every caller of that slot. `dormant` proves these
+conditions for the residual dispatch branch. Conflicting provenance
+(247–251) and bound but unreviewed adapters (252) always fail.
+
+Tag 38 with
 fact 6 requires a successfully bound built-in IEEE arithmetic adapter.
 The host records the slot only after signature checking and binding.
 An ambiguous slot fails. A name, a numeric-looking signature or a generic
@@ -39,6 +47,20 @@ foreign adapter cannot establish this fact. `numeric_refines` maps scalar
 and aggregate replies to continued local execution, and a trap or rejection
 to completion. The implementation contract excludes guest callbacks,
 internal waits and parked numeric operations.
+
+Tag 38 with fact 8 identifies a bound clock poll. The dispatcher checks
+the selected operation after ABI admission. It records the slot only
+after binding succeeds and rejects conflicting adapter identities.
+Other clock operations do not receive this fact. The poll rejects a
+nonzero descriptor count, a negative delay and any duration that cannot
+be represented as unsigned 64-bit nanoseconds. It uses a nonblocking
+attempt to obtain the clock. A busy or poisoned clock causes refusal.
+
+`duration_exact` proves the accepted operand range and conversion.
+`timer_refines` covers refusal, simulated time, host time and a finite
+host budget. Only a live clock can wait externally and a limited clock
+must have enough time remaining for the requested delay. A host may
+delay completion indefinitely. This check does not imply termination.
 
 The hosted profile rejects atomics, actual suspensions, component providers,
 indirect dispatch and unknown effects, including in dormant code. The
@@ -86,13 +108,48 @@ separately when relying on that result.
 | --- | --- |
 | Extraction and installation | The decoder, walker and binder supply the complete actual bodies, global obligations, implicit calls, selected entry and winning adapter identities. |
 | Rust admission and toolchain | The compiled gate implements the checked decision and retains exclusive ownership across all hosted resumes. The supplied executable corresponds to the reviewed sources. |
-| Interpreter and host | Concrete instructions, transfer and cleanup paths refine the projected steps. Numeric dispatch must return only the modeled outcomes. Bound descriptor I/O cannot wait for internal work or reenter the guest. Process exit stays in its isolated domain. |
+| Interpreter and host | Concrete instructions, transfer and cleanup paths refine the projected steps. Numeric dispatch must return only the modeled outcomes. A timer must run the reviewed poll handler with private clock state and no callbacks. Bound descriptor I/O cannot wait for internal work or reenter the guest. Process exit stays in its isolated domain. |
 
-The [review manifest](PSISYNC-HOST.sha256) flags changes to six Rust files
+The [review manifest](PSISYNC-HOST.sha256) flags changes to seven Rust files
 at the admission boundary. It is a review aid. It cannot verify the compiler
 binary or detect omitted effects upstream. The source-to-executable
 preservation proof and language-wide mandatory admission remain open.
 No project axioms were added.
+
+## Installation measurements
+
+The [per-source inventory](PSISYNC-HOST-workloads.tsv) separates
+publication, hosted admission and bare reload on Linux x86-64. The
+arithmetic census used Omega `b0dd6462c24`. The timer census used the
+code in `66129d21589`. After the interpreter changes the runner
+published 6,140 rows and 32 obligations. The other two application
+projections were unchanged. The compiler root remained unavailable after
+the bounded reporting run exhausted memory.
+
+| Corpus | Inputs | Initial direct | With arithmetic | With timers | Direct and saved with timers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Applications | 4 | 3 | 3 | 3 | 0 |
+| Programs | 387 | 185 | 259 | 270 | 42 |
+
+All 185 initial direct passes survived the arithmetic extension. Of
+the 259 then checked directly, 42 passed on reload and 217 lacked
+providers. The timer extension retained all 259 and added 11, including
+two algorithm visualizations, five rendering programs and four simulations.
+All 11 still lacked providers on reload. This brings direct admission to
+69.77% and paired admission to 10.85% of all program samples.
+
+Among the 117 remaining programs, 92 failed compilation, two failed
+inspection, nine could not prepare an invocation and 14 failed
+admission. The first admission refusals comprised six unclassified
+provider bindings, five indirect calls, one boundary with synchronous
+entries, one atomic store and one incomplete installation.
+Resolving the first refusal may expose another.
+
+The three directly checked applications were construction, ocreq and
+psi-sync-runner. None had the necessary providers on bare reload. The
+runner also passed an unrestricted invocation and independent byte
+and entry comparison. No application or program sample receives strict
+v6 source credit from these measurements.
 
 ## Reproduce
 
@@ -105,6 +162,12 @@ python3 -B verify_soundness.py --synchronization "$OMEGA"
 python3 -B verify_soundness.py --psi-corpus "$OMEGA" reports
 python3 -B verify_soundness.py --psi-installations "$OMEGA" reports installations
 ```
+
+The synchronization suite also compiles the self-host Psi producer and
+interpreter parity groups with ordinary test selection and requires every
+planned case to agree on Psi and native. The checks include the five tests
+that previously failed because a shared image retained host selections
+for an unrelated entry.
 
 The installation inventory verifies the source roster and report maps.
 It requires ordinary positive and negative controls, then runs each
@@ -121,6 +184,9 @@ The JSON summary counts each first rejection once, in order of publication,
 direct invocation and saved invocation. Separate percentages for direct,
 saved and paired checks all use the entire input roster as denominator.
 A missing provider on reload cannot obscure an earlier direct refusal.
+The `since_baseline` field in `installations.json` compares direct and
+saved results against the inventory by source path. Added and removed
+paths are separate from gains and losses on shared paths.
 A checked installation establishes neither application completion nor
 source-level admission. Missing providers, pre-installation failures,
 timeouts and absent reports never count as successful checks.

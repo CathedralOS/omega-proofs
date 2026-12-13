@@ -1,5 +1,6 @@
 """Build the checked source compiler and measure its actual acceptance."""
 from collections import Counter
+import csv
 import hashlib
 import json
 import os
@@ -32,12 +33,14 @@ TARGETS = {
                                                        "included", "exclusion", "graph_safe")),
                         ("propext", "Quot.sound")),
         "Compiler.Serial.numeric_refines": ("propext",),
+        "Compiler.Serial.duration_exact": psi.CLASSICAL,
+        "Compiler.Serial.timer_refines": ("propext", "Quot.sound"),
         "Compiler.Serial.automatic": psi.CLASSICAL,
         "Compiler.Serial.neutral_safe": psi.CLASSICAL,
     },
     "PsiHostedAdmission": {
         **{f"Compiler.Hosted.{name}": psi.CLASSICAL for name in (
-            "row_iff", "refines", "standalone_safe", "neutral_auto", "unknown_refused",
+            "row_iff", "refines", "standalone_safe", "neutral_auto", "unknown_refused", "dormant",
         )},
         "Compiler.Hosted.identity": ("propext", "Quot.sound"),
         "Compiler.Hosted.mismatch": ("propext", "Quot.sound"),
@@ -463,9 +466,10 @@ def installation_summary(rows):
         direct[launch] += 1
         saved[reload] += 1
         joint[launch, reload] += 1
-        if launch == "no-report":
-            if reload != "no-report" or publication.startswith(("obligation-", "no-projected")):
-                raise ValueError(f"Inconsistent publication outcome for {source}")
+        published = publication.startswith("obligation-") or publication == "no-projected-effects"
+        if published != (launch != "no-report") or published != (reload != "no-report"):
+            raise ValueError(f"Inconsistent publication outcome for {source}")
+        if not published:
             counts[f"publication/{publication}"] += 1
         elif launch != "checked":
             counts[f"direct/{launch}"] += 1
@@ -485,6 +489,24 @@ def installation_summary(rows):
         "saved": dict(saved.most_common()),
         "first_rejections": dict(counts.most_common()),
     }
+
+
+def installation_changes(before, after):
+    """Compare the same sources, independent of ordering and changes to the corpus."""
+    def index(rows):
+        installation_summary(rows)
+        return {source: (direct, saved) for source, _, direct, saved in rows}
+
+    previous, current = index(before), index(after)
+    shared = sorted(previous.keys() & current.keys())
+    changes = {"added": sorted(current.keys() - previous.keys()),
+               "removed": sorted(previous.keys() - current.keys())}
+    for i, name in enumerate(("direct", "saved")):
+        changes[name] = {
+            "gained": [s for s in shared if previous[s][i] != "checked" == current[s][i]],
+            "lost": [s for s in shared if previous[s][i] == "checked" != current[s][i]],
+        }
+    return changes
 
 
 def check_installations(lean, check_theorems, args):
@@ -529,6 +551,12 @@ def check_installations(lean, check_theorems, args):
                     measured.append(result)
             results[corpus] = installation_summary(measured)
             print(f"{corpus} direct and saved results: {results[corpus]}", flush=True)
+            with (SOURCE / "PSISYNC-HOST-workloads.tsv").open() as ledger:
+                prefix = root.relative_to(omega).as_posix() + "/"
+                prior = [(row["source"], row["first_publication"], row["direct"], row["saved"])
+                         for row in csv.DictReader(ledger, delimiter="\t")
+                         if row["source"].startswith(prefix)]
+            results[corpus]["since_baseline"] = installation_changes(prior, measured)
         (directory / "installations.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
@@ -597,6 +625,19 @@ def compatibility(lean, env, out, omega):
                 "publication/compile-error": 1, "direct/refused-71-255": 1,
                 "saved/missing-provider": 1}):
         raise RuntimeError(f"Unexpected installation attribution: {measured}")
+    delta = installation_changes([
+        ("old", "compile-error", "no-report", "no-report"),
+        ("a", "obligation-38", "checked", "missing-provider"),
+        ("b", "obligation-38", "unavailable", "checked"),
+    ], [
+        ("b", "no-projected-effects", "checked", "checked"),
+        ("a", "compile-error", "no-report", "no-report"),
+        ("new", "no-projected-effects", "checked", "checked"),
+    ])
+    if delta != {"added": ["new"], "removed": ["old"],
+                 "direct": {"gained": ["b"], "lost": ["a"]},
+                 "saved": {"gained": [], "lost": []}}:
+        raise RuntimeError(f"Unexpected installation changes: {delta}")
     dispatch_controls(entry, env, out)
     if omega is None:
         return
@@ -619,7 +660,40 @@ def compatibility(lean, env, out, omega):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
         runner_projection(Path(binary).resolve(), entry, env, out, omega)
         numeric_projection(Path(binary).resolve(), entry, env, out, omega)
+        timer_projection(Path(binary).resolve(), entry, env, out, omega)
         native_launch(Path(binary).resolve(), out, omega)
+        self_host_comparisons(Path(binary).resolve(), out, omega)
+
+
+def comparison_results(output, required):
+    """Every planned case must finish through both ordinary engines."""
+    key = r"`([^`]+)` in group `([^`]+)` \(target `linux_x86_64`\): "
+    planned = re.findall("^test plan for " + key, output, re.MULTILINE)
+    passed = re.findall("^test " + key + r"passed on Psi interpreter, native; native/Psi comparison agrees$",
+                        output, re.MULTILINE)
+    if (not required.issubset(name for name, _ in planned) or not planned or
+            len(set(planned)) != len(planned) or Counter(planned) != Counter(passed)):
+        raise RuntimeError(f"Incomplete self-host comparison: {planned!r}, {passed!r}")
+    return len(passed)
+
+
+def self_host_comparisons(binary, out, omega):
+    """Use the real test cohorts. Each selection has to pass its own entry check."""
+    for directory, selection, required in (
+        ("compiler/psi", [], {"sync-executable::compatibility_rows",
+                              "sync-executable::target_separation",
+                              "sync-executable::local_boolean_proposal"}),
+        ("interpreter", ["--group", "PsiParityTests::run"], {
+            "check_atomic_bound_overflow", "check_replay_argument_identity",
+            "check_wire_atomic_event", "check_wire_requires_closed_verdict",
+            "native_provider_borrow_geometry", "process_exit_preserves_prior_output",
+            "saved_sync_effects"})):
+        build = Path("source/subsystems") / directory / "build.omg"
+        stage = out / f"compare-{build.parent.name}"
+        output = verify.run([binary, "build", "--compare-tests", "--target", "linux_x86_64",
+                             "--build-dir", stage, *selection, build], cwd=omega)
+        count = comparison_results(output, required)
+        print(f"{directory}: {count} ordinary Psi and native comparisons agreed.", flush=True)
 
 
 def native_input(lean, env, out, omega):
@@ -684,7 +758,8 @@ def host_projection(lean, env, out, omega):
     expected = {root / "compiler/psi/artifact/codec/synchronization.rs",
                 root / "interpreter/embedding/instance/instance.rs",
                 root / "interpreter/numeric-imports/numeric_imports.rs",
-                execution / "execution.rs", execution / "host_imports/host_imports.rs", path}
+                execution / "host_imports/clock/clock.rs", execution / "execution.rs",
+                execution / "host_imports/host_imports.rs", path}
     for line in (SOURCE / "PSISYNC-HOST.sha256").read_text().splitlines():
         digest, name = line.split()
         file = omega / name
@@ -700,6 +775,7 @@ def host_projection(lean, env, out, omega):
     for old, new in (("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
+                     ("(38, 8) => true", "(38, 7) => true"),
                      ("(38, 2) => true", "(38, 3) => true"),
                      ("(121, 1) => true", "(121, 255) => true"),
                      ("_ => false,", "_ => true,"),
@@ -829,6 +905,51 @@ def numeric_projection(binary, entry, env, out, omega):
     verify.run([*entry, report, dispatch, machine_entry(inspection), image, retained],
                cwd=SOURCE, env=env)
     print(f"Checked {numbers} installed arithmetic sites and sensor result 33.", flush=True)
+
+
+def timer_projection(binary, entry, env, out, omega):
+    """Inspect a real timer installation without depending on elapsed wall time."""
+    import subprocess
+
+    scratch = out / "timer"
+    scratch.mkdir()
+    guest = scratch / "empty"
+    guest.mkdir()
+    run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+    build = "samples/programs/algorithms/binary_search_viz/build.omg"
+    run = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64",
+                          "--run-directories-readonly", f"{guest}::/", "--psi-work-budget", "1",
+                          build], stdin=subprocess.DEVNULL, cwd=omega, env=run_env,
+                         capture_output=True, timeout=240)
+    if run.returncode < 0 or b"admission refused" in run.stderr:
+        raise RuntimeError(f"Timer installation failed: {run.stderr[:512]!r}")
+    [dispatch] = scratch.glob("*/psi.dispatch")
+    pairs = bytes.fromhex(dispatch.read_text().split(" pairs=")[1])
+    timers = sum(row == (38, 8) for row in zip(pairs[::2], pairs[1::2], strict=True))
+    if not timers:
+        raise RuntimeError("No bound timer in the checked image")
+    retained = dispatch.with_name("program.oterm")
+    image, report = scratch / "timer.psi", scratch / "timer.row"
+    verify.run([binary, "build", "--emit-psi", image, "--target", "linux_x86_64", build],
+               cwd=omega, env=run_env)
+    inspection = verify.run([binary, "psi", "inspect", "--artifact", image], cwd=omega)
+    report.write_text(projection(inspection) + "\n")
+    verify.run([*entry, report, dispatch, machine_entry(inspection), image, retained],
+               cwd=SOURCE, env=env)
+    # This application binds both the finite poll and a clock read.
+    # The poll must not confer its permission on another clock slot.
+    negative = out / "clock-read"
+    negative.mkdir()
+    test_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(negative))}
+    blocked = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64",
+                              "--run-directories-readonly", f"{guest}::/", "--psi-work-budget", "1",
+                              "samples/programs/systems/elapsed_timer/build.omg"],
+                             stdin=subprocess.DEVNULL, cwd=omega, env=test_env,
+                             capture_output=True, timeout=240)
+    if (blocked.returncode != 200 or b"tag 38, fact 252" not in blocked.stderr or
+            any(negative.glob("*/psi.dispatch"))):
+        raise RuntimeError("Unreviewed clock read escaped timer admission")
+    print(f"Checked {timers} installed timer sites and the independent publication.", flush=True)
 
 
 def runner_projection(binary, entry, env, out, omega):

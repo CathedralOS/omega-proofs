@@ -13,7 +13,7 @@ def permitted (rules : Policy) (row : Row) (live : Bool) : Bool :=
 
 def reviewed : Policy :=
   [((0,0), false), ((121,1), false), ((38,2), false), ((38,3), false),
-   ((38,4), false), ((38,5), false), ((38,6), false), ((38,253), true)]
+   ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false), ((38,253), true)]
 
 -- Review also excludes duplicate patterns. Thus any matching arm is
 -- exactly the first matching arm of the Rust table.
@@ -159,6 +159,60 @@ theorem mismatch {artifact : ByteArray} (changed : artifact ≠ p.bytes) :
     prepare rules artifact p live = none := by
   simp [prepare, changed]
 
+-- A shared program may select host imports for other roots. A host
+-- selection supplies no adapter by itself. Track every source of an
+-- actual binding separately from reachability.
+inductive Selection where
+  | absent | host | completion | component | checked
+  deriving DecidableEq
+
+structure Slot where
+  selection : Selection
+  bound : Bool
+  required : Bool
+  descriptor : Bool
+  arithmetic : Bool
+  timer : Bool
+  completion : Bool
+
+def unbound (x : Slot) : Bool :=
+  (x.selection == .absent || x.selection == .host) &&
+    !x.bound && !x.required && !x.descriptor && !x.arithmetic && !x.timer && !x.completion
+
+-- This is the residual arm for an ordinary boundary call, after the
+-- checked-provider, exit and bound adapter branches have been attempted.
+def unresolved (x : Slot) : Row :=
+  (38, if unbound x then 253 else
+    match x.selection with
+    | .absent => 247
+    | .host => 248
+    | .completion => 249
+    | .component => 250
+    | .checked => 251)
+
+theorem dormant (table : review rules = true) {artifact v}
+    (ok : prepare rules artifact p live = some v)
+    {b : Body} (body : b ∈ p.bodies) {x : Slot} (row : unresolved x ∈ b.rows) :
+    (x.selection = .absent ∨ x.selection = .host) ∧
+    x.bound = false ∧ x.required = false ∧ x.descriptor = false ∧
+    x.arithmetic = false ∧ x.timer = false ∧ x.completion = false ∧
+    ¬ Called p.entry p.bodies b.id := by
+  have unknown : decode (unresolved x) = .unknown := by
+    unfold unresolved
+    split
+    · rfl
+    · cases x.selection <;> rfl
+  have graph := refines table (identity ok).2.2.2
+  obtain ⟨kind, unreachable⟩ := exclusion graph body row unknown
+  unfold unresolved at kind
+  split at kind
+  next slot =>
+    simp [unbound, and_assoc] at slot
+    rcases slot with ⟨origin, a, b', c, d, e, f⟩
+    exact ⟨origin, a, b', c, d, e, f, unreachable⟩
+  next => cases h : x.selection <;> simp [h] at kind
+
+#print axioms dormant
 #print axioms neutral_auto
 #print axioms unknown_refused
 #print axioms mismatch
