@@ -30,8 +30,9 @@ TARGETS = {
     )},
     "PsiSerialDispatch": {
         **dict.fromkeys((f"Compiler.Serial.{n}" for n in ("exact_rows", "no_escape", "serial_safe",
-                                                       "included", "exclusion", "graph_safe")),
+                                                       "included", "exclusion", "graph_safe", "access_exact")),
                         ("propext", "Quot.sound")),
+        "Compiler.Serial.access_refines": ("propext",),
         "Compiler.Serial.numeric_refines": ("propext",),
         "Compiler.Serial.duration_exact": psi.CLASSICAL,
         "Compiler.Serial.timer_refines": ("propext", "Quot.sound"),
@@ -47,6 +48,7 @@ TARGETS = {
     },
     "PsiHostedExecution": {
         "Compiler.Hosted.policy_reviewed": (),
+        "Compiler.Hosted.atomic_successor": ("propext", "Quot.sound"),
         "Compiler.Hosted.launch_iff": ("propext", "Quot.sound"),
         "Compiler.Hosted.execution_admitted": ("propext", "Quot.sound"),
         "Compiler.Hosted.stack_refines": psi.CLASSICAL,
@@ -393,6 +395,9 @@ def launch_failure(status, diagnostic):
         return f"refused-{tag}-{fact}"
     if b"Psi synchronization admission refused" in diagnostic:
         return "refused"
+    if (b"calling policy execution:" in diagnostic and
+            b"unreviewed synchronization in executable Psi" in diagnostic):
+        return "refused-calling-policy"
     if b"has no provider on target" in diagnostic:
         return "missing-provider"
     if b"has no unique checked entry contract" in diagnostic:
@@ -643,6 +648,8 @@ def compatibility(lean, env, out, omega):
         (b"no trusted host implementation matches boundary", "no-host-implementation"),
         (b"has no provider on target", "missing-provider"),
         (b"Psi synchronization admission refused machine 1, tag 38, fact 252", "refused-38-252"),
+        (b"calling policy execution: unreviewed synchronization in executable Psi",
+         "refused-calling-policy"),
         (b"unknown", "unavailable"),
     ):
         if launch_failure(200, diagnostic) != result or launch_failure(1, diagnostic) != "launch-error-1":
@@ -680,6 +687,7 @@ def compatibility(lean, env, out, omega):
 
     if binary := os.environ.get("PSISYNC_OMEGA_BIN"):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
+        local_access_projection(Path(binary).resolve(), entry, env, out, omega)
         runner_projection(Path(binary).resolve(), entry, env, out, omega)
         numeric_projection(Path(binary).resolve(), entry, env, out, omega)
         timer_projection(Path(binary).resolve(), entry, env, out, omega)
@@ -736,19 +744,34 @@ def native_input(lean, env, out, omega):
         raise RuntimeError(f"Missing shared Rust admission sources: {pending}")
     rule = root / codec / "synchronization.rs"
     check = [lean, "-DwarningAsError=true", "--run", "PsiNativeInputCheck.lean"]
-    print(verify.run([*check, rule], cwd=SOURCE, env=env).strip(), flush=True)
+    runtime = root / "interpreter/instructions/execution/atomic_operations.rs"
+    print(verify.run([*check, rule, runtime], cwd=SOURCE, env=env).strip(), flush=True)
     source = rule.read_text()
     change = out / "native-rule.rs"
     for old, new in (("Other(0) => true", "Other(121) => true"),
                      ("Other(_) => false", "Other(_) => true"),
+                     ("Atomic(_) => true", "Atomic(_) => false"),
+                     ("if event.ordering_is_legal()", "if true"),
+                     ("AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
+                     ("AtomicFence { .. } => 76", "AtomicFence { .. } => 0"),
+                     ("CompareExchangeOnce { .. } => 74", "CompareExchangeOnce { .. } => 75"),
                      ("MayBlock => true", "Other(121) => true"),
                      ("BoundaryCall(_) => true", "Other(38) => true")):
         if source.count(old) != 1:
             raise RuntimeError(f"Unexpected native decision syntax for {old}")
         change.write_text(source.replace(old, new))
-        result = verify.run([*check, change], cwd=SOURCE, env=env, expected=(1,))
+        result = verify.run([*check, change, runtime], cwd=SOURCE, env=env, expected=(1,))
         if "Rust native" not in result:
             raise RuntimeError(f"Unexpected native rule failure: {result}")
+
+    guard = "Some(ScalarCell::Local(_))"
+    body = runtime.read_text()
+    if body.count(guard) != 1:
+        raise RuntimeError("Unexpected atomic backing guard")
+    change.write_text(body.replace(guard, "Some(_)"))
+    result = verify.run([*check, rule, change], cwd=SOURCE, env=env, expected=(1,))
+    if "interpreter access guard" not in result:
+        raise RuntimeError(f"Unexpected guard failure: {result}")
 
 
 def native_launch(binary, out, omega):
@@ -756,7 +779,8 @@ def native_launch(binary, out, omega):
     import subprocess
 
     for label, source in (("neutral", "build/program_launch_grant/valid"),
-                          ("atomic", "language/atomic_boolean_store")):
+                          ("local", "language/atomic_param_swap_and_bool/positive"),
+                          ("fence", "language/atomic_boolean_store")):
         main = omega / "samples/spec" / source / "main.omg"
         artifact = out / f"native-{label}.psi"
         base = [binary, "--target", "linux_x86_64"]
@@ -767,14 +791,14 @@ def native_launch(binary, out, omega):
             run = subprocess.run([*base, "--build-dir", stage, *inputs], cwd=omega,
                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
             published = (stage / "omega-program").is_file()
-            if label == "neutral":
+            if label in ("neutral", "local"):
                 if run.returncode != 0 or not published:
-                    raise RuntimeError(f"Native {mode} neutral compilation failed: {run.stderr[:512]!r}")
+                    raise RuntimeError(f"Native {mode} {label} compilation failed: {run.stderr[:512]!r}")
             elif (run.returncode != 1 or published or not re.search(
                     rb"native synchronization admission refused machine [1-9][0-9]*, tag 76\b",
                     run.stderr)):
                 raise RuntimeError(f"Missing {mode} native refusal: {run.stderr[:512]!r}")
-    print("Ordinary native source and saved builds accepted neutral code and refused atomics.", flush=True)
+    print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
 def host_projection(lean, env, out, omega):
@@ -785,6 +809,12 @@ def host_projection(lean, env, out, omega):
     path = execution / "serial.rs"
     expected = {root / "compiler/psi/artifact/codec/synchronization.rs",
                 root / "interpreter/embedding/instance/instance.rs",
+                root / "compiler/psi/machines/primitives/atomic.rs",
+                root / "interpreter/instructions/execution/atomic_operations.rs",
+                root / "interpreter/instructions/structural/establishment.rs",
+                root / "interpreter/memory/primitives/primitive_storage/access.rs",
+                root / "interpreter/memory/primitives/primitive_storage/operations.rs",
+                root / "interpreter/memory/primitives/scalar_storage.rs",
                 root / "interpreter/numeric-imports/numeric_imports.rs",
                 execution / "host_imports/clock/clock.rs", execution / "execution.rs",
                 execution / "host_imports/host_imports.rs", path}
@@ -803,6 +833,8 @@ def host_projection(lean, env, out, omega):
     for old, new in (("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
+                     ("(71, 9) => true", "(71, 255) => true"),
+                     ("(75, 9) => true", "(76, 9) => true"),
                      ("(38, 8) => true", "(38, 7) => true"),
                      ("(38, 2) => true", "(38, 3) => true"),
                      ("(121, 1) => true", "(121, 255) => true"),
@@ -912,6 +944,38 @@ def dispatch_controls(entry, env, out):
         message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
         if "Unsupported or mismatched dispatch" not in message and "Expected one projection" not in message:
             raise RuntimeError(f"Unexpected dispatch failure: {message}")
+
+
+def local_access_projection(binary, entry, env, out, omega):
+    """Each access family must keep its tag and origin on both ordinary paths."""
+    for label, name, expected in (
+            ("swap", "atomic_param_swap_and_bool/positive", {71, 72, 73, 74}),
+            ("once", "atomic_compare_exchange_once", {71, 72, 74}),
+            ("fetch", "atomic_bounded_fetch/local", {71, 72, 75})):
+        main = omega / "samples/spec/language" / name / "main.omg"
+        image, report = out / f"{label}.psi", out / f"{label}.txt"
+        verify.run([binary, "--emit-psi", image, "--report-file", report, main], cwd=omega)
+        published = projection(report.read_text())
+        report.write_text(published + "\n")
+        tags = bytes.fromhex(published.partition(" map=")[2])
+        if set(tags) - {0} != expected:
+            raise RuntimeError(f"Unexpected access inventory in {name}")
+        for mode, program in (("source", main), ("saved", image)):
+            scratch = out / f"{label}-{mode}"
+            scratch.mkdir()
+            run_env = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+            verify.run([binary, "run", "--keep", program], cwd=omega, env=run_env)
+            [dispatch] = scratch.glob("*/psi.dispatch")
+            retained = dispatch.with_name("program.oterm")
+            inspection = verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega)
+            pairs = bytes.fromhex(dispatch.read_text().split(" pairs=")[1])
+            if (projection(inspection) != published or pairs[::2] != tags or
+                    pairs[1::2] != bytes(9 if t else 0 for t in tags)):
+                raise RuntimeError(f"Unexpected {mode} atomic installation for {name}")
+            verify.run([*entry, report, dispatch, machine_entry(inspection), image, retained],
+                       cwd=SOURCE, env=env)
+            verify.run([binary, "run", program], cwd=omega, env=run_env)
+    print("Checked direct and saved local atomic accesses, including both exchange forms.", flush=True)
 
 
 def numeric_projection(binary, entry, env, out, omega):
@@ -1113,7 +1177,7 @@ def ordinary_reports(binary, entry, env, out, omega):
             if (refusal not in reason or f", tag {effects[0]}, fact 255" not in reason
                     or any(scratch.glob("*/psi.dispatch"))
                     or any(scratch.glob("*/terminal.stdout"))):
-                raise RuntimeError(f"Expected pre-invocation refusal of atomic input: {reason}")
+                raise RuntimeError(f"Expected pre-invocation refusal of fence input: {reason}")
     cases = out / "case-inputs"
     cases.mkdir()
     for name in ["first", "second"]:
@@ -1126,7 +1190,7 @@ def ordinary_reports(binary, entry, env, out, omega):
         if (len(results) != 3 or any(refusal not in row for row in results[1:])
                 or any(outputs.glob("*.stdout"))):
             raise RuntimeError(f"Unexpected case-mode admission results: {results}")
-    print("Standalone source and saved admission passed, including atomic refusal.", flush=True)
+    print("Standalone source and saved admission passed, including fence refusal.", flush=True)
     print("V6.1 ordinary publication, reloading and six provider projections passed.", flush=True)
 
 

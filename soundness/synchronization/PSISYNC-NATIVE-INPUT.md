@@ -37,11 +37,12 @@ The following table describes the full module screen.
 | --- | --- |
 | Ordinary computation | Passes this check |
 | Typed may-block declaration | Passes, subject to checking the actual calls |
+| Typed atomic access | Requires legal ordering, existing progress checks and backend obligations |
 | Boundary call or process exit | Still requires provider and authority checks |
 | Any other nonzero tag | Refused, even when the same tag also identifies a declaration or a call |
 
 This rejects actual suspension, callback applications, installed interrupt
-registrations, indirect calls and atomic accesses. A refusal can break a
+registrations, indirect calls and fences. A refusal can break a
 previously accepted native build. Publishing Psi for inspection remains
 possible. The native check does not change strict v6 source acceptance.
 
@@ -68,6 +69,11 @@ iterator to actual invocations is a trust assumption.
 
 [The Lean reader](PsiNativeInputCheck.lean) checks the Rust discriminator,
 including all 256 possible ordinary tag bytes and its typed alternatives.
+It compares the six access forms to the serial tags, checks the ordering
+guard and requires the interpreter's local backing check. A raw nonzero
+tag cannot supply a typed access. The scalar backing check belongs to
+interpretation. Native lowering still depends on the target's atomic
+implementation and the progress analysis of the input program.
 The [source hashes](PSISYNC-NATIVE-INPUT.sha256) flag changes to the scan
 or an integration point. Review still has to establish walker
 completeness, compiler correspondence, package and component selection,
@@ -81,5 +87,6 @@ Both Rust families stay outside the end-to-end v6 count.
 With the compiler configured as in [hosted admission](PSISYNC-HOST.md#reproduce),
 the synchronization suite checks positive and negative source and saved
 builds on Linux x86-64. It uses the newly issued manifest for each saved
-build and checks that no executable appears after an atomic refusal. It
-also rejects four changes to the discriminator.
+build, requires publication for a typed local exchange and checks that
+no executable appears after a fence refusal. Mutation controls cover
+the discriminator, typed access mapping, ordering and backing guards.

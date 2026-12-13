@@ -15,6 +15,7 @@ inductive Effect where
 def decode : Row → Effect
   | (0, 0) => .localStep
   | (121, 1) => .declaration
+  | (71, 9) | (72, 9) | (73, 9) | (74, 9) | (75, 9) => .localStep
   | (38, 2) | (38, 3) => .provider
   | (38, 4) => .descriptor
   | (38, 5) => .exit
@@ -66,6 +67,63 @@ def targets (env : Environment) (effect : Effect) (s : State) : Prop :=
   | .exit => s = .finished
   | .declaration => False
   | .unknown => True
+
+-- The only atomic endpoints in the serial profile are local scalar
+-- slots. A missing slot, a resident backing, or validation failure
+-- terminates the invocation before the access. The scalar computation
+-- is abstract. Its result cannot install a continuation or wait.
+inductive Access where
+  | load | store | swap | compare | once | modify
+  deriving DecidableEq
+
+def Access.tag : Access → Nat
+  | .load => 71
+  | .store => 72
+  | .swap => 73
+  | .compare | .once => 74
+  | .modify => 75
+
+inductive Slot where
+  | missing | resident | scalar (old : Nat)
+
+structure Transfer where
+  read : Option Nat
+  write : Option Nat
+
+def transfer (a : Access) (old expected value : Nat) (modify : Nat → Nat) : Transfer :=
+  match a with
+  | .load => ⟨some old, none⟩
+  | .store => ⟨none, some value⟩
+  | .swap => ⟨some old, some value⟩
+  | .compare | .once => ⟨some old, if old = expected then some value else none⟩
+  | .modify => ⟨some old, some (modify old)⟩
+
+def dispatch (slot : Slot) (valid : Bool) (a : Access) (expected value : Nat)
+    (modify : Nat → Nat) : Option Transfer :=
+  match slot, valid with
+  | .scalar old, true => some (transfer a old expected value modify)
+  | _, _ => none
+
+theorem access_exact (slot : Slot) (valid : Bool) (a : Access) (expected value : Nat)
+    (modify : Nat → Nat) (result : Transfer) :
+    dispatch slot valid a expected value modify = some result ↔
+      valid = true ∧ ∃ old, slot = .scalar old ∧
+        transfer a old expected value modify = result := by
+  cases slot <;> cases valid <;> simp [dispatch]
+
+def accessState : Option Transfer → State
+  | some _ => .running
+  | none => .finished
+
+theorem access_refines (env : Environment) (slot : Slot) (valid : Bool) (a : Access)
+    (expected value : Nat) (modify : Nat → Nat) :
+    let s := accessState (dispatch slot valid a expected value modify)
+    targets env (decode (a.tag, 9)) s ∧ s ≠ .internal ∧ s ≠ .outside ∧ s ≠ .reentered := by
+  cases dispatch slot valid a expected value modify <;>
+    cases a <;> simp [accessState, decode, targets, Access.tag]
+
+#print axioms access_exact
+#print axioms access_refines
 
 -- A closed numeric adapter can return a scalar or a classification
 -- aggregate, trap, or reject an invalid request. There is no pending

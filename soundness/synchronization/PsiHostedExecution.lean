@@ -105,6 +105,20 @@ theorem hosted_deadlock_free (table : review rules = true)
   exact ⟨bytes, entry,
     (graph_safe (refines table ok) env (stack_refines table path).2).2⟩
 
+-- Any local access selected by the installed machine, including either
+-- compare-exchange outcome or rejection before touching a resident slot,
+-- has a successor under the same entry and byte identity.
+theorem atomic_successor {b : Body} {tail : List Nat} {a : Access}
+    (path : Execution rules q p live env (b.id :: tail) .running)
+    (body : b ∈ p.bodies) (site : (a.tag, 9) ∈ b.rows)
+    (slot : Serial.Slot) (valid : Bool) (expected value : Nat) (modify : Nat → Nat) :
+    let s := accessState (dispatch slot valid a expected value modify)
+    Execution rules q p live env (b.id :: tail) s ∧
+      s ≠ .internal ∧ s ≠ .outside ∧ s ≠ .reentered := by
+  have h := access_refines env slot valid a expected value modify
+  exact ⟨.row path body site h.1, h.2⟩
+
+#print axioms atomic_successor
 #print axioms policy_reviewed
 #print axioms launch_iff
 #print axioms execution_admitted

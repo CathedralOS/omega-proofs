@@ -8,6 +8,7 @@ open Serial Compatibility
 inductive Input where
   | other (tag : UInt8)
   | mayBlock
+  | atomic (kind : Access)
   | call (boundary : Nat)
   | exit (boundary : Nat)
   deriving DecidableEq
@@ -15,10 +16,11 @@ inductive Input where
 def tag : Input → Nat
   | .other t => t.toNat
   | .mayBlock => 121
+  | .atomic a => a.tag
   | .call _ | .exit _ => 38
 
 def reviewed : Input → Bool
-  | .other 0 | .mayBlock | .call _ | .exit _ => true
+  | .other 0 | .mayBlock | .atomic _ | .call _ | .exit _ => true
   | .other _ => false
 
 -- The driver retains the first unsupported input. Later bodies cannot
@@ -53,11 +55,11 @@ theorem automatic {xs : List Input} {summary : Summary}
 -- Only bodies with no provider obligations obtain a serial execution
 -- result here. Calls and exits must be discharged at binding time.
 def independent : Input → Bool
-  | .other _ | .mayBlock => true
+  | .other _ | .mayBlock | .atomic _ => true
   | .call _ | .exit _ => false
 
 def localRow (r : Input) : Row :=
-  (tag r, match r with | .mayBlock => 1 | _ => 0)
+  (tag r, match r with | .mayBlock => 1 | .atomic _ => 9 | _ => 0)
 
 theorem local_check {xs : List Input} (nonempty : xs ≠ [])
     (ok : first none xs = none) (localOnly : xs.all independent = true) :
@@ -72,6 +74,7 @@ theorem local_check {xs : List Input} (nonempty : xs ≠ [])
     · subst t; decide
     · exact False.elim (refusal hr h ok)
   | mayBlock => decide
+  | atomic a => cases a <;> decide
   | _ => contradiction
 
 theorem local_safe {xs : List Input} (nonempty : xs ≠ [])
@@ -86,6 +89,7 @@ def boundRow (r : Input × Nat) : Row :=
   (tag r.1, match r.1 with
    | .other t => if t = 0 then 0 else 255
    | .mayBlock => 1
+   | .atomic _ => 9
    | .call _ | .exit _ => r.2)
 
 -- Repeating the shared screen at raw invocation preserves every hosted

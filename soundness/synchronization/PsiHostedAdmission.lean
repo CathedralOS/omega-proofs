@@ -12,7 +12,9 @@ def permitted (rules : Policy) (row : Row) (live : Bool) : Bool :=
   rules.any fun (key, dormant) => decide (row = key) && (!dormant || !live)
 
 def reviewed : Policy :=
-  [((0,0), false), ((121,1), false), ((38,2), false), ((38,3), false),
+  [((0,0), false), ((121,1), false),
+   ((71,9), false), ((72,9), false), ((73,9), false), ((74,9), false), ((75,9), false),
+   ((38,2), false), ((38,3), false),
    ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false), ((38,253), true)]
 
 -- Review also excludes duplicate patterns. Thus any matching arm is

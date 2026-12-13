@@ -62,7 +62,24 @@ host budget. Only a live clock can wait externally and a limited clock
 must have enough time remaining for the requested delay. A host may
 delay completion indefinitely. This check does not imply termination.
 
-The hosted profile rejects atomics, actual suspensions, component providers,
+Tags 71 through 75 with fact 9 identify load, store, swap, compare
+exchange (including the single-attempt form) and read-modify-write.
+Only the typed instruction with a legal ordering can supply this fact.
+After resolving the access and before reading or staging a write, the
+interpreter requires a local scalar. It materializes a zeroed field's
+overlay first so the check sees the same backing that the write will use.
+A missing or host-backed cell fails at this point. Publication alone does
+not establish the backing of a future reference.
+
+`access_exact` characterizes successful transfers on resolved scalars.
+A failed comparison carries the observed value and leaves the slot alone.
+`access_refines` and `atomic_successor` put each outcome, including
+refusal, in the installed execution relation. Scalar arithmetic is
+abstract. This argument covers a serial interpreter with no concurrent
+mutation during an instruction. It makes no claim that a retry loop
+finishes or that native atomics implement a particular memory model.
+
+The hosted profile rejects fences, actual suspensions, component providers,
 indirect dispatch and unknown effects, including in dormant code. The
 [restricted v6 entry](PSISYNC-V6.md) still accepts its proved local atomic
 programs. Native code execution, raw interpreter embedding, unhosted
@@ -108,9 +125,9 @@ separately when relying on that result.
 | --- | --- |
 | Extraction and installation | The decoder, walker and binder supply the complete actual bodies, global obligations, implicit calls, selected entry and winning adapter identities. |
 | Rust admission and toolchain | The compiled gate implements the checked decision and retains exclusive ownership across all hosted resumes. The supplied executable corresponds to the reviewed sources. |
-| Interpreter and host | Concrete instructions, transfer and cleanup paths refine the projected steps. Numeric dispatch must return only the modeled outcomes. A timer must run the reviewed poll handler with private clock state and no callbacks. Bound descriptor I/O cannot wait for internal work or reenter the guest. Process exit stays in its isolated domain. |
+| Interpreter and host | Concrete instructions, transfer and cleanup paths refine the projected steps. Atomic projection must identify the exact backing and preserve it through the local transfer. Numeric dispatch must return only the modeled outcomes. A timer must run the reviewed poll handler with private clock state and no callbacks. Bound descriptor I/O cannot wait for internal work or reenter the guest. Process exit stays in its isolated domain. |
 
-The [review manifest](PSISYNC-HOST.sha256) flags changes to seven Rust files
+The [review manifest](PSISYNC-HOST.sha256) flags changes to thirteen Rust files
 at the admission boundary. It is a review aid. It cannot verify the compiler
 binary or detect omitted effects upstream. The source-to-executable
 preservation proof and language-wide mandatory admission remain open.
