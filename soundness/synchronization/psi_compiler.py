@@ -65,7 +65,7 @@ TARGETS = {
         "Compiler.NativeInput.isolated_safe": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
-        "agrees", "no_omission", "detects", "neutral_safe",
+        "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row",
     )},
     "PsiRequestProduct": {
         "Compiler.RequestProduct.no_suspension": ("propext",),
@@ -73,7 +73,7 @@ TARGETS = {
         "Compiler.RequestProduct.deadlock_free": psi.CLASSICAL,
     },
     "PsiPublishedEffects": {f"Compiler.Publication.{name}": psi.CLASSICAL for name in (
-        "compare_sound", "exact_effects", "no_effects", "resolved", "control_exact", "activation_exact",
+        "compare_sound", "read_exact", "exact_effects", "no_effects", "resolved", "control_exact", "activation_exact",
     )},
     "PsiCompilerTargets": {
         **{f"Compiler.{name}": psi.CLASSICAL for name in (
@@ -920,6 +920,9 @@ def self_projection(lean, env, out, omega):
     altered = out / "changed-report.omg"
     source = classifier.read_text()
     for old, new in (("op == 58 -> 38", "op == 58 -> 0"),
+                     ("op == 13 -> 38", "op == 13 -> 0"),
+                     ("op == 33 || op == 34", "op == 34"),
+                     ("op == 33 || op == 34", "op == 33"),
                      ("op >= 170 && op <= 176", "op >= 170 && op <= 175"),
                      ("op == 188 -> 170", "op == 188 -> 0"),
                      ("17 -> 38", "17 -> 0"), ("6 -> 74", "6 -> 0"),
@@ -945,6 +948,12 @@ def self_projection(lean, env, out, omega):
                      ("i == 0 && j == base", "i == 0 || j == base"),
                      ("i == 0 || j == base || source != saved -> false", "source != saved -> true"),
                      ("inst.arg0 != m.op_arg0[j]", "false"),
+                     ("|psi|::OP_CALL -> 13,", "|psi|::OP_CALL -> 0,"),
+                     ("|pw_cod|::P_OP_CALL_UNIT -> 13,", "|pw_cod|::P_OP_CALL_UNIT -> 0,"),
+                     ("|pw_cod|::P_OP_BOUND_CALL -> 255,", "|pw_cod|::P_OP_BOUND_CALL -> 13,"),
+                     ("(inst.dst > 0) !=", "(inst.dst > 0) =="),
+                     ("ir.call_args[a] != m.call_args[b]", "false"),
+                     ("b + 1, count - 1", "b, count - 1"),
                      ("!payload(source, inst.imm, m.op_imm[j])", "false"),
                      ("ir.call_args[a + 1] == m.call_args[b + 1]", "true"),
                      ("((wire >> 8) & 15) != 5", "false"),
@@ -957,7 +966,7 @@ def self_projection(lean, env, out, omega):
         message = verify.run([*check, classifier, altered, evaluator], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Psi publication gate" not in message:
             raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
-    print("Rejected thirteen changes to self-host publication and decoding.", flush=True)
+    print("Rejected nineteen changes to self-host publication and decoding.", flush=True)
 
 
 def dispatch_controls(entry, env, out):

@@ -65,28 +65,36 @@ private def publication (text : String) : Option Unit := do
       let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
       transition sk.ok && lo.ok && hi.ok && susp.ok {
         true -> store_op(buf, m, dst, rty, tag, 0, 0, lo.val, sk.val, susp.val), _ -> false } }"
-  exactMachine s "preserves_synchronization" "machine preserves_synchronization( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base:
-    u64 ) -> bool { ir.inst_count < |psi|::MAX_INSTS && base <= m.op_count && m.op_count <
-    |pw_cod|::PSI_MAX_OPS && compare(ir, m, base, ir.inst_count, m.op_count) machine compare( ir:
-    @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base: u64, i: u64, j: u64 ) -> bool requires i
-    < |psi|::MAX_INSTS, j < |pw_cod|::PSI_MAX_OPS, base <= j terminates by i + j { let inst:
-    |psi|::Inst = ir.insts[i]; let source: u8 = |sync_report|::source_effect(inst.op, inst.imm); let
-    saved: u8 = |sync_report|::saved_tag(m.op_tag[j], m.op_imm[j]); transition { i == 0 && j == base
-    -> true, i > 0 && source == 255 || j > base && saved == 255 -> false, i > 0 &&
-    !|sync_report|::tracked(source) -> compare(ir, m, base, i - 1, j), j > base &&
-    !|sync_report|::tracked(saved) -> compare(ir, m, base, i, j - 1), i == 0 || j == base || source
-    != saved -> false, (ir.inst_flags[i] & |psi|::INST_ERASED) != 0 -> false, inst.dst !=
-    m.op_dst[j] || inst.arg0 != m.op_arg0[j] -> false, !arguments(ir, m, source, inst.arg1,
-    m.op_arg1[j]) -> false, !payload(source, inst.imm, m.op_imm[j]) -> false, _ -> compare(ir, m,
-    base, i - 1, j - 1) } } machine arguments( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule,
-    tag: u8, a: u64, b: u64 ) -> bool { match { tag != 74 -> a == b, a == 0 || a >=
-    ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false, b == 0 || b >=
-    m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, _ ->
-    ir.call_args[a] == m.call_args[b] && ir.call_args[a + 1] == m.call_args[b + 1] } } machine
-    payload( tag: u8, source: u64, wire: u64 ) -> bool { match { tag == 74 && ((wire >> 8) & 15) !=
-    5 -> false, tag == 74 || tag == 75 -> (source & 15) == (wire & 255) && ((source >> 4) & 15) ==
-    ((wire >> 12) & 15), tag >= 71 && tag <= 73 -> (source & 255) == (wire & 255), _ -> source ==
-    wire } } }"
+  exactMachine s "preserves_synchronization"
+    "machine preserves_synchronization( ir: @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base: u64 )
+    -> bool { ir.inst_count < |psi|::MAX_INSTS && base <= m.op_count && m.op_count <
+    |pw_cod|::PSI_MAX_OPS && compare(ir, m, base, ir.inst_count, m.op_count)  machine compare( ir:
+    @|psi|::TerminalMachine, m: @|pw_cod|::PsiModule, base: u64, i: u64, j: u64 ) -> bool requires i <
+    |psi|::MAX_INSTS, j < |pw_cod|::PSI_MAX_OPS, base <= j terminates by i + j { let inst: |psi|::Inst =
+    ir.insts[i]; let source: u8 = match inst.op { |psi|::OP_CALL -> 13, _ ->
+    |sync_report|::source_effect(inst.op, inst.imm) }; let saved: u8 = match m.op_tag[j] {
+    |pw_cod|::P_OP_CALL -> 13, |pw_cod|::P_OP_CALL_UNIT -> 13, |pw_cod|::P_OP_BOUND_CALL -> 255, _ ->
+    |sync_report|::saved_tag(m.op_tag[j], m.op_imm[j]) }; transition { i == 0 && j == base -> true, i >
+    0 && source == 255 || j > base && saved == 255 -> false, i > 0 && !|sync_report|::tracked(source) ->
+    compare(ir, m, base, i - 1, j), j > base && !|sync_report|::tracked(saved) -> compare(ir, m, base,
+    i, j - 1), i == 0 || j == base || source != saved -> false, (ir.inst_flags[i] & |psi|::INST_ERASED)
+    != 0 -> false, inst.dst != m.op_dst[j] || inst.arg0 != m.op_arg0[j] -> false, source == 13 &&
+    (inst.dst > 0) != (m.op_tag[j] == |pw_cod|::P_OP_CALL) -> false, !arguments(ir, m, source,
+    inst.arg1, m.op_arg1[j], inst.imm) -> false, !payload(source, inst.imm, m.op_imm[j]) -> false, _ ->
+    compare(ir, m, base, i - 1, j - 1) } }   machine arguments( ir: @|psi|::TerminalMachine, m:
+    @|pw_cod|::PsiModule, tag: u8, a: u64, b: u64, count: u64 ) -> bool { match { tag == 13 ->
+    call_arguments(ir, m, a, b, count), tag != 74 -> a == b, a == 0 || a >= ir.call_arg_count ||
+    ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false, b == 0 || b >= m.call_arg_count ||
+    m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, _ -> ir.call_args[a] == m.call_args[b] &&
+    ir.call_args[a + 1] == m.call_args[b + 1] } } machine call_arguments( ir: @|psi|::TerminalMachine,
+    m: @|pw_cod|::PsiModule, a: u64, b: u64, count: u64 ) -> bool terminates by count { transition {
+    count == 0 -> true, a == 0 || a > ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS ->
+    false, b == 0 || b > m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, a
+    >= |psi|::MAX_CALL_ARGS || b >= |pw_cod|::PSI_MAX_CALL_ARGS -> false, ir.call_args[a] !=
+    m.call_args[b] -> false, _ -> call_arguments(ir, m, a + 1, b + 1, count - 1) } }    machine payload(
+    tag: u8, source: u64, wire: u64 ) -> bool { match { tag == 74 && ((wire >> 8) & 15) != 5 -> false,
+    tag == 74 || tag == 75 -> (source & 15) == (wire & 255) && ((source >> 4) & 15) == ((wire >> 12) &
+    15), tag >= 71 && tag <= 73 -> (source & 255) == (wire & 255), _ -> source == wire } } }"
   let actual ← s.declarations.lookup "append_checked_ir_to_psi"
   let (sig, body) := actual.dropLast.span (· != "{")
   let (gate, locals) := body.span (· != "machine")
@@ -109,7 +117,7 @@ private def parse (text : String) : Option Projection := do
     imm), op == 123 -> saved_tag(183, imm), _ -> source_tag(op) } }"
   exactMachine s "executable_tag" "public machine executable_tag( tag: u8 ) -> bool {
     tag == 0 || tag == 38 || tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126 || tag == 135 }"
-  exactMachine s "tracked" "public machine tracked( tag: u8 ) -> bool { tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126
+  exactMachine s "tracked" "public machine tracked( tag: u8 ) -> bool { tag == 13 || tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126
     || tag == 147 || tag == 148 || tag >= 170 && tag <= 176 }"
   let compiler ← rules false (← body s "source_tag" "(op: u8) -> u8 { match {")
   let term ← rules true (← body s "saved_terminator" "(tag: u8) -> u8 { match tag {")

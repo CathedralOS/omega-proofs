@@ -138,6 +138,9 @@ private def opTable (s : Scope) : Option (List UInt8) := do
       guard (0 < n && n ≤ 192 && result.contains n.toUInt8 && !declared.contains n.toUInt8)
       declared := n.toUInt8 :: declared
   guard (result.length == declared.length)
+  for (key, tag) in [("P_OP_CALL",33), ("P_OP_CALL_UNIT",34), ("P_OP_BOUND_CALL",35),
+      ("P_OP_IO_CALL",185)] do
+    guard ((← constant s key "u8") == tag)
   return result
 
 -- The scope is exactly the named files, not arbitrary package discovery.
@@ -335,6 +338,7 @@ private def startup (s : Scope) : Option Unit := do
 private def execution (s : Scope) : Option Unit := do
   inventory s ["resume", "resume_until"]
   uses s "use {compiler_foundation}/program.omg as arena; use {compiler_psi}/psi.omg;
+    use {compiler_psi}/sync-executable/report.omg as sync_report;
     use psi_wire_codec.omg as pw_cod; use psi_wire_eval.omg as pw_evl;
     use psi_wire_exec.omg as pw_exe; use psi_wire_progress.omg as progress;"
   exactRow s "Mode" "public data Mode [copy] {
@@ -424,6 +428,54 @@ private def execution (s : Scope) : Option Unit := do
           }
         }
       }
+    }"
+
+  exactRow loop "maybe_host" "machine maybe_host(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        mode: Mode,
+        f: u64,
+        oidx: u64
+    ) -> |pw_cod|::PsiHostStep
+        requires st.frame_depth >= 1, st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES, f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+    {
+        let tag: u8 = m.op_tag[oidx];
+        let cid: u64 = m.op_arg0[oidx];
+        let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
+        let is_service: bool = (cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX) || cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV || cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET;
+        transition {
+            (is_call || tag == |pw_cod|::P_OP_IO_CALL) && |sync_report|::saved_tag(tag, m.op_imm[oidx]) != 38 -> stopped(|pw_cod|::PSI_OUTCOME_FAULTED, f),
+            mode in Mode::Application -> completed(f, dispatch_op(m, st, f, oidx)),
+            mode in Mode::BuildPlan && is_call && cid >= |pw_cod|::HOST_BUILD_PRODUCT && cid <= |pw_cod|::HOST_BUILD_OPT_ENABLE -> yield_host(st, f, oidx, cid),
+            mode in Mode::BuildPlan -> completed(f, dispatch_op(m, st, f, oidx)),
+            m.build_invocation && is_call && m.op_build_request[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_BUILD_REQUEST,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_source_boundary[oidx] as u64
+                },
+            m.build_invocation && (tag == |pw_cod|::P_OP_IO_CALL || (is_call && m.op_source_boundary[oidx] != 0 && m.op_source_boundary[oidx] as u64 == cid)) ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_OUTCOME_FAULTED,
+                    frame: f,
+                    oidx: oidx,
+                    cid: cid,
+                    exit_code: 0
+                },
+            !m.build_invocation && tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
+            !m.build_invocation && is_call && m.has_native_provider_calls && m.op_native_provider_import[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_NATIVE_PROVIDER,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_native_provider_import[oidx] as u64
+                },
+            !m.build_invocation && is_call && is_service -> yield_host(st, f, oidx, cid),
+            _ -> completed(f, dispatch_op(m, st, f, oidx))
+        }
     }"
 
 structure Program where

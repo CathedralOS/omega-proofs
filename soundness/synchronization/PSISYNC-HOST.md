@@ -141,7 +141,7 @@ separately when relying on that result.
 | Rust admission and toolchain | The compiled gate implements the checked decision and retains exclusive ownership across all hosted resumes. The supplied executable corresponds to the reviewed sources. |
 | Interpreter and host | Concrete instructions, transfer and cleanup paths refine the projected steps. Atomic projection must identify the exact backing and preserve it through the local transfer. Numeric dispatch must return only the modeled outcomes. A timer must run the reviewed poll handler with private clock state and no callbacks. Bound descriptor I/O cannot wait for internal work or reenter the guest. Process exit stays in its isolated domain. |
 
-The [review manifest](PSISYNC-HOST.sha256) flags changes to thirteen Rust files
+The [review manifest](PSISYNC-HOST.sha256) flags changes to sixteen Rust files
 at the admission boundary. It is a review aid. It cannot verify the compiler
 binary or detect omitted effects upstream. The source-to-executable
 preservation proof and language-wide mandatory admission remain open.

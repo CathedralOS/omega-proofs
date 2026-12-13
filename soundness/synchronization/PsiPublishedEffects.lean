@@ -8,6 +8,7 @@ open SelfProjection
 -- appended operation. A prefix from an earlier machine is never an input.
 inductive Argument where
   | direct (value : UInt64)
+  | call (arguments : List UInt64)
   | pair (expected desired : UInt64)
   deriving DecidableEq
 
@@ -20,7 +21,7 @@ structure Row where
   erased : Bool
 
 def tracked (t : Nat) : Bool :=
-  (71 ≤ t && t ≤ 76) || (121 ≤ t && t ≤ 126) || t == 147 || t == 148 ||
+  t == 13 || (71 ≤ t && t ≤ 76) || (121 ≤ t && t ≤ 126) || t == 147 || t == 148 ||
   (170 ≤ t && t ≤ 176)
 
 structure Event where
@@ -116,7 +117,50 @@ def fromCompiler (x : Instruction) : Input :=
 def fromWire (x : Instruction) : Input :=
   .instruction x.op (selector x.op x.imm)
 
+-- The comparison cursor distinguishes direct calls from other rows
+-- sharing obligation 38. A bound call has no direct source counterpart.
+def comparisonTag (classify : Input → Nat) (wire : Bool) (x : Instruction) : Nat :=
+  if wire then
+    match x.op with
+    | 33 | 34 => 13
+    | 35 => 255
+    | _ => classify (fromWire x)
+  else if x.op = 13 then 13 else classify (fromCompiler x)
+
+-- The lists omit the zero sentinel. A zero-length slice reads nothing.
+def readArgs (xs : List UInt64) (limit first : Nat) : Nat → Option (List UInt64)
+  | 0 => some []
+  | n+1 => do
+    guard (0 < first ∧ first ≤ xs.length ∧ xs.length < limit)
+    let value ← xs[first-1]?
+    return value :: (← readArgs xs limit (first+1) n)
+
+theorem read_exact {xs : List UInt64} {limit first n : Nat} {values}
+    (ok : readArgs xs limit first n = some values) :
+    values.length = n ∧ (n ≠ 0 → 0 < first ∧ first - 1 + n ≤ xs.length ∧ xs.length < limit) ∧
+    ∀ i < n, values[i]? = xs[first-1+i]? := by
+  induction n generalizing first values with
+  | zero => simp [readArgs] at ok; subst values; simp
+  | succ n ih =>
+    simp only [readArgs, guard] at ok
+    split at ok
+    next valid =>
+      simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨v, cur, rest, tail, rfl⟩ := ok
+      obtain ⟨len, bounds, exactAt⟩ := ih tail
+      refine ⟨by simp [len], by omega, ?_⟩
+      intro i hi
+      cases i with
+      | zero => simp [cur]
+      | succ j =>
+        rw [List.getElem?_cons_succ, exactAt j (by omega)]
+        congr 1
+        omega
+    next => change none = some values at ok; contradiction
+
 def operand (wire : Bool) (tag : Nat) (x : Instruction) : Option Argument := do
+  if tag = 13 then
+    return .call (← readArgs x.arguments (if wire then 2048 else 512) x.arg1.toNat x.imm.toNat)
   if tag ≠ 74 then return .direct x.arg1
   let i := x.arg1.toNat
   guard (i > 0 && i < x.arguments.length && x.arguments.length < (if wire then 2048 else 512))
@@ -132,9 +176,10 @@ def payload (wire : Bool) (tag : Nat) (imm : UInt64) : UInt64 × UInt64 :=
   else (imm, 0)
 
 def observe (classify : Input → Nat) (wire : Bool) (x : Instruction) : Row :=
-  let t := classify (if wire then fromWire x else fromCompiler x)
+  let t := comparisonTag classify wire x
   let arg := operand wire t x
-  let bad := arg.isNone || (wire && t == 74 && ((x.imm >>> 8) &&& 15) != 5)
+  let bad := arg.isNone || (wire && t == 13 && (decide (x.dst > 0) != (x.op == 33))) ||
+    (wire && t == 74 && ((x.imm >>> 8) &&& 15) != 5)
   ⟨if bad then 255 else t, x.dst, x.arg0, arg.getD (.direct 0),
     payload wire t x.imm, x.erased⟩
 
@@ -163,8 +208,9 @@ theorem no_effects {p : Projection} (ok : review p = true)
 
 theorem resolved {x : Instruction} {wire : Bool}
     (validRow : (observe expected wire x).tag ≠ 255) :
-    let t := expected (if wire then fromWire x else fromCompiler x)
+    let t := comparisonTag expected wire x
     t ≠ 255 ∧ (operand wire t x).isSome ∧
+      (wire = true → t = 13 → (x.dst > 0 ↔ x.op = 33)) ∧
       (wire = true → t = 74 → ((x.imm >>> 8) &&& 15) = 5) := by
   cases wire <;> simp [observe, Option.isSome_iff_ne_none] at validRow ⊢ <;> grind
 
@@ -179,6 +225,7 @@ theorem activation_exact (imm : UInt64) :
   simp [selector, saved]
   split <;> simp_all
 
+#print axioms read_exact
 #print axioms resolved
 #print axioms exact_effects
 #print axioms no_effects

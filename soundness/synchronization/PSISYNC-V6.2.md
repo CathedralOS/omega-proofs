@@ -82,6 +82,18 @@ final terminator of each emitted and decoded block. Process exit has tag
 produce obligation 38. The four-operation saved worker has five rows,
 including the neutral return. Its wire bytes are unchanged.
 
+A direct call in compiler Psi (13) can be routed to the host after
+installation. Both saved result conventions (33 and 34) therefore
+produce obligation 38, as do boundary calls (35) and stream calls (185).
+This is a conservative classification even for calls that later resolve
+locally. `project_call` proves the correspondence. The interpreter reads
+the live row again before dispatch. A candidate lacking obligation 38
+faults before any build request, service or native provider handoff.
+`handoff_row` excludes such a handoff from any map that passed the shared
+absence check. The source reader checks the four constants and the full
+`maybe_host` decision. The provider implementations remain separate
+obligations.
+
 ### Self-host translation check
 
 Before returning a newly appended machine, the ordinary Psi publisher
@@ -95,7 +107,14 @@ a matching count is sufficient.
 
 The [publication proof](PsiPublishedEffects.lean) proves this sequence
 property and preservation of absence in both directions for the 21-tag
-inventory. It compares the two values of a relocated compare-and-exchange
+inventory and direct calls. The comparison uses 13 internally to keep
+direct calls distinct from terminators and stream calls. An inserted
+bound call fails. Both direct call result conventions must agree with
+the destination. The comparison checks the callee, arity and every
+argument value ID using the two live arenas. `read_exact` proves the
+bounds and element correspondence for successful reads, including a
+zero-length call that never reads an offset. A regression exercises a
+lost call after an exit even with a fresh progress snapshot. It compares the two values of a relocated compare-and-exchange
 argument pair, distinguishes a prior-value result from a Boolean result
 and checks order fields in their respective layouts. Task control accepts
 only the exact immediates 1 and 2. Activation uses the full selector byte.
@@ -103,7 +122,9 @@ The reader checks the gate's source and its position in the publisher.
 A regression puts a fence after process exit and verifies refusal even
 when the progress snapshot is fresh.
 
-This result concerns static operation sequences. It does not establish
+The comparison excludes stream payloads, terminators and subsequent host
+binding metadata. This result concerns static operation sequences. It
+does not establish
 control flow, alias identity, memory visibility, pointer flags, the
 behavior of providers or preservation before the checked tape. The
 source audit still trusts the extraction of live tables and the execution

@@ -16,7 +16,7 @@ def evaluate (rules : List Rule) (op : Nat) : Nat :=
 -- Review decisions for the two different byte vocabularies. In particular
 -- 170 is MakeRecord in a saved body and LockAcquire in compiler Psi.
 def source (n : Nat) : Nat :=
-  if n = 58 then 38
+  if n = 13 ∨ n = 58 then 38
   else if n = 38 ∨ 71 ≤ n ∧ n ≤ 78 ∨ n = 111 ∨ 121 ≤ n ∧ n ≤ 126 ∨
       132 ≤ n ∧ n ≤ 138 ∨ 140 ≤ n ∧ n ≤ 157 ∨ 170 ≤ n ∧ n ≤ 176 then n
   else if n > 180 ∨ 107 ≤ n ∧ n ≤ 109 ∨ n = 139 ∨ n = 158 ∨ n = 159 then 255
@@ -29,10 +29,10 @@ def saved (n event : Nat) : Nat :=
   else if n = 183 then if event = 1 ∨ event = 2 then 123 else 255
   else if 188 ≤ n ∧ n ≤ 191 then n - 18
   else if 133 ≤ n ∧ n ≤ 137 then 141
-  else if [35, 185].contains n then 38
+  else if [33, 34, 35, 185].contains n then 38
   else if [36, 121, 126].contains n then 141
   else if [127, 129, 130].contains n then 125
-  else if [1, 2, 3, 5, 9, 33, 34, 56, 62, 63, 65, 66, 69, 99, 101, 104, 115,
+  else if [1, 2, 3, 5, 9, 56, 62, 63, 65, 66, 69, 99, 101, 104, 115,
       122, 123, 125, 138, 184, 186, 187, 192].contains n ∨
       11 ≤ n ∧ n ≤ 16 ∨ 19 ≤ n ∧ n ≤ 28 ∨ 42 ≤ n ∧ n ≤ 47 ∨
       141 ≤ n ∧ n ≤ 143 ∨ 147 ≤ n ∧ n ≤ 152 ∨ 155 ≤ n ∧ n ≤ 181 then 0
@@ -104,6 +104,37 @@ theorem no_omission {p : Projection} (ok : review p = true) {xs : List Input}
   rw [← agrees ok]
   exact (Compatibility.absence_iff.mp neutral).2.2 _ (List.mem_map_of_mem mem)
 
+-- A call through either saved result convention can be redirected by
+-- installation. The compiler cannot decide it is local from its opcode.
+theorem project_call {p : Projection} (ok : review p = true) (value : Bool) (e : Fin 256) :
+    project p (.op 13) = 38 ∧
+    project p (.instruction (if value then 33 else 34) e) = project p (.op 13) := by
+  simp only [agrees ok]
+  cases value <;> exact ⟨rfl, rfl⟩
+
+-- Every branch of maybe_host returning a service, native provider,
+-- or build request requires one of these four opcodes. Allow arbitrary
+-- resolution, including metadata changed after publication.
+def handoff (t : UInt8) (effect : Nat) (resolved : Bool) : Bool :=
+  let candidate := t == 33 || t == 34 || t == 35 || t == 185
+  if candidate && effect != 38 then false else candidate && resolved
+
+theorem handoff_row {p : Projection} (ok : review p = true) {xs : List Input}
+    {op : UInt8} {e : Fin 256} {resolved : Bool} (row : .instruction op e ∈ xs)
+    (sent : handoff op (project p (.instruction op e)) resolved = true) :
+    expected (.instruction op e) = 38 ∧
+    ∀ report, Compatibility.check report (xs.map (project p)) = false := by
+  unfold handoff at sent
+  simp only [agrees ok] at sent
+  split at sent
+  · contradiction
+  next h =>
+    have candidate := (Bool.and_eq_true _ _ |>.mp sent).1
+    simp [candidate] at h
+    refine ⟨h, fun report => Bool.eq_false_iff.mpr (fun neutral => ?_)⟩
+    have zero := no_omission ok (r := report) neutral row
+    omega
+
 -- Connect the interpreted source clauses to the common serial checker.
 -- The path is expressed using the reviewed meanings, independent of which
 -- equivalent classifier the self-host producer uses.
@@ -123,6 +154,8 @@ theorem detects {n : Nat} (sync : 71 ≤ n ∧ n ≤ 76 ∨ 121 ≤ n ∧ n ≤ 
   rw [ite_eq_right (by omega), ite_eq_left (by omega)]
   omega
 
+#print axioms project_call
+#print axioms handoff_row
 #print axioms agrees
 #print axioms no_omission
 #print axioms detects
