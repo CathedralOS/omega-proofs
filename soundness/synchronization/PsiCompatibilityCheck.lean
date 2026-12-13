@@ -59,7 +59,7 @@ private def key (id kind : Nat) : Option Nat := do
   return 2 * id + kind
 
 private def parseReport (line : String) :
-    Option (Summary × List Nat × List Nat × Option String × List Nat) := do
+    Option (Summary × List Nat × List Nat × Option String × List Nat × Hosted.Link.Offers) := do
   let "psisync-v6.1" :: "report" :: n :: count :: row :: tag :: rest :=
     ((line.splitOn " scope=").headD "").splitOn " " | none
   let (layout, rest) ← splitField "layout=" rest
@@ -67,6 +67,12 @@ private def parseReport (line : String) :
   let slots ← (← records slots).mapM fun row => do
     let [id, kind] := row | none
     key id kind
+  let (offers, rest) ← splitField "offers=" rest
+  let offers ← (← records offers).mapM fun row => do
+    let [id, target] := row | none
+    guard (id != 0 && target != 0)
+    return (id, target)
+  guard (offers.isEmpty || !slots.isEmpty)
   let (catalog, data) ← trailing rest
   guard (data.startsWith "map=")
   let xs ← bytes (data.drop 4).toString
@@ -74,7 +80,7 @@ private def parseReport (line : String) :
     (← field "first_row=" row) (← field "first_tag=" tag)
   guard (!xs.isEmpty && decide (r = summarize xs))
   guard (catalog.isEmpty || xs.contains 111)
-  return (r, xs, catalog, layout, slots)
+  return (r, xs, catalog, layout, slots, offers)
 
 private def validate (line : String) : Option String := do
   let (r, xs, _) ← parseReport line
@@ -123,7 +129,7 @@ private structure Expected where
   installed : ByteArray
 
 private def validateDispatch (report dispatch : String) (image : Option Expected) : Option Nat := do
-  let (_, xs, published, some layout, slots) ← parseReport report | none
+  let (_, xs, published, some layout, slots, offers) ← parseReport report | none
   let "psisync-v6.2" :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
   let (bindings, rest) ← splitField "bindings=" rest
   let table ← (← records bindings).mapM fun row => do
@@ -164,9 +170,9 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
   match image with
   | none =>
     let installed : Hosted.Installation := ⟨ByteArray.empty, entry, bs, catalog⟩
-    guard (Hosted.Link.linked source table installed && Hosted.check Hosted.reviewed installed live)
+    guard (Hosted.Link.certified ⟨ByteArray.empty, entry⟩ source offers table installed live)
   | some target =>
-    guard (Hosted.Link.admit ⟨target.published, target.root⟩ source table
+    guard (Hosted.Link.certified ⟨target.published, target.root⟩ source offers table
       ⟨target.installed, entry, bs, catalog⟩ live)
   guard (Serial.validate xs entry bs live)
   return rows.length

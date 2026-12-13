@@ -145,6 +145,61 @@ theorem safe (ok : admit q bs table p live = true) (env : Environment) :
   obtain ⟨v, launch⟩ := Option.isSome_iff_exists.mp started
   exact ⟨.start launch, fun _ _ path => (hosted_deadlock_free policy_reviewed path).2.2⟩
 
+-- The independent publication supplies the local provider candidates.
+-- A host adapter cannot invent a guest transfer. A local transfer must
+-- belong to the right boundary even when a substituted edge would also
+-- lead to a closed, internally safe body.
+abbrev Offers := List (Nat × Nat)
+
+def supported (offers : Offers) (bindings : Bindings) : Bool :=
+  bindings.all fun (key, _, target) =>
+    target == 0 || offers.contains (key / 2, target)
+
+def certified (q : Request) (bs : List Body) (offers : Offers)
+    (table : Bindings) (p : Installation) (live : Nat → Bool) : Bool :=
+  supported offers table && admit q bs table p live
+
+variable {offers : Offers}
+
+theorem selected (ok : certified q bs offers table p live = true)
+    {b : Body} (mem : b ∈ bs) {k : Nat} (row : (38,k) ∈ b.rows) :
+    ∃ fact target, table.lookup k = some (fact,target) ∧
+      (38,fact) ∈ (bind table b).rows ∧
+      (target ≠ 0 → (k / 2, target) ∈ offers ∧ target ∈ (bind table b).calls) := by
+  obtain ⟨choices, admitted⟩ := Bool.and_eq_true _ _ |>.mp ok
+  obtain ⟨fact,target,hit,_,occurs,edge⟩ := site admitted mem row
+  refine ⟨fact,target,hit,occurs, fun nz => ⟨?_,edge nz⟩⟩
+  have offered := List.all_eq_true.mp choices (k,fact,target) (found_mem hit)
+  simpa [nz] using offered
+
+theorem unoffered {k target fact : Nat} (hit : table.lookup k = some (fact,target))
+    (nz : target ≠ 0) (absent : (k / 2, target) ∉ offers) :
+    certified q bs offers table p live = false := by
+  have no : supported offers table = false := by
+    apply Bool.eq_false_iff.mpr
+    intro yes
+    have h := List.all_eq_true.mp yes (k,fact,target) (found_mem hit)
+    simp [nz, absent] at h
+  simp [certified, no]
+
+theorem neutral {summary} (shape : closed p live)
+    (absence : Compatibility.check summary (projection p) = true)
+    (facts : ∀ b ∈ p.bodies, ∀ r ∈ b.rows, r.2 = 0) :
+    certified ⟨p.bytes, p.entry⟩ p.bodies offers [] p live = true := by
+  simp [certified, supported, automatic shape absence facts]
+
+theorem certified_safe (ok : certified q bs offers table p live = true) (env : Environment) :
+    q.bytes = p.bytes ∧ q.entry = p.entry ∧ p.bodies = bs.map (bind table) ∧
+    Execution reviewed q p live env [p.entry] .running ∧
+    ∀ stack s, Execution reviewed q p live env stack s → s ≠ .internal ∧ s ≠ .reentered := by
+  have accepted := (Bool.and_eq_true _ _ |>.mp ok).2
+  obtain ⟨bytes, root, exactBodies, _⟩ := exact_link accepted
+  exact ⟨bytes, root, exactBodies, safe accepted env⟩
+
+#print axioms selected
+#print axioms unoffered
+#print axioms neutral
+#print axioms certified_safe
 #print axioms exact_link
 #print axioms edges
 #print axioms site

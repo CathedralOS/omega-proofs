@@ -71,6 +71,14 @@ private def parse (source : String) : Option Policy := do
                     }
                 }
 "# | none
+  let [_, _] := source.splitOn r#"        let offers: std::collections::BTreeSet<_> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .map(|row| (row.boundary.get(), row.candidate.get()))
+            .collect();
+        let mut used = std::collections::BTreeSet::new();
+"# | none
   let [_, _] := source.splitOn r#"                        let key = row.boundary_slot().expect("boundary row");
                         let Some(&(fact, target)) = self.bindings.get(&key) else {
                             complete = false;
@@ -81,6 +89,9 @@ private def parse (source : String) : Option Policy := do
                             complete = false;
                         }
                         if target != 0 {
+                            if !offers.contains(&(key.0, target)) {
+                                complete = false;
+                            }
                             body.calls.push(target);
                         }
 "# | none
@@ -164,6 +175,41 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
 def main (args : List String) : IO Unit := do
   let [path, caller] := args | throw (IO.userError "Expected the Rust host decision and invocation sources")
   let host ← IO.FS.readFile caller
+  let [_, _] := host.splitOn r#"fn execute_installed_mode(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+    stream_to_host_stdio: bool,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    // Public embedders may pass supplies admitted for a different request.
+    // Rebuild the expected selection from this host. Only the linked code
+    // observations come from the embedder, and admission rechecks them.
+    if host.admit_runtime_supplies(installation.native_code_layouts())? != installation {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "installed Psi supplies differ from the receiving host request",
+        ));
+    }
+    let cohort_entry = host.cohort_entry;
+    let scalar_admission = host
+        .request
+        .provisions
+        .and_then(|provisions| provisions.scalar_applications());
+    let program = host
+        .program()
+        .with_execution_context(Some(&installation), scalar_admission);
+    let request = host.into_request();
+    let callable_analysis = program.callable_analysis_for_installation(Some(&installation));
+    execute_installed_with_analysis_mode(
+        &program,
+        cohort_entry,
+        request,
+        installation,
+        &callable_analysis,
+        quantum,
+        stream_to_host_stdio,
+    )
+}
+"# | throw (IO.userError "Unexpected Rust invocation supplies")
   let [_, _] := host.splitOn r#"    let mut invocation =
         serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?;
     let first_quantum = request.work_budget.min(quantum.get());

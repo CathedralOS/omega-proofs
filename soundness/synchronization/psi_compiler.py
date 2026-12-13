@@ -57,6 +57,7 @@ TARGETS = {
     },
     "PsiHostedLink": {f"Compiler.Hosted.Link.{name}": psi.CLASSICAL for name in (
         "exact_link", "edges", "site", "automatic", "safe",
+        "selected", "unoffered", "neutral", "certified_safe",
     )},
     "PsiNativeInput": {
         **{f"Compiler.NativeInput.{name}": ("propext", "Quot.sound") for name in (
@@ -280,6 +281,11 @@ def publish_sample(omega, compiler, reader, main, directory, seconds):
                     lines = [line.decode().strip() for line in output if line.startswith(b"psisync-")]
                     if len(lines) != 1:
                         raise RuntimeError(f"Expected one report from {main}, got {len(lines)}")
+                    # Keep the independent publication. An equal tag map
+                    # or a second copy of the installed file is insufficient.
+                    issued = (directory / "images" / main.relative_to(omega)).with_suffix(".psi")
+                    issued.parent.mkdir(parents=True, exist_ok=True)
+                    artifact.rename(issued)
                     return "report", lines[0]
 
 
@@ -380,7 +386,7 @@ def check_corpus(lean, check_theorems, args):
 
             def measure_one(main):
                 return (main.relative_to(omega).as_posix(),
-                        *publish_sample(omega, compiler, reader, main, out, 440 if app else 90))
+                        *publish_sample(omega, compiler, reader, main, directory, 440 if app else 90))
 
             records = []
             with (directory / f"{corpus}.jsonl").open("x") as log, \
@@ -420,11 +426,14 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
-def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
-    """Test an actual standalone launch. Only the retained inputs go to Lean."""
+def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds):
+    """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
     import tempfile
+
+    if not published.is_file() or not published.stat().st_size:
+        raise ValueError(f"Missing independent publication for {source}. Refresh the census.")
 
     def measure(program, root, mode):
         scratch = root / mode
@@ -443,11 +452,11 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
         image = root / "image.psi"
         if artifacts:
             [retained] = artifacts
+            if retained.read_bytes() != published.read_bytes():
+                raise RuntimeError(f"{mode} invocation changed the published executable: {source}")
             if mode == "direct":
-                # A failed direct launch can still retain a published image.
+                # Only attempt reload when an actual direct image exists.
                 shutil.copyfile(retained, image)
-            elif retained.read_bytes() != image.read_bytes():
-                raise RuntimeError(f"Saved invocation substituted another executable: {source}")
         if not witnesses:
             if run.returncode == 0:
                 raise RuntimeError(f"Unobserved successful {mode} launch: {source}")
@@ -465,7 +474,7 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
             raise RuntimeError(f"Rebuild changed the projection for {source}. Refresh the census.")
         report = scratch / "report"
         report.write_text(actual + "\n")
-        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), image, retained],
+        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), published, retained],
                             cwd=SOURCE, env=env)
         if not result.startswith("serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
@@ -574,8 +583,9 @@ def check_installations(lean, check_theorems, args):
                 name, status, report = row
                 if status != "report":
                     return "no-report", "no-report"
+                published = (census / "images" / name).with_suffix(".psi")
                 return installed_sample(omega, binary, entry, env, stage, Path(name), report,
-                                        440 if app else 360)
+                                        published, 440 if app else 360)
 
             with (directory / f"{corpus}.tsv").open("x") as log, \
                     ThreadPoolExecutor(max_workers=1 if app else 2) as pool:
@@ -913,6 +923,8 @@ def host_projection(lean, env, out, omega):
                      ("(true, 3) => target != 0", "(true, 3) => true"),
                      ("(true, 5) => target == 0", "(true, 5) => true"),
                      ("|old| old != value", "|old| false"),
+                     ("row.boundary.get(), row.candidate.get()", "row.candidate.get(), row.boundary.get()"),
+                     ("if !offers.contains(&(key.0, target))", "if false"),
                      ("body.calls.push(target);", "body.calls.push(1);"),
                      ("if !resolution(key.1, fact, target)", "if false"),
                      ("self.bodies == expected", "true"),
@@ -930,6 +942,8 @@ def host_projection(lean, env, out, omega):
     loop = caller.read_text()
     for old, new in (("serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?",
                       "instance"),
+                     ("host.admit_runtime_supplies(installation.native_code_layouts())? != installation",
+                      "false"),
                      (".invoke(&mut work)", ".invoke_unchecked(&mut work)"),
                      ("let first_quantum =", "let _ = raw.invoke(&mut work); let first_quantum ="),
                      ("work.replenish(additional)", "replace_and_replenish(additional)")):
@@ -1028,7 +1042,7 @@ def dispatch_controls(entry, env, out):
     report = out / "dispatch-report"
     pairs = out / "dispatch-pairs"
     report.write_text("psisync-v6.1 report rows=6 obligations=5 first_row=2 first_tag=121 "
-                      "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 map=007926262626")
+                      "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 offers=7:2,8:1 map=007926262626")
     good = ("psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 "
             "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 pairs=000079012602260326042605")
     pairs.write_text(good)
@@ -1050,6 +1064,18 @@ def dispatch_controls(entry, env, out):
             raise RuntimeError("Expected rejection of a substituted invocation")
     ordinary = report.read_text()
     retained.write_bytes(b"first")
+    # A coordinated change to a local binding and the corresponding
+    # graph edge still names a live machine. Require a published offer.
+    for bad in (ordinary.replace(" offers=7:2,8:1", ""), ordinary.replace("7:2,8:1", "7:1,8:2"),
+                ordinary.replace("7:2,8:1", "7:2"), ordinary.replace("7:2,8:1", "7:2,8:0")):
+        report.write_text(bad)
+        verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    report.write_text(ordinary)
+    pairs.write_text(good.replace("1:0:2,", "1:0:1,").replace("7:0:2:2", "7:0:2:1"))
+    verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    # More than one valid candidate may implement the same requirement.
+    report.write_text(ordinary.replace("7:2,8:1", "7:1,7:2,8:1"))
+    verify.run(replay, cwd=SOURCE, env=env)
     # Bind the direct prefix separately from the local-provider suffix.
     direct = ordinary.replace("layout=1:0,", "layout=1:0:1,")
     report.write_text(direct)
@@ -1073,7 +1099,7 @@ def dispatch_controls(entry, env, out):
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
     # The last row is an unbound import. Its caller is outside the closed set.
     dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
-    isolated = ordinary.replace("2:3 slots", "2:3,3:5 slots").replace("10:1 map", "10:0 map")
+    isolated = ordinary.replace("2:3 slots", "2:3,3:5 slots").replace("10:1 offers", "10:0 offers")
     report.write_text(isolated)
     dormant = dormant.replace("10:1:5:0", "10:0:253:0")
     pairs.write_text(dormant)
@@ -1081,6 +1107,7 @@ def dispatch_controls(entry, env, out):
     # The caller's only direct edge is a loop. Reaching body 2 requires a
     # descriptor. Body 3 must stay outside the entire closure.
     tagged = isolated.replace("007926", "006f26").replace("tag=121", "tag=111")
+    tagged = tagged.replace("7:2,8:1", "7:1,8:1")
     indirect = dormant.replace("7901", "6f0a").replace("1:0:2", "1:0:1").replace("7:0:2:2", "7:0:2:1")
 
     def catalog_case(published, installed, graph=indirect, *, success=False):
@@ -1293,8 +1320,29 @@ def runner_projection(binary, entry, env, out, omega):
                          cwd=SOURCE, env=env, expected=(1,))
     if "Unsupported or mismatched dispatch" not in message:
         raise RuntimeError(f"Unexpected runner binding failure: {message}")
+    # Keep the entire installed graph intact. Independently withdraw
+    # each selected local implementation from the publication in turn.
+    choices = dict(field.split("=", 1) for field in inspected.split() if "=" in field)
+    offers = choices["offers"].split(",")
+    local = set()
+    for record in bindings.split(","):
+        key, _, _, target = record.split(":")
+        if target != "0":
+            local.add(f"{key}:{target}")
+    if not local or not local.issubset(offers):
+        raise RuntimeError("Runner local bindings lack published candidates")
+    changed = out / "runner-withdrawn.row"
+    for selected in sorted(local):
+        remaining = ",".join(item for item in offers if item != selected)
+        field = f" offers={remaining}" if remaining else ""
+        changed.write_text(inspected.replace(" offers=" + choices["offers"], field) + "\n")
+        message = verify.run([*entry, changed, dispatch, root, published, retained],
+                             cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in message:
+            raise RuntimeError(f"Unexpected runner candidate failure: {message}")
     print(f"Runner passed mandatory admission and independent replay ({status}, "
-          f"{len(entries)} bindings). Altered binding refused.", flush=True)
+          f"{len(entries)} bindings). Altered binding and {len(local)} candidate "
+          "withdrawals refused.", flush=True)
 
     # The build may have selected providers that a bare image cannot resolve.
     # Never reuse the direct installation as a witness for a saved launch.

@@ -16,10 +16,17 @@ an image with no default entry. Its free unit signature, artifact identity
 and agreement with the installed machine are required. This changes only
 the root used for the check. All bodies and global obligations are visited.
 
-1. The host checks that the interpreter uses the closed module and compares
+1. On the direct and streaming installation routes the host reconstructs
+   the supplies from the receiving request. This includes its provider
+   selections, entry policy, target and host imports. The embedder may
+   supply linked code layouts, which the admission function rechecks.
+   Any difference between the reconstructed and supplied installations
+   stops execution. Shared test cohorts instead derive the entry from
+   their own prepared installation.
+2. The host checks that the interpreter uses the closed module and compares
    all canonical semantic bytes with the request. Debug information plays
    no part in execution.
-2. It visits the installed module and the actual provider choices. Any
+3. It visits the installed module and the actual provider choices. Any
    unsatisfied global obligation fails. The host computes a candidate set
    from the installed entry, then checks the entry, unique nonzero machine
    IDs, nonempty rows, existence of targets, closure and the
@@ -28,10 +35,13 @@ the root used for the check. All bodies and global obligations are visited.
    instance the host independently rebuilds the bodies from the requested
    artifact and the actual bindings. It compares all rows and call edges
    in order. Each boundary ID and call kind has one resolution.
-3. The checked owner consumes the instance. The loop can invoke and resume
+   Every local provider must be published for that very boundary.
+   Substituting a different machine and updating the graph together
+   cannot satisfy this requirement with an unrelated machine.
+4. The checked owner consumes the instance. The loop can invoke and resume
    only this instance. It has no operation for replacing code or rebinding
    a provider. A fresh launch constructs a new owner.
-4. The host can retain a diagnostic copy of the rows. A refusal may leave
+5. The host can retain a diagnostic copy of the rows. A refusal may leave
    a published program on disk. Its presence is no evidence of admission.
 
 An installation can retain a host selection for another member of the
@@ -128,7 +138,9 @@ results hold for every schedule in this model.
 with the table supplied by the host. Each `layout` record identifies
 one machine, its first row and its direct callees. Each `slots` record
 identifies a boundary and whether the corresponding row is a call or a
-completion. The optional `catalog` lists all computed targets in order.
+completion. The `offers` field lists the executable's boundary and
+candidate machine pairs when slots and candidates are both present.
+The optional `catalog` lists all computed targets in order.
 The dispatch `bindings` table gives exactly one fact and local target for
 each distinct slot. Zero target means no guest transfer. Only the
 installed host can identify its winning adapters. No retained report
@@ -139,13 +151,17 @@ can be supplied to the ordinary launch path as authorization.
 - `site` and `edges` prove preservation of each occurrence, every direct
   call and every selected local target. An existing direct edge cannot
   discharge the separate provider obligation.
-- `automatic` establishes admission of a closed, neutral installation
-  without a provider table. `safe` gives a launch and excludes internal
-  blocking and reentry under every schedule of the hosted model.
+- `selected` and `unoffered` require a matching published candidate for
+  every local target. The host still chooses among multiple candidates.
+- `neutral` establishes admission of a closed, neutral installation
+  without a provider table. `certified_safe` gives exact image, root and
+  body correspondence and a launch. Every schedule of the hosted model
+  excludes internal blocking and guest reentry.
 
 The [Lean source reader](PsiHostedAdmissionCheck.lean) checks the Rust
 decision table, the private invocation owner and selected admission
-clauses. It also checks that the caller prepares the instance before
+clauses. It checks the comparison with the receiver's supplies and
+that the caller prepares the instance before
 its first quantum and invokes the same owner after replenishment.
 The five-input replay
 also compares the entire supplied envelopes and checks the selected root.
@@ -184,6 +200,15 @@ installation evidence. The Lean checker rejected a call changed to a
 completion. A standalone saved launch failed before execution because
 it had no console providers. The test does not grant new authority to
 the saved executable.
+
+After the decoder update, Omega `17ffc9d1232` admitted the same runner
+with 6,142 rows and eight bindings. Its 2,480,074-byte image matched
+both the fresh publication and the separate corpus build in that checkout.
+Two local calls selected machines 5 and 6 for boundaries 4 and 5.
+Boundary 8 selected machine 9 for completion. Removing any one of
+these three candidates caused independent replay to fail. The receiver
+still required the two descriptor bindings and isolated process exit.
+Two unbound slots occurred only in unreachable helpers.
 
 ## Installation measurements
 
@@ -261,9 +286,13 @@ reported input with one unit of work, empty stdin and a read-only empty
 guest directory on Linux x86-64. It attempts a saved launch whenever the
 first request retained an image, even on refusal. It rejects a changed map,
 a substituted image, an inconsistent entry or a failed independent check.
-The direct probe compares the retained image with its snapshot. The runner
-test also compares an independent publication and checks the complete
-decoder output in an unrestricted run.
+Both probes compare every retained image against the independent
+publication kept by the census, including on a refusal. Use the same
+checkout and target for both commands. Older inventories lacking the
+`images` directory must be regenerated. The runner test also checks
+the complete decoder output in an unrestricted run. It independently
+removes each selected local candidate and requires replay to fail even
+with the installed graph and executable bytes unchanged.
 
 Each TSV keeps the first publication outcome and both launch results.
 The JSON summary counts each first rejection once, in order of publication,

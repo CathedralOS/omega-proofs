@@ -350,7 +350,12 @@ available and inspects the resulting artifact without running the guest.
 PSISYNC_PUBLISHER can specify a different compatible publisher. Each
 compilation and each inspection has a separate time limit of 90 seconds
 for samples and 440 seconds for applications. Two sample jobs or one
-application job run at a time. The JSONL files retain raw results. The
+application job run at a time. The JSONL files retain raw results.
+The `images` subtree keeps every independently published executable
+that produced a report. The [installation census](PSISYNC-HOST.md#reproduce)
+requires these bytes and compares both the direct and saved launches
+to them. Use the same checkout for both steps since package identities
+can change across paths. The
 grouped JSON files report the first obligation and the entire set of
 nonzero tags. The coverage.json summary separates the reviewed v6 source
 count from the number of neutral maps and groups exact tag combinations.
