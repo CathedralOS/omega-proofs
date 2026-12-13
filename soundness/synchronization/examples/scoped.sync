@@ -1,0 +1,2 @@
+acquire:1 callback:1 callback:1 acquire:2 callback:2 complete:4 wait:4 return release:2 return callback:1 acquire:2 callback:2 complete:4 wait:4 return release:2 return return release:1 return
+try:1 complete:2 release:1 return complete:3 return
