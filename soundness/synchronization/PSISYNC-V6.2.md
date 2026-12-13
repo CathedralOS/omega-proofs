@@ -122,14 +122,34 @@ The reader checks the gate's source and its position in the publisher.
 A regression puts a fence after process exit and verifies refusal even
 when the progress snapshot is fresh.
 
-The comparison excludes stream payloads, terminators and subsequent host
-binding metadata. This result concerns static operation sequences. It
-does not establish
-control flow, alias identity, memory visibility, pointer flags, the
-behavior of providers or preservation before the checked tape. The
-source audit still trusts the extraction of live tables and the execution
-of the reviewed Omega code. The check does not give any new operation
-a runtime deadlock-freedom theorem.
+[Service publication](PsiServiceLink.lean) checks each direct call,
+stream operation and process exit against the block table. Each must have
+exactly one owner. Nonempty spans must stay within the live instruction
+table. A live exit ends publication of that block, including when more
+source statements follow. The separate whole-tape comparison still
+rejects any lost direct call or tracked synchronization operation.
+
+For each visited service instruction the publisher checks the following.
+
+- A call must emit exactly one call. The slot is the explicit contract,
+  or the target in the absence of one, when the selected declaration is a
+  boundary operation. Otherwise the slot is zero. An explicit contract
+  outside the declaration table fails.
+- A stream operation must retain its destination, both operands and
+  selector. Only selectors 1 through 21 are supported. Selector 6 adds bit
+  16 for a single-byte write according to the checked operand type. A
+  source selector cannot supply this bit. Erased stream operations fail.
+- A process exit must produce the exit terminator with the same status
+  and no extra operation. A proof-only exit may be skipped immediately
+  before a final, non-erased unreachable instruction in the same block.
+
+Fresh operations have no preinstalled build or native provider. The
+portable decoder also clears those indices. The Lean source reader
+checks the service constants and reviewed publication and decoding
+fragments. These results still rely on extraction of the live tables
+and execution of the reviewed Omega code. They do not cover earlier
+lowering, general control flow, memory visibility, alias identity,
+subsequent host selection or the behavior of a selected provider.
 
 ## Mandatory exclusions in ordinary self-host execution
 

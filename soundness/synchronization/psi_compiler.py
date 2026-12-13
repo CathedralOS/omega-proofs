@@ -75,6 +75,10 @@ TARGETS = {
         "Compiler.RequestProduct.neutral": psi.CLASSICAL,
         "Compiler.RequestProduct.deadlock_free": psi.CLASSICAL,
     },
+    "PsiServiceLink": {f"Compiler.Service.{name}": psi.CLASSICAL for name in (
+        "exit_exact", "emitted", "io_exact", "slot_exact", "selector_exact", "trap_last",
+        "unique_span", "live_site",
+    )},
     "PsiPublishedEffects": {f"Compiler.Publication.{name}": psi.CLASSICAL for name in (
         "compare_sound", "read_exact", "exact_effects", "no_effects", "resolved", "control_exact", "activation_exact",
     )},
@@ -942,6 +946,8 @@ def self_projection(lean, env, out, omega):
     publisher = omega / "source/subsystems/interpreter/psi_wire_eval.omg"
     check = [lean, "-DwarningAsError=true", "--run", "PsiSelfProjectionCheck.lean"]
     evaluator = publisher.with_name("psi_wire_exec.omg")
+    print(verify.run([*check, "--constants", omega / "source/subsystems"],
+                     cwd=SOURCE, env=env).strip(), flush=True)
     print(verify.run([*check, classifier, publisher, evaluator], cwd=SOURCE, env=env).strip(), flush=True)
     changed = out / "changed-exec.omg"
     for arm in ("126 -> false,", "126 -> do_set(st, f, dst, imm),", "126 -> true, 126 -> false,"):
@@ -974,6 +980,23 @@ def self_projection(lean, env, out, omega):
 
     source = publisher.read_text()
     for old, new in (("preserves_synchronization(ir, m, base) -> true", "true -> true"),
+                     ("!service_spans(ir)", "false"),
+                     ("b == 0 -> found", "b == 0 -> true"),
+                     ("count && found -> false","count && found -> true"),
+                     ("count > ir.inst_count - start + 1", "false"),
+                     ("i - start < count ->", "i - start <= count ->"),
+                     ("service_link(prog, ir, m, bslot, idx, previous) -> true", "true -> true"),
+                     ("slot == requirement", "true"),
+                     ("m.op_build_request[j] != 0", "false"),
+                     ("m.op_native_provider_import[j] != 0", "false"),
+                     ("m.op_native_provider_import[oslot] = 0", "m.op_native_provider_import[oslot] = 1"),
+                     ("m.blk_term_arg0[block] == inst.arg0", "true"),
+                     ("inst.arg1 == m.op_arg1[j] && io_selector(", "inst.arg1 == m.op_arg1[j] || io_selector("),
+                     ("selector | 65536u64", "selector | 131072u64"),
+                     ("off + 2 == cnt", "true"),
+                     ("ir.insts[idx + 1].op == |psi|::OP_UNREACHABLE", "true"),
+                     ("(ir.inst_flags[idx + 1] & |psi|::INST_ERASED) == 0", "true"),
+                     ("|psi|::OP_IO_CALL -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)", "|psi|::OP_IO_CALL -> true"),
                      ("&& susp == 0 {", "&& susp <= 1 {"),
                      ("lo.val, sk.val, susp.val)", "lo.val, sk.val, 0)"),
                      ("let base: u64 = m.op_count", "let base: u64 = 0"),
@@ -998,7 +1021,7 @@ def self_projection(lean, env, out, omega):
         message = verify.run([*check, classifier, altered, evaluator], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Psi publication gate" not in message:
             raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
-    print("Rejected nineteen changes to self-host publication and decoding.", flush=True)
+    print("Rejected 36 changes to self-host publication and decoding.", flush=True)
 
 
 def dispatch_controls(entry, env, out):
