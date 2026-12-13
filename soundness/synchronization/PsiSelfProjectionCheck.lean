@@ -90,6 +90,8 @@ private def parse (text : String) : Option Projection := do
   let s ← parseScope (← lex text)
   exactMachine s "source_effect" "public machine source_effect( op: u8, imm: u64 ) -> u8 { match { op == 124 -> saved_tag(131,
     imm), op == 123 -> saved_tag(183, imm), _ -> source_tag(op) } }"
+  exactMachine s "executable_tag" "public machine executable_tag( tag: u8 ) -> bool {
+    tag == 0 || tag == 38 || tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126 || tag == 135 }"
   exactMachine s "tracked" "public machine tracked( tag: u8 ) -> bool { tag >= 71 && tag <= 76 || tag >= 121 && tag <= 126
     || tag == 147 || tag == 148 || tag >= 170 && tag <= 176 }"
   let compiler ← rules false (← body s "source_tag" "(op: u8) -> u8 { match {")
@@ -106,8 +108,43 @@ private def parse (text : String) : Option Projection := do
   return ⟨compiler, ← rules false outside, ← rules true (atomic.drop evt.length),
           ← rules true activation, ← rules true (control.drop ctl.length), term⟩
 
+-- The saved exception is a literal instruction, not a whole effect
+-- category. Read the complete top-level arm, including its continuation.
+private def observation (src : String) : Option Unit := do
+  let [_, rest] := src.splitOn "\n    machine eval_hi(" | none
+  let [body, _] := rest.splitOn "\n    machine atomic(" | none
+  let ts ← lex body
+  let signature ← lex "m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64,
+    tag: u8, rty: u16, dst: u64, a0: u64, a1: u64, imm: u64, v0: u64, v1: u64, v2: u64, pv: u64
+    ) -> bool requires f < |pw_cod|::PSI_MAX_FRAMES { transition"
+  guard (signature.isPrefixOf ts)
+  let cases := ts.drop signature.length
+  guard (["tag", "{"].isPrefixOf cases && ["}", "}"].isSuffixOf cases)
+  let mut stack : Tokens := []
+  let mut arm : Tokens := []
+  let mut rows : List Tokens := []
+  for t in ((cases.drop 2).dropLast.dropLast ++ [","]) do
+    if t == "," && stack.isEmpty then
+      rows := arm.reverse :: rows
+      arm := []
+    else
+      if let some close := [("(", ")"), ("[", "]"), ("{", "}")].lookup t then
+        stack := close :: stack
+      else if [")", "]", "}"].contains t then
+        guard (stack.head? == some t)
+        stack := stack.drop 1
+      arm := t :: arm
+  guard (stack.isEmpty && rows.head? == some ["_", "->", "false"])
+  guard ((rows.filter fun r => r.head? == some "126") == [["126", "->", "true"]])
+  for row in rows.drop 1 do
+    unless ["|", "pw_cod", "|", "::", "P_OP_FSQRT", "->"].isPrefixOf row do
+      let k :: "->" :: _ := row | none
+      guard (k.toNat?.map toString == some k)
+
 def main (args : List String) : IO Unit := do
-  let [path, wire] := args | throw (IO.userError "Expected classifier and self-host publisher")
+  let [path, wire, evaluator] := args | throw (IO.userError "Expected classifier, publisher and evaluator")
+  let some () := observation (← IO.FS.readFile evaluator) |
+    throw (IO.userError "Unexpected saved observation evaluator")
   let some () := publication (← IO.FS.readFile wire) |
     throw (IO.userError "Unexpected Psi publication gate")
   let some p := parse (← IO.FS.readFile path) | throw (IO.userError "Unexpected classifier syntax")

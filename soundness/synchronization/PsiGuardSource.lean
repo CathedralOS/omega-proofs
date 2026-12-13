@@ -241,7 +241,7 @@ private def progress (s : Scope) : Option (List Clause) := do
       requires slot < |wire|::PSI_MAX_OPS terminates by slot {
       transition {
         slot == 0 -> true,
-        |sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot]) == 255 -> false,
+        module.op_tag[slot] != 126 && !|sync_report|::executable_tag(|sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot])) -> false,
         _ -> operations(module, slot - 1)
       }
     }
@@ -249,7 +249,7 @@ private def progress (s : Scope) : Option (List Clause) := do
       requires slot < |wire|::PSI_MAX_BLKS terminates by slot {
       transition {
         slot == 0 -> true,
-        |sync_report|::saved_terminator(module.blk_term_tag[slot]) == 255 -> false,
+        !|sync_report|::executable_tag(|sync_report|::saved_terminator(module.blk_term_tag[slot])) -> false,
         _ -> endings(module, slot - 1)
       }
     }

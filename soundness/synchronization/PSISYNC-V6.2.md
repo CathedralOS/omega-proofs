@@ -110,23 +110,41 @@ a runtime deadlock-freedom theorem.
 
 ## Mandatory exclusions in ordinary self-host execution
 
-The ordinary native and Wasm paths now refuse any unreviewed compiler
-opcode or unassigned task or activation selector, even in an erased row. The [target proof](PsiCompilerTargets.lean)
-shows that the combined check implies the previous worker exclusion and
-that each live instruction has a known classification. The source audit
-checks the classifier import and the new refusal arm. The v6 digest for
-that audit changed. The certified source grammar and kernel did not.
+The ordinary native and Wasm gates inspect every compiler instruction,
+including erased rows, task immediates and activation selectors. Raw
+Psi launch and resume repeat the inspection for the live operation
+and terminator arrays. A cached summary cannot override either check.
 
-For raw Psi, a known opcode alone is insufficient. Launch and resume now
-scan all live operations, including the selected atomic event, activation byte
-and full task-control value, and every block terminator. A cached summary cannot
-override the result. [GuardSource](PsiGuardSource.lean) checks the
-additional conjunct and both complete scans, then projects the original
-v3 guard clauses. `wire_known` composes those route checks with the
-additional scans. It excludes explicit worker operations, unknown events
-and unknown terminators in the model even when the other conditions on
-the route are permissive. A known tag can still have unproved obligations.
-These exclusions leave the full admission count unchanged.
+| Category | Remaining obligation after the shared screen |
+| --- | --- |
+| 0 | Complete extraction and preservation of local behavior |
+| 38 | Provider, I/O or exit contract |
+| 71–76 | Atomic semantics and observation bounds |
+| 121–126 | Progress, activation and ownership |
+| 135 | Compiler carrier growth semantics |
+| Other | Refusal, with the single saved instruction exception below |
+
+The [target proof](PsiCompilerTargets.lean) characterizes the full set
+with `routed_exact`. The `target_routed` and `wire_routed` results apply to
+each slot on an accepted path. Indirect calls, IRQ operations, callbacks,
+foreign calls and explicit worker operations cannot pass merely because
+they have a known classification. The prior worker and unknown-tag
+exclusions remain proved. [GuardSource](PsiGuardSource.lean) checks the
+new scans and projects the original v3 clauses. The v6 target reader
+and its digest changed. The certified source grammar and kernel did not.
+
+The interpreter treats saved opcode 126 as an immediate success.
+`hardware_exact` proves that only this opcode can pass with report
+category 141. In particular, saved port writes fail even in a dormant
+body. The [reader](PsiSelfProjectionCheck.lean) checks the evaluator's
+literal transition arm, rejecting a changed result, a substituted
+operation or a duplicate arm. The original report still records 141.
+This concerns the saved interpreter only. It proves no hardware fence,
+DMA or native assembly semantics.
+
+The screen delegates the remaining categories to existing checks.
+Recognition and exclusion do not establish that the delegated checks
+are sufficient. These paths receive no new end-to-end v6 credit.
 
 ## Workload inventory
 

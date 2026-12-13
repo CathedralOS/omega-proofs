@@ -139,8 +139,11 @@ All 11 still lacked providers on reload. This brings direct admission to
 69.77% and paired admission to 10.85% of all program samples.
 
 Among the 117 remaining programs, 92 failed compilation, two failed
-inspection, nine could not prepare an invocation and 14 failed
-admission. The first admission refusals comprised six unclassified
+inspection and nine could not prepare an invocation. A second run of
+those nine identified five without a unique checked target entry and
+four without a trusted host implementation (three audio samples and
+one GUI sample). The ledger keeps the earlier arithmetic run's broader
+classification. The 14 admission refusals comprised six unclassified
 provider bindings, five indirect calls, one boundary with synchronous
 entries, one atomic store and one incomplete installation.
 Resolving the first refusal may expose another.

@@ -13,19 +13,22 @@ compares the checked tape and appended operations. The table below tracks the st
 
 ## Boundaries
 
-| Family | Where the report is produced | Mandatory v6 admission |
+| Family | Required check at the reviewed entry | Remaining gap to the source theorem |
 | --- | --- | --- |
-| v6 compiler | Exact source, generation and proposal checked at compile and load | Yes |
-| Rust interpreter | In-memory module closure and saved semantic byte decoding, before receiver trust | No |
-| Rust native | Same closed module for published products and received artifacts | No |
-| Self-host Psi | Checked IR capture, operation append and saved operation decode | No |
-| Self-host native | Local and replay progress capture before target lowering | No |
-| Self-host Wasm | Same checked body capture before target lowering | No |
+| v6 compiler | Exact source, generation, translation and proposal at compile and load | Covered within the restricted grammar |
+| Rust interpreter | Shared module screen at direct start and scoped invocation, plus installation admission for hosted launches | Raw provider behavior, source preservation and Rust implementation refinement |
+| Rust native | Shared module screen before lowering roots and new components, for both source and saved products | Provider and cache contracts, machine code, linking and deployment |
+| Self-host Psi | Checked tape comparison on append and live operation and terminator checks on launch and resume | Source extraction, ordinary interpreter semantics and providers |
+| Self-host native | Operation screen at common admission and ready-plan emission | Remaining progress obligations and native lowering through deployment |
+| Self-host Wasm | Operation screen before lowering each function | Remaining progress obligations, translation and Wasm host |
 
-These are integration points. Completeness of the entry inventory and
-coverage of raw, synthesized and post-optimization bodies remain open.
-The previous independent rejection of explicit worker operations in
-ordinary target emission and raw saved execution remains in force.
+These checks are mandatory at the listed sites. The roster still counts
+**one of six** families under the full source theorem. A site can refuse
+unrouted operations and still depend on unverified implementation code
+or accept effects whose obligations are left to other checks. Complete
+entry discovery, synthesized bodies and post-optimization preservation
+remain open. The [workload ledger](PSISYNC-HOST.md#installation-measurements)
+reports installation coverage separately.
 
 ## What Lean checks
 

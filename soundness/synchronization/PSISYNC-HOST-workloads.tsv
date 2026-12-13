@@ -41,11 +41,11 @@ samples/programs/arithmetic/vector_distance/main.omg	obligation-121	refused	chec
 samples/programs/arithmetic/wrapping_collatz_max/main.omg	no-projected-effects	checked	checked	checked	checked	checked
 samples/programs/arithmetic/wrapping_square_sum/main.omg	no-projected-effects	checked	checked	checked	checked	checked
 samples/programs/arithmetic/xorshift_prng/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
-samples/programs/audio/audio_playback/main.omg	obligation-255	unavailable	unavailable	no-image	unavailable	no-image
-samples/programs/audio/scale_melody/main.omg	obligation-121	unavailable	unavailable	missing-provider	unavailable	missing-provider
-samples/programs/audio/sine_tone/main.omg	obligation-121	unavailable	unavailable	missing-provider	unavailable	missing-provider
-samples/programs/audio/square_tone/main.omg	obligation-121	unavailable	unavailable	missing-provider	unavailable	missing-provider
-samples/programs/audio/wav_output/main.omg	obligation-255	unavailable	unavailable	no-image	unavailable	no-image
+samples/programs/audio/audio_playback/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
+samples/programs/audio/scale_melody/main.omg	obligation-121	unavailable	unavailable	missing-provider	no-host-implementation	missing-provider
+samples/programs/audio/sine_tone/main.omg	obligation-121	unavailable	unavailable	missing-provider	no-host-implementation	missing-provider
+samples/programs/audio/square_tone/main.omg	obligation-121	unavailable	unavailable	missing-provider	no-host-implementation	missing-provider
+samples/programs/audio/wav_output/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
 samples/programs/audio/wave_file/main.omg	obligation-38	refused	refused-38-254	missing-provider	refused-38-254	missing-provider
 samples/programs/basics/brightness_control/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/basics/cli_mvp/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
@@ -86,7 +86,7 @@ samples/programs/games/scoreboard/main.omg	obligation-121	checked	checked	missin
 samples/programs/games/tic_tac_toe/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/games/turn_combat/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/games/vending_machine/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
-samples/programs/gui/dungeon_crawler/main.omg	obligation-121	unavailable	unavailable	missing-provider	unavailable	missing-provider
+samples/programs/gui/dungeon_crawler/main.omg	obligation-121	unavailable	unavailable	missing-provider	no-host-implementation	missing-provider
 samples/programs/gui/dungeon_crawler_models/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/gui/dungeon_crawler_smoke/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/gui/image_viewer/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
@@ -258,7 +258,7 @@ samples/programs/scientific/powder_diffraction_indexing/main.omg	obligation-121	
 samples/programs/scientific/principal_component_analysis/controls/feature_bound/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
 samples/programs/scientific/principal_component_analysis/main.omg	obligation-121	refused	checked	missing-provider	checked	missing-provider
 samples/programs/scientific/pump_network_operating_point/controls/intended_invalid/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
-samples/programs/scientific/pump_network_operating_point/controls/valid_extent/main.omg	obligation-255	unavailable	unavailable	no-image	unavailable	no-image
+samples/programs/scientific/pump_network_operating_point/controls/valid_extent/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
 samples/programs/scientific/pump_network_operating_point/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/scientific/qpcr_standard_curve/controls/standard_bound/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
 samples/programs/scientific/qpcr_standard_curve/main.omg	obligation-121	refused	checked	missing-provider	checked	missing-provider
@@ -309,7 +309,7 @@ samples/programs/scientific/voice_period_tracking/controls/type_mismatch/main.om
 samples/programs/scientific/voice_period_tracking/controls/type_valid/main.omg	no-projected-effects	checked	checked	checked	checked	checked
 samples/programs/scientific/voice_period_tracking/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/scientific/w100/nf01_shape_layout_contract/invalid_control/main.omg	compile-error	no-report	no-report	no-report	no-report	no-report
-samples/programs/scientific/w100/nf01_shape_layout_contract/matrix_layout/main.omg	obligation-255	unavailable	unavailable	no-image	unavailable	no-image
+samples/programs/scientific/w100/nf01_shape_layout_contract/matrix_layout/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
 samples/programs/scientific/w100/nf01_shape_layout_contract/mutable_consumer/main.omg	obligation-38	checked	checked	checked	checked	checked
 samples/programs/scientific/w100/nf01_shape_layout_contract/readonly_consumer/main.omg	obligation-38	checked	checked	checked	checked	checked
 samples/programs/scientific/w100/nf02_numeric_accuracy_policy/classification/main.omg	obligation-38	refused	checked	checked	checked	checked
@@ -344,7 +344,7 @@ samples/programs/simulation/traffic_light/controls/phase_trace/main.omg	obligati
 samples/programs/simulation/traffic_light/controls/stuck_green/main.omg	obligation-121	refused	refused-111-255	missing-provider	refused-111-255	missing-provider
 samples/programs/simulation/traffic_light/controls/wrong_count/main.omg	obligation-121	refused	refused-111-255	missing-provider	refused-111-255	missing-provider
 samples/programs/simulation/traffic_light/controls/wrong_final/main.omg	obligation-121	refused	refused-111-255	missing-provider	refused-111-255	missing-provider
-samples/programs/simulation/traffic_light/cycle/main.omg	obligation-255	unavailable	unavailable	no-image	unavailable	no-image
+samples/programs/simulation/traffic_light/cycle/main.omg	obligation-255	unavailable	unavailable	no-image	no-unique-entry	no-image
 samples/programs/simulation/traffic_light/main.omg	obligation-121	refused	refused-111-255	missing-provider	refused-111-255	missing-provider
 samples/programs/systems/account_ledger/main.omg	obligation-121	checked	checked	missing-provider	checked	missing-provider
 samples/programs/systems/atomics_cross/main.omg	obligation-121	refused	refused-72-255	missing-provider	refused-72-255	missing-provider

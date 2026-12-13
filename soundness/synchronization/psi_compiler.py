@@ -68,7 +68,8 @@ TARGETS = {
     "PsiCompilerTargets": {
         **{f"Compiler.{name}": psi.CLASSICAL for name in (
             "ordinary_exact", "target_exclusion", "file_isolation", "target_known", "target_effect",
-            "reviewed_exact", "wire_known",
+            "reviewed_exact", "wire_known", "routed_exact", "restricted",
+            "target_routed", "wire_routed", "hardware_exact",
         )},
         "Compiler.screen_exact": ("propext", "Quot.sound"),
     },
@@ -379,6 +380,26 @@ def check_corpus(lean, check_theorems, args):
     write_coverage(directory, register, cohorts)
 
 
+def launch_failure(status, diagnostic):
+    """Keep entry selection and host availability separate from policy refusal."""
+    if status != 200:
+        return f"launch-error-{status}"
+    detail = re.search(rb"Psi synchronization admission refused machine [0-9]+, "
+                       rb"tag ([0-9]+), fact ([0-9]+)", diagnostic)
+    if detail:
+        tag, fact = map(int, detail.groups())
+        return f"refused-{tag}-{fact}"
+    if b"Psi synchronization admission refused" in diagnostic:
+        return "refused"
+    if b"has no provider on target" in diagnostic:
+        return "missing-provider"
+    if b"has no unique checked entry contract" in diagnostic:
+        return "no-unique-entry"
+    if b"no trusted host implementation matches boundary" in diagnostic:
+        return "no-host-implementation"
+    return "unavailable"
+
+
 def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
     """Test an actual standalone launch. Only the retained inputs go to Lean."""
     import shutil
@@ -410,18 +431,7 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, seconds):
         if not witnesses:
             if run.returncode == 0:
                 raise RuntimeError(f"Unobserved successful {mode} launch: {source}")
-            if run.returncode != 200:
-                return f"launch-error-{run.returncode}"
-            detail = re.search(rb"Psi synchronization admission refused machine [0-9]+, "
-                               rb"tag ([0-9]+), fact ([0-9]+)", run.stderr)
-            if detail:
-                tag, fact = map(int, detail.groups())
-                return f"refused-{tag}-{fact}"
-            if b"Psi synchronization admission refused" in run.stderr:
-                return "refused"
-            if b"has no provider on target" in run.stderr:
-                return "missing-provider"
-            return "unavailable"
+            return launch_failure(run.returncode, run.stderr)
         [dispatch] = witnesses
         if not artifacts or retained != dispatch.with_name("program.oterm"):
             raise RuntimeError(f"Missing {mode} image for dispatch: {source}")
@@ -626,6 +636,15 @@ def compatibility(lean, env, out, omega):
                 "publication/compile-error": 1, "direct/refused-71-255": 1,
                 "saved/missing-provider": 1}):
         raise RuntimeError(f"Unexpected installation attribution: {measured}")
+    for diagnostic, result in (
+        (b"target has no unique checked entry contract", "no-unique-entry"),
+        (b"no trusted host implementation matches boundary", "no-host-implementation"),
+        (b"has no provider on target", "missing-provider"),
+        (b"Psi synchronization admission refused machine 1, tag 38, fact 252", "refused-38-252"),
+        (b"unknown", "unavailable"),
+    ):
+        if launch_failure(200, diagnostic) != result or launch_failure(1, diagnostic) != "launch-error-1":
+            raise RuntimeError(f"Incorrect refusal attribution: {result}")
     delta = installation_changes([
         ("old", "compile-error", "no-report", "no-report"),
         ("a", "obligation-38", "checked", "missing-provider"),
@@ -799,7 +818,14 @@ def self_projection(lean, env, out, omega):
     classifier = omega / "source/subsystems/compiler/psi/sync-executable/report.omg"
     publisher = omega / "source/subsystems/interpreter/psi_wire_eval.omg"
     check = [lean, "-DwarningAsError=true", "--run", "PsiSelfProjectionCheck.lean"]
-    print(verify.run([*check, classifier, publisher], cwd=SOURCE, env=env).strip(), flush=True)
+    evaluator = publisher.with_name("psi_wire_exec.omg")
+    print(verify.run([*check, classifier, publisher, evaluator], cwd=SOURCE, env=env).strip(), flush=True)
+    changed = out / "changed-exec.omg"
+    for arm in ("126 -> false,", "126 -> do_set(st, f, dst, imm),", "126 -> true, 126 -> false,"):
+        changed.write_text(evaluator.read_text().replace("126 -> true,", arm))
+        error = verify.run([*check, classifier, publisher, changed], cwd=SOURCE, env=env, expected=(1,))
+        if "Unexpected saved observation evaluator" not in error:
+            raise RuntimeError(f"Unexpected observation failure: {error}")
     altered = out / "changed-report.omg"
     source = classifier.read_text()
     for old, new in (("op == 58 -> 38", "op == 58 -> 0"),
@@ -811,11 +837,12 @@ def self_projection(lean, env, out, omega):
                      ("0 -> 121", "0 -> 124"), ("2 -> 123", "3 -> 123"),
                      ("imm < 256", "imm < 512"),
                      ("tag == 148", "tag == 149"),
+                     ("tag == 135", "tag == 147"),
                      ("_ -> 255", "_ -> 0")):
         if old not in source:
             raise ValueError(f"Missing classifier control: {old}")
         altered.write_text(source.replace(old, new, 1))
-        message = verify.run([*check, altered, publisher], cwd=SOURCE, env=env, expected=(1,))
+        message = verify.run([*check, altered, publisher, evaluator], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected classifier syntax" not in message and "Classifier disagrees" not in message:
             raise RuntimeError(f"Unexpected classifier failure: {message}")
 
@@ -834,7 +861,7 @@ def self_projection(lean, env, out, omega):
         if source.count(old) != 1:
             raise ValueError(f"Review the ordinary Psi publisher control: {old}")
         altered.write_text(source.replace(old, new))
-        message = verify.run([*check, classifier, altered], cwd=SOURCE, env=env, expected=(1,))
+        message = verify.run([*check, classifier, altered, evaluator], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Psi publication gate" not in message:
             raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
     print("Rejected eleven changes to the self-host publication check.", flush=True)
@@ -1120,7 +1147,7 @@ def target_controls(lean, env, out, omega):
          "target_publishable", "publishable", 1),
         (emit / "wasm/lower_wasm.omg", "!|evidence|::target_rows(ir)", "false", 1),
         (evidence, "ordinary(ir, ir.inst_count)", "true", 1),
-        (evidence, "source_effect(ir.insts[i].op, ir.insts[i].imm) == 255", "false", 1),
+        (evidence, "!|sync_report|::executable_tag(|sync_report|::source_effect(ir.insts[i].op, ir.insts[i].imm))", "false", 1),
         (evidence, "use sync-executable/report.omg as sync_report;",
          "use other.omg as sync_report;", 1),
         (evidence, "ir.insts[i].op <= |psi|::OP_LOCK_TRY", "ir.insts[i].op < |psi|::OP_LOCK_TRY", 1),

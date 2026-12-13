@@ -36,6 +36,21 @@ theorem ordinary_exact (tag : Nat → UInt8) (n : Nat) :
       exact safe i lo (by omega)
     · exact fun h => ⟨by omega, fun i lo hi => h.2 i lo (by omega)⟩
 
+-- Only these categories have an existing route for downstream checks.
+-- The screen alone does not discharge progress or provider obligations.
+def routed (n : Nat) : Bool :=
+  n == 0 || n == 38 || (n >= 71 && n <= 76) || (n >= 121 && n <= 126) || n == 135
+
+theorem routed_exact {n : Nat} : routed n ≠ false ↔
+    n = 0 ∨ n = 38 ∨ 71 ≤ n ∧ n ≤ 76 ∨ 121 ≤ n ∧ n ≤ 126 ∨ n = 135 := by
+  simp [routed, ge_iff_le]
+  omega
+
+theorem restricted {n : Nat} (ok : routed n ≠ false) :
+    n ≠ 111 ∧ n ≠ 138 ∧ ¬ (140 ≤ n ∧ n ≤ 157) ∧ n < 170 := by
+  have := routed_exact.mp ok
+  omega
+
 -- The integrated guard calls the self-host classifier at each live slot.
 -- This extra check is independent of whether the old worker gate would pass.
 def screen (tag : Nat → UInt8) (imm : Nat → UInt64) : Nat → Bool
@@ -43,12 +58,12 @@ def screen (tag : Nat → UInt8) (imm : Nat → UInt64) : Nat → Bool
   | i+1 =>
     if i+1 ≥ 1024 then false
     else if 170 ≤ tag (i+1) ∧ tag (i+1) ≤ 176 then false
-    else if SelfProjection.expected (SelfProjection.compilerInput (tag (i+1)) (imm (i+1))) = 255 then false
+    else if routed (SelfProjection.expected (SelfProjection.compilerInput (tag (i+1)) (imm (i+1)))) = false then false
     else screen tag imm i
 
 theorem screen_exact (tag : Nat → UInt8) (imm : Nat → UInt64) (n : Nat) :
     screen tag imm n = true ↔ ordinary tag n = true ∧
-      ∀ i, 1 ≤ i → i ≤ n → SelfProjection.expected (SelfProjection.compilerInput (tag i) (imm i)) ≠ 255 := by
+      ∀ i, 1 ≤ i → i ≤ n → routed (SelfProjection.expected (SelfProjection.compilerInput (tag i) (imm i))) ≠ false := by
   induction n with
   | zero => exact ⟨fun _ => ⟨rfl, fun i lo hi => by omega⟩, fun _ => rfl⟩
   | succ n ih =>
@@ -78,13 +93,23 @@ theorem target_exclusion {tag imm count other} (accepted : target tag imm count 
   have prior := ((screen_exact tag imm _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).1
   exact ((ordinary_exact tag _).mp prior).2 i live.1 live.2
 
+theorem target_routed {p : SelfProjection.Projection} (review : SelfProjection.review p = true)
+    {tag imm count other} (accepted : target tag imm count other = true)
+    (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
+    routed (SelfProjection.project p (SelfProjection.compilerInput (tag i) (imm i))) ≠ false := by
+  rw [SelfProjection.agrees review]
+  exact ((screen_exact tag imm _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).2 i live.1 live.2
+
 theorem target_effect {p : SelfProjection.Projection} (review : SelfProjection.review p = true)
     {tag imm count other} (accepted : target tag imm count other = true)
     (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
     SelfProjection.project p (SelfProjection.compilerInput (tag i) (imm i)) ≠ 255 := by
-  rw [SelfProjection.agrees review]
-  exact ((screen_exact tag imm _).mp (Bool.and_eq_true _ _ |>.mp accepted).1).2 i live.1 live.2
+  have := (restricted (target_routed review accepted i live)).2.2.2
+  omega
 
+#print axioms routed_exact
+#print axioms restricted
+#print axioms target_routed
 theorem target_known {p : SelfProjection.Projection} (review : SelfProjection.review p = true)
     {tag imm count other} (accepted : target tag imm count other = true)
     (i : Nat) (live : 1 ≤ i ∧ i ≤ count.toNat) :
@@ -120,12 +145,25 @@ theorem file_isolation {p : OmegaProgram} {e : Compiler.Executable}
 -- again, without consulting mutable counters or a precomputed verdict.
 open SelfProjection
 
+-- Opcode 126 has a constant-success evaluator in the saved interpreter.
+-- Its reporting category is also used for other hardware operations.
+def wirePermission (input : Input) (category : Nat) : Bool :=
+  match input with
+  | .instruction op _ => op == 126 || routed category
+  | _ => routed category
+
+theorem hardware_exact {op sel} :
+    wirePermission (.instruction op sel) 141 = true ↔ op = 126 := by
+  simp [wirePermission, routed]
+
+#print axioms hardware_exact
+
 def reviewedPrefix (p : Projection) (input : Nat → Input) : Nat → Bool
   | 0 => true
-  | n+1 => if project p (input (n+1)) = 255 then false else reviewedPrefix p input n
+  | n+1 => if wirePermission (input (n+1)) (project p (input (n+1))) = false then false else reviewedPrefix p input n
 
 theorem reviewed_exact {p : Projection} (ok : review p = true) (input : Nat → Input) (n : Nat) :
-    reviewedPrefix p input n = true ↔ ∀ i, 1 ≤ i → i ≤ n → expected (input i) ≠ 255 := by
+    reviewedPrefix p input n = true ↔ ∀ i, 1 ≤ i → i ≤ n → wirePermission (input i) (expected (input i)) ≠ false := by
   induction n with
   | zero => simp [reviewedPrefix]; intros; omega
   | succ n ih =>
@@ -153,6 +191,19 @@ def wireGate (p : Projection) (g : GuardSource.Program) (m : RawGuard.Module) (w
   reviewedPrefix p (wireOp m w) m.ops.toNat &&
   reviewedPrefix p (fun j => .ending (w.term j)) m.blocks.toNat
 
+theorem wire_routed {p : Projection} (ok : review p = true)
+    {src : GuardSource.Sources} {g : GuardSource.Program} (guarded : GuardSource.check src = some g)
+    {m w aux build observes analysis i r}
+    (passed : wireGate p g m w aux build observes analysis i r = true) :
+    (∀ j, 1 ≤ j → j ≤ m.ops.toNat → m.tag j ∈ g.tags ∧ RawGuard.sync (m.tag j) = false ∧
+      wirePermission (wireOp m w j) (expected (wireOp m w j)) ≠ false) ∧
+    (∀ j, 1 ≤ j → j ≤ m.blocks.toNat → routed (terminator (w.term j).toNat) ≠ false) := by
+  simp only [wireGate, Bool.and_eq_true] at passed
+  refine ⟨?_, (reviewed_exact ok _ _).mp passed.2⟩
+  intro j lo hi
+  obtain ⟨valid, normal⟩ := GuardResidual.gate_clear (r := r) guarded passed.1.1 lo hi
+  exact ⟨valid, normal, (reviewed_exact ok _ _).mp passed.1.2 j lo hi⟩
+
 theorem wire_known {p : Projection} (ok : review p = true)
     {src : GuardSource.Sources} {g : GuardSource.Program} (guarded : GuardSource.check src = some g)
     {m w aux build observes analysis i r}
@@ -160,12 +211,24 @@ theorem wire_known {p : Projection} (ok : review p = true)
     (∀ j, 1 ≤ j → j ≤ m.ops.toNat → m.tag j ∈ g.tags ∧ RawGuard.sync (m.tag j) = false ∧
       expected (wireOp m w j) ≠ 255) ∧
     (∀ j, 1 ≤ j → j ≤ m.blocks.toNat → terminator (w.term j).toNat ≠ 255) := by
-  simp only [wireGate, Bool.and_eq_true] at passed
-  refine ⟨?_, (reviewed_exact ok _ _).mp passed.2⟩
-  intro j lo hi
-  obtain ⟨valid, normal⟩ := GuardResidual.gate_clear (r := r) guarded passed.1.1 lo hi
-  exact ⟨valid, normal, (reviewed_exact ok _ _).mp passed.1.2 j lo hi⟩
+  obtain ⟨ops, terms⟩ := wire_routed ok guarded passed
+  constructor
+  · intro j lo hi
+    obtain ⟨valid, normal, effect⟩ := ops j lo hi
+    refine ⟨valid, normal, ?_⟩
+    by_cases obs : m.tag j = 126
+    · unfold wireOp
+      rw [obs]
+      exact of_decide_eq_true rfl
+    have h : routed (expected (wireOp m w j)) ≠ false := by
+      simpa only [wireOp, wirePermission, beq_eq_false_iff_ne.mpr obs, Bool.false_or] using effect
+    have := (restricted h).2.2.2
+    omega
+  · intro j lo hi
+    have := (restricted (terms j lo hi)).2.2.2
+    omega
 
+#print axioms wire_routed
 #print axioms reviewed_exact
 #print axioms wire_known
 end Omega.Synchronization.Compiler
