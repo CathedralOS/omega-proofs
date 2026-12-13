@@ -107,7 +107,7 @@ private def publication (text : String) : Option Unit := do
     && inst.dst == m.op_dst[j] && inst.arg0 == m.op_arg0[j] && inst.arg1 == m.op_arg1[j] &&
     io_selector( prog, ir, inst.arg0, inst.imm, m.op_imm[j] ) } } } machine io_selector( prog:
     @|pops|::ProgramArena, ir: @|psi|::TerminalMachine, arg: u64, selector: u64, saved: u64 ) ->
-    bool { match { selector == 0 || selector > |psi|::IO_ERROR_WRITE_LINE -> false, selector !=
+    bool { match { selector == 0 || selector > |psi|::IO_CONSOLE_READ_LINE -> false, selector !=
     |psi|::IO_CONSOLE_WRITE -> selector == saved, arg == 0 || arg > ir.val_count || arg >=
     |psi|::MAX_VALS -> false, |pw_cod|::strip_ir_domains(prog, ir.vals[arg].type_id) ==
     |psi|::TY_SLICE -> saved == selector, _ -> saved == (selector | 65536u64) } } machine binding(
@@ -315,7 +315,8 @@ private def constants (root : System.FilePath) : IO Unit := do
   check "compiler/psi/psi.omg" [("OP_CALL","u8","13"),("OP_IO_CALL","u8","38"),
     ("OP_PROCESS_EXIT","u8","58"),("INST_ERASED","u8","1"),("OP_UNREACHABLE","u8","47"),
     ("MAX_BLOCKS","u64","512"), ("MAX_INSTS","u64","1024"), ("MAX_VALS","u64","1024"), ("TY_SLICE","u16","10"),
-    ("IO_CONSOLE_WRITE","u64","6"), ("IO_ERROR_WRITE_LINE","u64","21")]
+    ("IO_CONSOLE_WRITE","u64","6"), ("IO_ERROR_WRITE_LINE","u64","21"),
+    ("IO_CONSOLE_READ_BYTE","u64","22"), ("IO_CONSOLE_READ_LINE","u64","23")]
   check "compiler/foundation/program_tables.omg" [("MAX_DECLS","u64","4096"),
     ("FLAG_BOUNDARY_OP","u8","64")]
   check "compiler/foundation/program.omg" [("MAX_DECLS","u64","|ptab|::MAX_DECLS"),

@@ -36,13 +36,13 @@ def binding (x : Input) (slot : Nat) : Bool :=
 -- The wire reserves bit 16 for single-byte console writes. A source
 -- selector never supplies that bit, even if its low byte is recognized.
 def ioSelector (x : Input) (saved : Nat) : Bool :=
-  if x.selector = 0 ∨ x.selector > 21 then false
+  if x.selector = 0 ∨ x.selector > 23 then false
   else if x.selector ≠ 6 then x.selector == saved
   else if x.target = 0 ∨ x.target > x.values ∨ x.target ≥ 1024 then false
   else if x.slice then saved == x.selector else saved == (x.selector ||| 65536)
 
 theorem selector_exact {x : Input} {saved : Nat} (ok : ioSelector x saved = true) :
-    1 ≤ x.selector ∧ x.selector ≤ 21 ∧ saved % 256 = x.selector ∧
+    1 ≤ x.selector ∧ x.selector ≤ 23 ∧ saved % 256 = x.selector ∧
     (saved / 65536 = 1 ↔ x.selector = 6 ∧ x.slice = false) ∧
     (x.selector = 6 → 0 < x.target ∧ x.target ≤ x.values ∧ x.target < 1024) := by
   unfold ioSelector at ok

@@ -786,6 +786,7 @@ def self_host_comparisons(binary, out, omega):
             "check_wire_atomic_event", "check_wire_requires_closed_verdict",
             "native_provider_borrow_geometry", "process_exit_preserves_prior_output",
             "console_byte_reads_preserve_budget_and_capability",
+            "console_line_capacity_and_end_of_input", "record_slice_values",
             "saved_sync_effects"})):
         build = Path("source/subsystems") / directory / "build.omg"
         stage = out / f"compare-{build.parent.name}"

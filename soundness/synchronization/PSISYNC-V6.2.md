@@ -136,7 +136,7 @@ For each visited service instruction the publisher checks the following.
   boundary operation. Otherwise the slot is zero. An explicit contract
   outside the declaration table fails.
 - A stream operation must retain its destination, both operands and
-  selector. Only selectors 1 through 21 are supported. Selector 6 adds bit
+  selector. Selectors 1 through 23 include byte and line input. Selector 6 adds bit
   16 for a single-byte write according to the checked operand type. A
   source selector cannot supply this bit. Erased stream operations fail.
 - A process exit must produce the exit terminator with the same status
