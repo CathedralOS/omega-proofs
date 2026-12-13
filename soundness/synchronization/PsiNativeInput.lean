@@ -1,4 +1,4 @@
-import PsiSerialDispatch
+import PsiHostedAdmission
 
 namespace Omega.Synchronization.Compiler.NativeInput
 open Serial Compatibility
@@ -80,6 +80,36 @@ theorem local_safe {xs : List Input} (nonempty : xs ≠ [])
     s ≠ .internal ∧ s ≠ .reentered :=
   serial_safe (local_check nonempty ok localOnly) env path
 
+-- The interpreter assigns a fixed origin to every ordinary input.
+-- Only typed calls and exits can obtain evidence from a provider.
+def boundRow (r : Input × Nat) : Row :=
+  (tag r.1, match r.1 with
+   | .other t => if t = 0 then 0 else 255
+   | .mayBlock => 1
+   | .call _ | .exit _ => r.2)
+
+-- Repeating the shared screen at raw invocation preserves every hosted
+-- admission on the same rows, even if a body is outside the live set.
+theorem hosted_passes {rules p live} {rows : List (Input × Nat)}
+    (table : Hosted.review rules = true) (ok : Hosted.check rules p live = true)
+    (same : rows.map boundRow = p.bodies.flatMap Body.rows) :
+    first none (rows.map Prod.fst) = none := by
+  simp only [Hosted.check, Hosted.checkRows, Bool.and_eq_true, List.all_eq_true] at ok
+  refine (passes _ _).mpr ⟨rfl, ?_⟩
+  intro r mem
+  obtain ⟨⟨input, fact⟩, occurs, rfl⟩ := List.mem_map.mp mem
+  have present := List.mem_map_of_mem (f := boundRow) occurs
+  rw [same] at present
+  obtain ⟨body, member, inside⟩ := List.mem_flatMap.mp present
+  have known := (Hosted.row_iff table _ _).mp ((ok.2 body member).1.2 _ inside)
+  cases input with
+  | other t =>
+    by_cases zero : t = 0
+    · subst t; rfl
+    · simp [boundRow, zero, decode] at known
+  | _ => rfl
+
+#print axioms hosted_passes
 #print axioms passes
 #print axioms refusal
 #print axioms automatic

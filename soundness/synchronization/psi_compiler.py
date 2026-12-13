@@ -57,6 +57,7 @@ TARGETS = {
             "passes", "refusal", "local_check", "local_safe",
         )},
         "Compiler.NativeInput.automatic": psi.CLASSICAL,
+        "Compiler.NativeInput.hosted_passes": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe",
@@ -697,16 +698,22 @@ def self_host_comparisons(binary, out, omega):
 
 
 def native_input(lean, env, out, omega):
-    driver = omega / "source-rust/subsystems/compiler/psi-to-native/driver"
-    pending = {"driver.rs", "image/components/components.rs", "synchronization.rs"}
+    root = omega / "source-rust/subsystems"
+    driver = "compiler/psi-to-native/driver"
+    codec = "compiler/psi/artifact/codec"
+    pending = {f"{driver}/driver.rs", f"{driver}/image/components/components.rs",
+               f"{driver}/synchronization.rs", f"{codec}/synchronization.rs", f"{codec}/lib.rs",
+               "interpreter/interpreter.rs", "interpreter/embedding/program/execution.rs",
+               "interpreter/embedding/instance/component_binding.rs",
+               "interpreter/embedding/instance/instance.rs"}
     for line in (SOURCE / "PSISYNC-NATIVE-INPUT.sha256").read_text().splitlines():
         digest, path = line.split()
-        if path not in pending or digest != hashlib.sha256((driver / path).read_bytes()).hexdigest():
-            raise RuntimeError(f"Review the native admission boundary: {path}")
+        if path not in pending or digest != hashlib.sha256((root / path).read_bytes()).hexdigest():
+            raise RuntimeError(f"Review the shared Rust admission boundary: {path}")
         pending.remove(path)
     if pending:
-        raise RuntimeError(f"Missing native admission sources: {pending}")
-    rule = driver / "synchronization.rs"
+        raise RuntimeError(f"Missing shared Rust admission sources: {pending}")
+    rule = root / codec / "synchronization.rs"
     check = [lean, "-DwarningAsError=true", "--run", "PsiNativeInputCheck.lean"]
     print(verify.run([*check, rule], cwd=SOURCE, env=env).strip(), flush=True)
     source = rule.read_text()

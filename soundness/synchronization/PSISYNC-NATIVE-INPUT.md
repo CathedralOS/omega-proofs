@@ -1,4 +1,4 @@
-# Ordinary Rust native input admission
+# Ordinary Rust interpreter and native input admission
 
 A source build used to skip the saved program policy check, and components
 can be compiled separately. A report on the root could therefore miss a
@@ -6,6 +6,14 @@ dependency. The Rust driver now screens the immutable Psi input for both
 source and saved products before native lowering. This includes shared
 test cohorts. Each newly emitted component gets its own scan before
 lowering. Reuse still depends on the component cache's identity checks.
+
+The raw Rust interpreter uses the same discriminator and walker as the
+native driver. The direct start and instance invocation paths pass the
+selected root. Their private wait diagnostics retain precedence. A
+failed check cannot populate the instance's cached progress decision.
+A unit test exercises a fence in memory, from decoded bytes and on two invocations of
+the same instance, even with producer trust. Inspection and publication
+are still possible before execution.
 
 The [ordinary projection](PSISYNC-V6.1.md) visits the whole module,
 including dormant bodies and global obligations. When a cohort or export
@@ -33,15 +41,23 @@ automatically. For nonempty provider-independent inputs the check implies
 serial admission. Every execution in that serial model excludes internal
 blocking and reentry. The theorem does not apply directly to a native CPU.
 
+`hosted_passes` proves that repeating this check at interpreter entry
+preserves every hosted admission for the same typed rows. An untyped
+nonzero tag receives fact 255 even in a dormant body. Only typed calls
+and exits can use a provider fact. This implication is one-way. The
+shared input screen alone cannot authorize a hosted installation.
+
 [The Lean reader](PsiNativeInputCheck.lean) checks the Rust discriminator,
 including all 256 possible ordinary tag bytes and its typed alternatives.
 The [source hashes](PSISYNC-NATIVE-INPUT.sha256) flag changes to the scan
-or either integration point. Review still has to establish walker
+or an integration point. Review still has to establish walker
 completeness, compiler correspondence, package and component selection,
 host contracts and preservation through optimization, emission, linking
 and execution. A boundary call passing this screen has no independent
-PSISYNC provider proof yet. The native family stays outside the end-to-end
-v6 count.
+PSISYNC provider proof yet. Raw hosts remain responsible for provider
+behavior. Ordinary hosted execution additionally requires
+[installation admission](PSISYNC-HOST.md).
+Both Rust families stay outside the end-to-end v6 count.
 
 With the compiler configured as in [hosted admission](PSISYNC-HOST.md#reproduce),
 the synchronization suite checks positive and negative source and saved

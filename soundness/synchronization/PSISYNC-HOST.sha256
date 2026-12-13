@@ -1,4 +1,4 @@
-896f52504f3e948825d93a4b436f046068078a8e0ff63bb6ebd1d34fb7e15e2b  source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs
+100c9297fc659419e9eb5b9bd7afe0c620175b6c2a86363eedf7a94f3ee25136  source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs
 d1410ca677b16af086585255d8f096867ba793b82d6f50116d9766fab6aaad7e  source-rust/subsystems/interpreter/embedding/instance/instance.rs
 c2c36608071c18925cc06fbc584148526cca0fe2c9ec5cb869678cd8d121b8f2  source-rust/subsystems/interpreter/host/src/execution/execution.rs
 28ca9103dbfab48cd6bd5c5fa7fe2950e6be985c9927b445a5ed7774962b3de0  source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/clock.rs
