@@ -38,11 +38,12 @@ The following table describes the full module screen.
 | Ordinary computation | Passes this check |
 | Typed may-block declaration | Passes, subject to checking the actual calls |
 | Typed atomic access | Requires legal ordering, existing progress checks and backend obligations |
+| Typed computed call | Requires a nonempty catalog with every descriptor targeting a local machine |
 | Boundary call or process exit | Still requires provider and authority checks |
 | Any other nonzero tag | Refused, even when the same tag also identifies a declaration or a call |
 
 This rejects actual suspension, callback applications, installed interrupt
-registrations, indirect calls and fences. A refusal can break a
+registrations, unclassified indirect calls and fences. A refusal can break a
 previously accepted native build. Publishing Psi for inspection remains
 possible. The native check does not change strict v6 source acceptance.
 
@@ -50,7 +51,8 @@ possible. The native check does not change strict v6 source acceptance.
 
 [PsiNativeInput](PsiNativeInput.lean) proves that the first refusal cannot
 be lost, every unhandled tag forces rejection and the neutral rule passes
-automatically. For nonempty provider-independent inputs the check implies
+automatically. The local theorem leaves computed calls to the hosted
+closure argument. For nonempty provider-independent inputs the check implies
 serial admission. Every execution in that serial model excludes internal
 blocking and reentry. The theorem does not apply directly to a native CPU.
 

@@ -98,14 +98,16 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
   guard tag.isNone
   let rows := rev.reverse
   let bs ← bodies graph rows.toArray
-  let live := closure entry bs
+  let reached := closure entry bs
+  let computed := bs.any fun b => reached.contains b.id && b.rows.any (fun r => decide (r = (111,10)))
+  let live := fun id => computed || reached.contains id
   match image with
-  | none => guard (Hosted.checkRows Hosted.reviewed entry bs live.contains)
+  | none => guard (Hosted.checkRows Hosted.reviewed entry bs live)
   | some target =>
     guard (target.root == entry)
     let _ ← Hosted.prepare Hosted.reviewed target.published
-      ⟨target.installed, entry, bs⟩ live.contains
-  guard (Serial.validate xs entry bs live.contains)
+      ⟨target.installed, entry, bs⟩ live
+  guard (Serial.validate xs entry bs live)
   return rows.length
 
 def main (args : List String) : IO Unit := do

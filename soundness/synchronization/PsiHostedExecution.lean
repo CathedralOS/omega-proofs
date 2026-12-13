@@ -25,6 +25,9 @@ inductive Execution (rules : Policy) (q : Request) (p : Installation)
   | call {b tail target} : Execution rules q p live env (b.id :: tail) .running →
       b ∈ p.bodies → target ∈ b.calls →
       Execution rules q p live env (target :: b.id :: tail) .running
+  | indirect {b tail target} : Execution rules q p live env (b.id :: tail) .running →
+      b ∈ p.bodies → (111,10) ∈ b.rows → target ∈ p.bodies →
+      Execution rules q p live env (target.id :: b.id :: tail) .running
   | transfer {b tail target} : Execution rules q p live env (b.id :: tail) .running →
       b ∈ p.bodies → target ∈ b.calls →
       Execution rules q p live env (target :: tail) .running
@@ -83,6 +86,12 @@ theorem stack_refines (table : review rules = true)
     rcases List.mem_cons.mp mem with rfl | rest
     · exact .call (ih.1 _ (by simp)) body edge
     · exact ih.1 _ rest
+  | indirect _ body occurrence target ih =>
+    refine ⟨?_, ih.2⟩
+    intro id mem
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact .indirect (ih.1 _ (by simp)) body occurrence target
+    · exact ih.1 _ rest
   | transfer _ body edge ih =>
     refine ⟨?_, ih.2⟩
     intro id mem
@@ -105,6 +114,29 @@ theorem hosted_deadlock_free (table : review rules = true)
   exact ⟨bytes, entry,
     (graph_safe (refines table ok) env (stack_refines table path).2).2⟩
 
+-- Contracts and descriptor indices can depend on the caller. Even a
+-- widened contract can only succeed by selecting a machine from this
+-- installation. Missing or invalid descriptors stop locally.
+def localCatalog (bs : List Body) (targets : List Nat) : Bool :=
+  !targets.isEmpty && targets.all fun id => (bs.map Body.id).contains id
+
+theorem catalog_successor {b : Body} {tail : List Nat} {ids : List Nat}
+    (path : Execution rules q p live env (b.id :: tail) .running)
+    (body : b ∈ p.bodies) (site : (111,10) ∈ b.rows)
+    (closed : localCatalog p.bodies ids = true) (index : Nat) (valid : Bool) :
+    match if valid then ids[index]? else none with
+    | some id => Execution rules q p live env (id :: b.id :: tail) .running
+    | none => Execution rules q p live env (b.id :: tail) .finished := by
+  split
+  next id selected =>
+    split at selected
+    · have member := List.mem_of_getElem? selected
+      have found := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp closed).2 id member
+      obtain ⟨t, target, rfl⟩ := List.mem_map.mp (List.contains_iff_mem.mp found)
+      exact .indirect path body site target
+    · contradiction
+  next => exact .row path body site (Or.inr rfl)
+
 -- Any local access selected by the installed machine, including either
 -- compare-exchange outcome or rejection before touching a resident slot,
 -- has a successor under the same entry and byte identity.
@@ -118,6 +150,7 @@ theorem atomic_successor {b : Body} {tail : List Nat} {a : Access}
   have h := access_refines env slot valid a expected value modify
   exact ⟨.row path body site h.1, h.2⟩
 
+#print axioms catalog_successor
 #print axioms atomic_successor
 #print axioms policy_reviewed
 #print axioms launch_iff

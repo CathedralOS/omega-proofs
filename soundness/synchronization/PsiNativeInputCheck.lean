@@ -6,7 +6,7 @@ open Omega.Synchronization.Compiler.NativeInput
 -- scan and both call sites are pinned separately for source review.
 private def read (source : String) : Option UInt8 := do
   let [_, body] := source.splitOn "\nfn reviewed(row: SynchronizationRow) -> bool {\n    match row {\n        SynchronizationRow::Other(" | none
-  let [number, _] := body.splitOn ") => true,\n        SynchronizationRow::MayBlock => true,\n        SynchronizationRow::Atomic(_) => true,\n        SynchronizationRow::BoundaryCall(_) => true,\n        SynchronizationRow::ProcessExit(_) => true,\n        SynchronizationRow::Other(_) => false,\n    }\n}\n" | none
+  let [number, _] := body.splitOn ") => true,\n        SynchronizationRow::MayBlock => true,\n        SynchronizationRow::Atomic(_) => true,\n        SynchronizationRow::CatalogCall => true,\n        SynchronizationRow::BoundaryCall(_) => true,\n        SynchronizationRow::ProcessExit(_) => true,\n        SynchronizationRow::Other(_) => false,\n    }\n}\n" | none
   let n ← number.toNat?
   guard (n < 256 && toString n == number)
   return n.toUInt8
@@ -34,6 +34,23 @@ private def accessTable (source : String) : Bool :=
         }
         AtomicAccess { .. } => 255,
         AtomicFence { .. } => 76,
+"#
+
+private def catalogTable (source : String) : Bool :=
+  unique source ("Self::CatalogCall => " ++ toString (tag .catalogCall) ++ ",") &&
+  unique source "CallMachine { .. } => return SynchronizationRow::CatalogCall," &&
+  unique source r#"    let local = std::cell::LazyCell::new(|| {
+        let ids: std::collections::BTreeSet<_> = module.machines.iter().map(|m| m.id).collect();
+        let descriptors = &execution.callables.descriptors;
+        !descriptors.is_empty() && descriptors.iter().all(|d| ids.contains(&d.machine))
+    });
+"# &&
+  unique source r#"                let row = operation(&op.kind);
+                emit(if row == CatalogCall && !*local {
+                    Other(111)
+                } else {
+                    row
+                });
 "#
 
 -- A source tripwire for the runtime check before the first observation.
@@ -67,11 +84,11 @@ private def checkedSlot (source : String) : Bool :=
 def main (args : List String) : IO Unit := do
   let [path, execution] := args | throw (IO.userError "Expected the Rust native discriminator")
   let source ← IO.FS.readFile path
-  unless accessTable source && checkedSlot (← IO.FS.readFile execution) do
+  unless accessTable source && catalogTable source && checkedSlot (← IO.FS.readFile execution) do
     throw (IO.userError "Unexpected Rust native input or interpreter access guard")
   let some permitted := read source
     | throw (IO.userError "Unexpected Rust native syntax")
   for n in [:256] do
     unless (permitted == n.toUInt8) == reviewed (.other n.toUInt8) do
       throw (IO.userError "Unreviewed Rust native input")
-  IO.println "Reviewed the native input rule for all 256 ordinary tags and typed alternatives including six atomic event forms."
+  IO.println "Reviewed the native input rule for all 256 ordinary tags and typed alternatives including catalog calls and six atomic event forms."

@@ -14,6 +14,7 @@ def permitted (rules : Policy) (row : Row) (live : Bool) : Bool :=
 def reviewed : Policy :=
   [((0,0), false), ((121,1), false),
    ((71,9), false), ((72,9), false), ((73,9), false), ((74,9), false), ((75,9), false),
+   ((111,10), false),
    ((38,2), false), ((38,3), false),
    ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false), ((38,253), true)]
 
@@ -43,7 +44,7 @@ def projection (p : Installation) : List Nat :=
 
 def checkRows (rules : Policy) (entry : Nat) (bodies : List Body) (live : Nat → Bool) : Bool :=
   let ids := bodies.map Body.id
-  !ids.contains 0 && decide ids.Nodup && ids.contains entry && live entry &&
+  catalogClosed bodies live && !ids.contains 0 && decide ids.Nodup && ids.contains entry && live entry &&
   bodies.all fun b =>
     !b.rows.isEmpty &&
     b.calls.all (fun t => ids.contains t && (!live b.id || live t)) &&
@@ -77,7 +78,7 @@ theorem refines (table : review rules = true) (ok : check rules p live = true) :
       obtain ⟨body, used⟩ := List.mem_filter.mp active
       exact (known b body r row).resolve_right (fun h => Bool.false_ne_true (h.1.symm.trans used))
   simp only [validate, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true]
-  exact ⟨⟨⟨⟨⟨⟨rfl, ok.1.2⟩, ok.1.1.2⟩, fun b mem => (per b mem).1.1.2⟩,
+  exact ⟨⟨⟨⟨⟨⟨⟨ok.1.1.1.1.1, rfl⟩, ok.1.2⟩, ok.1.1.2⟩, fun b mem => (per b mem).1.1.2⟩,
     known⟩, fun b mem => (per b mem).2⟩, rows⟩
 
 -- The admitted value owns its installation. There is no second executable,
@@ -127,7 +128,18 @@ theorem neutral_auto (table : review rules = true) (shape : closed p live)
   have ok : check rules p live = true := by
     simp only [check, checkRows, Bool.and_eq_true, List.all_eq_true,
       Bool.not_eq_true', Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem]
-    refine ⟨⟨⟨⟨?_, unique⟩, entry⟩, root⟩, ?_⟩
+    refine ⟨⟨⟨⟨⟨?_, ?_⟩, unique⟩, entry⟩, root⟩, ?_⟩
+    · apply (Bool.or_eq_true _ _).mpr
+      left
+      apply List.all_eq_true.mpr
+      intro b mem
+      have absent : (111,10) ∉ b.rows := fun h => by cases zero b mem _ h
+      have none : (b.rows.any fun r => decide (r = (111,10))) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro found
+        obtain ⟨r, row, same⟩ := List.any_eq_true.mp found
+        exact absent (of_decide_eq_true same ▸ row)
+      simp [none]
     · simpa using valid
     intro b mem
     refine ⟨⟨⟨by simpa using (bounds b mem).1, ?_⟩, ?_⟩, ?_⟩

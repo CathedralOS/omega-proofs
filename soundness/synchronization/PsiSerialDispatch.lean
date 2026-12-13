@@ -15,6 +15,7 @@ inductive Effect where
 def decode : Row → Effect
   | (0, 0) => .localStep
   | (121, 1) => .declaration
+  | (111, 10) => .localStep
   | (71, 9) | (72, 9) | (73, 9) | (74, 9) | (75, 9) => .localStep
   | (38, 2) | (38, 3) => .provider
   | (38, 4) => .descriptor
@@ -240,13 +241,22 @@ inductive Called (entry : Nat) (bs : List Body) : Nat → Prop where
   | call {b target} : Called entry bs b.id → b ∈ bs → target ∈ b.calls →
       Called entry bs target
 
+  | indirect {b target} : Called entry bs b.id → b ∈ bs → (111,10) ∈ b.rows →
+      target ∈ bs → Called entry bs target.id
+
+-- No guest-supplied candidate list. Once any live body contains a
+-- computed call we admit only if every local machine was checked live.
+def catalogClosed (bs : List Body) (live : Nat → Bool) : Bool :=
+  (bs.all fun b => !live b.id || !b.rows.any (fun r => decide (r = (111,10)))) ||
+    bs.all fun b => live b.id
+
 def selected (bs : List Body) (live : Nat → Bool) : List Row :=
   (bs.filter (fun b => live b.id)).flatMap Body.rows
 
 def validate (published : List Nat) (entry : Nat) (bs : List Body) (live : Nat → Bool) : Bool :=
   let ids := bs.map Body.id
   let active := selected bs live
-  decide ((bs.flatMap Body.rows).map Prod.fst = published) &&
+  catalogClosed bs live && decide ((bs.flatMap Body.rows).map Prod.fst = published) &&
     live entry && ids.contains entry &&
     bs.all (fun b => b.calls.all fun target =>
       ids.contains target && (!live b.id || live target)) &&
@@ -262,9 +272,20 @@ theorem included (ok : validate published entry bs live = true)
   simp only [validate, Bool.and_eq_true, List.all_eq_true] at ok
   induction path with
   | start => exact ok.1.1.1.1.1.2
+  | @indirect b t _ mem row target ih =>
+    have closed := ok.1.1.1.1.1.1.1
+    unfold catalogClosed at closed
+    rcases (Bool.or_eq_true _ _).mp closed with none | all
+    · have h := List.all_eq_true.mp none b mem
+      have has : (b.rows.any fun r => decide (r = (111,10))) = true :=
+        List.any_eq_true.mpr ⟨_, row, rfl⟩
+      rw [ih, has] at h
+      exact False.elim (Bool.false_ne_true h)
+    · exact List.all_eq_true.mp all t target
   | @call b target _ mem edge ih =>
     have closed := (ok.1.1.1.2 b mem target edge).2
-    simpa [ih] using closed
+    rw [ih] at closed
+    exact closed
 
 theorem exclusion (ok : validate published entry bs live = true)
     {b : Body} (mem : b ∈ bs) {r} (occurs : r ∈ b.rows) (unknown : decode r = .unknown) :
@@ -279,7 +300,7 @@ theorem graph_safe (ok : validate published entry bs live = true)
     (env : Environment) {s} (path : Reachable env (selected bs live) s) :
     (bs.flatMap Body.rows).map Prod.fst = published ∧ s ≠ .internal ∧ s ≠ .reentered := by
   simp only [validate, Bool.and_eq_true] at ok
-  exact ⟨of_decide_eq_true ok.1.1.1.1.1.1, serial_safe ok.2 env path⟩
+  exact ⟨of_decide_eq_true ok.1.1.1.1.1.1.2, serial_safe ok.2 env path⟩
 
 #print axioms neutral_safe
 #print axioms included

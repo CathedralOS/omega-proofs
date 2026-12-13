@@ -21,6 +21,16 @@ private def arm (line : String) : Option ((Nat × Nat) × Bool) := do
   return ((← byte (tag.drop 9).toString, ← byte fact), dormant)
 
 private def parse (source : String) : Option Policy := do
+  let [_, _] := source.splitOn r#"            if self.bodies[slot].rows.contains(&(111, 10)) {
+                live.fill(true);
+                break;
+            }
+"# | none
+  let [_, _] := source.splitOn r#"        let all_live = live.iter().all(|active| *active);
+        for (slot, body) in self.bodies.iter().enumerate() {
+            if body.rows.is_empty()
+                || (live[slot] && !all_live && body.rows.contains(&(111, 10)))
+"# | none
   let [_, body] := source.splitOn "\nfn allowed(" | none
   let [rules, _] := body.splitOn "\n        _ => false,\n    }\n}\n" | none
   let "tag: u8, fact: u8, live: bool) -> bool {" :: "    match (tag, fact) {" :: lines :=

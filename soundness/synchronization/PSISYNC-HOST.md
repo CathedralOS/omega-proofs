@@ -79,8 +79,22 @@ abstract. This argument covers a serial interpreter with no concurrent
 mutation during an instruction. It makes no claim that a retry loop
 finishes or that native atomics implement a particular memory model.
 
+Tag 111 with fact 10 identifies a call through a local machine value.
+The input screen requires a nonempty descriptor catalog whose targets
+all belong to this module. A live computed call makes **every** machine
+live. This deliberately overestimates both exact and widened contracts.
+The independent closure check repeats this obligation and still requires
+separate direct edges for checked providers. An unbound import can no
+longer hide behind an omitted edge when a computed call is reachable.
+
+`catalog_successor` covers any descriptor index, including an invalid
+index or failed contract check. The execution relation permits recursion
+into any installed body. The argument relies on the interpreter using
+only the installed catalog, trapping on failed lookups, and never
+dispatching a computed call through a foreign function pointer.
+
 The hosted profile rejects fences, actual suspensions, component providers,
-indirect dispatch and unknown effects, including in dormant code. The
+unresolved indirect calls and unknown effects, including in dormant code. The
 [restricted v6 entry](PSISYNC-V6.md) still accepts its proved local atomic
 programs. Native code execution, raw interpreter embedding, unhosted
 provider sessions and the self-host compiler have separate obligations.

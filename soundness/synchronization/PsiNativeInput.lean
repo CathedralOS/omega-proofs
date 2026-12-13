@@ -9,6 +9,7 @@ inductive Input where
   | other (tag : UInt8)
   | mayBlock
   | atomic (kind : Access)
+  | catalogCall
   | call (boundary : Nat)
   | exit (boundary : Nat)
   deriving DecidableEq
@@ -17,10 +18,11 @@ def tag : Input → Nat
   | .other t => t.toNat
   | .mayBlock => 121
   | .atomic a => a.tag
+  | .catalogCall => 111
   | .call _ | .exit _ => 38
 
 def reviewed : Input → Bool
-  | .other 0 | .mayBlock | .atomic _ | .call _ | .exit _ => true
+  | .other 0 | .mayBlock | .atomic _ | .catalogCall | .call _ | .exit _ => true
   | .other _ => false
 
 -- The driver retains the first unsupported input. Later bodies cannot
@@ -56,7 +58,7 @@ theorem automatic {xs : List Input} {summary : Summary}
 -- result here. Calls and exits must be discharged at binding time.
 def independent : Input → Bool
   | .other _ | .mayBlock | .atomic _ => true
-  | .call _ | .exit _ => false
+  | .catalogCall | .call _ | .exit _ => false
 
 def localRow (r : Input) : Row :=
   (tag r, match r with | .mayBlock => 1 | .atomic _ => 9 | _ => 0)
@@ -90,6 +92,7 @@ def boundRow (r : Input × Nat) : Row :=
    | .other t => if t = 0 then 0 else 255
    | .mayBlock => 1
    | .atomic _ => 9
+   | .catalogCall => 10
    | .call _ | .exit _ => r.2)
 
 -- Repeating the shared screen at raw invocation preserves every hosted
@@ -139,6 +142,9 @@ theorem isolated_local (ok : isolated main entry globals bs live = true)
     intro id path
     induction path with
     | start => exact ok.1.1.2
+    | @indirect b _ _ present site _ ih =>
+      have impossible := ((ok.2 b present).2 _ site).2
+      simp [ih] at impossible
     | @call caller target _ present edge ih =>
       have closed := (ok.2 caller present).1.2 target edge
       simp [ih] at closed

@@ -48,6 +48,7 @@ TARGETS = {
     },
     "PsiHostedExecution": {
         "Compiler.Hosted.policy_reviewed": (),
+        "Compiler.Hosted.catalog_successor": psi.CLASSICAL,
         "Compiler.Hosted.atomic_successor": ("propext", "Quot.sound"),
         "Compiler.Hosted.launch_iff": ("propext", "Quot.sound"),
         "Compiler.Hosted.execution_admitted": ("propext", "Quot.sound"),
@@ -693,7 +694,7 @@ def compatibility(lean, env, out, omega):
 
     if binary := os.environ.get("PSISYNC_OMEGA_BIN"):
         ordinary_reports(Path(binary).resolve(), entry, env, out, omega)
-        local_access_projection(Path(binary).resolve(), entry, env, out, omega)
+        typed_local_projection(Path(binary).resolve(), entry, env, out, omega)
         runner_projection(Path(binary).resolve(), entry, env, out, omega)
         numeric_projection(Path(binary).resolve(), entry, env, out, omega)
         timer_projection(Path(binary).resolve(), entry, env, out, omega)
@@ -796,6 +797,10 @@ def native_input(lean, env, out, omega):
     change = out / "native-rule.rs"
     for old, new in (("Other(0) => true", "Other(121) => true"),
                      ("Other(_) => false", "Other(_) => true"),
+                     ("CatalogCall => true", "Other(111) => true"),
+                     ("!descriptors.is_empty()", "true"),
+                     ("ids.contains(&d.machine)", "true"),
+                     ("row == CatalogCall && !*local", "false"),
                      ("Atomic(_) => true", "Atomic(_) => false"),
                      ("if event.ordering_is_legal()", "if true"),
                      ("AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
@@ -855,6 +860,9 @@ def host_projection(lean, env, out, omega):
     path = execution / "serial.rs"
     expected = {root / "compiler/psi/artifact/codec/synchronization.rs",
                 root / "interpreter/embedding/instance/instance.rs",
+                root / "compiler/psi/execution/callable_values.rs",
+                root / "compiler/psi/semantics/src/invocations/entry_values.rs",
+                root / "interpreter/instructions/calls/calls.rs",
                 root / "compiler/psi/machines/primitives/atomic.rs",
                 root / "interpreter/instructions/execution/atomic_operations.rs",
                 root / "interpreter/instructions/structural/establishment.rs",
@@ -879,6 +887,9 @@ def host_projection(lean, env, out, omega):
     for old, new in (("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
+                     ("(111, 10) => true", "(111, 255) => true"),
+                     ("live.fill(true)", "live.fill(false)"),
+                     ("live[slot] && !all_live", "false && !all_live"),
                      ("(71, 9) => true", "(71, 255) => true"),
                      ("(75, 9) => true", "(76, 9) => true"),
                      ("(38, 8) => true", "(38, 7) => true"),
@@ -978,6 +989,20 @@ def dispatch_controls(entry, env, out):
     dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
     pairs.write_text(dormant)
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
+    # The live caller has no direct edge to the third body. An indirect
+    # call still makes the unresolved slot reachable.
+    ordinary = report.read_text()
+    report.write_text(ordinary.replace("007926", "006f26").replace("tag=121", "tag=111"))
+    indirect = dormant.replace("7901", "6f0a")
+    pairs.write_text(indirect.replace("26fd", "2605"))
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
+    for bad in (indirect, indirect.replace("6f0a", "6fff").replace("26fd", "2605"),
+                indirect.replace("1:0:2", "1:0").replace("26fd", "2605")):
+        pairs.write_text(bad)
+        message = verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in message:
+            raise RuntimeError(f"Unexpected catalog failure: {message}")
+    report.write_text(ordinary)
     for bad in ("", good[:-1], good[:-2], good[:-4], good + "0000", good + "\n" + good,
                 dormant.replace("2:3:1", "2:3:1:3"), dormant.replace("entry=1", "entry=3"),
                 dormant.replace("26fd", "26ff"), dormant.replace("26fd", "26fc"),
@@ -994,12 +1019,14 @@ def dispatch_controls(entry, env, out):
             raise RuntimeError(f"Unexpected dispatch failure: {message}")
 
 
-def local_access_projection(binary, entry, env, out, omega):
-    """Each access family must keep its tag and origin on both ordinary paths."""
-    for label, name, expected in (
-            ("swap", "atomic_param_swap_and_bool/positive", {71, 72, 73, 74}),
-            ("once", "atomic_compare_exchange_once", {71, 72, 74}),
-            ("fetch", "atomic_bounded_fetch/local", {71, 72, 75})):
+def typed_local_projection(binary, entry, env, out, omega):
+    """Each typed local operation must keep its tag and origin on both ordinary paths."""
+    for label, name, expected, fact in (
+            ("callable", "callable_formation_contract/positive", {111}, 10),
+            ("field", "bound_callable_field_projection/valid", {111}, 10),
+            ("swap", "atomic_param_swap_and_bool/positive", {71, 72, 73, 74}, 9),
+            ("once", "atomic_compare_exchange_once", {71, 72, 74}, 9),
+            ("fetch", "atomic_bounded_fetch/local", {71, 72, 75}, 9)):
         main = omega / "samples/spec/language" / name / "main.omg"
         image, report = out / f"{label}.psi", out / f"{label}.txt"
         verify.run([binary, "--emit-psi", image, "--report-file", report, main], cwd=omega)
@@ -1007,7 +1034,7 @@ def local_access_projection(binary, entry, env, out, omega):
         report.write_text(published + "\n")
         tags = bytes.fromhex(published.partition(" map=")[2])
         if set(tags) - {0} != expected:
-            raise RuntimeError(f"Unexpected access inventory in {name}")
+            raise RuntimeError(f"Unexpected local inventory in {name}")
         for mode, program in (("source", main), ("saved", image)):
             scratch = out / f"{label}-{mode}"
             scratch.mkdir()
@@ -1018,12 +1045,12 @@ def local_access_projection(binary, entry, env, out, omega):
             inspection = verify.run([binary, "psi", "inspect", "--artifact", retained], cwd=omega)
             pairs = bytes.fromhex(dispatch.read_text().split(" pairs=")[1])
             if (projection(inspection) != published or pairs[::2] != tags or
-                    pairs[1::2] != bytes(9 if t else 0 for t in tags)):
-                raise RuntimeError(f"Unexpected {mode} atomic installation for {name}")
+                    pairs[1::2] != bytes(fact if t else 0 for t in tags)):
+                raise RuntimeError(f"Unexpected {mode} local installation for {name}")
             verify.run([*entry, report, dispatch, machine_entry(inspection), image, retained],
                        cwd=SOURCE, env=env)
             verify.run([binary, "run", program], cwd=omega, env=run_env)
-    print("Checked direct and saved local atomic accesses, including both exchange forms.", flush=True)
+    print("Checked direct and saved catalog calls and local atomics, including both exchange forms.", flush=True)
 
 
 def numeric_projection(binary, entry, env, out, omega):
