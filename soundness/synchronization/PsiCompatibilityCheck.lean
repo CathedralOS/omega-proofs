@@ -1,4 +1,4 @@
-import PsiHostedLink
+import PsiProviderIdentity
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -128,7 +128,7 @@ private structure Expected where
   published : ByteArray
   installed : ByteArray
 
-private def validateDispatch (report dispatch : String) (image : Option Expected) : Option Nat := do
+private def validateDispatch (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
   let (_, xs, published, some layout, slots, offers) ← parseReport report | none
   let "psisync-v6.2" :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
   let (bindings, rest) ← splitField "bindings=" rest
@@ -136,7 +136,7 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
     let [id, kind, fact, target] := row | none
     return (← key id kind, fact, target)
   let (catalog, data) ← trailing rest
-  guard (published == catalog && (xs.contains 111 == !catalog.isEmpty))
+  guard (xs.contains 111 == !catalog.isEmpty)
   let entry ← field "entry=" start
   guard (data.startsWith "pairs=")
   let raw ← bytes (data.drop 6).toString
@@ -167,35 +167,42 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
   let indirect := bs.any fun b => reached.contains b.id && Serial.computed b
   let active := if indirect then closure (entry :: catalog) bs else reached
   let live := active.contains
-  match image with
-  | none =>
-    let installed : Hosted.Installation := ⟨ByteArray.empty, entry, bs, catalog⟩
-    guard (Hosted.Link.certified ⟨ByteArray.empty, entry⟩ source offers table installed live)
-  | some target =>
-    guard (Hosted.Link.certified ⟨target.published, target.root⟩ source offers table
-      ⟨target.installed, entry, bs, catalog⟩ live)
+  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty⟩
+  let installed : Hosted.Installation := ⟨target.installed, entry, bs, catalog⟩
+  guard (Hosted.Gate.replay ⟨target.published, target.root⟩ source offers published table installed live)
   guard (Serial.validate xs entry bs live)
-  return rows.length
+  return (rows.length, installed)
+
+private def replayFile (report path : String) (expected : Option Expected) :
+    IO (Nat × Hosted.Installation) := do
+  let facts := (← IO.FS.readFile path).trimAscii.toString
+  if report.contains '\n' || facts.contains '\n' then
+    throw (IO.userError "Expected one projection and dispatch")
+  let some result := validateDispatch report facts expected |
+    throw (IO.userError "Unsupported or mismatched dispatch")
+  return result
 
 def main (args : List String) : IO Unit := do
   if let file :: bindings :: extra := args then
-    let expected ← match extra with
-      | [] => pure none
-      | [root, published, installed] => do
-        let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
-        let before ← IO.FS.readBinFile published
-        let after ← IO.FS.readBinFile installed
-        if before.isEmpty then throw (IO.userError "Missing executable")
-        pure (some (Expected.mk id before after))
-      | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")
     let report := (← IO.FS.readFile file).trimAscii.toString
-    let facts := (← IO.FS.readFile bindings).trimAscii.toString
-    if report.contains '\n' || facts.contains '\n' then
-      throw (IO.userError "Expected one projection and dispatch")
-    let some n := validateDispatch report facts expected |
-      throw (IO.userError "Unsupported or mismatched dispatch")
-    let result := if expected.isSome then "serial-installation" else "serial-projection"
-    IO.println s!"{result} rows={n}"
+    match extra with
+    | [] =>
+      let (n, _) ← replayFile report bindings none
+      IO.println s!"serial-projection rows={n}"
+    | root :: published :: installed :: rest =>
+      let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
+      let before ← IO.FS.readBinFile published
+      if before.isEmpty then throw (IO.userError "Missing executable")
+      let (n, first) ← replayFile report bindings (some ⟨id, before, ← IO.FS.readBinFile installed⟩)
+      match rest with
+      | [] => IO.println s!"serial-installation rows={n}"
+      | [second, image] =>
+        let (_, after) ← replayFile report second (some ⟨id, before, ← IO.FS.readBinFile image⟩)
+        unless Hosted.Link.matchesInstallation first after do
+          throw (IO.userError "Different installed provider graph")
+        IO.println s!"serial-pair rows={n}"
+      | _ => throw (IO.userError "Expected another dispatch and installed image")
+    | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")
     return
   let [file] := args | throw (IO.userError "Expected projection manifest")
   let mut results := #[]

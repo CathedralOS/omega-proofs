@@ -59,6 +59,22 @@ TARGETS = {
         "exact_link", "edges", "site", "automatic", "safe",
         "selected", "unoffered", "neutral", "certified_safe",
     )},
+    "PsiHostedGate": {
+        **{f"Compiler.Hosted.Gate.{name}": psi.CLASSICAL for name in (
+            "unreported_iff", "mandatory", "replay_safe", "no_report",
+        )},
+        "Compiler.Hosted.Gate.reported_iff": ("propext", "Quot.sound"),
+        "Compiler.Hosted.Gate.replay_iff": ("propext", "Quot.sound"),
+    },
+    "PsiProviderIdentity": {f"Compiler.Hosted.Link.{name}": psi.CLASSICAL for name in (
+        "unique_provider", "replay_unique", "launch_safe", "paired", "paired_execution", "neutral_reported",
+    )},
+    "PsiGuestLoans": {
+        "Compiler.Hosted.Loans.preserves": ("propext",),
+        "Compiler.Hosted.Loans.no_host": ("propext",),
+        "Compiler.Hosted.Loans.transfer_iff": ("propext", "Quot.sound"),
+        "Compiler.Hosted.Loans.successor": ("propext", "Quot.sound"),
+    },
     "PsiNativeInput": {
         **{f"Compiler.NativeInput.{name}": ("propext", "Quot.sound") for name in (
             "passes", "refusal", "local_check", "local_safe",
@@ -67,6 +83,14 @@ TARGETS = {
         "Compiler.NativeInput.hosted_passes": psi.CLASSICAL,
         "Compiler.NativeInput.isolated_local": psi.CLASSICAL,
         "Compiler.NativeInput.isolated_safe": psi.CLASSICAL,
+    },
+    "PsiHostedRows": {f"Compiler.Hosted.Gate.{name}": psi.CLASSICAL for name in (
+        "reported_rows", "forced_refusal", "fence_fallback",
+    )},
+    "PsiAtomicPolicy": {
+        "Compiler.AtomicPolicy.exact_policy": ("propext",),
+        "Compiler.AtomicPolicy.producers_agree": ("propext",),
+        "Compiler.AtomicPolicy.illegal_refused": psi.CLASSICAL,
     },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row", "leaf_safe",
@@ -96,6 +120,7 @@ TARGETS = {
 
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
+    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy",
 )}
 
 
@@ -200,6 +225,11 @@ def measure(entry, env, out, omega, epoch):
           f"{restricted} restricted ({100 * restricted/len(names):.2f}%). "
           f"Outside v6: {list(routes.values()).count('outside')}/{len(routes)} reviewed route families. "
           f"Trusted component groups: {len(trust)}.", flush=True)
+    measure_sources(entry, env, out, omega, epoch, register)
+
+
+def measure_sources(entry, env, out, omega, epoch, register):
+    """Keep the strict source inventory usable across compiler vocabulary changes."""
     for corpus in ("programs", "spec", "application"):
         root = omega / ("source" if corpus == "application" else "samples") / corpus
         files = sorted(path for path in root.rglob("main.omg")
@@ -216,15 +246,22 @@ def measure(entry, env, out, omega, epoch):
             raise RuntimeError(f"Review v6 admission changes for {corpus}: {admitted}")
 
 
-def check(lean, check_theorems, args, *, build=False):
+def check(lean, check_theorems, args, *, build=False, sources_only=False):
     if len(args) != (2 if build else 1):
-        raise ValueError("Use --psi-compiler OMEGA or --psi-build-compiler OMEGA NEW-HOST")
+        raise ValueError("Use --psi-compiler OMEGA, --psi-source-measure OMEGA or --psi-build-compiler OMEGA NEW-HOST")
     psi_native.check_baseline()
     check_boundary()
     modules = {**psi.MODULES, **psi_nested.MODULES, **psi_production.MODULES, **MODULES}
     with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompilerKernel",
                                     build=build) as (out, env, entry):
-        exercise(entry, env, out, Path(args[0]).resolve())
+        omega = Path(args[0]).resolve(strict=True)
+        if sources_only:
+            exercise(entry, env, out)
+            print("Measuring the restricted v6 source language only. No producer or host credit.")
+            register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+            measure_sources(entry, env, out, omega, out / "generation", register)
+            return
+        exercise(entry, env, out, omega)
         if build:
             psi_extension.publish(entry[0], Path(args[1]))
 
@@ -245,13 +282,15 @@ def machine_entry(inspection):
 
 
 def check_dispatch(lean, check_theorems, args):
-    if len(args) != 2:
-        raise ValueError("Usage: --psi-dispatch PUBLICATION_OR_INSPECTION PSI_DISPATCH")
+    if len(args) not in (2, 5, 7):
+        raise ValueError("Usage: --psi-dispatch REPORT DISPATCH "
+                         "[ENTRY PUBLISHED INSTALLED [SECOND_DISPATCH SECOND_INSTALLED]]")
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         rows = out / "rows"
         rows.write_text(projection(Path(args[0]).read_text()) + "\n")
-        print(verify.run([*entry, rows, Path(args[1]).resolve()], cwd=SOURCE, env=env).strip())
+        images = [args[2], *(Path(path).resolve() for path in args[3:])] if len(args) > 2 else []
+        print(verify.run([*entry, rows, Path(args[1]).resolve(), *images], cwd=SOURCE, env=env).strip())
 
 
 def publish_sample(omega, compiler, reader, main, directory, seconds):
@@ -426,7 +465,7 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
-def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds):
+def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
@@ -466,6 +505,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             raise RuntimeError(f"Missing {mode} image for dispatch: {source}")
         if run.returncode < 0 or b"Psi synchronization admission refused" in run.stderr:
             raise RuntimeError(f"Ambiguous {mode} admission result: {source}")
+        if split and dispatch.stat().st_size == 0:
+            return "uncertified"
         scan = subprocess.run([binary, "psi", "inspect", "--artifact", retained],
                               stdin=subprocess.DEVNULL, cwd=omega, env=run_env, check=True,
                               capture_output=True, text=True, timeout=seconds)
@@ -474,10 +515,17 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             raise RuntimeError(f"Rebuild changed the projection for {source}. Refresh the census.")
         report = scratch / "report"
         report.write_text(actual + "\n")
-        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), published, retained],
+        # A fresh independent replay can select another offered provider.
+        # Give paired credit only for the same installed graph.
+        first = root / "direct.dispatch"
+        pair = split and mode == "saved" and first.is_file()
+        extra = [first, image] if pair else []
+        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), published, retained, *extra],
                             cwd=SOURCE, env=env)
-        if not result.startswith("serial-installation rows="):
+        if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
+        if split and mode == "direct":
+            shutil.copyfile(dispatch, first)
         return "checked"
 
     with tempfile.TemporaryDirectory(dir=stage) as folder:
@@ -875,7 +923,84 @@ def native_launch(binary, out, omega):
     print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
-def host_projection(lean, env, out, omega):
+def atomic_policy(lean, env, out, paths):
+    check = [lean, "-DwarningAsError=true", "--run", "PsiAtomicPolicyCheck.lean"]
+    print(verify.run([*check, *paths], cwd=SOURCE, env=env).strip(), flush=True)
+    for index, old, new in (
+        (0, "Self::Publish => matches!(self, Self::NoOrdering),",
+         "Self::Publish => matches!(self, Self::NoOrdering | Self::Receive),"),
+        (1, "2 => Receive, 3 => Publish,", "2 => Publish, 3 => Receive,"),
+        (2, "3u8 -> failure == 1u8,", "3u8 -> failure == 1u8 || failure == 2u8,"),
+        (2, "ord.value == 3u8 || ord.value == 5u8", "ord.value == 2u8 || ord.value == 5u8"),
+        (2, "sync_cmpxchg_orderings_legal(succ.value, fail.value)", "true"),
+        (3, "170..=176 | 255", "170..=175 | 255"),
+        (3, "AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
+        (4, "if !guest_atomic {", "if false {"),
+        (5, "parent.access.atomic == Some(atom)", "parent.access.atomic.is_some()"),
+        (5, "atom.scalar_type() == scalar_type", "true"),
+    ):
+        text = paths[index].read_text()
+        if old not in text:
+            raise ValueError(f"Missing atomic order control: {old}")
+        altered = out / "changed-orders"
+        altered.write_text(text.replace(old, new, 1))
+        sources = list(paths)
+        sources[index] = altered
+        message = verify.run([*check, *sources], cwd=SOURCE, env=env, expected=(1,))
+        if "atomic order" not in message:
+            raise RuntimeError(f"Unexpected order rejection: {message}")
+
+
+def split_workloads(omega, entry, env, stage, directory):
+    """Keep publication, direct invocation and bare reload results separate."""
+    binary = Path(os.environ["PSISYNC_OMEGA_BIN"]).resolve(strict=True)
+    directory.mkdir()
+    root = omega / "source/application"
+    apps = sorted(p for p in root.rglob("main.omg") if "tests" not in p.relative_to(root).parts)
+    if not apps:
+        raise ValueError("Missing application corpus")
+    fence = omega / "samples/spec/language/atomic_boolean_store/main.omg"
+    sample = omega / "samples/programs/algorithms/bubble_sort/main.omg"
+    measured = []
+    with (directory / "split.tsv").open("x") as log:
+        print("source", "first_publication", "direct", "saved", sep="\t", file=log)
+        for path in [fence, sample, *apps]:
+            name = path.relative_to(omega).as_posix()
+            status, report = publish_sample(omega, binary, binary, path, directory, 440)
+            [group] = classify_corpus(entry, env, stage, [(name, status, report)])
+            direct = saved = "no-report"
+            if status == "report":
+                published = (directory / "images" / name).with_suffix(".psi")
+                direct, saved = installed_sample(omega, binary, entry, env, stage, Path(name),
+                                                 report, published, 440, split=True)
+            row = name, group["first"], direct, saved
+            print(*row, sep="\t", file=log, flush=True)
+            print(*row, flush=True)
+            if path == fence and row[1:] != ("obligation-76", "uncertified", "uncertified"):
+                raise RuntimeError(f"Review ordinary fence fallback: {row}")
+            if path == sample and direct != "checked":
+                raise RuntimeError(f"Missing positive hosted control: {row}")
+            if path in apps:
+                measured.append(row)
+    print(json.dumps(installation_summary(measured), indent=2))
+
+
+def check_host_review(lean, check_theorems, args):
+    """Review the split-mode host without certifying the ordinary fallback."""
+    if len(args) not in (1, 2):
+        raise ValueError("Usage: --psi-host-review OMEGA [NEW_WORKLOAD_DIRECTORY]")
+    check_boundary()
+    omega = Path(args[0]).resolve(strict=True)
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        host_projection(lean, env, out, omega, split=True)
+        dispatch_controls(entry, env, out)
+        print("Reviewed split-mode host and exact replay. Ordinary fallback remains uncertified.")
+        if len(args) == 2:
+            split_workloads(omega, entry, env, out, Path(args[1]).resolve())
+
+
+def host_projection(lean, env, out, omega, *, split=False):
     # Review tripwire for changes to the unproved implementation. This
     # neither verifies rustc nor establishes that a supplied binary is fresh.
     root = omega / "source-rust/subsystems"
@@ -895,7 +1020,19 @@ def host_projection(lean, env, out, omega):
                 root / "interpreter/numeric-imports/numeric_imports.rs",
                 execution / "host_imports/clock/clock.rs", execution / "execution.rs",
                 execution / "host_imports/host_imports.rs", path}
-    for line in (SOURCE / "PSISYNC-HOST.sha256").read_text().splitlines():
+    manifest = "PSISYNC-HOST.sha256"
+    if split:
+        manifest = "PSISYNC-HOST-SPLIT.sha256"
+        policies = (root / "compiler/foundation/language-core/src/atomic/atomic.rs",
+                    root / "compiler/psi/artifact/wire/src/codecs/block_wire/atomic_operations.rs",
+                    omega / "source/subsystems/compiler/psi/artifact/wire/machine_body_catalog.omg",
+                    root / "compiler/psi/artifact/codec/synchronization.rs",
+                    root / "interpreter/instructions/execution/atomic_operations.rs",
+                    root / "interpreter/memory/primitives/component_scalar_loans.rs")
+        expected.update(policies)
+        expected.update({root / "interpreter/host/host.rs",
+                         omega / "source-rust/application/src/execution/execution.rs"})
+    for line in (SOURCE / manifest).read_text().splitlines():
         digest, name = line.split()
         file = omega / name
         if file not in expected or digest != hashlib.sha256(file.read_bytes()).hexdigest():
@@ -904,11 +1041,22 @@ def host_projection(lean, env, out, omega):
     if expected:
         raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
+    if split:
+        atomic_policy(lean, env, out, policies)
+        check.append("--split")
     caller = execution / "execution.rs"
     print(verify.run([*check, path, caller], cwd=SOURCE, env=env).strip(), flush=True)
     source = path.read_text()
     altered = out / "changed-serial.rs"
-    for old, new in (("(38, 253) => !live", "(38, 253) => true"),
+    extra = (
+        ("strict_serial || module_requires_serial_admission", "strict_serial && module_requires_serial_admission"),
+        ("projection.check().is_err()", "false"),
+        ("!projection.matches(closed_module)", "false"),
+        ("return Self::prepare(instance, artifact, cohort, adapters);", "return Ok(instance);"),
+        ("first_disallowed_ordinary_row(module, root).is_some()", "first_disallowed_ordinary_row(module, root).is_none()"),
+        ("report: String::new(),", "report: projection.report(),"),
+    ) if split else ()
+    for old, new in (*extra, ("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
                      ("(111, 10) => true", "(111, 255) => true"),
@@ -935,15 +1083,27 @@ def host_projection(lean, env, out, omega):
                      ("closed.semantic_bytes() != artifact.semantic_bytes()", "false"),
                      ("self.instance.invoke(work)", "other.invoke(work)"),
                      ("match (tag, fact)", "match (fact, tag)")):
-        if source.count(old) != 1:
+        count = 2 if split and old in {"report: String::new(),",
+                                      "closed.semantic_bytes() != artifact.semantic_bytes()"} else 1
+        if source.count(old) != count:
             raise ValueError(f"Missing Rust admission control: {old}")
-        altered.write_text(source.replace(old, new))
-        message = verify.run([*check, altered, caller], cwd=SOURCE, env=env, expected=(1,))
-        if "Unexpected Rust decision syntax" not in message and "Unreviewed Rust" not in message:
-            raise RuntimeError(f"Unexpected host table failure: {message}")
+        for index in range(count):
+            # Corrupt one branch at a time, including each fallback exit.
+            pieces = source.split(old)
+            altered.write_text(old.join(pieces[:index+1]) + new + old.join(pieces[index+1:]))
+            message = verify.run([*check, altered, caller], cwd=SOURCE, env=env, expected=(1,))
+            if "Unexpected Rust decision syntax" not in message and "Unreviewed Rust" not in message:
+                raise RuntimeError(f"Unexpected host table failure: {message}")
     loop = caller.read_text()
-    for old, new in (("serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?",
-                      "instance"),
+    routes = (
+        ("serial::Invocation::prepare_hosted(", "serial::Invocation::unchecked("),
+        ("ObservationMode::Capture, true)", "ObservationMode::Capture, false)"),
+        ("installed_entry.machine,\n        &adapters,", "other,\n        &adapters,"),
+        ("&adapters,\n        strict_serial,", "&adapters,\n        false,"),
+        ("synchronization_dispatch = invocation.finish()", "synchronization_dispatch = other.finish()"),
+    ) if split else (("serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?",
+                      "instance"),)
+    for old, new in (*routes,
                      ("host.admit_runtime_supplies(installation.native_code_layouts())? != installation",
                       "false"),
                      (".invoke(&mut work)", ".invoke_unchecked(&mut work)"),
@@ -1047,6 +1207,8 @@ def dispatch_controls(entry, env, out):
                       "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 offers=7:2,8:1 map=007926262626")
     good = ("psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 "
             "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 pairs=000079012602260326042605")
+    pairs.write_bytes(b"")
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
     pairs.write_text(good)
     if verify.run([*entry, report, pairs], cwd=SOURCE, env=env).strip() != "serial-projection rows=6":
         raise RuntimeError("Serial dispatch rejected supported rows")
@@ -1078,6 +1240,26 @@ def dispatch_controls(entry, env, out):
     # More than one valid candidate may implement the same requirement.
     report.write_text(ordinary.replace("7:2,8:1", "7:1,7:2,8:1"))
     verify.run(replay, cwd=SOURCE, env=env)
+    reference = out / "first.dispatch"
+    reference.write_text(good)
+    pair = [*replay, reference, retained]
+    # Both graph and provider were changed consistently. These two valid
+    # installations must fail the stronger paired replay.
+    reason = verify.run(pair, cwd=SOURCE, env=env, expected=(1,))
+    if "Different installed provider graph" not in reason:
+        raise RuntimeError(f"Unexpected paired rejection: {reason}")
+    pairs.write_text(good.replace("7:0:2:2,8:1:3:1", "8:1:3:1,7:0:2:2"))
+    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=6":
+        raise RuntimeError("Equivalent provider tables should compare equal")
+    other_image = out / "stale-second"
+    other_image.write_bytes(b"stale")
+    verify.run([*replay, reference, other_image], cwd=SOURCE, env=env, expected=(1,))
+    # Both candidates are offered. Changing just the resolution while
+    # retaining the installed graph still fails, as does changing a host
+    # origin without changing the installed fact.
+    for changed in (good.replace("7:0:2:2", "7:0:2:1"), good.replace("9:0:4:0", "9:0:6:0")):
+        pairs.write_text(changed)
+        verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
     # Bind the direct prefix separately from the local-provider suffix.
     direct = ordinary.replace("layout=1:0,", "layout=1:0:1,")
     report.write_text(direct)

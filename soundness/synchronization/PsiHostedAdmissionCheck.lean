@@ -20,7 +20,60 @@ private def arm (line : String) : Option ((Nat × Nat) × Bool) := do
     | _ => none
   return ((← byte (tag.drop 9).toString, ← byte fact), dormant)
 
-private def parse (source : String) : Option Policy := do
+-- The strict-only revision has no fallback. Keep its source contract
+-- separate and require both exact empty-report exits on split-mode hosts.
+private def hostedBranch := r#"    pub(super) fn prepare_hosted(
+        instance: TerminalInstance<'host, 'artifact>,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        cohort: Option<semantic_vocabulary::MachineId>,
+        installed_entry: semantic_vocabulary::MachineId,
+        adapters: &InstalledAdapters,
+        strict_serial: bool,
+    ) -> Result<Self, TerminalRuntimeError> {
+        let program = instance.program();
+        let closed = program
+            .closed_module()
+            .map_err(TerminalRuntimeError::Requirements)?;
+        if !std::ptr::eq(program.module(), closed.module())
+            || closed.semantic_bytes() != artifact.semantic_bytes()
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires the exact installed program",
+            ));
+        }
+        let closed_module = artifact.closed_module().module();
+        let ordinary_root = Some(terminal_psi::TargetMachineCallable::Machine(
+            installed_entry,
+        ));
+        if strict_serial || module_requires_serial_admission(closed_module, ordinary_root) {
+            return Self::prepare(instance, artifact, cohort, adapters);
+        }
+        let Some(projection) = Projection::capture(&instance, cohort, adapters) else {
+            return Ok(Self {
+                instance,
+                report: String::new(),
+            });
+        };
+        if projection.check().is_err() {
+            return Ok(Self {
+                instance,
+                report: String::new(),
+            });
+        }
+        if !projection.matches(closed_module) {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Psi synchronization admission requires matching calls and provider bindings",
+            ));
+        }
+        Ok(Self {
+            instance,
+            report: projection.report(),
+        })
+    }
+
+"#
+
+private def parse (splitMode : Bool) (source : String) : Option Policy := do
   let [_, _] := source.splitOn r#"        let catalog = if computed {
             module
                 .execution
@@ -110,7 +163,7 @@ private def parse (source : String) : Option Policy := do
     }
 
 "# | none
-  let [_, _] := source.splitOn r#"pub(super) struct Invocation<'host, 'artifact> {
+  let [_, _] := source.splitOn (r#"pub(super) struct Invocation<'host, 'artifact> {
     instance: TerminalInstance<'host, 'artifact>,
     report: String,
 }
@@ -150,7 +203,7 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         })
     }
 
-    pub(super) fn invoke(
+"# ++ (if splitMode then hostedBranch else "") ++ r#"    pub(super) fn invoke(
         &mut self,
         work: &mut terminal_work::WorkMeter,
     ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
@@ -165,7 +218,7 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         self.report
     }
 }
-"# | none
+"#) | none
   let [_, body] := source.splitOn "\nfn allowed(" | none
   let [rules, _] := body.splitOn "\n        _ => false,\n    }\n}\n" | none
   let "tag: u8, fact: u8, live: bool) -> bool {" :: "    match (tag, fact) {" :: lines :=
@@ -173,14 +226,15 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
   lines.mapM arm
 
 def main (args : List String) : IO Unit := do
-  let [path, caller] := args | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  let splitMode := args.head? == some "--split"
+  let [path, caller] := if splitMode then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
   let host ← IO.FS.readFile caller
-  let [_, _] := host.splitOn r#"pub(crate) fn execute_installed_mode(
+  let [_, _] := host.splitOn (r#"pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
     mode: ObservationMode,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+"# ++ (if splitMode then "    strict_serial: bool,\n" else "") ++ r#") -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     // Public embedders may pass supplies admitted for a different request.
     // Rebuild the expected selection from this host. Only the linked code
     // observations come from the embedder, and admission rechecks them.
@@ -207,12 +261,20 @@ def main (args : List String) : IO Unit := do
         &callable_analysis,
         quantum,
         mode,
-    )
+"# ++ (if splitMode then "        strict_serial,\n" else "") ++ r#"    )
 }
-"# | throw (IO.userError "Unexpected Rust invocation supplies")
-  let [_, _] := host.splitOn r#"    let mut invocation =
+"#) | throw (IO.userError "Unexpected Rust invocation supplies")
+  let [_, _] := host.splitOn ((if splitMode then r#"    let mut invocation = serial::Invocation::prepare_hosted(
+        instance,
+        request.artifact,
+        cohort_entry,
+        installed_entry.machine,
+        &adapters,
+        strict_serial,
+    )?;
+"# else r#"    let mut invocation =
         serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?;
-    let first_quantum = request.work_budget.min(quantum.get());
+"#) ++ r#"    let first_quantum = request.work_budget.min(quantum.get());
     let mut remaining = request.work_budget - first_quantum;
     let mut work = terminal_work::WorkMeter::with_budget(first_quantum);
     if matches!(mode, ObservationMode::Branches) {
@@ -239,11 +301,53 @@ def main (args : List String) : IO Unit := do
             TerminalRuntimeError::InvalidProvision("sponsor work replenishment overflows")
         })?;
     };
-"# | throw (IO.userError "Unexpected Rust invocation loop")
+"#) | throw (IO.userError "Unexpected Rust invocation loop")
   unless (host.splitOn ".invoke(").length == 2 &&
-      (host.splitOn "serial::Invocation::prepare(").length == 2 do
+      (host.splitOn "serial::Invocation::prepare").length == 2 do
     throw (IO.userError "Unexpected Rust invocation site")
   let source ← IO.FS.readFile path
-  let some rules := parse source | throw (IO.userError "Unexpected Rust decision syntax")
+  if splitMode then
+    let [_, _] := host.splitOn r#"pub fn execute_installed(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_mode(host, installation, quantum, ObservationMode::Capture, false)
+}
+
+pub fn execute_installed_strict_serial(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_mode(host, installation, quantum, ObservationMode::Capture, true)
+}
+
+pub fn execute_installed_streaming(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_mode(host, installation, quantum, ObservationMode::Stream, false)
+}
+
+"#
+      | throw (IO.userError "Unexpected Rust invocation mode")
+    let [_, _] := host.splitOn r#"    let synchronization_dispatch = invocation.finish();
+    host.finish_native_provider()?;
+    Ok(TerminalRuntimeObservation {
+        synchronization_dispatch,
+"#
+      | throw (IO.userError "Unexpected Rust invocation report")
+    let [_, _] := source.splitOn r#"pub(super) fn module_requires_serial_admission(
+    module: &terminal_psi::TerminalModule,
+    root: Option<terminal_psi::TargetMachineCallable>,
+) -> bool {
+    terminal_codec::first_disallowed_ordinary_row(module, root).is_some()
+}
+
+"#
+      | throw (IO.userError "Unexpected Rust decision syntax")
+  let some rules := parse splitMode source | throw (IO.userError "Unexpected Rust decision syntax")
   unless review rules do throw (IO.userError "Unreviewed Rust admission table")
   IO.println "Reviewed Rust serial admission, ownership and invocation loop."
