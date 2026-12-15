@@ -1,5 +1,5 @@
 import PsiCallAdmission
-import PsiCohort
+import PsiCallGraph
 import PsiLoopAdmission
 import PsiServiceAdmission
 
@@ -390,11 +390,17 @@ private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : 
     if decide (ServiceWire.Fits p r) then return "entry, provider or control disagreement"
     return "unexpected services or boundary declarations"
 
+private def verifyTargets (kind : CallGraph.Profile) (pub : ByteArray)
+    (code : List Control.Description) : IO Unit := do
+  unless CallGraph.check kind pub code do
+    throw (IO.userError "Unsupported or mismatched Psi call targets")
+
 -- Use exactly the installation returned by validateDispatch. Reopening
 -- the image here would check a second snapshot of a possibly changed file.
-private def verifyIdentities (required : Bool) (pub : ByteArray)
+private def verifyIdentities (control : Option (List Control.Description × List Vm.Lowered))
+    (build : Option ServiceBuild.Project) (pub : ByteArray)
     (copies : List (String × Hosted.Installation)) : IO String := do
-  if !required then return ""
+  let some (code,_) := control | return ""
   unless Cohort.checkRoster pub (copies.map Prod.snd) do
     throw (IO.userError "Unsupported or mismatched Psi machine directory")
   let retained ← copies.mapM fun (path, installed) => do
@@ -404,7 +410,13 @@ private def verifyIdentities (required : Bool) (pub : ByteArray)
     pure (⟨installed.bytes, record⟩ : Cohort.Retained)
   unless (Cohort.check pub retained).isSome do
     throw (IO.userError "Unsupported or mismatched Psi publication identity")
-  return " directory=checked identity=checked"
+  let kind ← match build with
+    | none => pure none
+    | some project => do
+      let some plan := ServiceBuild.extract project.source | throw (IO.userError "Unsupported service Build")
+      pure (some (ServiceAdmission.profile plan))
+  verifyTargets kind pub code
+  return " directory=checked identity=checked targets=checked"
 
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with
@@ -427,6 +439,7 @@ def main (args : List String) : IO Unit := do
     let q : Hosted.Request := ⟨← IO.FS.readBinFile image, id⟩
     let some e := ServiceAdmission.translation build q code |
       throw (IO.userError s!"Service selection and publication disagree ({serviceRefusal build q.bytes})")
+    verifyTargets (some e.kind) q.bytes code
     IO.println s!"service-translation profile={selection e.plan} boundaries={e.wire.declarations.length} machines={code.length}"
     return
   if let ["--call-roots", list] := args then
@@ -445,6 +458,7 @@ def main (args : List String) : IO Unit := do
     let q : Hosted.Request := ⟨← IO.FS.readBinFile image, id⟩
     let some e := LoopAdmission.translation src q code |
       throw (IO.userError "Loop source and publication disagree")
+    verifyTargets none q.bytes code
     IO.println s!"loop-translation states={e.states.length} points={e.relation.length}"
     return
   if let ["--call-translation", path, root, publication] := args then
@@ -504,13 +518,13 @@ def main (args : List String) : IO Unit := do
       let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control, source, serviceBuild⟩)
       match rest with
       | [] =>
-        let mark ← verifyIdentities control.isSome before [(installed, first)]
+        let mark ← verifyIdentities control serviceBuild before [(installed, first)]
         IO.println s!"serial-installation rows={n}{mark}{suffix}"
       | [second, image] =>
         let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control, source, serviceBuild⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
-        let mark ← verifyIdentities control.isSome before [(installed, first), (image, after)]
+        let mark ← verifyIdentities control serviceBuild before [(installed, first), (image, after)]
         IO.println s!"serial-pair rows={n}{mark}{suffix}"
       | _ => throw (IO.userError "Expected another dispatch and installed image")
     | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")

@@ -11,6 +11,7 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
+PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked"
 MODULES = {
     "PsiCompilerSource": {"source_exact": psi.CLASSICAL},
     "PsiCompilerLower": {"source_safe": ("propext", "Quot.sound"),
@@ -215,6 +216,8 @@ TARGETS = {
                     for name in ("exact", "lengths", "malformed")},
     "PsiCohort": {f"Compiler.Cohort.{name}": psi.CLASSICAL
                   for name in ("both", "checked", "stale", "sections", "all_runs", "roster", "missing", "complete", "paired")},
+    "PsiCallGraph": {f"Compiler.CallGraph.{name}": psi.CLASSICAL
+                     for name in ("exact", "changed", "action", "preserved", "paired")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -286,7 +289,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -656,7 +659,7 @@ def roster_controls(stage, replay, env, rows, control, vm, captures):
             or not lowered.startswith("psi vm-v1 1:1/u;") or " entry=1 graph=1:0," not in dispatch):
         raise RuntimeError("Expected a neutral entry and dormant machines on both launches")
 
-    def reject(summary, code, manifest, graph):
+    def reject(summary, code, manifest, graph, reason="machine directory"):
         changes = {}
         for path, text in ((rows, summary), (control, code), (vm, manifest),
                            (captures[0], graph), (captures[1], graph)):
@@ -667,8 +670,8 @@ def roster_controls(stage, replay, env, rows, control, vm, captures):
             raise RuntimeError("The roster control lost an input")
         command = [changes.get(arg, arg) for arg in replay]
         result = verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-        if "Unsupported or mismatched Psi machine directory" not in result:
-            raise RuntimeError(f"Unexpected machine directory refusal: {result}")
+        if f"Unsupported or mismatched Psi {reason}" not in result:
+            raise RuntimeError(f"Unexpected {reason} refusal: {result}")
 
     reject("psisync-v6.1 report rows=1 obligations=0 first_row=0 first_tag=0 layout=1:0 map=00",
            "psi control-v1 1:1:0/1,u", "psi vm-v1 1:1/u",
@@ -681,6 +684,21 @@ def roster_controls(stage, replay, env, rows, control, vm, captures):
            dispatch.replace(" pairs=", extra + " pairs=") + "0000")
     print(f"Refused coordinated reductions to one machine and expansion to {count+1} from {count}.",
           flush=True)
+
+    # Keep the entire directory, sizes, VM, identities and images. Change
+    # the same dormant call in every report that supplies a destination.
+    for old, new in (("2:1:3", "2:1:4"), ("3:5:4:5:6", "3:5:5:4:6"), ("8:76:6:11:6", "8:76:6:11:11")):
+        caller, _, *before = old.split(":")
+        after = iter(new.split(":")[2:])
+        parts = sites.split(";")
+        body = parts[int(caller) - 1]
+        if (not body.startswith(f"{caller}:") or re.findall(r",c:(\d+)", body) != before or
+                any(text.count(f",{old},") != 1 for text in (report, dispatch))):
+            raise RuntimeError(f"Missing dormant call control for machine {caller}")
+        parts[int(caller) - 1] = re.sub(r",c:\d+", lambda _: f",c:{next(after)}", body)
+        reject(report.replace(f",{old},", f",{new},"), ";".join(parts), lowered,
+               dispatch.replace(f",{old},", f",{new},"), "call targets")
+    print("Refused coordinated call replacement, reordering and changed multiplicity.", flush=True)
 
 
 def identity_controls(replay, env, captures):
@@ -714,7 +732,7 @@ def identity_controls(replay, env, captures):
         if second.with_suffix(".held").exists():
             second.with_suffix(".held").rename(second)
         second.write_bytes(saved)
-    if " directory=checked identity=checked " not in verify.run(replay, cwd=SOURCE, env=env):
+    if f" {PUBLICATION_CHECKS} " not in verify.run(replay, cwd=SOURCE, env=env):
         raise RuntimeError("Missing restored publication result")
     print("Refused 12 missing, stale or malformed publication identity cases.", flush=True)
 
@@ -811,7 +829,7 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
-        if control and " directory=checked identity=checked " not in result:
+        if control and f" {PUBLICATION_CHECKS} " not in result:
             raise RuntimeError(f"Missing publication identity agreement: {source}")
         if split and mode == "direct":
             shutil.copyfile(dispatch, first)
@@ -1371,7 +1389,7 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     args = ["--control", control, dispatch.with_name("psi.vm"), rows, dispatch, root, issued, retained]
     checked = [*entry, "--service-build", build, *args]
     result = verify.run(checked, cwd=SOURCE, env=env).strip()
-    if " directory=checked identity=checked " not in result:
+    if f" {PUBLICATION_CHECKS} " not in result:
         raise RuntimeError("Missing console publication identity")
     if not result.endswith(" service-build=checked exit-bytes=checked control=checked"):
         raise RuntimeError(f"Missing console check: {result}")
@@ -1559,7 +1577,7 @@ def mandatory_controls(omega, binary, entry, env, stage):
         outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
         if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
             raise RuntimeError(f"Missing paired installation or control check: {outcome}")
-        if " directory=checked identity=checked " not in outcome:
+        if f" {PUBLICATION_CHECKS} " not in outcome:
             raise RuntimeError(f"Missing paired publication identities: {outcome}")
         print(f"{label} {outcome}", flush=True)
         return replay, rows, control, manifest, captures, published, outcome
@@ -1915,7 +1933,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     if loops:
         result = "loop-source=checked"
     origin = " exit-bytes=checked" if " exits=" in report else " boundary-table=empty"
-    print(f"{result}{origin} directory=checked identity=checked control=checked machines={control.count(';') + 1} "
+    print(f"{result}{origin} {PUBLICATION_CHECKS} control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
     return projection(report)

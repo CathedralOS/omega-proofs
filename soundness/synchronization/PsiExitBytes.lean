@@ -116,6 +116,7 @@ structure ScopeHeader where
 structure ScopePlan where
   callables : List (Nat × Nat × Nat)
   candidates : List (Nat × Nat)
+  calls : List (Nat × List Nat)
 
 def ScopePlan.boundaries (p : ScopePlan) : List Nat :=
   p.callables.filterMap fun (_,kind,id) => if kind == 2 then some id else none
@@ -214,21 +215,30 @@ private def scopePlan : Read ScopePlan := do
   let mut candidates := []
   for _ in [0:(← count)] do
     candidates := (← word32, ← word32) :: candidates
-  table do
-    discard word32 -- machine
-    table do
-      discard word32; discard word32 -- binder, callee
-      discard word32; discard word32 -- state, operator
+  let mut calls := []
+  for _ in [0:(← count)] do
+    let machine ← word32
+    let mut targets := []
+    for _ in [0:(← count)] do
+      -- Only direct declaration references. A binder, state or operator
+      -- requires resolving another target before this summary can be used.
+      need ((← word32) == 0) "unsupported call binder"
+      let callee ← word32
+      need ((← word32) == 0 && (← word32) == 0) "unsupported state or operator call"
       emptyLists 1 -- static binding forest
+      targets := callee :: targets
     emptyLists 1 -- cleanup
+    calls := (machine, targets.reverse) :: calls
   emptyLists 2 -- recursive components and pending evaluation conditions
-  return ⟨callables.reverse,candidates.reverse⟩
+  return ⟨callables.reverse,candidates.reverse,calls.reverse⟩
 
-def proofScope : Read (List Nat) := do
+private def localScope : Read ScopePlan := do
   table do
     need (!(← scopeDeclaration).mayBlock) "blocking declaration outside console profile"
   table (discard (scopeHeader none))
-  return (← scopePlan).boundaries
+  scopePlan
+
+def proofScope : Read (List Nat) := ScopePlan.boundaries <$> localScope
 
 -- Retain the declaration-to-callable map and provider candidate pairs.
 -- These are checked independently of the extracted report and dispatch.
@@ -747,8 +757,8 @@ private def catalogScalars (names : Identities) : Read (Option Nat) := do
     return some name
   | _ => throw "unsupported catalog domains"
 
-private def catalogScope (name : Option Nat) : Read (Option (Nat × Nat) × List Nat) := do
-  if name.isNone then return (none, ← proofScope)
+private def catalogScope (name : Option Nat) : Read (Option (Nat × Nat) × ScopePlan) := do
+  if name.isNone then return (none, ← localScope)
   let n ← count
   need (n > 0) "missing Wrapping entry"
   let mut headers := #[]
@@ -762,7 +772,11 @@ private def catalogScope (name : Option Nat) : Read (Option (Nat × Nat) × List
   let plan ← scopePlan
   let locals := (List.range' 1 n).map fun id => (id,1,id)
   need (plan.callables == locals && plan.candidates.isEmpty) "expected only local machines"
-  return (name.map (fun id => (id,n)), plan.boundaries)
+  return (name.map (fun id => (id,n)), plan)
+
+def catalogPlan : Read ScopePlan := do
+  let (_, (_,plan), _) ← envelopeWith catalogScalars catalogScope
+  return plan
 
 private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
   let words ← typeRows false spans -- original shapes only
@@ -794,7 +808,8 @@ private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
 -- Read both lists from one cursor. Even if the physical count is
 -- cleared, earlier references to boundary callables must not disappear.
 private def classified : Read (Option Nat × List Nat × Catalog) := do
-  let (entry, (wrapping,ids), spans) ← envelopeWith catalogScalars catalogScope
+  let (entry, (wrapping,plan), spans) ← envelopeWith catalogScalars catalogScope
+  let ids := plan.boundaries
   match wrapping with
   | none => structural
   | some (name,_) =>
