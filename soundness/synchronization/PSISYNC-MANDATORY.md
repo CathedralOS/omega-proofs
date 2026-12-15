@@ -464,7 +464,9 @@ test changes the primitive's requirement in all three copies. It also
 checks refusal by the ordinary loader before dispatch.
 [The byte controls](PsiExitBytesCheck.lean) change each of the 64 bits
 individually and reject ten malformed or truncated inputs.
-The verifier also compiles and pairs the local import control. The model tests
+The verifier also compiles and pairs the local import control and the
+Dijkstra binary heap sample. The sample exercises a primitive before
+its public use in the serialized order. The model tests
 change the selected entry, introduce a dormant blocking declaration,
 remove the image evidence and mutate the source package while preserving the original control. All eleven
 package mutations must fail at publication comparison and paired replay.

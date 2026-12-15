@@ -1438,6 +1438,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     print(f"call-source={result}{origin} control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
+    return projection(report)
 
 
 def check_workload(lean, check_theorems, args):
@@ -1557,6 +1558,14 @@ def check_mandatory(lean, check_theorems, args):
             mandatory_controls(omega, binary, entry, env, out)
             # Use a real compilation of the restored same-named worker package.
             paired_workload(out, binary, entry, env, out, calls, "candidate")
+            # Require a real program too. Its sealed primitive precedes
+            # the public use in the emitted control rather than following it.
+            sample = omega / "samples/programs/algorithms/dijkstra_binary_heap/main.omg"
+            [profile] = call_profiles(entry, env, out, [sample])
+            report = paired_workload(omega, binary, entry, env, out, sample, profile)
+            reverse = re.search(r" exits=([1-9][0-9]*):([1-9][0-9]*),\2:\2 ", report)
+            if not reverse or reverse[1] == reverse[2]:
+                raise RuntimeError("Dijkstra lost the primitive-first exit control")
 
 
 def self_fetch(lean, env, out, engine, wire):
