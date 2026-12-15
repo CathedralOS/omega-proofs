@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/7c294063900907e2149d6c1b5dc745dc8872cc38/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/5eb1155e0b1fa76afdf97e251acf93db6d5c38b4/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -31,6 +31,18 @@ does not read the transitive dependency bodies, resolve the constants,
 verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
+The reviewed product includes the [package manager moves](https://github.com/CathedralOS/Omega/pull/18442),
+the [CLI moves](https://github.com/CathedralOS/Omega/pull/18454)
+and the [compiler directory rename](https://github.com/CathedralOS/Omega/pull/18450).
+The [controls](PsiCliBuildCheck.lean) reject each of the 14 former
+paths individually and both earlier product layouts, even though
+the requested services agree.
+
+The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
+leaf-lock proof and production source review. The explicit workload
+command now checks it against the actual SDK. This does not add an
+installation profile for the entire CLI.
+
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
 declared by this entry. They are `ProcessArguments`, `StandardError`,
@@ -47,22 +59,25 @@ Use the Omega revision linked above and a path to its compiler. Run the
 following from the proof repository.
 
 ```sh
+export OMEGA_LIBRARY_ROOT="$OMEGA/source/library"
 python3 -B verify_soundness.py --synchronization
 python3 -B verify_soundness.py --psi-source-measure "$OMEGA"
 python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/main.omg
 ```
 
 The source survey reports declaration coverage separately from v6
-certification. On the linked revision v6 certified 0/1 applications,
+certification. On the [earlier survey revision](https://github.com/CathedralOS/Omega/tree/7c294063900907e2149d6c1b5dc745dc8872cc38), v6 certified 0/1 applications,
 0/392 program samples and 2/1,592 spec samples. None of those figures
 give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
-nine uncovered service names. **Expect a nonzero exit** at
-`source/application/commands/build_command.omg`. Of the 210 files in
-[the host review](PSISYNC-MANDATORY.sha256), 27 changed and one is
-missing. This refusal is before compilation and execution. No reviewed
-hash has been replaced. Even with a matching host, the workload checker
+nine uncovered service names. **Expect a nonzero exit** on the linked
+revision. The Linux argument review passes. The [host review](PSISYNC-MANDATORY.sha256)
+reports `changed=26 unavailable=34` across 210 files. The first
+change is in `host_imports.rs`. The old `psi-to-native/driver/driver.rs`
+is the first unavailable path. A renamed file cannot replace a reviewed
+input, even if its contents have stayed the same. The check refuses
+before compilation and execution. No reviewed hash has been replaced. Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 

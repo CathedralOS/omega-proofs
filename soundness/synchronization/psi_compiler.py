@@ -247,6 +247,18 @@ TARGETS = {
     )},
     "PsiCliBuild": {f"Compiler.CliBuild.{name}": psi.CLASSICAL for name in ("exact", "changed")},
     "PsiCliAdmission": {"Compiler.CliBuild.insufficient": psi.CLASSICAL},
+    "PsiArgumentCursor": {
+        "Compiler.ArgumentCursor.invariant": ("propext", "Quot.sound"),
+        "Compiler.ArgumentCursor.growth": psi.CLASSICAL,
+        "Compiler.ArgumentCursor.read_bounds": psi.CLASSICAL,
+        "Compiler.ArgumentCursor.read_prefix": psi.CLASSICAL,
+        **{f"Compiler.ArgumentCursor.{name}": ("propext",)
+           for name in ("Table.plan", "contention", "no_busy_error", "owner_step", "no_closed_wait")},
+    },
+    "PsiArgumentSerial": {f"Compiler.ArgumentCursor.{name}": psi.CLASSICAL
+                          for name in ("decreases", "serial", "dispatch")},
+    "PsiArgumentInstallation": {f"Compiler.ArgumentInstallation.{name}": psi.CLASSICAL
+                                for name in ("exact", "changed")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -347,7 +359,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
-    "PsiCliBuild", "PsiCliAdmission", "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
+    "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
+    "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -2215,6 +2228,11 @@ def check_workload(lean, check_theorems, args):
         elif any((omega / p).resolve() == omega / HOSTED_MAIN for p in args[2:]):
             print(verify.run([*entry, "--hosted-cli", (omega / HOSTED_MAIN).parent],
                              cwd=SOURCE, env=env).strip(), flush=True)
+            sdk = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
+            if not sdk.is_absolute():
+                raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiArgumentCheck.lean",
+                              omega, sdk], cwd=SOURCE, env=env).strip(), flush=True)
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
@@ -2480,6 +2498,33 @@ def self_fetch(lean, env, out, engine, wire):
     print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
 
 
+def review_host_files(omega, manifest, expected):
+    """Require the full reviewed set, even after a partial source move."""
+    remaining = set(expected)
+    changed, unavailable = [], []
+    for line in manifest.read_text().splitlines():
+        digest, name = line.split()
+        file = omega / name
+        # Never read a path supplied by a duplicate or unexpected row.
+        if file not in remaining:
+            raise RuntimeError(f"Review the hosted admission boundary: {name}")
+        remaining.remove(file)
+        try:
+            if file.is_symlink() or not file.is_file():
+                unavailable.append(name)
+            elif digest != hashlib.sha256(file.read_bytes()).hexdigest():
+                changed.append(name)
+        except OSError:
+            unavailable.append(name)
+    if remaining:
+        raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(remaining)}")
+    if changed or unavailable:
+        first = (changed or unavailable)[0]
+        detail = f" first_unavailable={unavailable[0]}" if unavailable else ""
+        raise RuntimeError(f"Review the hosted admission boundary: {first} "
+                           f"changed={len(changed)} unavailable={len(unavailable)}{detail}")
+
+
 def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     # Review tripwire for changes to the unproved implementation. This
     # neither verifies rustc nor establishes that a supplied binary is fresh.
@@ -2708,14 +2753,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",
         ))
-    for line in (SOURCE / manifest).read_text().splitlines():
-        digest, name = line.split()
-        file = omega / name
-        if file not in expected or digest != hashlib.sha256(file.read_bytes()).hexdigest():
-            raise RuntimeError(f"Review the hosted admission boundary: {name}")
-        expected.remove(file)
-    if expected:
-        raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
+    review_host_files(omega, SOURCE / manifest, expected)
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
     if split or mandatory:
         atomic_policy(lean, env, out, policies, mandatory=mandatory)

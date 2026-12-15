@@ -6,7 +6,29 @@ private def controls : IO Unit := do
   unless check expected do throw (IO.userError "Lost the reviewed hosted CLI")
   let product := fun ds rs ps ts => ({ expected with
     product := (renderProduct ds rs ps ts).toUTF8 } : Inputs)
-  let edits : List Inputs := [
+  -- Reverting a single move or the entire old layout must fail, even
+  -- when the service requests and the entry remain identical.
+  let moved : List (String × String) := [
+    ("commands/cli_command_policies", "cli_command_policies"),
+    ("commands/compile_reporting_and_metrics", "compile_reporting_and_metrics"),
+    ("inspection/inspection_and_diagnostics", "inspection_and_diagnostics"),
+    ("build/project_build_and_compile_flags", "project_build_and_compile_flags"),
+    ("saved_program/run_and_saved_program", "run_and_saved_program"),
+    ("../subsystems/compiler/psi-to-code", "../subsystems/compiler/psi-to-native"),
+    ("build/source_to_native", "source_to_native"),
+    ("../subsystems/compiler/psi-to-code/targets/target", "../subsystems/compiler/psi-to-native/targets/target"),
+    ("execution/execution_policy", "execution_policy"),
+    ("arguments/cli_argument_policies", "cli_argument_policies"),
+    ("arguments/cli_subcommand_arguments", "cli_subcommand_arguments"),
+    ("build/build_entry", "build_entry"),
+    ("../subsystems/package-manager/project/bundled-build-store", "../subsystems/package-manager/bundled-build-store"),
+    ("../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity", "../subsystems/package-manager/local-capture-policy-and-identity")]
+  let revert := fun (ds : List Dependency) (paths : String × String) =>
+    ds.map fun d => if d.path == paths.1 then { d with path := paths.2, layout := .one } else d
+  let old := fun ds => product ds requests providers targets
+  let edits : List Inputs := (moved.map fun pair => old (revert dependencies pair)) ++ [
+    old (moved.foldl revert dependencies),
+    old ((moved.take 12).foldl revert dependencies),
     { expected with root := (renderRoot "otherx.omg").toUTF8 },
     product dependencies.tail requests providers targets,
     product dependencies.reverse requests providers targets,

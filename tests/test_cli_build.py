@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +23,32 @@ class HostedWorkloadTest(unittest.TestCase):
                 compiler.paired_workload(self.root, None, [], {}, self.root, main, "candidate")
             read.assert_called_once_with([], {}, self.root, [main], products=True)
             publish.assert_not_called()
+
+    def test_host_review_requires_exact_files_after_a_move(self):
+        current = self.root / "current"
+        older = self.root / "older"
+        files = {current, older}
+        current.write_bytes(b"reviewed")
+        older.write_bytes(b"reviewed")
+        manifest = self.root / "host.sha256"
+        digest = hashlib.sha256(b"reviewed").hexdigest()
+        entries = f"{digest}  older\n{digest}  current\n"
+        manifest.write_text(entries)
+        compiler.review_host_files(self.root, manifest, files)
+        older.rename(self.root / "renamed")
+        current.write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "changed=1 unavailable=1 first_unavailable=older"):
+            compiler.review_host_files(self.root, manifest, files)
+        older.symlink_to("renamed")
+        current.write_bytes(b"reviewed")
+        with self.assertRaisesRegex(RuntimeError, "changed=0 unavailable=1"):
+            compiler.review_host_files(self.root, manifest, files)
+        older.unlink()
+        (self.root / "renamed").rename(older)
+        for text in (entries.splitlines()[0], entries * 2, entries.replace("older", "renamed")):
+            manifest.write_text(text)
+            with self.assertRaises(RuntimeError):
+                compiler.review_host_files(self.root, manifest, files)
 
     def test_reviewed_declarations_cannot_authorize_an_installation(self):
         for path in (compiler.HOSTED_MAIN, Path("moved/main.omg")):
