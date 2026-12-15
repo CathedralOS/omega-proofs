@@ -100,6 +100,9 @@ TARGETS = {
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
+    "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
+        "run_refines", "run_safe",
+    )},
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row", "leaf_safe",
     )},
@@ -128,7 +131,7 @@ TARGETS = {
 
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
-    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
+    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiCertified",
 )}
 
 
@@ -1130,7 +1133,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/compiler/psi-to-native/wasm/src/lib.rs",
             "source-rust/subsystems/compiler/psi/artifact/codec/lib.rs",
             "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs",
+            "source-rust/subsystems/interpreter/embedding/instance/certified.rs",
             "source-rust/subsystems/interpreter/embedding/instance/component_binding.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/execution.rs",
             "source-rust/subsystems/interpreter/embedding/program/execution.rs",
             "source-rust/subsystems/interpreter/host/retained-image/retained_image.rs",
             "source-rust/subsystems/interpreter/interpreter.rs",

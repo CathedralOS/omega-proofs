@@ -47,6 +47,24 @@ contract. No observed trace enters the theorem. External waiting,
 termination, fairness and the behavior of arbitrary foreign code remain
 outside this result.
 
+[PsiCertified](PsiCertified.lean) packages the result of mandatory launch
+with its proof. Erasing the proof must recover the same decision, including
+refusals. The image-backed replay path consumes this result. Report-only
+comparisons still use the diagnostic replay path.
+
+The step relation reads the installed bodies and keeps one certificate
+through calls, transfers, returns, rows, pauses, resumes and polling.
+Induction over runs gives the hosted execution relation and preserves
+the identity and provider conclusions above. The proof covers a fixed
+installation. A change of providers during a readiness pause requires
+fresh admission in Rust. Transporting an existing stack across such a
+change is a separate refinement obligation.
+
+The Rust raw runner owns a private frame. Each production dispatch takes
+a single-use borrow of the frame, handler and component table. The
+self-host runner nests its loop inside the checked artifact entry. Both
+implementations retain separate synthetic instruction tests.
+
 The Rust implementation recomputes the decision in process. Lean
 independently checks the finite decision rules and replays retained
 installations. The [source pins](PSISYNC-MANDATORY.sha256) detect changes
