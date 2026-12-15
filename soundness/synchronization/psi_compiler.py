@@ -107,6 +107,9 @@ TARGETS = {
             "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
         )},
     },
+    "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
+        "batch_exact", "same_catalog",
+    )},
     "PsiWasmBytes": {
         "Compiler.WasmBytes.exact_image": ("propext",),
         "Compiler.WasmBytes.step_refines": ("propext", "Quot.sound"),
@@ -154,7 +157,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
-    "PsiSavedOutput", "PsiWasmBytes", "PsiCertified", "PsiRebind",
+    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiRebind",
 )}
 
 

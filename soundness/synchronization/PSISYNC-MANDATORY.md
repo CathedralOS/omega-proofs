@@ -75,6 +75,15 @@ theorem restricts the projected instruction kinds. Helpers are represented
 by their synchronization rows. Faithful decoding, actual instruction
 selection, call linking and binary encoding remain trust boundaries.
 
+[PsiPortableBatch](PsiPortableBatch.lean) models standalone Psi
+publication across multiple target requests. A successful batch implies
+every requested target checked the same complete bytes and manifest,
+met the inclusive quota, and resolved its contract to the checked
+entry. A later agreement cannot erase an earlier disagreement. Even
+identical fingerprints and manifests cannot authorize different bytes.
+The proof assumes one fixed catalog decoder and target lookup and
+does not cover filesystem publication.
+
 [PsiWasmBytes](PsiWasmBytes.lean) checks a closed freestanding module
 against a typed scalar block and the admitted instruction sequence. It
 checks the complete envelope, canonical lengths, constants, operands,
@@ -146,8 +155,7 @@ and exercises mismatched images and provider substitutions. It reads
 the driver test's 48-byte expected module and independently validates
 it against the expression `19 + 23`. Every single-bit change must fail.
 Run the driver test separately to compare the writer to that vector.
-With a compiler
-argument it additionally checks fence refusal before ordinary publication,
+With a compiler argument it additionally checks fence refusal before ordinary publication,
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay.
 Without that argument it checks the source and models only.
@@ -165,7 +173,7 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 75 source pins correspond to Omega `3a221c80d17`. The general
+The 75 source pins correspond to Omega `75b169b5757`. The general
 Wasm rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
 are untouched on refusal.
