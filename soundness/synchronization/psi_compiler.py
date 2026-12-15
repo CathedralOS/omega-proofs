@@ -1674,17 +1674,17 @@ def compare_publication(entry, env, stage, root):
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
+    before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main])
     selected = service in ("exit", "console", "output")
     build = main.with_name("build.omg")
-    before = source_snapshot(main.parent) if candidate or selected else None
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
     summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
     print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
-    if before is not None and source_snapshot(main.parent) != before:
+    if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during publication: {source}")
     if selected:
         compare_services(entry, env, build, service, published, (out / "published.entry").read_text(),
@@ -1696,7 +1696,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
-    if before is not None and source_snapshot(main.parent) != before:
+    if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
@@ -1709,22 +1709,48 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     return projection(report)
 
 
+def explicit_workloads(omega, binary, entry, env, out, paths):
+    """Share the reviewed checker, never a prior publication or installation."""
+    import tempfile
+
+    mains = [(omega / path).resolve(strict=True) for path in paths]
+    if not mains or any(p.name != "main.omg" or not p.is_file() or not p.is_relative_to(omega)
+                        for p in mains):
+        raise ValueError("Expected a main.omg under Omega for each workload")
+    if len(mains) != len(set(mains)):
+        raise ValueError("Duplicate workload")
+    failures = []
+    for main in mains:
+        with tempfile.TemporaryDirectory(dir=out) as folder:
+            stage = Path(folder)
+            [profile] = call_profiles(entry, env, stage, [main])
+            try:
+                result = paired_workload(omega, binary, entry, env, stage, main, profile)
+            except RuntimeError as err:
+                if len(mains) == 1:
+                    raise
+                failures.append(main.relative_to(omega))
+                print(f"{failures[-1]} refused {err}", flush=True)
+            else:
+                if len(mains) == 1:
+                    return result
+    print(f"Paired installations {len(mains)-len(failures)}/{len(mains)}", flush=True)
+    if failures:
+        raise RuntimeError(f"Workloads without paired verification: {', '.join(map(str, failures))}")
+
+
 def check_workload(lean, check_theorems, args):
-    """Check one workload or survey both corpora and require every candidate to pair."""
-    if len(args) not in (2, 3):
-        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN]")
+    """Check requested workloads or survey both corpora and require every candidate to pair."""
+    if len(args) < 2:
+        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN ...]")
     omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
     check_boundary()
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         entry = replay_entry(lean, env, out)
         host_projection(lean, env, out, omega, mandatory=True)
-        if len(args) == 3:
-            main = (omega / args[2]).resolve(strict=True)
-            if main.name != "main.omg" or not main.is_relative_to(omega):
-                raise ValueError("Expected the workload's main.omg under Omega")
-            [profile] = call_profiles(entry, env, out, [main])
-            return paired_workload(omega, binary, entry, env, out, main, profile)
+        if args[2:]:
+            return explicit_workloads(omega, binary, entry, env, out, args[2:])
         for corpus in ("samples/programs", "source/application"):
             root = omega / corpus
             mains = sorted(p for p in root.rglob("main.omg")

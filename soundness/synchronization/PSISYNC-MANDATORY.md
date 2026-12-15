@@ -326,8 +326,9 @@ compares all of the following before giving the installed graph credit.
 1. [PsiServiceBuild](PsiServiceBuild.lean) consumes the whole restricted
    ASCII Build. `extract_exact` recovers its complete token stream.
    `services_exact` requires unique targets including Linux x86-64 and
-   either ProcessExit alone or ProcessExit, StandardInput and StandardOutput
-   exactly once each. The service check requires `main.omg::entry_start`.
+   one of three exact service sets. Each includes ProcessExit. A Build
+   can add StandardOutput alone or both StandardOutput and StandardInput.
+   Each service occurs once. Service admission requires `main.omg::entry_start`.
 2. [PsiEntryNames](PsiEntryNames.lean) reads the semantic entry and the
    publication directory independently of the reports. It checks the
    section extents, canonical record lengths, consecutive IDs and source
@@ -347,6 +348,28 @@ compares all of the following before giving the installed graph credit.
    operations and 12 and 13 must be unbound. The independent installation
    check rejects an unbound site in the active closure. The exit provider
    must start with the sealed exit action.
+
+The output-only Build has the same eight candidates and 13 boundary
+declarations as the interactive console. Its roots are ProcessExit and
+StandardOutput. The declaration graph still contains StandardInput as
+service 6, outside those roots. Input slots 3, 4, 6, 10 and 12 must be
+unbound. The installation check uses the same validated live set as the
+mandatory certificate and excludes input provider machines 4, 5 and 7.
+`no_input` proves that no current or saved frame in a reachable VM state
+can enter those machines or fetch any typed input slot. It uses the
+reviewed slot semantics and assumes faithful instruction extraction.
+A different host implementation of a declared output method still needs
+its own contract.
+
+Only this output profile reads shared references to earlier, plain
+literal arrays of u64. The element identity, array identity, extent,
+reference identity and shared access must agree. For two-domain scalar
+catalogs it accepts exactly Saturating u8 with Wrapping u8 or Trapping
+u64 with Wrapping i32, in those orders. Each requires two singleton
+sets and matching coercions for every vacuous completion. This checks
+metadata framing and local references. Rust still checks assignment of
+the domains to body values. Declaring a numeric domain gives no
+permission to emit a trapping instruction.
 
 `candidates` proves exact agreement of the physical candidate list and
 machine flags with the supplied offers and control. `site` starts at any
@@ -513,7 +536,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega d1b11d56](https://github.com/CathedralOS/Omega/commit/d1b11d5674b95a3d558f35716cedf68c7d2715d8).
+The mandatory manifest matches [Omega 063deff3](https://github.com/CathedralOS/Omega/commit/063deff33b65efd56d929146d1a15930f8c42a48).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -565,7 +588,13 @@ Every candidate must pass translation and both installation checks.
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN"
 ```
 
-To qualify one workload, supply its path relative to the Omega checkout.
+To qualify one or more workloads, supply distinct paths relative to the
+Omega checkout. A single invocation shares the checked Lean modules and
+the host review. Each root gets a private directory for its independent
+publication and both installations. A comparison failure leaves the
+batch unsuccessful even when later roots pass. A missing input or a
+broken verification tool can stop the run. Count each result at the
+level printed for that root.
 `call-source=checked` requires the stronger source and control result.
 `call-source=outside-...` identifies the first source refusal. In that
 case a successful control check applies only to the installed image.
@@ -574,6 +603,16 @@ case a successful control check applies only to the installed image.
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/basics/standalone/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/construction/main.omg
+```
+
+For example, on a host authorized for the reviewed console package,
+check the interactive and output-only Builds together.
+
+```sh
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
+    samples/programs/basics/cli_mvp/main.omg \
+    samples/programs/algorithms/topological_order/main.omg \
+    samples/programs/arithmetic/led_mixer/main.omg
 ```
 
 The workload check uses a sibling `build.omg` when present. It requires
@@ -610,10 +649,26 @@ terminal crashes in the scalar native bridge. The latter still requires
 a host exception contract. The bridge discards the specific crash cause.
 Array layout, final native code and deployment remain outside the proof.
 
+[PsiScalarOutput](PsiScalarOutput.lean) connects a decoded scalar roster
+to `SavedOutput.select`. Its model checks the declaration IDs in order
+and requires an explicit empty write frame on every checked body. A
+missing frame can decode successfully. It cannot justify emission. The
+operation scan accumulates trapping shifts across every block. A later
+neutral operation cannot clear the result. `hidden_shift`, `bad_frame`
+and `unsupported` cover every body in the roster, including dormant
+ones. `no_blocked` transfers the existing absence result for an admitted
+selection. The decoder, body boundaries, type checking and completeness
+of that roster are explicit assumptions.
+
 The scalar reader may narrow the call graph for a target contract.
-It still screens the entire module catalog before returning a program.
-Both standalone publication and the saved-output drivers consume this
-checked result. The shared output proof is independent of the size
+It still screens the entire module catalog for synchronization before
+returning a program. The full-roster scalar theorem requires separate
+justification for a compacted graph. [PsiScalarOutputCheck](PsiScalarOutputCheck.lean)
+compares pinned decision points and rejects 13 changes, including a
+lost shift, a missing frame check, a relaxed linked operation or
+ignored load limits. This source review cannot prove compiler
+correspondence. Both standalone publication and the saved-output
+drivers consume the checked result. The shared output proof is independent of the size
 of the artifact buffer. The general Wasm rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
 are untouched on refusal.
@@ -637,33 +692,54 @@ Dijkstra still reports `call-source=outside-build`.
 
 ### Service selections and control
 
-On Omega `d1b11d5674b9`, the survey examined 392 program roots and two
+On Omega `063deff33b65`, the survey examined 392 program roots and two
 application roots. The selection counts only measure the literal Build.
 Four additional sample Builds used an entry outside this profile.
 
-| Corpus | Exit selection | Console selection | Other entry | Unsupported Build | Missing Build |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Programs | 27 | 196 | 4 | 162 | 3 |
-| Applications | 0 | 1 | 0 | 1 | 0 |
+| Corpus | Exit | Console | Output only | Other entry | Unsupported Build | Missing Build |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Programs | 27 | 196 | 18 | 4 | 144 | 3 |
+| Applications | 0 | 1 | 0 | 1 | 1 | 0 |
+
+Of the 18 output-only selections, eight passed independent publication
+and both installations. Seven failed publication review and three failed
+compilation. These counts use the reviewed library. The 241 selected
+sample Builds have no blanket claim about source semantics or execution.
+
+| First outcome | Samples under `samples/programs` |
+| --- | --- |
+| Paired service checks | Topological order, LED mixer, three operating envelope reproductions, range-only localization reproduction, Bombe and Enigma |
+| Boundary roster outside the 13 declarations | Clearance route planner reproduction (2), laminate float store (16) and runtime projection (14) |
+| Unsupported metadata | Fixed-limb bignum (scalar domain pair), brightness control (sum clause), disjoint union find (nonempty table), expression parser (unexpected tag) |
+| Compilation refused | Invalid Pareto and spectrometer examples, principal component feature bound |
 
 The following are separate measurements on Linux x86-64. Each used the
 reviewed console package. Independent publication, direct and saved
-images were byte-identical within each row. The VM manifests and dispatch
-tables matched. Both installations passed the service, exit and control
-checks. The standard SDK's wider table has no such receipt.
+images were byte-identical within each row. Both installations had
+identical VM manifests and agreed on the reviewed dispatch graph.
+They passed the service, exit and control checks. The standard SDK's wider table has no such receipt.
 
 | Program | Bytes | Machines | Blocks | Sites | Rows | Typed boundary sites |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Construction | 66,533,036 | 603 | 23,227 | 135,285 | 135,324 | 23 |
+| Construction | 67,026,256 | 628 | 24,112 | 137,651 | 137,690 | 23 |
 | CLI MVP | 661,515 | 97 | 393 | 1,315 | 1,328 | 10 |
+| Topological order | 1,003,802 | 137 | 628 | 2,043 | 2,054 | 10 |
+| LED mixer | 718,576 | 113 | 435 | 1,398 | 1,409 | 13 |
 
 The Construction image had SHA-256
-`79aeb286aa863e3ea8ce060e626c876367e6e6b4caaa6625d918ebdfc6747af5`.
+`3f32c87d4e24d341ffe9f43b26f653bb803ab1d6515376096240c97136249dbc`.
 The receiving host used its existing reviewed console supplier lock.
 The application was compiled from the seven files at the measured
 revision. The lock establishes no source proof for those files. The
 launch probes stopped at the one-unit budget. The restricted v6 count
 remains zero of two application roots.
+
+[PsiOutputExamples](PsiOutputExamples.lean) checks that the reference
+reader rejects changed targets, access modes and truncations. Two
+matching dispatch reports can agree on an added host read. The typed
+graph test accepts this coherent substitution. The Build and installation
+check refuses the same pair. A second fixture changes the LED mixer
+scalar identities, carrier types and completion records.
 
 The mandatory controls use the console sample to exercise a missing or
 wrong Build, a dormant offer and 24 coordinated changes across the
