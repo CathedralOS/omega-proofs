@@ -141,6 +141,9 @@ TARGETS = {
             "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
         )},
     },
+    "PsiScalarOutput": {f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
+        "scan_exact", "selected", "incomplete", "bad_frame", "hidden_shift", "unsupported", "no_blocked",
+    )},
     "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
         "batch_exact", "same_catalog",
     )},
@@ -199,7 +202,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "candidates", "unique", "site", "all_runs",
+        "publishes", "coverage", "candidates", "unique", "site", "all_runs", "no_input",
     )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -245,7 +248,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
-    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
+    "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
@@ -1579,7 +1582,7 @@ def service_profiles(entry, env, out, mains):
     manifest = out / "service-roots"
     manifest.write_text("".join(f"{p.parent}\n" for p in mains))
     results = verify.run([*entry, "--service-roots", manifest], cwd=SOURCE, env=env).splitlines()
-    known = {"missing-build", "build", "entry", "exit", "console"}
+    known = {"missing-build", "build", "entry", "exit", "console", "output"}
     if len(results) != len(mains) or not set(results) <= known:
         raise RuntimeError("Incomplete service selection inventory")
     return results
@@ -1588,7 +1591,7 @@ def service_profiles(entry, env, out, mains):
 def compare_services(entry, env, build, profile, published, root, control):
     args = ["--service-translation", build, root, published, control]
     result = verify.run([*entry, *args], cwd=SOURCE, env=env).strip()
-    count = {"exit": 2, "console": 13}[profile]
+    count = {"exit": 2, "console": 13, "output": 13}[profile]
     if not re.fullmatch(f"service-translation profile={profile} boundaries={count} machines=[1-9][0-9]*", result):
         raise RuntimeError(f"Missing service translation check for {build}")
     print(result, flush=True)
@@ -1618,7 +1621,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
     [service] = service_profiles(entry, env, out, [main])
-    selected = service in ("exit", "console")
+    selected = service in ("exit", "console", "output")
     build = main.with_name("build.omg")
     before = source_snapshot(main.parent) if candidate or selected else None
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
@@ -1966,7 +1969,10 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/compiler/psi-to-native/targets/wasm/saved_psi_to_wasm_test.omg",
             "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/psiart_multifunc_bridge_test.omg",
             "source/subsystems/compiler/psi/artifact/codec/scalar_inspection.omg",
+            "source/subsystems/compiler/psi/artifact/wire/build.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body_test.omg",
+            "source/subsystems/compiler/psi/artifact/wire/structural_operation_encode.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
             "source/subsystems/compiler/psi/verify/verify.omg",
             "source/foundation/wire/codec_bytes.omg",

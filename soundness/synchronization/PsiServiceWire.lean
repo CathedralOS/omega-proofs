@@ -5,22 +5,23 @@ open ExitWire
 
 -- A fixed reviewed Linux console installation and the smaller exit-only
 -- installation. The former has seven public console methods, two exits
--- and four direct host methods. Use the same signature ordinals for both.
+-- and four direct host methods. Use the same signature ordinals for all three root selections.
 inductive Profile where
-  | exit | console
+  | exit | console | output
   deriving DecidableEq, Repr
 
 def Profile.roles : Profile → List Nat
   | .exit => [8, 9]
-  | .console => List.range' 1 13
+  | .console | .output => List.range' 1 13
 
 def Profile.services : Profile → List String
   | .exit => ["ProcessExit"]
+  | .output => ["ProcessExit", "StandardOutput"]
   | .console => ["ProcessExit", "StandardInput", "StandardOutput"]
 
 def Profile.publicExit : Profile → Nat
   | .exit => 1
-  | .console => 8
+  | .console | .output => 8
 
 def methods := ["write_line", "write", "read_line", "read_byte", "write_byte",
   "read_stdin_bytes", "write_stdout_bytes", "exit_process", "ProcessExitPrimitive",
@@ -31,7 +32,7 @@ def methods := ["write_line", "write", "read_line", "read_byte", "write_byte",
 def consoleKey := "2f377f5035f9b10cfbf6c5a63ce58fdc0f1c200830ba4c72d10e25061866d51e"
 
 def Profile.packageKey (p : Profile) :=
-  if p == .console then consoleKey
+  if p != .exit then consoleKey
   else "95a95a477d56c5b94a578e2fc917b2e45c2976f103db63a219a2103c784bdcfb"
 
 private def consoleOwner (io : Bool) :=
@@ -189,8 +190,14 @@ private def consolePredicateSlot : Read Nat := do
 private def consolePredicatesFor (id : Nat) : Read Unit := do
   need ((← consolePredicateSlot) == id) "wrong console predicate for boundary"
 
-def demand (role : Nat) : Nat :=
-  if role == 8 || role == 9 then 1 else if [3,4,6,10,12].contains role then 2 else 3
+-- The two-service root still declares StandardInput after the platform
+-- services. Its methods require service 6, outside both selected roots.
+def inputRoles := [3,4,6,10,12]
+
+def demand (p : Profile) (role : Nat) : Nat :=
+  if role == 8 || role == 9 then 1
+  else if inputRoles.contains role then (if p == .output then 6 else 2)
+  else if p == .output then 2 else 3
 
 structure Row where
   id : Nat
@@ -309,7 +316,7 @@ private def signature (spans : Identities) (k : Nat) (decl : ScopeDecl) : Read (
   return (⟨id,mayBlock,input,completion,requirement⟩, pos)
 
 def expected (p : Profile) : List Row :=
-  p.roles.zipIdx.map fun (k,i) => ⟨i+1, [3,4,6,10,12].contains k, demand k,
+  p.roles.zipIdx.map fun (k,i) => ⟨i+1, inputRoles.contains k, demand p k,
     k == 8 || k == 9, if k == 9 then some p.publicExit else none⟩
 
 structure Reading where
@@ -328,12 +335,13 @@ structure Reading where
 -- their target markers in different namespaces.
 private def hierarchy (p : Profile) : List (Nat × String × List Nat) :=
   let target := fun name => match p with
-    | .console => named ("targets::linux_x86_64::" ++ name)
+    | .console | .output => named ("targets::linux_x86_64::" ++ name)
     | .exit => "nominal(package-owner(32:" ++ p.packageKey ++ "),path(targets/linux_x86_64/entry.omg::" ++ name ++ "))"
   let n := p.services.length
   let platform := [named "ProgramStorageEntry", target "LinuxX86_64PhysicalEntry",
     target "LinuxX86_64Application"]
-  let extra := if p == .console then [packagePath (consoleOwner false), packagePath (consoleOwner true)] else []
+  let extra := (if p == .output then [named "StandardInput"] else []) ++
+    (if p == .exit then [] else [packagePath (consoleOwner false), packagePath (consoleOwner true)])
   (p.services.map named ++ platform ++ extra).zipIdx.map fun (name,i) =>
     (i+1, traitName name, if i == n+2 then [n+1,n+2] else [])
 
@@ -348,7 +356,7 @@ def observe (p : Profile) : Read Reading := do
     let some row := scope.rows[i]? | throw "missing service machine"
     checkMachine spans p (i+1) row
   let flags := (scope.rows.toList.take n).map fun (decl,_) => decl.mayBlock
-  let (rows, roots) ← structuralWithServices (p == .console)
+  let (rows, roots) ← structuralWithServices (p != .exit) (if p == .output then spans else #[])
   let graph ← rows.mapM fun (id,i,parents) => do pure (id, ← nameAt spans i, parents)
   need (graph == hierarchy p) "wrong service hierarchy"
   need (roots == List.range' 1 p.services.length) "different root services"

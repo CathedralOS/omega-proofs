@@ -237,6 +237,7 @@ private structure Expected where
 -- authorize a control replay. Retain the inputs to the byte decision.
 private structure Compared where
   rows : Nat
+  live : Nat → Bool
   installed : Hosted.Installation
   offers : Hosted.Link.Offers
   table : Hosted.Link.Bindings
@@ -312,7 +313,7 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
-  return ⟨rows.length, selected, offers, table, declared, links⟩
+  return ⟨rows.length, live, selected, offers, table, declared, links⟩
 
 -- Unit tests can compare typed graphs with no executable. This pure
 -- relation accepts no image, performs no I/O and returns no installation.
@@ -334,7 +335,7 @@ private def validateDispatch (legacy : Bool) (report dispatch : String)
       let q : Hosted.Request := ⟨target.published, target.root⟩
       match target.serviceBuild with
       | some build =>
-        guard (ServiceAdmission.check build q graph.offers graph.table code graph.declared graph.links)
+        guard (ServiceAdmission.check build q graph.offers graph.table code graph.declared graph.links graph.live)
       | none =>
         guard (ExitOrigin.covers q graph.offers graph.table code graph.declared graph.links)
   return (graph.rows, graph.installed)
@@ -357,6 +358,7 @@ private def selection (p : ServiceBuild.Plan) : String :=
   if p.entry != "entry_start" then "entry"
   else match ServiceAdmission.profile p with
     | .exit => "exit"
+    | .output => "output"
     | .console => "console"
 
 def main (args : List String) : IO Unit := do

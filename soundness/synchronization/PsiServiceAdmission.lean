@@ -9,7 +9,8 @@ open Hosted Hosted.Link Serial Cursor ServiceWire
 -- Decide solely from the literal service selection. There is no fallback
 -- to a smaller profile when a byte or installation check fails.
 def profile (b : ServiceBuild.Plan) : Profile :=
-  if b.services == ["ProcessExit"] then .exit else .console
+  if b.services == ["ProcessExit"] then .exit
+  else if b.services.Perm ServiceBuild.output then .output else .console
 
 def providers (p : Profile) : Offers :=
   (List.range' 1 p.publicExit).map fun k => (k,k+1)
@@ -19,15 +20,27 @@ def names (p : Profile) : List (Nat × String) :=
     (t, if k == p.publicExit then "NativeProcessExit::exit_process"
         else "LinuxX86Console::" ++ methods[k-1]?.getD "")
 
--- Keys contain the completion bit. In the reviewed installation the two
--- descriptor operations are host calls. Slice calls must remain unbound.
--- The mandatory checker separately refuses reachable unbound actions.
+-- Candidates identify the bundled package. The selected roots determine
+-- actual grants. The output profile forbids every input slot, even in a
+-- dormant machine. Both profiles leave the slice operations unbound.
 def policy (p : Profile) : Bindings :=
   let localRows := (providers p).map fun (k,t) =>
     if k == p.publicExit then (Control.slotKey k true, 3, t)
+    else if p == .output && inputRoles.contains k then (Control.slotKey k false, 253, 0)
     else (Control.slotKey k false, 2, t)
   localRows ++ [(Control.slotKey (p.publicExit+1) true, 5, 0)] ++
-    if p == .console then [(20,4,0),(22,4,0),(24,253,0),(26,253,0)] else []
+    if p == .exit then []
+    else [(20,if p == .output then 253 else 4,0),(22,4,0),(24,253,0),(26,253,0)]
+
+-- Reject direct calls to the input providers too. This live set is the
+-- same closure validated by Mandatory.certify against the installation.
+def inputProviders : List Nat :=
+  ((providers .output).filter fun r => inputRoles.contains r.1).map Prod.snd
+
+#guard inputProviders == [4,5,7]
+#guard (policy .console).lookup 20 == some (4,0)
+#guard (policy .output).lookup 20 == some (253,0)
+#guard (policy .output).lookup 22 == some (4,0)
 
 structure Evidence where
   plan : ServiceBuild.Plan
@@ -90,35 +103,40 @@ theorem publishes (ok : translation build q ms = some e) : Published build q ms 
     exact ⟨fun eq => (Option.some.inj eq).symm, fun eq => congrArg some eq.symm⟩
   · contradiction
 
+variable {live : Nat → Bool}
+
 def Installed (q : Request) (offers : Offers) (table : Bindings)
     (ms : List Control.Description) (published installed : ExitLinks.Links)
-    (e : Evidence) : Prop :=
+    (live : Nat → Bool) (e : Evidence) : Prop :=
   offers = providers e.kind ∧ (table.map Prod.fst).Nodup ∧
   (∀ row ∈ table, row.1 ∈ keys ms ∧ (policy e.kind).lookup row.1 = some row.2) ∧
   (∀ k ∈ keys ms, table.lookup k = (policy e.kind).lookup k) ∧
   ExitLinks.check ms table published installed = true ∧
   ExitOrigin.Matches q table ms installed e.exits (e.kind.publicExit+1) ∧
-  (e.kind = .exit → ExitOrigin.covers q offers table ms published installed = true)
+  (e.kind = .exit → ExitOrigin.covers q offers table ms published installed = true) ∧
+  (e.kind = .output → ∀ id ∈ inputProviders, live id = false)
 
-instance (q offers table ms published installed e) :
-    Decidable (Installed q offers table ms published installed e) := by
+instance (q offers table ms published installed live e) :
+    Decidable (Installed q offers table ms published installed live e) := by
   unfold Installed
   infer_instance
 
 def check (build : ByteArray) (q : Request) (offers : Offers) (table : Bindings)
-    (ms : List Control.Description) (published installed : ExitLinks.Links) : Bool :=
+    (ms : List Control.Description) (published installed : ExitLinks.Links)
+    (live : Nat → Bool) : Bool :=
   match translation build q ms with
   | none => false
-  | some e => decide (Installed q offers table ms published installed e)
+  | some e => decide (Installed q offers table ms published installed live e)
 
 def Covered (build : ByteArray) (q : Request) (offers : Offers) (table : Bindings)
-    (ms : List Control.Description) (published installed : ExitLinks.Links) : Prop :=
-  ∃ e, Published build q ms e ∧ Installed q offers table ms published installed e ∧
+    (ms : List Control.Description) (published installed : ExitLinks.Links)
+    (live : Nat → Bool) : Prop :=
+  ∃ e, Published build q ms e ∧ Installed q offers table ms published installed live e ∧
     published = installed ∧
     ∀ k ∈ keys ms, ∃ v, table.lookup k = some v ∧ (policy e.kind).lookup k = some v
 
-theorem coverage (ok : check build q offers table ms published installed = true) :
-    Covered build q offers table ms published installed := by
+theorem coverage (ok : check build q offers table ms published installed live = true) :
+    Covered build q offers table ms published installed live := by
   unfold check at ok
   split at ok
   · contradiction
@@ -136,8 +154,8 @@ theorem coverage (ok : check build q offers table ms published installed = true)
 -- The selected service plan fixes every installed action, including
 -- dormant sites. Changing both provider reports cannot change this fact.
 theorem unique {other : Bindings} {pub inst : ExitLinks.Links}
-    (a : check build q offers table ms published installed = true)
-    (b : check build q offers other ms pub inst = true)
+    (a : check build q offers table ms published installed live = true)
+    (b : check build q offers other ms pub inst live = true)
     {k} (hk : k ∈ keys ms) : table.lookup k = other.lookup k := by
   unfold check at a b
   cases read : translation build q ms with
@@ -148,7 +166,7 @@ theorem unique {other : Bindings} {pub inst : ExitLinks.Links}
 
 -- The provider list in the report is the declaration-level candidate
 -- list in the semantic section after shifting past the local machines.
-theorem candidates (ok : check build q offers table ms published installed = true) :
+theorem candidates (ok : check build q offers table ms published installed live = true) :
     ∃ e, Published build q ms e ∧
       e.wire.candidates = offers.map (fun (k,t) => (ms.length+k,t)) ∧
       e.wire.flags = ms.map Control.Description.declaration := by
@@ -167,7 +185,7 @@ private theorem declared (p : Profile) :
 
 -- Start from an actual instruction, without assuming that it has been
 -- reported as an effect, is reachable, or appears in the active closure.
-theorem site (ok : check build q offers table ms published installed = true)
+theorem site (ok : check build q offers table ms published installed live = true)
     {m : Control.Description} {b : Control.BlockData} {id : Nat} {exit : Bool}
     (machine : m ∈ ms) (block : b ∈ m.blocks) (slot : Control.Site.slot id exit ∈ b.sites) :
     ∃ e, Published build q ms e ∧ id ∈ e.wire.references ∧
@@ -198,18 +216,18 @@ theorem site (ok : check build q offers table ms published installed = true)
     split <;> first | simp | split <;> simp
 
 variable {bs : List Body} {catalog : List Nat} {capture : Option Installation}
-  {live : Nat → Bool} {c : Mandatory.CertifiedPsi q bs offers catalog table capture live}
+  {c : Mandatory.CertifiedPsi q bs offers catalog table capture live}
   {vm : List Vm.Lowered}
 
 theorem all_runs (env : Environment) (control : Control.check c ms vm = true)
-    (ok : check build q offers table ms published installed = true) :
+    (ok : check build q offers table ms published installed live = true) :
     let code := Control.link table ms
     Mandatory.launch q bs offers catalog table capture live = some c.val ∧
     Vm.ManifestReach c env code vm (initial code c.val.entry) ∧
     (∀ s, Vm.ManifestReach c env code vm s ↔ Cursor.Reach c env code s) ∧
     ∀ s, Vm.ManifestReach c env code vm s →
       capture = some c.val ∧ q.bytes = c.val.bytes ∧ q.entry = c.val.entry ∧
-      Covered build ⟨c.val.bytes,c.val.entry⟩ offers table ms published installed ∧
+      Covered build ⟨c.val.bytes,c.val.entry⟩ offers table ms published installed live ∧
       s.stop ≠ some .badCode ∧ s.mode ≠ .internal ∧ s.mode ≠ .reentered := by
   obtain ⟨launch, start, equiv, _⟩ := Control.all_runs env (ms := ms) (vm := vm) ⟨c,control⟩
   refine ⟨launch,start,equiv,?_⟩
@@ -217,6 +235,58 @@ theorem all_runs (env : Environment) (control : Control.check c ms vm = true)
   obtain ⟨cap,bytes,entry,_,_,safe⟩ := Control.replay_safe control run
   exact ⟨cap,bytes,entry,by rw [← bytes, ← entry]; exact coverage ok,safe⟩
 
+private theorem output_kind {plan : ServiceBuild.Plan} (issued : Published build q ms e)
+    (read : ServiceBuild.extract build = some plan)
+    (pair : plan.services.Perm ServiceBuild.output) : e.kind = .output := by
+  have same : e.plan = plan := Option.some.inj (issued.1.symm.trans read)
+  have size : plan.services.length = 2 := pair.length_eq
+  have diff : plan.services ≠ ["ProcessExit"] := by intro eq; simp [eq] at size
+  simp [Evidence.kind, same, profile, diff, pair]
+
+private theorem forbidden : ∀ id ∈ inputRoles,
+    Control.action (policy .output) (.slot id false) = .unbound id := by decide
+
+-- No input-provider machine is on the current or saved stack. No read
+-- site can be fetched, even if the package offers the provider and the
+-- host grants the same service to a different installation.
+theorem no_input {plan : ServiceBuild.Plan} {env : Environment} {s : Config}
+    (read : ServiceBuild.extract build = some plan)
+    (pair : plan.services.Perm ServiceBuild.output)
+    (control : Control.check c ms vm = true)
+    (ok : check build q offers table ms published installed live = true)
+    (run : Vm.ManifestReach c env (Control.link table ms) vm s)
+    {pc : PC} (frame : pc ∈ s.pc :: s.saved) :
+    pc.machine ∉ inputProviders ∧
+    ∀ m ∈ ms, ∀ b ∈ m.blocks, ∀ id ∈ inputRoles, ∀ exit,
+      Control.Site.slot id exit ∈ b.sites →
+      Control.action table (.slot id exit) = .unbound id ∧
+      fetch (Control.link table ms) pc ≠ some (Control.action table (.slot id exit)) := by
+  have path := ((all_runs env control ok).2.2.1 s).mp run
+  constructor
+  · obtain ⟨e,issued,bound,_,_⟩ := coverage ok
+    have ⟨_,_,_,_,_,_,_,inactive⟩ := bound
+    have exec := Mandatory.run_refines (Cursor.run_refines path).2.2
+    have graph := Hosted.refines policy_reviewed (execution_admitted exec).2.2
+    have called := (stack_refines policy_reviewed exec).1 _
+      (List.mem_map_of_mem (f := PC.machine) frame)
+    intro member
+    exact Bool.false_ne_true ((inactive (output_kind issued read pair) _ member).symm.trans
+      (Serial.included graph called))
+  · intro m hm b hb id bad exit slot
+    obtain ⟨e,issued,_,completion,act,_⟩ := site ok hm hb slot
+    rw [output_kind issued read pair] at act completion
+    have ordinary : exit = false := by
+      have outside : ∀ k ∈ inputRoles, k ≠ Profile.output.publicExit ∧
+          k ≠ Profile.output.publicExit+1 := by decide
+      have ⟨a,b'⟩ := outside _ bad
+      cases exit with
+      | false => rfl
+      | true => exact False.elim ((completion.mp rfl).elim a b')
+    rw [ordinary, forbidden id bad] at act
+    rw [ordinary, act]
+    exact ⟨rfl,unbound_unreachable path frame id⟩
+
+#print axioms no_input
 #print axioms publishes
 #print axioms coverage
 #print axioms candidates

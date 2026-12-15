@@ -372,15 +372,16 @@ private def intKind (kind width : Nat) : Read Unit := do
   tag kind
   need ((← word16) == width) "unsupported integer width"
 
-private def typeScalar (console primitive : Bool) : Read Unit := do
+private def typeScalarIsU64 (console primitive : Bool) : Read Bool := do
   match ← byte with
-  | 1 => pure () -- Boolean
+  | 1 => return false -- Boolean
   | 2 =>
     let k ← byte
     let w ← word16
     let extra := (primitive && k == 1 && w == 64) || (k == 2 && (w == 8 || w == 32))
     need ((console && extra) || (k == 1 && w == 32) || ((k == 2 || k == 3) && w == 64))
       "unsupported structural integer"
+    return k == 2 && w == 64
   | _ => throw "unsupported structural scalar"
 
 -- structural_wire/{structural_type_wire,structural_field_wire}.rs
@@ -391,7 +392,7 @@ private def fields (console : Bool) : Read Unit := orderedRows (pure ()) do
   tag 1 -- relevant
   if ← flag then nonzero -- inline carrier
   match ← byte with
-  | 1 => typeScalar console false
+  | 1 => discard (typeScalarIsU64 console false)
   | 2 => nonzero
   | 7 => sharedBytes; tag 1 -- ValidUtf8
   | _ => throw "unsupported structural field"
@@ -452,27 +453,63 @@ private def clauses (console isSum : Bool) : Read Unit := do
       | 6 => fieldTerm 2; unsignedTerm -- field ≤ literal
       | _ => throw "unsupported record clause"
 
-private def typeRows (console : Bool) : Read Unit := orderedRows (tag 0) do -- no quotient carrier
-  ident; ident
-  let linear ← flag
-  tag (if linear then 0 else 1) -- no-code cleanup
-  tag (if linear then 0 else 1) -- descriptor cleanup
-  tag 0 -- no erased lifetimes
-  let mult ← byte
-  need (if linear then mult == 3 else mult == 1 || mult == 2) "unsupported multiplicity"
-  tag 0 -- no nominal cleanup
-  match ← byte with
-  | 1 => fields console -- packed
-  | 2 => nonzero; tag 0; discard word64 -- literal array extent
-  | 3 => cases console
-  | 4 =>
-    tag 1 -- borrowed byte sequence
-    let access ← byte
-    need (access == 2 || (console && (access == 0 || access == 3))) "unsupported byte view access"
-  | 6 => typeScalar console true
-  | 17 => tag 1; fields console; clauses console false
-  | 18 => cases console; clauses console true
-  | _ => throw "unsupported structural type"
+-- Retain only earlier declarations eligible for a shared array reference.
+-- The element, the literal extent and both names must agree. A constrained
+-- array can have the same physical element ID as an ordinary array.
+private def hasTypeName (spans : Identities) (name : Nat) (expected : String) : Read Bool := do
+  let some (pos,n) := spans[name]? | return false
+  let bytes := expected.toUTF8
+  return n == bytes.size && (← get).bytes.extract pos (pos+n) == bytes
+
+private def arrayName (n : Nat) := s!"array(named(name(u64)),literal({n}))"
+
+private def typeRows (console : Bool) (spans : Identities) : Read Unit := do
+  let mut last := 0
+  let mut elements : Array Nat := #[]
+  let mut arrays : Array (Nat × Nat) := #[]
+  for _ in [0:(← count)] do
+    tag 0 -- no quotient carrier
+    let id ← word64
+    need (last < id) "zero or unordered declaration ID"
+    last := id
+    let name ← scopeName
+    let decl ← scopeName
+    let linear ← flag
+    tag (if linear then 0 else 1) -- no-code cleanup
+    tag (if linear then 0 else 1) -- descriptor cleanup
+    tag 0 -- no erased lifetimes
+    let mult ← byte
+    need (if linear then mult == 3 else mult == 1 || mult == 2) "unsupported multiplicity"
+    tag 0 -- no nominal cleanup
+    let plain := console && !spans.isEmpty && decl == 0 && mult == 1
+    match ← byte with
+    | 1 => fields console -- packed
+    | 2 =>
+      let elem ← word64
+      need (elem != 0) "zero array element ID"
+      tag 0 -- literal extent
+      let n ← word64
+      if plain && n > 0 && elements.binSearchContains elem (· < ·) then
+        if ← hasTypeName spans name (arrayName n) then arrays := arrays.push (id,n)
+    | 3 => cases console
+    | 4 =>
+      tag 1 -- borrowed byte sequence
+      let access ← byte
+      need (access == 2 || (console && (access == 0 || access == 3))) "unsupported byte view access"
+    | 6 =>
+      let u64 ← typeScalarIsU64 console true
+      if plain && u64 then
+        if ← hasTypeName spans name "named(name(u64))" then elements := elements.push id
+    | 7 =>
+      need plain "unsupported structural reference"
+      let target ← word64
+      tag 2 -- SharedBorrow only
+      let some (_,n) := arrays.binSearch (target,0) (fun a b => a.1 < b.1)
+        | throw "undeclared or unsupported array referent"
+      need (← hasTypeName spans name s!"ref({arrayName n})") "wrong array reference name"
+    | 17 => tag 1; fields console; clauses console false
+    | 18 => cases console; clauses console true
+    | _ => throw "unsupported structural type"
 
 private def projectionString : Read Unit := do
   let n ← count
@@ -547,8 +584,9 @@ private def serviceIds (declared : Array Nat) : Read (List Nat) := do
 
 -- module_wire/module_wire.rs, structural_types through reborrow_restored_call_uses.
 -- Leave boundary_machines (including its u32 count) to the next reader.
-def structuralWithServices (console : Bool) : Read (List (Nat × Nat × List Nat) × List Nat) := do
-  typeRows console
+def structuralWithServices (console : Bool) (referenceNames : Identities := #[]) :
+    Read (List (Nat × Nat × List Nat) × List Nat) := do
+  typeRows console referenceNames
   emptyLists 1 -- structural referents
   domains console
   qualificationChanges console
