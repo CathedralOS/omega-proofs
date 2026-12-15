@@ -159,6 +159,17 @@ of internal deadlock, reentry and invalid instruction fetch.
 `Cursor.progress` allows explicit errors, external waiting and budget
 pauses. It makes no termination or fairness claim.
 
+The two launches must use the same published bytes, source control
+and indexed translation. Each launch must pass mandatory admission
+independently. For matching installations, `paired_runs` proves that
+the control decision transfers, every provider lookup agrees and
+both VMs reach exactly the same states in the same environment. This
+allows separate live-set witnesses. `changed_slot_refused` rules out
+a match if even one lookup differs, including a change to a different
+valid provider. The checker still checks both launches. The comparison
+covers the modeled provider facts and destinations. The host must
+implement those facts faithfully.
+
 The production VM validates a machine before caching it. A mismatch
 is a cached error. Validation reads callee IDs without recursively
 initializing another machine. A direct or saved `run --keep` writes

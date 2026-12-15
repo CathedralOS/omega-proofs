@@ -157,11 +157,75 @@ theorem all_runs (env : Environment)
     obtain ⟨_, _, _, _, _, safe⟩ := replay_safe ok path
     exact safe
 
+variable {left right : Bindings} {first second : Option Installation} {active other : Nat → Bool}
+  {direct : Mandatory.CertifiedPsi q bs offers catalog left first active}
+  {saved : Mandatory.CertifiedPsi q bs offers catalog right second other}
+
+-- Binding records need not occur in the same order. Every slot lookup
+-- fixes both the host fact and the machine selected for a guest transfer.
+private theorem linked_eq (same : ∀ k, left.lookup k = right.lookup k) :
+    link left ms = link right ms := by
+  have eq : action left = action right := by
+    funext site
+    cases site <;> try rfl
+    simp only [action, resolvedAction, same]
+  simp only [link, eq]
+
+theorem changed_slot_refused {key : Nat} (changed : left.lookup key ≠ right.lookup key)
+    (a : Mandatory.CertifiedPsi q bs offers catalog left first active)
+    (b : Mandatory.CertifiedPsi q bs offers catalog right second other) :
+    matchesInstallation a.val b.val = false := by
+  apply Bool.eq_false_iff.mpr
+  intro h
+  exact changed ((Hosted.Link.paired (Mandatory.launch_iff.mp a.property).2.2
+    (Mandatory.launch_iff.mp b.property).2.2 h).2 key)
+
+private theorem move_cursor {code : Code} {env : Environment} {s : Config}
+    (same : direct.val = saved.val) (path : Cursor.Reach direct env code s) :
+    Cursor.Reach saved env code s := by
+  induction path with
+  | start ok =>
+    rw [same] at ok ⊢
+    exact .start ok
+  | next _ permitted ih =>
+    rw [same] at permitted
+    exact .next ih permitted
+
+-- Both launches use the same independent publication, ordered source
+-- control and fixed translation. The receiver still checks both. The
+-- first control decision transfers after independent mandatory admission
+-- and an exact installation match, even for different live-set witnesses.
+theorem paired_runs (env : Environment)
+    (ok : check direct ms vm = true)
+    (same : matchesInstallation direct.val saved.val = true) :
+    check saved ms vm = true ∧
+    (∀ key, left.lookup key = right.lookup key) ∧
+    link left ms = link right ms ∧
+    Vm.ManifestReach saved env (link right ms) vm (initial (link right ms) saved.val.entry) ∧
+    (∀ s, Vm.ManifestReach direct env (link left ms) vm s ↔
+      Vm.ManifestReach saved env (link right ms) vm s) ∧
+    ∀ s, Vm.ManifestReach saved env (link right ms) vm s →
+      s.stop ≠ some .badCode ∧ s.mode ≠ .internal ∧ s.mode ≠ .reentered := by
+  obtain ⟨installed, slots⟩ := Hosted.Link.paired
+    (Mandatory.launch_iff.mp direct.property).2.2
+    (Mandatory.launch_iff.mp saved.property).2.2 same
+  have code : link left ms = link right ms := linked_eq slots
+  have verified : check saved ms vm = true := by
+    unfold check at ok ⊢
+    rwa [installed, code] at ok
+  refine ⟨verified, slots, code, start verified, ?_, ?_⟩
+  · intro s
+    rw [Vm.manifest_iff, Vm.manifest_iff, code]
+    exact and_congr_right fun _ => ⟨move_cursor installed, move_cursor installed.symm⟩
+  · exact (all_runs env ⟨saved, verified⟩).2.2.2
+
 #print axioms all_runs
 #print axioms provider_exact
 #print axioms inventory_ok
 #print axioms start
 #print axioms call_outcome
 #print axioms replay_safe
+#print axioms changed_slot_refused
+#print axioms paired_runs
 
 end Omega.Synchronization.Compiler.Control
