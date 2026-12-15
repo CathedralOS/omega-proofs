@@ -1136,6 +1136,32 @@ def wasm_image_controls(lean, env, out, omega):
     print(report, flush=True)
 
 
+def check_workload(lean, check_theorems, args):
+    """Require independent publication and the same installation on both paths."""
+    if len(args) != 3:
+        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY MAIN")
+    omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
+    main = (omega / args[2]).resolve(strict=True)
+    source = main.relative_to(omega)
+    if main.name != "main.omg":
+        raise ValueError("Expected the workload's main.omg")
+    check_boundary()
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        host_projection(lean, env, out, omega, mandatory=True)
+        status, report = publish_sample(omega, binary, binary, main, out, 3600)
+        if status != "report":
+            raise RuntimeError(f"{source}: {status} {report}")
+        published = (out / "images" / source).with_suffix(".psi")
+        summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
+        print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
+        direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
+                                         3600, split=True)
+        print(f"{source} direct={direct} saved={saved}", flush=True)
+        if (direct, saved) != ("checked", "checked"):
+            raise RuntimeError(f"Missing paired installation for {source}")
+
+
 def check_mandatory(lean, check_theorems, args):
     """Review the mandatory host and replay independently of older split-mode pins."""
     if len(args) not in (1, 2):

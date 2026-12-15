@@ -60,7 +60,10 @@ Boundary calls and atomic operations still create nonzero obligations.
 
 [PsiMandatory](PsiMandatory.lean) proves that the whole-module screen
 rejects any unsupported typed row, including dormant bodies, and any
-missing, reentrant, activation or interrupt boundary used by a call or exit.
+missing, reentrant or interrupt boundary used by a call or exit.
+The v6.4 screen allows a checked caller-owned transfer at a call only.
+Native-only hardware rows may pass the separate publication rule.
+They cannot pass the interpreter screen.
 The self-host rule requires a complete nonempty projection without slots
 or obligations. Its conclusion excludes a blocked group in that projection.
 The screen depends on faithful extraction of rows and declarations.
@@ -160,6 +163,21 @@ run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay.
 Without that argument it checks the source and models only.
 
+To qualify one workload, supply its path relative to the Omega checkout.
+
+```sh
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/basics/standalone/main.omg
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/construction/main.omg
+```
+
+The workload check uses a sibling `build.omg` when present. It requires
+independent publication, direct capture and saved capture of the exact
+same bytes. Lean must accept both installations and their provider graphs
+must agree. A launch missing its provider fails this check. An application
+can pass direct admission while failing paired qualification. The
+one-unit work budget measures admission only.
+
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
 ```sh
@@ -186,6 +204,16 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+On Linux x86-64 at Omega `17ed8c04b8a`, the standalone sample matched
+on both paths with 160,985 bytes, 512 rows and zero obligations. The
+Dijkstra binary heap sample matched on both paths with 502,886 bytes,
+996 rows and two boundary obligations. The launch-grant source control
+passed with 512 rows. Its separate Build requests ProgramLaunch and
+correctly fails without that permission. These are selected controls,
+so no fraction of the full program corpus follows from these counts.
+
+### Earlier measurements
 
 The Linux x86-64 compiler built from Omega `3ae790574a6` refused the
 atomic Boolean store before publication, direct execution and retained
