@@ -107,6 +107,12 @@ def check_theorems(report, expectations):
 
 def checks():
     lean, version = verify.lean_toolchain()
+    if sys.argv[1:2] == ["--psi-source-measure"]:
+        return psi_compiler.check(lean, check_theorems, sys.argv[2:], sources_only=True)
+    if sys.argv[1:2] == ["--psi-mandatory"]:
+        return psi_compiler.check_mandatory(lean, check_theorems, sys.argv[2:])
+    if sys.argv[1:2] == ["--psi-host-review"]:
+        return psi_compiler.check_host_review(lean, check_theorems, sys.argv[2:])
     if sys.argv[1:2] == ["--psi-installations"]:
         return psi_compiler.check_installations(lean, check_theorems, sys.argv[2:])
     if sys.argv[1:2] == ["--psi-corpus"]:

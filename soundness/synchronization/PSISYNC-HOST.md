@@ -1,5 +1,7 @@
 # Ordinary hosted Psi admission
 
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
+
 A source build can select providers that a saved image lacks. A successful
 publication or an earlier launch cannot authorize a new installation.
 After the [reporting census](PSISYNC-V6.2.md), the Rust runtime now checks

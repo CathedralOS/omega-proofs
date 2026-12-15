@@ -1,5 +1,7 @@
 # Ordinary Psi dispatch and workload coverage
 
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
+
 An ordinary Psi artifact describes boundary calls. Only installation decides
 whether they invoke a local provider, a component or the host. A declaration
 that a machine may block does not identify which case occurs. This is why

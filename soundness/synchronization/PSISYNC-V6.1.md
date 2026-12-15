@@ -1,5 +1,7 @@
 # Ordinary compiler compatibility
 
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
+
 V6.1 measures what an ordinary publication would need to prove. It keeps
 [v6](PSISYNC-V6.md) strict. Ordinary launches still obey their existing
 trust and progress checks. A report has no authority to launch code.
