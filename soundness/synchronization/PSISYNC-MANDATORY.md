@@ -301,8 +301,9 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-From the proofs repository, use the matching Omega checkout and its freshly
-built compiler. Set OMEGA_LIBRARY_ROOT to its source/library directory.
+The mandatory manifest matches [Omega e2be2ab8](https://github.com/CathedralOS/Omega/commit/e2be2ab84d3393bc75c0f699a9b16c9d4f23c38a).
+From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
+freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
 ```sh
 python3 verify_soundness.py --synchronization
@@ -335,13 +336,16 @@ must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
 while failing paired qualification. For Construction, first
-[stage and review the console package](examples/construction-host/README.md). The one-unit work budget measures
-admission only.
+[stage and review the console package](examples/construction-host/README.md).
+The historical package example has its own application revision. For a
+different application, review the complete source inventory again and
+create a fresh test lock. Never reuse its recorded decisions for changed
+inputs. The one-unit work budget measures admission only.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
 ```sh
-"$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests
+OMEGA_TEST_TIMINGS=1 "$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg --tests
