@@ -1178,6 +1178,60 @@ prove refinement of the physical targets.
 
 ## Measured installations
 
+### Checked selector and hosted installations
+
+At the [tested Omega revision](#reproduce) the Lean selector check read
+667 bytes, exercised nine branches and refused 245 changed expressions,
+13 malformed sources and all 667 proper prefixes. The regular interpreter
+suite passed 403 tests, including valid returns, corrupted caller and
+callee positions, stale block and machine identities, projected calls
+and atomic events. Its separate private entry RAM qualification needs
+a direct placed input on the entry. The hosted sample now passes a
+borrowed view to a helper after entry. When run separately, the qualification
+failed to find a direct placed row in that sample’s CLI publication.
+
+The bundled exit-only Build initially failed with `wrong provider package`.
+With the same compiler, source and project directory, the earlier
+[Omega SDK](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084)
+reproduced the previous package key and method contract. The new SDK
+retained the 413 original source files byte for byte, including all 275
+system files. It added `math/real_addition.omg`, `math/real_multiplication.omg`
+and `proof/affine.omg` under `core`. The provider package identity and
+method contract changed together. The exit-only checker now requires
+the new pair. It refused the previous full publication and all three
+coordinated substitutions. The unmodified current pair passed before
+and after the substitutions. The console and output profiles still use
+their separate reviewed package.
+
+[Omega #18165](https://github.com/CathedralOS/Omega/pull/18165)
+landed in [c10f4827](https://github.com/CathedralOS/Omega/commit/c10f4827e36713ca458785ec42f57318be6c7c29)
+with the same Rust interpreter. Six self-host files and the reviewed
+SDK file `core/math/real.omg` changed independently between the tested
+revision and that merge. The focused Rust selector, self-host fetch,
+publication and scalar output checks passed on the merge. The complete
+manifest and provider qualification below apply to the tested revision
+only. The manifest check refuses the changed sources.
+
+A fresh Linux x86-64 Construction publication matched the prior
+64,418,594-byte image and both new installations. Its SHA-256 was
+`751d60374fa659429cf179384429257887e11ae5e78a71bfad89b325546ae8b2`.
+With the [reviewed console package](examples/construction-host/README.md)
+and receiving lock, the checker verified the service Build, 13 boundaries,
+665 machines, 25,316 blocks, 137,363 instruction positions and 14,097
+direct calls. The launch budget was one unit. The receipt included
+`call-source=outside-build`. This measures installation agreement and
+does not certify the application's source or completion.
+
+Standalone and Wrapping Collatz Max passed paired local source checking
+(2 of 392 program roots and 0 of 2 application roots). The first program
+refusals were 386 unsupported Builds, three missing Builds and one
+unsupported product. Both application Builds fell outside the local
+grammar. In Construction, checking the separate service selection
+does not account for the blocking call from `entry_start` into
+`input_reader.omg`. A source proof must follow that call through the
+recursive reader and its authorized console input operation, and
+account for all other waits in the admitted package.
+
 ### Machine body and control comparison
 
 The earlier comparison used the Linux x86-64 compiler at
