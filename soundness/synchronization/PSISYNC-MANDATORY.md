@@ -13,14 +13,30 @@ producer trust or a selected test cannot authorize another launch.
 | Rust interpreter | Check the whole module on publication and raw entry. Hosted launches also check the exact installation before the first quantum. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
 | Self-host Psi | The current saved-image interpreter checks the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
-| Self-host native | Retired Mark3 producer has no current production route here | A future producer needs its own mandatory validation |
-| Self-host Wasm | Retired Mark3 producer has no current production route here | A future producer needs its own mandatory validation |
+| Self-host native | The saved-Psi driver checks the whole decoded scalar image before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
+| Self-host Wasm | The same saved-Psi driver checks the image before emitting a closed Wasm32 freestanding module. | Stack lowering, module encoding and host correspondence |
 
-This gives four families with an admission rule in the current source tree.
-Only the restricted source family has the complete v6 compiler theorem.
-Two absent backends receive no credit. The Rust native input check does
-not certify the emitted machine code. A successful bare publication does
-not guarantee the presence of the suppliers needed at launch.
+All six families have an input admission rule in the source tree. The two
+self-host output entries are compiler library APIs. The hosted command
+line still lacks general source-to-image builds. Count these dimensions
+separately. Only the restricted source family has the complete v6 compiler
+theorem. An input check alone cannot certify emitted machine code or
+guarantee the availability of suppliers needed at launch.
+
+The public saved-Psi compiler accepts bytes, limits, a target, scratch
+space and a destination. It derives the scan and the scalar operations
+from one artifact. A missing entry, an incomplete scan, an obligation
+in any body or a supplier slot prevents lowering. Successful inspection
+alone gives no authority to emit. The native image writer and Wasm
+module assembly are local to the checked entry.
+
+For Wasm32 freestanding the driver additionally requires exactly one
+parameterless machine and one block. Stack-shaped unsigned 64-bit
+constants and wrapping addition, subtraction and multiplication may
+produce the result. A unit return uses an empty stack. The only export
+is <code>_start</code>. A nonzero process result traps. There are no
+imports, memories, tables, indirect calls or shared state. The driver
+stages the entire module and publishes only when it fits.
 
 The target-aware saved runner resolves the unique checked entry for the
 requested target from the decoded contracts. Both the synchronization
@@ -37,6 +53,13 @@ missing, reentrant, activation or interrupt boundary used by a call or exit.
 The self-host rule requires a complete nonempty projection without slots
 or obligations. Its conclusion excludes a blocked group in that projection.
 The screen depends on faithful extraction of rows and declarations.
+
+[PsiSavedOutput](PsiSavedOutput.lean) proves that selection for either
+saved-output target preserves the checked input and requires the shared
+rule. A nonzero row in any body prevents selection. The Wasm theorem
+also restricts the projected instruction kinds. Faithful decoding, the
+correspondence of actual lowering to this projection, and the encoding
+of those kinds as bytes remain trust boundaries.
 
 For the hosted model, a successful launch implies a nonempty executable,
 a captured installation and successful replay. The theorem establishes
@@ -91,6 +114,12 @@ argument it additionally checks fence refusal before ordinary publication,
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay.
 Without that argument it checks the source and models only.
+
+Run the saved-Psi compiler package controls from the Omega checkout.
+
+```sh
+"$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg --tests
+```
 
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.

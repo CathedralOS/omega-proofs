@@ -100,6 +100,9 @@ TARGETS = {
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
+    "PsiSavedOutput": {f"Compiler.SavedOutput.{name}": psi.CLASSICAL for name in (
+        "admitted", "no_escape", "no_blocked_group", "wasm_closed",
+    )},
     "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
         "run_refines", "run_safe",
     )},
@@ -131,7 +134,7 @@ TARGETS = {
 
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
-    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiCertified",
+    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiSavedOutput", "PsiCertified",
 )}
 
 
@@ -1133,6 +1136,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/compiler/psi-to-native/wasm/src/lib.rs",
             "source-rust/subsystems/compiler/psi/artifact/codec/lib.rs",
             "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs",
+            "source-rust/subsystems/interpreter/embedding/call_observations.rs",
             "source-rust/subsystems/interpreter/embedding/instance/certified.rs",
             "source-rust/subsystems/interpreter/embedding/instance/component_binding.rs",
             "source-rust/subsystems/interpreter/instructions/execution/execution.rs",
@@ -1142,6 +1146,17 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/application/commands/run.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
             "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_contracts.omg",
+            "source/subsystems/compiler/psi-to-native/driver/psi_to_native.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_to_native.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_to_native_test.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_wasm.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/atomics_and_memory64.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/leb128.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/module_codec.omg",
+            "source/subsystems/compiler/psi/artifact/codec/scalar_inspection.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
             "source/subsystems/interpreter/build.omg",
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",
