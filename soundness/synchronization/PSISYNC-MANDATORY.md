@@ -217,6 +217,85 @@ self-host runner nests its loop inside the admission check shared by
 source and saved execution. Both implementations retain separate
 synthetic instruction tests.
 
+### Process exit requirements
+
+The public exit and the primitive that completes it may use different
+boundary IDs. Both can end in the same modeled effect. Comparing the
+effect alone loses which public operation the host promised to handle.
+For example, `exits=1:1,2:1` records that site 1 and primitive 2 both
+require public boundary 1. Changing just the last field to 2 keeps the
+same provider, instruction count and effect rows.
+
+[PsiExitLinks](PsiExitLinks.lean) checks the ordered pairs of actual and
+public IDs at publication and installation. The list includes every
+occurrence, even repeated sites in dormant bodies. Image replay requires
+one pair per exit slot. Control replay also derives the list of actual
+IDs from the raw blocks. A checked transfer must use its own requirement
+and a nonzero provider. A host completion must have fact 5 and no machine
+target. Its public requirement need not have a separate instruction.
+Older diagnostics without links can only enter the report comparison.
+
+`site` gives the unique public requirement and route for each exit.
+`changed_host` rules out a substituted requirement with the same host
+effect and fixed publication. `all_runs` combines these checks with the
+mandatory launch, an initial configuration, cursor equivalence and the
+existing safety result for every modeled run.
+Given two independent mandatory admissions for one publication and
+identical installed bodies, `paired_ids` proves that after the first
+link check passes the second succeeds exactly when it preserves the
+ordered requirement list. At each position both launches resolve the
+same provider and action. This result applies before assuming success
+of the second link check.
+
+Rust derives the requirement separately from the installed program and
+the closed artifact. Both declarations must be process exits, and the
+public requirement must resolve to itself. The host checks a grant
+against the semantic program identity, the live simulated process domain
+and the complete demand at readiness, resume and completion. Direct and
+saved runs each need their own local grant. The text evidence cannot
+create one. The ordinary interpreter does these checks in process.
+It does not run the independent Lean verifier.
+
+### Reading the public requirement from the executable
+
+Two reports may agree on a false public requirement. The stronger
+image-backed control check now reads the declarations from the
+executable whenever it sees process exits. A successful result
+includes `exit-bytes=checked`. Plain projection and installation
+reports cannot establish this result.
+
+[PsiExitBytes](PsiExitBytes.lean) starts at byte zero of a PSIART v4
+artifact. It checks the envelope lengths, confines the semantic cursor
+to PSITERM 325 with vocabulary 143, and walks the name, proof,
+structural and service tables in order. No argument supplies the
+declaration offset. The supported table has two checked declarations,
+a public provider and a sealed primitive, each taking one signed
+32-bit argument. It requires both completion tags and the primitive's
+reference to that very public ID. Unsupported shapes fail control
+qualification. A decoded pair cannot be hidden by stripping the sites
+from the projection.
+
+[PsiExitOrigin](PsiExitOrigin.lean) binds the selected entry, the full
+eight-byte little-endian requirement, the ordered control sites and
+the installed provider to that reading. Both IDs must occur. Site
+order and repetitions come from the code. `unique` proves that for a
+fixed request and typed control, even changing both reports and the
+bindings cannot produce a different accepted list of requirements.
+`transfer` proves that a running public exit enters the chosen provider
+and the next instruction finishes in the model when both steps have
+budget and neither fails. `all_runs` preserves the initial state,
+cursor equivalence and safety of every admitted execution, including
+pauses and errors. The theorem does not require an execution trace.
+
+The reader checks a prefix. It relies on the host for canonical
+artifact validity, instruction and offer extraction in later tables,
+and correspondence of this wire grammar with the Rust decoder. It
+does not establish the truth of proof metadata, a program's exit
+status, the semantics of the actual adapter, or operating system
+behavior. The live program and domain check is still trusted. The
+source manifest pins the relevant decoder and runtime files for
+review. It does not verify them.
+
 ### From file-local calls to the hosted VM
 
 A call to `|a|::worker()` and a call to `|b|::worker()` can have the same
@@ -358,7 +437,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega e2be2ab8](https://github.com/CathedralOS/Omega/commit/e2be2ab84d3393bc75c0f699a9b16c9d4f23c38a).
+The mandatory manifest matches [Omega d1b11d56](https://github.com/CathedralOS/Omega/commit/d1b11d5674b95a3d558f35716cedf68c7d2715d8).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -376,7 +455,18 @@ With a compiler argument it additionally checks fence refusal before ordinary pu
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay,
 identical indexed manifests and successful control validation.
-It also compiles and pairs the local import control. The model tests
+The process exit control uses the bundled system provider. Direct and
+saved runs must both return 42. Removing the links, dropping a site,
+reordering sites or changing the primitive's requirement must fail on
+each of the three records. Stripping all three together and consistently
+changing all three requirements are separate refusals. The executable
+test changes the primitive's requirement in all three copies. It also
+checks refusal by the ordinary loader before dispatch.
+[The byte controls](PsiExitBytesCheck.lean) change each of the 64 bits
+individually and reject ten malformed or truncated inputs.
+The verifier also compiles and pairs the local import control and the
+Dijkstra binary heap sample. The sample exercises a primitive before
+its public use in the serialized order. The model tests
 change the selected entry, introduce a dormant blocking declaration,
 remove the image evidence and mutate the source package while preserving the original control. All eleven
 package mutations must fail at publication comparison and paired replay.
@@ -407,7 +497,10 @@ same bytes. Lean must accept both installations and their provider graphs
 must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
-while failing paired qualification. For Construction, first
+while failing paired qualification. The Construction command is a
+coverage probe. The current exit reader rejects its broader metadata
+and provider table. To reproduce the historical control result, use
+the recorded revisions and first
 [stage and review the console package](examples/construction-host/README.md).
 The historical package example has its own application revision. For a
 different application, review the complete source inventory again and
@@ -453,9 +546,22 @@ prove refinement of the physical targets.
 
 ## Measured installations
 
+### Exit declarations
+
+On Linux x86-64, Dijkstra binary heap passed direct and saved
+`exit-bytes=checked` and `control=checked` on the 502,886-byte image.
+It has 63 machines, 277 blocks and 996 sites. Its exit order is
+`2:1,1:1`. The smaller bundled service test has the opposite order.
+Dijkstra still reports `call-source=outside-build`.
+
+The earlier Construction results below apply to their recorded profile.
+The stronger check rejected the archived reviewed and standard images at
+their first nonempty scalar qualification domain table. Neither has a
+byte-backed exit result. A refusal here does not establish a deadlock.
+
 ### Local call packages
 
-On Linux x86-64 with the pinned Omega `e2be2ab84d3`, the call package
+On Linux x86-64 with Omega `e2be2ab84d3`, the call package
 survey classified all program and application roots. A root outside the
 grammar has no call ticket. The table gives the first reason encountered
 in this profile. A different profile may still accept the same workload.
