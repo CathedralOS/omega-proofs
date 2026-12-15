@@ -432,16 +432,13 @@ private def verifyIdentities (control : Option (List Control.Description × List
     pure (⟨installed.bytes, record⟩ : Cohort.Retained)
   unless (Cohort.check pub retained).isSome do
     throw (IO.userError "Unsupported or mismatched Psi publication identity")
-  let kind ← match build with
-    | none => pure none
-    | some project => do
-      let some plan := ServiceBuild.extract project.source | throw (IO.userError "Unsupported service Build")
-      pure (some (ServiceAdmission.profile plan))
-  verifyTargets kind pub code
   let extra ← match build with
-    | none => pure ""
+    | none => do
+      verifyTargets none pub code
+      pure ""
     | some project => do
       let some plan := ServiceBuild.extract project.source | throw (IO.userError "Unsupported service Build")
+      verifyTargets (some (ServiceAdmission.profile plan)) pub code
       verifyConstruction project plan pub code
   return " directory=checked identity=checked targets=checked control-bytes=checked" ++ extra
 

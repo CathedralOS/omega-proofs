@@ -1,0 +1,138 @@
+# Construction and internal deadlock
+
+A Build can select the right three services while its executable contains
+a different blocking call. Construction also writes to a host descriptor
+from code without a `blocks?` annotation. Either discrepancy matters for
+a claim about the application that actually runs.
+
+[Construction.deadlock_free](PsiConstructionAdmission.lean) covers **every
+reachable state** in the reviewed serial Rust Psi model. It applies to
+the same immutable installed image for a direct or saved launch. The
+environment may withhold a reply forever. An internal wait, reentry or
+invalid code location is impossible. The proof supplies a permitted next
+step for each running, unstopped state and each permitted execution
+choice. A pending host wait requires a reachable running predecessor
+and the exact granted Linux console read or write. A sponsor may pause
+execution. Nothing here requires the program to finish, the host to
+respond or the scheduler to be fair.
+
+## Which evidence earns this claim
+
+The existing service Build checker automatically selects the additional
+review for the product `omega_construction`. The publication comparison
+and the installation checker both apply it. A report, source survey or
+successful Build alone cannot earn `construction-waits=checked`.
+The following checks must agree on **one publication**.
+
+| Evidence | Checked property |
+| --- | --- |
+| [Build and source inventory](PsiConstructionProject.lean) | The selected product, entry, three services and ordered filenames, sizes and BLAKE3 digests of all seven files match the reviewed revision. |
+| [Source markers](PsiConstructionSource.lean) | The parser accounts for every explicit marker, reconstructing the exact order of 28 declarations and 55 calls across six product files. Comments and literals cannot supply marks. |
+| [Declaration identities](PsiConstructionNames.lean) | Each of the 39 marked machines has the required package, full path, state, callable and semantic identity. Nested and specialized names must match their parent or template. |
+| [Blocking calls](PsiConstructionGraph.lean) | All 28 marked application machines and 11 marked provider machines correspond to the declared graph. Repeated calls, unmarked machines and dormant code are included. |
+| [Tail calls](PsiConstructionLoops.lean) | All six recursive groups have the required entry jumps, complete body partitions and successor transfers. Each region preserves its ordered marked calls and input operations after separating out the cyclic jump. |
+| [All service sites](PsiConstructionSlots.lean) | The exact service sequences for 19 machines cover all 23 service instructions, including copied outputs, process exits and dormant slice methods. A raw write cannot replace a raw read even when both dispatch facts are 4. |
+| [Installation](PsiServiceAdmission.lean) and [control](PsiSiteExecution.lean) | Mandatory admission, immutable publication and provider agreement, checked VM translation and independent instruction decoding share the installed image. |
+| [Provider selection](PsiConstructionAdapter.lean) | The active system Build has the four literal bindings. The reviewed Rust selector maps Linux x86-64 system calls 0 and 1 to read and write respectively. The two tables are checked independently. |
+| [Runtime](PsiConstructionRuntime.lean) | A wait can only originate at a permitted descriptor. Its slot, declaration, completion bit, installed binding and Build policy agree. The first wait needs no prior host reply. |
+
+`Construction.starts` supplies an actual initial state and equivalence
+with the checked control interpreter. `Construction.deadlock_free` uses
+the Rust selector and that equivalence for every reachable state. When
+a descriptor is pending, `Construction.endpoint` locates its instruction
+in the installed bytes and its owning machine under the console package
+key. The reader is `LinuxX86ConsoleRaw::read` on slot 10. The writer is
+`LinuxX86ConsoleRaw::write` on slot 11. These facts follow without an
+execution trace.
+
+The explicit workload checks the SDK inventory before compiling and
+after both launches. `Construction.Adapter.pending` requires the selected
+provider Build bytes and the Rust selector check. It connects the
+method and system call of an outstanding descriptor to those tables.
+[Adapter controls](PsiConstructionAdapterCheck.lean) reject both separate
+and coordinated substitutions. The selector comparison covers a fixed
+Rust fragment inside an independently pinned file. The binding accessor,
+descriptor adapter and ABI implementation are all pinned for review.
+
+## Limits and remaining obligations
+
+* The accepted source is the reviewed snapshot. The extractor recognizes
+  explicit blocking syntax and the two marked import forms in that snapshot.
+  It does not infer arbitrary effects or reimplement the full Omega parser.
+  Digest equality is the checked condition. Identifying a digest with
+  source bytes relies on the collision resistance of BLAKE3.
+* The graph comparison proves the two projections, including all marked
+  calls and the specialized tail transfers. It does not equate source
+  branch predicates, computed values or complete traces. The safety proof
+  instead quantifies over the installed model's allowed choices.
+* The Rust host enforces ordinary serial admission. The independent Lean
+  check qualifies an installation offline. Its premises include the
+  [reviewed Rust cursor](PsiRustCursor.lean), the immutable inputs,
+  and the existing [implementation and host contracts](PSISYNC-MANDATORY.md).
+  The host must actually install the adapter selected by the reviewed
+  Build. The remaining Rust code, adapter implementation, OS and deployment
+  must implement those contracts. A successful arbitrary command is insufficient.
+* The reviewed Linux console installation is required on both sides.
+  The default provider package and native backends are outside this result.
+  No provider fallback or policy relaxation is part of qualification.
+* The [Omega-written CLI](https://github.com/CathedralOS/Omega/blob/4829b146a754f5d2c6e4407f8e30bce0464fe842/source/application/README.md)
+  lacks explicit Build execution and the saved runner requires a
+  synchronization-free image. Its saved input cap is 8 MiB. This image also
+  exceeds its machine and block tables. Refusal provides no positive
+  self-host result. A self-host proof needs a real publication and
+  installation with checked providers, frame transitions and effect handling.
+
+## Reproduce
+
+Use [Omega 4829b146](https://github.com/CathedralOS/Omega/commit/4829b146a754f5d2c6e4407f8e30bce0464fe842)
+and its matching compiler. Run the mandatory checks in the normal SDK,
+then [stage and authorize the console installation](examples/construction-host/README.md)
+for the explicit workload. The workload measures admission with a one-unit
+budget and requires matching direct and saved launches. A separate
+`call-source=outside-build` identifies the local call grammar. It grants
+no Construction coverage.
+
+```bash
+python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN"
+# After staging the console host
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/construction/main.omg
+```
+
+The mandatory command checks the marker grammar, the real source inventory
+and a changed file. The explicit workload also runs
+[publication controls](PsiConstructionCheck.lean) for redirected calls,
+dropped markers, displaced service operations and corrupt cyclic jumps.
+Only a successful paired workload may report
+`construction-waits=checked direct+saved console-selector=checked`.
+
+To exercise the application without the one-unit limit, retain the reviewed
+host variables and run the following from the Omega checkout. The packet is
+generated by the application's own fixture writer.
+
+```bash
+set -eu
+out=$(mktemp -d)
+app=source/application/construction
+printf '%s\n' valid_authored_build |
+  "$OMEGA_BIN" run --target linux_x86_64 "$app/tests/authored_packets/build.omg" > "$out/input"
+"$OMEGA_BIN" build --emit-psi "$out/app.psi" --target linux_x86_64 "$app/build.omg" </dev/null
+for mode in direct saved; do
+  input="$app/build.omg"
+  if test "$mode" = saved; then input="$out/app.psi"; fi
+  mkdir "$out/$mode"
+  TMPDIR="$out/$mode" "$OMEGA_BIN" run --keep --target linux_x86_64 "$input" \
+    < "$out/input" > "$out/$mode.tape"
+  cmp "$out/app.psi" "$out/$mode"/omega-run-*/program.oterm
+done
+cmp "$out/direct.tape" "$out/saved.tape"
+sha256sum "$out/input" "$out/direct.tape"
+```
+
+On Linux x86-64 the 354-byte input had SHA-256
+`ded9c808f39be7afc255e1c4748a1e6c3e3346cb1f5c9311bbd5513ad6c7bc9f`.
+Both ordinary runs returned successfully and produced the same 49-byte
+tape with SHA-256
+`6aa5189a41883f3d5cdbbfbb737ce39fbb4d7c899a8dcaca49c291e64f1b4ad8`.
+The independent replay checked 137,402 rows in both captures. These
+observations establish that the checked profile has real executions.
+The theorem is independent of this input and its output.

@@ -26,6 +26,7 @@ theorem console (ok : check p pub ms = true) :
 -- None of the files, machine names or graph edges are host premises.
 def Accounted (p : Project) (pub : ByteArray) (ms : List Control.Description) : Prop :=
   p.stamps = inventory ∧
+  (∃ f : NameFrame, f.ReadFrom pub ∧ slotOwners pub f ms = true) ∧
   ∃ ds ws app providers groups frame,
     reviewProject p = some ds ∧ NameFrame.ReadFrom frame pub ∧ CheckedNames pub frame ws ∧
     Paired (fun (d : WaitDecl) (r : Nat × List Control.Site) => appId ws d.path = some r.1 ∧
@@ -36,7 +37,7 @@ def Accounted (p : Project) (pub : ByteArray) (ms : List Control.Description) : 
 theorem accounted (ok : check p pub ms = true) : Accounted p pub ms := by
   obtain ⟨ds,ws,app,providers,groups,read,names,calls,external,cyclic,agree⟩ := graph_exact ok
   obtain ⟨frame,raw,checked⟩ := names_exact names
-  exact ⟨(reviewed read).2.1,ds,ws,app,providers,groups,frame,read,raw,checked,
+  exact ⟨(reviewed read).2.1,slots_exact ok,ds,ws,app,providers,groups,frame,read,raw,checked,
     all_calls calls,external,cyclic,agree⟩
 
 variable {q : Request} {bs : List Body} {offers : Offers} {catalog : List Nat}
@@ -80,7 +81,8 @@ theorem deadlock_free
         before.mode = .running ∧ before.stop = none ∧
         s = { before with pc := before.pc.next, mode := .outside } ∧
         (id = 10 ∨ id = 11) ∧
-        RustCursor.DescriptorAt .console c.val.bytes table before.pc id) ∧
+        RustCursor.DescriptorAt .console c.val.bytes table before.pc id ∧
+        Endpoint c.val.bytes before.pc id) ∧
     (s.stop = none → s.mode = .running →
       ∃ site, Vm.accepted code s.pc site = true ∧
         ∀ u, Cursor.Permitted env c.val.bodies s u →
@@ -97,7 +99,11 @@ theorem deadlock_free
     obtain ⟨active,host,before,_,_,id,prior,running,mode,_,_,_,_,_,_,after,slot⟩ :=
       RustCursor.wait_origin src control services found wire path waiting
     rw [kind] at slot
-    exact ⟨active,host,before,id,prior,mode,running,after,slot.1.imp And.right And.right,slot⟩
+    have role : id = 10 ∨ id = 11 := slot.1.imp And.right And.right
+    obtain ⟨frame,read,owners⟩ := account.2.1
+    rw [bytes] at bodies
+    exact ⟨active,host,before,id,prior,mode,running,after,role,slot,
+      endpoint read owners bodies role slot.2.1⟩
   · intro active running
     obtain ⟨frames,step,_⟩ := (RustCursor.all_runs env src control bodies).2.2 _ path
     obtain ⟨_,_,⟨site,valid⟩,_⟩ := frames s.pc List.mem_cons_self

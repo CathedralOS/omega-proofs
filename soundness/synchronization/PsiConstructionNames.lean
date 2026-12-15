@@ -58,7 +58,7 @@ def nominal (key path : String) := nominalStart key ++ path ++ "))"
 def semantic (key path callable : String) :=
   "package:" ++ key ++ "::declaration(path(" ++ path ++ ")," ++ callable ++ ")"
 
-private def rawName? (bytes : ByteArray) (f : NameFrame) (id : Nat) : Option WaitName := do
+def rawName? (bytes : ByteArray) (f : NameFrame) (id : Nat) : Option WaitName := do
   let (d,h) ← f.scope.rows[id-1]?
   let key ← h.package
   let text ← identityAt bytes f d.fields.machine
@@ -159,10 +159,10 @@ private def spelling? (bytes : ByteArray) (f : NameFrame) (ws : List WaitName)
     guard (callableMatches key templateTarget c ∧ t = semantic key template c)
   return ()
 
-def MatchesWait (bytes : ByteArray) (f : NameFrame) (ws : List WaitName)
-    (w : WaitName) (d : ScopeDecl) (h : ScopeHeader) : Prop :=
+def MatchesMachine (bytes : ByteArray) (f : NameFrame) (ws : List WaitName)
+    (w : WaitName) (flag : Bool) (d : ScopeDecl) (h : ScopeHeader) : Prop :=
   let key := w.owner f
-  d.mayBlock = true ∧ h.eligible = true ∧ h.supplied = true ∧
+  d.mayBlock = flag ∧ h.eligible = true ∧ h.supplied = true ∧
   (if w.localOwner then h.package = some f.console.entryOwner
     else h.package.map hex = some ServiceWire.consoleKey) ∧
   identityAt bytes f d.fields.machine = some (nominal key w.path) ∧
@@ -170,8 +170,11 @@ def MatchesWait (bytes : ByteArray) (f : NameFrame) (ws : List WaitName)
   identityAt bytes f d.fields.semantic = some (semantic key w.path h.evaluation) ∧
   spelling? bytes f ws w d h.evaluation = some ()
 
-instance (b f ws w d h) : Decidable (MatchesWait b f ws w d h) := by
-  unfold MatchesWait; infer_instance
+instance (b f ws w flag d h) : Decidable (MatchesMachine b f ws w flag d h) := by
+  unfold MatchesMachine; infer_instance
+
+abbrev MatchesWait (b : ByteArray) (f : NameFrame) (ws : List WaitName) (w : WaitName) :=
+  MatchesMachine b f ws w true
 
 def matchesRow (b : ByteArray) (f : NameFrame) (ws : List WaitName) (w : WaitName) : Bool :=
   match f.scope.rows[w.id-1]? with
@@ -184,7 +187,7 @@ def CheckedNames (b : ByteArray) (f : NameFrame) (ws : List WaitName) : Prop :=
 
 instance (b f ws) : Decidable (CheckedNames b f ws) := by unfold CheckedNames; infer_instance
 
-def names? (bytes : ByteArray) : Option (List WaitName) := do
+def audit? (bytes : ByteArray) : Option (NameFrame × List WaitName) := do
   let .ok ((1,scope,spans),_) := serviceEnvelope.run ⟨bytes,0,bytes.size,0⟩ | none
   let directory ← EntryNames.decode? bytes
   let console ← ServiceWire.decode? .console bytes
@@ -192,8 +195,9 @@ def names? (bytes : ByteArray) : Option (List WaitName) := do
   guard f.Layout
   let ws ← f.marked.mapM (rawName? bytes f)
   guard (CheckedNames bytes f ws)
-  return ws
+  return (f,ws)
 
+def names? (bytes : ByteArray) := (audit? bytes).map Prod.snd
 
 def NameFrame.ReadFrom (f : NameFrame) (b : ByteArray) : Prop :=
   (∃ stop, serviceEnvelope.run ⟨b,0,b.size,0⟩ = .ok ((1,f.scope,f.spans),stop)) ∧
@@ -202,9 +206,9 @@ def NameFrame.ReadFrom (f : NameFrame) (b : ByteArray) : Prop :=
 
 variable {b : ByteArray} {ws : List WaitName} {f : NameFrame} {w v : WaitName}
 
-theorem names_exact (h : names? b = some ws) :
-    ∃ f : NameFrame, f.ReadFrom b ∧ CheckedNames b f ws := by
-  unfold names? at h
+theorem audit_exact (h : audit? b = some (f,ws)) :
+    f.ReadFrom b ∧ CheckedNames b f ws := by
+  unfold audit? at h
   split at h
   next scope spans stop read =>
     obtain ⟨directory,dir,h⟩ := Option.bind_eq_some_iff.mp h
@@ -212,11 +216,15 @@ theorem names_exact (h : names? b = some ws) :
     obtain ⟨_,layout,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_,checked,h⟩ := Option.bind_eq_some_iff.mp h
-    cases Option.some.inj h
-    exact ⟨⟨scope,spans,directory,console⟩,
-      ⟨⟨stop,read⟩,dir,service,by simpa [guard,failure] using layout⟩,
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj h)
+    exact ⟨⟨⟨stop,read⟩,dir,service,by simpa [guard,failure] using layout⟩,
       by simpa [guard,failure] using checked⟩
   · contradiction
+
+theorem names_exact (h : names? b = some ws) :
+    ∃ f : NameFrame, f.ReadFrom b ∧ CheckedNames b f ws := by
+  obtain ⟨⟨frame,rows⟩,ok,rfl⟩ := Option.map_eq_some_iff.mp h
+  exact ⟨frame,audit_exact ok⟩
 
 -- Every and only marked machine appears. A blocking boundary declaration
 -- cannot extend this list even when it has the same human-readable label.
@@ -285,6 +293,7 @@ theorem swapped_id (read : f.ReadFrom b) (ok : CheckedNames b f ws)
   subst j
   exact diff rfl
 
+#print axioms audit_exact
 #print axioms names_exact
 #print axioms marked_exact
 #print axioms name_site

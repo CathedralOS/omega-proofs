@@ -978,7 +978,9 @@ directory is
 lean -DwarningAsError=true --run PsiRustCursorCheck.lean "$OMEGA/source-rust/subsystems/interpreter/instructions/execution/cursor.rs"
 ```
 
-The mandatory command also mutates admission and invocation rules
+The mandatory command checks the reviewed Construction source inventory
+and the source marker controls. Any drift requires a fresh source review.
+It also mutates admission and invocation rules
 and exercises mismatched images and provider substitutions. It reads
 the driver test's 48-byte expected module and independently validates
 it against the expression `19 + 23`. Every single-bit change must fail.
@@ -1081,7 +1083,10 @@ while failing paired qualification. For Construction first
 [stage and review the console package](examples/construction-host/README.md).
 Use the recorded library inventory and a host-authorized receiving lock.
 Review changed source inputs independently. The one-unit work budget
-measures admission only.
+measures admission only. The [Construction certificate](PSISYNC-CONSTRUCTION.md)
+also requires `construction-waits=checked` for both installations and
+documents a full direct and saved input run. This is separate from the
+local call grammar and its published counts.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
@@ -1226,11 +1231,12 @@ Standalone and Wrapping Collatz Max passed paired local source checking
 (2 of 392 program roots and 0 of 2 application roots). The first program
 refusals were 386 unsupported Builds, three missing Builds and one
 unsupported product. Both application Builds fell outside the local
-grammar. In Construction, checking the separate service selection
-does not account for the blocking call from `entry_start` into
-`input_reader.omg`. A source proof must follow that call through the
-recursive reader and its authorized console input operation, and
-account for all other waits in the admitted package.
+grammar. The [separate Construction check](PSISYNC-CONSTRUCTION.md)
+now follows the marked call from `entry_start` into `input_reader.omg`,
+checks all six recursive groups, and identifies every modeled pending
+read or write under the authorized console provider. It requires both
+the reviewed application and the checked installation. It adds no local
+call-grammar or self-host credit.
 
 ### Machine body and control comparison
 

@@ -25,9 +25,9 @@ private def insert (m : Control.Description) (s : Control.Site) :=
 
 private def graphCases (ds : List WaitDecl) (pub : ByteArray) : IO Unit := do
   let some ms := SiteWire.decode? (some .console) pub | throw (IO.userError "Missing instructions")
-  let some ws := names? pub | throw (IO.userError "Missing names")
+  let some (frame,ws) := audit? pub | throw (IO.userError "Missing names")
   let some gs := cycles ws | throw (IO.userError "Missing groups")
-  unless graph ds ws ms do throw (IO.userError "Expected Construction graph")
+  unless graph ds ws ms && slotOwners pub frame ms do throw (IO.userError "Expected Construction graph")
   let some word := appId ws "input_reader.omg::read_word" | throw (IO.userError "Missing word")
   let some raw := providerId ws "LinuxX86ConsoleRaw::read" | throw (IO.userError "Missing read")
   let some dormant := providerId ws "linux_x86_console_read_stdin_bytes::read_once" |
@@ -45,15 +45,21 @@ private def graphCases (ds : List WaitDecl) (pub : ByteArray) : IO Unit := do
       mutate 1 (insert · (.call input)), replace 1 (.call input) (.call word),
       replace raw (.slot 10 false) (.slot 11 false), replace dormant (.slot 12 false) (.slot 10 false)] do
     if graph ds ws bad then throw (IO.userError "Accepted altered control")
+  -- The marker graph does not by itself see writes or exits.
+  for bad in [mutate clear.id (insert · (.slot 5 false)),
+      mutate clear.id (insert · (.slot 8 true)), mutate clear.id (insert · (.slot 11 false)),
+      replace raw (.slot 10 false) (.slot 11 false)] do
+    if slotOwners pub frame bad then throw (IO.userError "Accepted displaced console operation")
   for g in gs do
     for id in g do
       let wrong := mutate id fun m => {m with blocks := m.blocks.modify 0 fun b =>
         {b with sites := [.jump 1 1]}}
-      let missing := ms.map fun m => if g.contains m.id then
-          {m with blocks := m.blocks.map fun b => {b with sites := b.sites.map fun s =>
-            if (TailGroup.transfer g s).isSome then .retUnit else s}}
-        else m
-      if graph ds ws wrong || graph ds ws missing then throw (IO.userError "Accepted broken cycle")
+      if graph ds ws wrong then throw (IO.userError "Accepted redirected entry")
+    let missing := ms.map fun m => if g.contains m.id then
+        {m with blocks := m.blocks.map fun b => {b with sites := b.sites.map fun s =>
+          if (TailGroup.transfer g s).isSome then .retUnit else s}}
+      else m
+    if graph ds ws missing then throw (IO.userError "Accepted broken cycle")
   let extra := ds.map fun d => if d.path == "input_reader.omg::read_word" then
       {d with calls := d.calls.tail}
     else d

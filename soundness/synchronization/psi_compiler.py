@@ -249,7 +249,7 @@ TARGETS = {
         "reviewed", "covered_file", "changed",
     )},
     "PsiConstructionNames": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
-        "names_exact", "marked_exact", "name_site", "name_unique", "swapped_id",
+        "audit_exact", "names_exact", "marked_exact", "name_site", "name_unique", "swapped_id",
     )},
     "PsiConstructionLoops": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "loops_exact", "loops_cover",
@@ -257,11 +257,17 @@ TARGETS = {
     "PsiConstructionRuntime": {f"Compiler.RustCursor.{name}": psi.CLASSICAL for name in (
         "wait_step_iff", "wait_origin", "waits_iff", "first_wait_iff",
     )},
+    "PsiConstructionSlots": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "slot_owner", "endpoint",
+    )},
     "PsiConstructionGraph": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
-        "graph_exact", "aligned", "all_calls", "machines",
+        "graph_exact", "slots_exact", "aligned", "all_calls", "machines",
     )},
     "PsiConstructionAdmission": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "console", "accounted", "starts", "deadlock_free",
+    )},
+    "PsiConstructionAdapter": {f"Compiler.Construction.Adapter.{name}": psi.CLASSICAL for name in (
+        "exact", "selects", "pending",
     )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -334,8 +340,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
-    "PsiConstructionRuntime", "PsiConstructionGraph", "PsiConstructionAdmission",
-    "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
+    "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
 
@@ -1962,6 +1968,37 @@ def loop_library(omega, env):
     return {**env, "OMEGA_LIBRARY_ROOT": str(library)}
 
 
+def check_console_adapter(lean, omega, env, build):
+    abi = omega / "source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/descriptor_io.rs"
+    return verify.run([lean, "-DwarningAsError=true", "--run", "PsiConstructionAdapterCheck.lean",
+                       build, abi], cwd=SOURCE, env=env).strip()
+
+
+def construction_library(omega, env):
+    """Require the actual reviewed provider inputs on publication, direct launch and reload."""
+    root = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
+    if not root.is_absolute():
+        raise RuntimeError("Construction needs an absolute SDK path")
+    root = root.resolve(strict=True)
+    example = SOURCE / "examples/construction-host"
+    expected = {}
+    for inventory, base in (("support.sha256", root), ("inventory.sha256", root / "system")):
+        for line in (example / inventory).read_text().splitlines():
+            digest, name = line.split()
+            expected[base / name] = digest
+    observed = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise RuntimeError(f"Unsupported link in Construction SDK: {path}")
+        if not path.is_dir():
+            if path not in expected or not path.is_file():
+                raise RuntimeError(f"Unexpected Construction SDK input: {path}")
+            observed[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if observed != expected:
+        raise RuntimeError("Missing or changed Construction SDK input")
+    return {**env, "OMEGA_LIBRARY_ROOT": str(root)}
+
+
 def compare_loop(entry, env, stage, root, published):
     args = ["--loop-translation", root, (stage / "published.entry").read_text(),
             published, stage / "published.control"]
@@ -1973,6 +2010,10 @@ def compare_loop(entry, env, stage, root, published):
 
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
+    if source == CONSTRUCTION:
+        env = construction_library(omega, env)
+        provider = Path(env["OMEGA_LIBRARY_ROOT"]) / "system/build.omg"
+        print(check_console_adapter(entry[0], omega, env, provider), flush=True)
     candidate = profile == "candidate"
     loops = profile == "local-loop"
     if loops:
@@ -1984,7 +2025,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         raise RuntimeError("Construction requires the full console service Build")
     build = main.with_name("build.omg")
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True,
-                                    compiler_env=env if loops else None)
+                                    compiler_env=env if loops or source == CONSTRUCTION else None)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
@@ -2009,12 +2050,14 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
+    if source == CONSTRUCTION:
+        construction_library(omega, env)
     if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
         if source == CONSTRUCTION:
-            print("construction-waits=checked direct+saved", flush=True)
+            print("construction-waits=checked direct+saved console-selector=checked", flush=True)
     if loops:
         loop_library(omega, env)
     control = (out / "published.control").read_text()
@@ -2264,6 +2307,8 @@ def check_mandatory(lean, check_theorems, args):
         wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
         control_checks(entry, env, out)
+        print(check_console_adapter(lean, omega, env,
+                                    SOURCE / "examples/construction-host/build.omg"), flush=True)
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiConstructionCheck.lean",
                           (omega / CONSTRUCTION).parent], cwd=SOURCE, env=env).strip(), flush=True)
         calls = call_controls(entry, env, out)
@@ -2478,6 +2523,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/interpreter/instructions/terminators/terminators.rs",
             "source-rust/subsystems/compiler/psi/access/cleanup.rs",
             "source-rust/subsystems/compiler/psi/execution/serial_protocol.rs",
+            "source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/descriptor_io.rs",
+            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/calling/boundary/realizations.rs",
+            "source-rust/subsystems/interpreter/host/src/execution/host_imports/io/descriptor_io.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/mod.rs",

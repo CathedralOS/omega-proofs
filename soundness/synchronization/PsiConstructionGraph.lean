@@ -1,6 +1,6 @@
 import PsiConstructionLoops
 import PsiConstructionProject
-import PsiConstructionNames
+import PsiConstructionSlots
 
 namespace Omega.Synchronization.Compiler.Construction
 open Control
@@ -105,8 +105,8 @@ def graph (ds : List WaitDecl) (ws : List WaitName) (ms : List Description) : Bo
   | _, _, _ => false
 
 def check (p : Project) (pub : ByteArray) (ms : List Description) : Bool :=
-  match reviewProject p, names? pub with
-  | some ds, some ws => graph ds ws ms
+  match reviewProject p, audit? pub with
+  | some ds, some (f,ws) => graph ds ws ms && slotOwners pub f ms
   | _, _ => false
 
 variable {p : Project} {pub : ByteArray} {ms : List Description}
@@ -119,12 +119,22 @@ theorem graph_exact (ok : check p pub ms = true) :
       cycles ws = some groups ∧ matchesGraph ds ws ms app providers groups = true := by
   unfold check at ok
   split at ok
-  next ds ws read names =>
+  next ds f ws read audit =>
+    have names : names? pub = some ws := by simp [names?,audit]
+    replace ok := (Bool.and_eq_true _ _).mp ok |>.1
     unfold graph at ok
     split at ok
     next app providers groups r s g =>
       exact ⟨ds,ws,app,providers,groups,read,names,r,s,g,ok⟩
     next => contradiction
+  next => contradiction
+
+theorem slots_exact (ok : check p pub ms = true) :
+    ∃ f : NameFrame, f.ReadFrom pub ∧ slotOwners pub f ms = true := by
+  unfold check at ok
+  split at ok
+  next ds f ws read audit =>
+    exact ⟨f,(audit_exact audit).1,((Bool.and_eq_true _ _).mp ok).2⟩
   next => contradiction
 
 theorem aligned (ok : matchesGraph ds ws ms app providers groups = true) :
@@ -193,6 +203,7 @@ theorem machines (ok : matchesGraph ds ws ms app providers groups = true)
     simpa [decl] using h
 
 #print axioms graph_exact
+#print axioms slots_exact
 #print axioms aligned
 #print axioms all_calls
 #print axioms machines
