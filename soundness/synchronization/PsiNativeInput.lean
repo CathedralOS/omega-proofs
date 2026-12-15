@@ -8,6 +8,7 @@ open Serial Compatibility
 inductive Input where
   | other (tag : UInt8)
   | mayBlock
+  | callerTransfer
   | atomic (kind : Access)
   | catalogCall
   | call (boundary : Nat)
@@ -17,12 +18,13 @@ inductive Input where
 def tag : Input → Nat
   | .other t => t.toNat
   | .mayBlock => 121
+  | .callerTransfer => 127
   | .atomic a => a.tag
   | .catalogCall => 111
   | .call _ | .exit _ => 38
 
 def reviewed : Input → Bool
-  | .other 0 | .mayBlock | .atomic _ | .catalogCall | .call _ | .exit _ => true
+  | .other 0 | .callerTransfer | .mayBlock | .atomic _ | .catalogCall | .call _ | .exit _ => true
   | .other _ => false
 
 -- The driver retains the first unsupported input. Later bodies cannot
@@ -58,7 +60,7 @@ theorem automatic {xs : List Input} {summary : Summary}
 -- result here. Calls and exits must be discharged at binding time.
 def independent : Input → Bool
   | .other _ | .mayBlock | .atomic _ => true
-  | .catalogCall | .call _ | .exit _ => false
+  | .callerTransfer | .catalogCall | .call _ | .exit _ => false
 
 def localRow (r : Input) : Row :=
   (tag r, match r with | .mayBlock => 1 | .atomic _ => 9 | _ => 0)
@@ -93,6 +95,7 @@ def boundRow (r : Input × Nat) : Row :=
    | .mayBlock => 1
    | .atomic _ => 9
    | .catalogCall => 10
+   | .callerTransfer => 14
    | .call _ | .exit _ => r.2)
 
 -- Repeating the shared screen at raw invocation preserves every hosted

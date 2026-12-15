@@ -16,7 +16,8 @@ def reviewed : Policy :=
    ((71,9), false), ((72,9), false), ((73,9), false), ((74,9), false), ((75,9), false),
    ((111,10), false),
    ((38,2), false), ((38,3), false),
-   ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false), ((38,253), true)]
+   ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false),
+   ((38,11), false), ((38,12), false), ((38,13), false), ((127,14), false), ((38,253), true)]
 
 -- Review also excludes duplicate patterns. Thus any matching arm is
 -- exactly the first matching arm of the Rust table.
@@ -30,7 +31,7 @@ theorem row_iff {rules} (ok : review rules = true) (r : Row) (live : Bool) :
   subst rules
   rcases r with ⟨tag, fact⟩
   simp [permitted, reviewed, decode]
-  split <;> simp_all <;> grind
+  split <;> simp_all <;> grind (splits := 16)
 
 -- The host proposes a live set by traversing the installation. Neither
 -- its traversal order nor its completeness is a premise of the theorem.
@@ -193,11 +194,12 @@ structure Slot where
   descriptor : Bool
   arithmetic : Bool
   timer : Bool
+  synchronous : Bool
   completion : Bool
 
 def unbound (x : Slot) : Bool :=
   (x.selection == .absent || x.selection == .host) &&
-    !x.bound && !x.required && !x.descriptor && !x.arithmetic && !x.timer && !x.completion
+    !x.bound && !x.required && !x.descriptor && !x.arithmetic && !x.timer && !x.synchronous && !x.completion
 
 -- This is the residual arm for an ordinary boundary call, after the
 -- checked-provider, exit and bound adapter branches have been attempted.
@@ -215,7 +217,7 @@ theorem dormant (table : review rules = true) {artifact v}
     {b : Body} (body : b ∈ p.bodies) {x : Slot} (row : unresolved x ∈ b.rows) :
     (x.selection = .absent ∨ x.selection = .host) ∧
     x.bound = false ∧ x.required = false ∧ x.descriptor = false ∧
-    x.arithmetic = false ∧ x.timer = false ∧ x.completion = false ∧
+    x.arithmetic = false ∧ x.timer = false ∧ x.synchronous = false ∧ x.completion = false ∧
     ¬ Called p.entry p.bodies b.id := by
   have unknown : decode (unresolved x) = .unknown := by
     unfold unresolved
@@ -228,8 +230,8 @@ theorem dormant (table : review rules = true) {artifact v}
   split at kind
   next slot =>
     simp [unbound, and_assoc] at slot
-    rcases slot with ⟨origin, a, b', c, d, e, f⟩
-    exact ⟨origin, a, b', c, d, e, f, unreachable⟩
+    rcases slot with ⟨origin, a, b', c, d, e, f, g⟩
+    exact ⟨origin, a, b', c, d, e, f, g, unreachable⟩
   next => cases h : x.selection <;> simp [h] at kind
 
 #print axioms dormant

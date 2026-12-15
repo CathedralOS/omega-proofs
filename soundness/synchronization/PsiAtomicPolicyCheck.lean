@@ -104,6 +104,7 @@ fn reviewed(row: SynchronizationRow) -> bool {
     match row {
         SynchronizationRow::Other(0) => true,
         SynchronizationRow::MayBlock => true,
+        SynchronizationRow::CallerTransfer => true,
         SynchronizationRow::Atomic(_) => true,
         SynchronizationRow::CatalogCall => true,
         SynchronizationRow::BoundaryCall(_) => true,
@@ -112,13 +113,18 @@ fn reviewed(row: SynchronizationRow) -> bool {
     }
 }
 
-/// Check every body before publication, execution or lowering. The caller selects
-/// the actual root. Typed boundary calls and completion sites still require
-/// separate installation and provider checks.
-pub fn first_unreviewed_row(
+fn reviewed_for_publication(row: SynchronizationRow) -> bool {
+    reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
+}
+
+fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
+    admit_row: impl Fn(SynchronizationRow) -> bool,
 ) -> Option<(u64, u8)> {
+    let caller = std::cell::LazyCell::new(
+        || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
+    );
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if rejected.is_some() {
@@ -127,14 +133,38 @@ pub fn first_unreviewed_row(
         let accepted = match row {
             SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
                 reviewed_boundary(module, id)
+                    || (matches!(row, SynchronizationRow::BoundaryCall(_))
+                        && module.activation_operation(id).is_some()
+                        && *caller)
             }
-            _ => reviewed(row),
+            _ => admit_row(row),
         };
         if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
         }
     });
     rejected
+}
+
+/// Check every body before Psi execution. The caller selects the actual root.
+/// Typed boundary calls and completion sites still require separate
+/// installation and provider checks.
+pub fn first_unreviewed_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    first_unreviewed_with(module, root, reviewed)
+}
+
+/// Check every body before Psi publication or native lowering. Checked hardware
+/// assembly (`141`, `142`) is verified against the target architecture in
+/// native Stage 01, while the Psi interpreter still refuses it via
+/// [`first_unreviewed_row`].
+pub fn first_unreviewed_publication_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    first_unreviewed_with(module, root, reviewed_for_publication)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -148,7 +178,7 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) = first_unreviewed_row(module, root) {
+    if let Some((machine, tag)) = first_unreviewed_publication_row(module, root) {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
