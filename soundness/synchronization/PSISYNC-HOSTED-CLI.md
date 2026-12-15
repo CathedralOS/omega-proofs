@@ -31,6 +31,11 @@ does not read the transitive dependency bodies, resolve the constants,
 verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
+The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
+leaf-lock proof and production source review. The explicit workload
+command now checks it against the actual SDK. This does not add an
+installation profile for the entire CLI.
+
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
 declared by this entry. They are `ProcessArguments`, `StandardError`,
@@ -58,8 +63,10 @@ certification. On the linked revision v6 certified 0/1 applications,
 give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
-nine uncovered service names. **Expect a nonzero exit** at
-`source/application/commands/build_command.omg`. Of the 210 files in
+nine uncovered service names. **Expect a nonzero exit** on the linked
+revision. Its original host review stopped at
+`source/application/commands/build_command.omg`. The current preflight
+also requires the newer argument adapter. Of the 210 files in
 [the host review](PSISYNC-MANDATORY.sha256), 27 changed and one is
 missing. This refusal is before compilation and execution. No reviewed
 hash has been replaced. Even with a matching host, the workload checker

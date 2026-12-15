@@ -247,6 +247,17 @@ TARGETS = {
     )},
     "PsiCliBuild": {f"Compiler.CliBuild.{name}": psi.CLASSICAL for name in ("exact", "changed")},
     "PsiCliAdmission": {"Compiler.CliBuild.insufficient": psi.CLASSICAL},
+    "PsiArgumentCursor": {
+        "Compiler.ArgumentCursor.invariant": ("propext", "Quot.sound"),
+        "Compiler.ArgumentCursor.growth": psi.CLASSICAL,
+        "Compiler.ArgumentCursor.read_bounds": psi.CLASSICAL,
+        **{f"Compiler.ArgumentCursor.{name}": ("propext",)
+           for name in ("contention", "no_busy_error", "owner_step", "no_closed_wait")},
+    },
+    "PsiArgumentSerial": {f"Compiler.ArgumentCursor.{name}": psi.CLASSICAL
+                          for name in ("decreases", "serial", "dispatch")},
+    "PsiArgumentInstallation": {f"Compiler.ArgumentInstallation.{name}": psi.CLASSICAL
+                                for name in ("exact", "changed")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -347,7 +358,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
-    "PsiCliBuild", "PsiCliAdmission", "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
+    "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
+    "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -2215,6 +2227,11 @@ def check_workload(lean, check_theorems, args):
         elif any((omega / p).resolve() == omega / HOSTED_MAIN for p in args[2:]):
             print(verify.run([*entry, "--hosted-cli", (omega / HOSTED_MAIN).parent],
                              cwd=SOURCE, env=env).strip(), flush=True)
+            sdk = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
+            if not sdk.is_absolute():
+                raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiArgumentCheck.lean",
+                              omega, sdk], cwd=SOURCE, env=env).strip(), flush=True)
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
