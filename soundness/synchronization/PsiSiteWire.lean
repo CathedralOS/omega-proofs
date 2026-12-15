@@ -1,0 +1,69 @@
+import PsiSiteBody
+import PsiSitePrefix
+import PsiSiteTables
+
+namespace Omega.Synchronization.Compiler.SiteWire
+open ExitWire
+
+-- module_wire/storage/unoptimized_behavior_wire.rs records invocation
+-- sites before optimization. Only crashes have no operation or edge ID.
+-- An invocation in this table never supplies executable code.
+private def invocation : Read Invocation := do
+  let kind ← byte
+  let blockId ← word64
+  need (blockId > 0) "missing behavior block"
+  if kind == 3 then
+    discard flag -- trap or abort, both terminal errors in control
+    return ⟨blockId,0,.abort⟩
+  let role ← byte
+  let id ← word64
+  let target ← word64
+  need (id > 0 && target > 0) "missing invocation identity"
+  let action ← match kind, role with
+    | 0, 0 => pure (Control.Site.call target)
+    | 1, 0 => pure (.slot target false)
+    | 1, 1 => pure (.slot target true)
+    | _, _ => throw "unsupported behavior operation or invocation role"
+  return ⟨blockId,id,action⟩
+
+private def behaviors : Read (Array (List Invocation)) := do
+  let n ← count
+  need (n > 0) "missing behavior table"
+  let mut rows := #[]
+  for i in [0:n] do
+    need ((← word64) == i+1) "unexpected behavior ID"
+    let mut calls := []
+    for _ in [0:(← count)] do calls := (← invocation) :: calls
+    rows := rows.push calls.reverse
+  return rows
+
+-- Start at byte zero and reach the real machine list by consuming the
+-- preceding tables. The cursor limit is the end of PSITERM. Neither
+-- caller-supplied offsets nor searches for plausible byte patterns enter
+-- this projection. The decoder of the remaining module fields is trusted.
+def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
+  prefixTables kind
+  let expected ← behaviors
+  machineTables
+  need ((← count) == expected.size) "different number of executable machines"
+  return expected
+
+def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
+  let expected ← machineSection kind
+  let mut descriptions := []
+  for i in [0:expected.size] do
+    let (m,sites) ← machine (i+1)
+    let some row := expected[i]? | throw "missing invocation table"
+    need (decide (row = sites)) s!"changed executable calls in machine {i+1}"
+    descriptions := m :: descriptions
+  return descriptions.reverse
+
+def decode? (kind : CallGraph.Profile) (pub : ByteArray) : Option (List Control.Description) :=
+  match (read kind).run ⟨pub,0,pub.size,0⟩ with
+  | .error _ => none
+  | .ok (ms,_) => some ms
+
+def check (kind : CallGraph.Profile) (pub : ByteArray) (ms : List Control.Description) : Bool :=
+  decide (decode? kind pub = some ms)
+
+end Omega.Synchronization.Compiler.SiteWire

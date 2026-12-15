@@ -1,0 +1,92 @@
+import PsiControl
+import PsiSiteFields
+
+namespace Omega.Synchronization.Compiler.SiteWire
+open ExitWire
+
+private def controlId : Read Nat := do
+  let id ← word64
+  need (id != 0) "zero control ID"
+  return id
+
+-- structural_place_wire.rs. Both supported dispositions name a local
+-- place and cannot invoke another machine. Refuse owned cleanup calls.
+private def localCleanup : Read Unit := table do
+  match ← byte with
+  | 1 | 4 => nonzero -- DiscardRoot, RetireHome
+  | t => throw s!"unsupported cleanup {t} at {(← get).pos - 1}"
+
+-- Jump and both Conditional successors use the same edge layout.
+private def successor : Read (Nat × Nat) := do
+  let edge ← controlId
+  let target ← controlId
+  ids
+  emptyLists 2 -- no erased scalar or proof arguments
+  arguments
+  localCleanup
+  return (edge,target)
+
+private def caseArm : Read (Nat × Nat) := do
+  let edge ← controlId
+  let target ← controlId
+  nonzero -- case
+  ids -- payload fields
+  arguments
+  localCleanup
+  return (edge,target)
+
+-- block_wire/terminator_wire.rs and codec/synchronization.rs.
+-- The invocation table uses the external completion edge as its site.
+-- No other terminator in this profile invokes a machine or boundary.
+def terminator : Read (Nat × Control.Site) := do
+  match ← byte with
+  | 2 => -- Return
+    nonzero
+    nonzero
+    localCleanup
+    return (0,.ret)
+  | 4 => -- Crash, no guard predicates
+    nonzero
+    let cause ← byte
+    need (cause == 1 || cause == 2) "unknown crash cause"
+    emptyLists 1
+    ids
+    return (0,.abort)
+  | 13 => -- ReturnUnit
+    nonzero
+    localCleanup
+    return (0,.retUnit)
+  | 14 => -- Jump
+    let (edge,target) ← successor
+    return (0,.jump edge target)
+  | 15 => -- Conditional
+    nonzero -- condition
+    let (yesEdge,yesTarget) ← successor
+    let (noEdge,noTarget) ← successor
+    return (0,.branch yesEdge yesTarget noEdge noTarget)
+  | 16 => -- StructuralCase
+    nonzero -- source
+    path
+    let n ← count
+    need (n > 0) "empty structural case"
+    let mut arms := []
+    for _ in [0:n] do arms := (← caseArm) :: arms
+    return (0,.cases arms.reverse)
+  | 17 => -- ExternalCompletion
+    let edge ← controlId
+    let boundary ← controlId
+    tag 1 -- ProcessExit
+    ids
+    arguments
+    ids -- requirement obligations
+    ids -- frontier lower bound
+    return (edge,.slot boundary true)
+  | 18 => -- ReturnStructural
+    nonzero
+    nonzero
+    table do nonzero; path -- returned claims
+    localCleanup
+    return (0,.ret)
+  | t => throw s!"unsupported terminator {t} at {(← get).pos - 1}"
+
+end Omega.Synchronization.Compiler.SiteWire

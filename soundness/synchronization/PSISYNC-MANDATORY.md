@@ -192,13 +192,15 @@ of which instructions ran. It does not capture the in-memory cache.
 Neither text file grants execution authority. Rust enforces local
 control validation in ordinary runs without loading a Lean process.
 
-The model trusts the Rust projection of instructions, including the
-choice of local operations, the generic dispatch implementation and
-cleanup classification. It also assumes faithful PC and stack updates
-and the existing host contracts. Operand values, memory safety, actual
-Rust execution and equivalence of target-specific layout decisions are
-outside this proof. The stronger control check qualifies a subset of
-hosted launches. Other executions retain their existing admission rule.
+For retained hosted installations, Lean [reads synchronization control
+from the machine bodies](#synchronization-control-in-machine-bodies)
+and requires the Rust projection to match. The model still assumes that
+the live Rust decoder and generic dispatch implement these actions,
+including the classification of local work and cleanup, and update the
+PC and stack faithfully. Host contracts, operand values, memory safety
+and target-specific layout decisions remain outside this proof. The
+stronger control check qualifies a subset of hosted launches. Other
+executions retain their existing admission rule.
 
 [PsiRebind](PsiRebind.lean) extends the model to repeated admission
 during an outstanding external wait. Only a previously unbound dormant
@@ -308,11 +310,11 @@ VM state on the installed bytes and entry. The typed graph comparison in
 [the model examples](PsiControlExamples.lean) checks provider substitution,
 branch order and dormant slots without issuing a control receipt.
 
-The reader checks a prefix. It relies on the host for canonical
-artifact validity, instruction and offer extraction in later tables,
-and correspondence of this wire grammar with the Rust decoder. It
-does not establish the truth of proof metadata, a program's exit
-status, the semantics of the actual adapter, or operating system
+The exit reader checks a prefix. A separate control check continues
+through the machine bodies. Canonical artifact validity, offer extraction
+in later tables and agreement with the Rust decoder remain trusted.
+The exit check does not establish the truth of proof metadata, a
+program's exit status, the semantics of the actual adapter or operating system
 behavior. The live program and domain check is still trusted. The
 source manifest pins the relevant decoder and runtime files for
 review. It does not verify them.
@@ -398,7 +400,8 @@ unbound. The installation check uses the same validated live set as the
 mandatory certificate and excludes input provider machines 4, 5 and 7.
 `no_input` proves that no current or saved frame in a reachable VM state
 can enter those machines or fetch any typed input slot. It uses the
-reviewed slot semantics and assumes faithful instruction extraction.
+reviewed slot semantics. The machine body check grounds the typed
+slots in the publication. The live interpreter must honor those slots.
 A different host implementation of a declared output method still needs
 its own contract.
 
@@ -429,9 +432,9 @@ execution and issues no receipts.
 
 These checks cover a Build selection and a hosted control graph. The
 checker does not verify arbitrary Build execution or derive the Product
-bodies from source. It relies on faithful instruction extraction, canonical
-validity of the remaining semantic tables and operation seals, Rust
-execution, local provider authority and the behavior of external I/O.
+bodies from source. It relies on canonical validity of the remaining
+semantic tables and operation seals, faithful Rust decoding and execution,
+local provider authority and the behavior of external I/O.
 The receiver authenticates its own package lock. A provider name or digest
 does not grant permission. A successful ordinary compilation still does
 not imply that the independent verifier ran.
@@ -487,7 +490,7 @@ all those states. The publication comparison on its own issues no ticket.
 The independent workload verifier runs this translation validator.
 It does not run inside every compiler invocation. It assumes stable host
 file capture, agreement of the restricted source and Build syntax with
-Omega, faithful projection from executable bytes and the existing hosted
+Omega, agreement of the live decoder with Lean and the existing hosted
 contracts. The host compares source bytes around each qualifying run.
 It cannot rule out a concurrent change followed by restoration. This
 result gives no additional credit to the v6 atomic source inventory or
@@ -551,8 +554,8 @@ arithmetic equivalence nor termination. The verifier pins the package
 map and both numeric modules in the selected library before publication
 and checks those files again before and after installation. It uses the
 [reviewed support inventory](examples/construction-host/support.sha256).
-Correct library resolution, stable files between checks, faithful control
-projection, execution by the actual interpreter and the existing host
+Correct library resolution, stable files between checks, agreement of
+the interpreter with the byte-derived control and the existing host
 contracts remain assumptions. The ordinary compiler does not invoke this
 additional Lean check. No new execution family receives the v6 theorem.
 
@@ -745,8 +748,8 @@ ordered list of IDs. `complete` proves that the checked control contains
 exactly the directory's IDs in order and has the same length. The pair
 theorem requires this check on both installations. The regression keeps
 the original images and rejects both the single-machine reduction and
-a coordinated addition of a fictitious 32nd machine. Full reconstruction
-of the instructions inside each machine remains an independent obligation.
+a coordinated addition of a fictitious 32nd machine. The separate
+machine body check below binds each position within that directory.
 
 The mandatory controls first accept a pair. They then change each field
 in one record and in both records together, try empty, short and extended
@@ -785,11 +788,67 @@ installations. A replay with checked control requires `targets=checked`.
 The mandatory tests reject a changed target, a swap, and a change in
 which target repeats while keeping the set of targets fixed.
 
-This check binds the graph to the call summary in the executable. It
-does not recover the individual call positions or the interleaving of
-the two kinds from the machine bodies. Correspondence between the
-summary, the actual instructions and the production decoder is still
-an implementation obligation.
+The summary fixes the ordered targets in each category. It leaves open
+the positions of the calls and how the two categories interleave.
+
+### Synchronization control in machine bodies
+
+Consider a dormant block containing local work, a call to machine 3
+and a jump. Moving the call before the local work preserves the machine
+directory, row count, ordered targets and all three generic VM slots.
+The same publication could therefore explain two different control
+reports under the preceding checks. The additional `control-bytes=checked`
+requirement fixes the action at each program counter.
+
+[The reader](PsiSiteWire.lean) starts at byte zero of the held publication.
+It walks the [prefix](PsiSitePrefix.lean), the ordered invocation records
+from the unoptimized behavior table and the [intervening tables](PsiSiteTables.lean)
+within the semantic section limit. It reads every [machine body](PsiSiteBody.lean)
+in directory order, including dormant blocks. Each machine's invocation
+list must agree with the behavior records on block, operation or exit
+edge, transfer kind and destination. A crash has only a block and a
+terminal error action. The reader uses the serialized operation ID for
+this comparison and the position within the block for VM fetch. The two
+numbers can differ.
+
+[Operations](PsiSiteOp.lean) preserve direct and boundary calls and
+check atomic orders before projecting an access. [Terminators](PsiSiteTerminator.lean)
+preserve jumps, both branch arms, switch destinations and exits.
+[Contracts](PsiSiteContract.lean) supply the published blocking flag.
+Unknown operation tags, suspension crossings, indirect calls outside
+the profile and unsupported cleanup fail the read. Local computations
+share a single action. No data equivalence or termination result follows.
+
+The following results are in `Omega.Synchronization.Compiler.SiteWire`.
+
+* [`call_target` and `target_origin`](PsiSiteCall.lean) relate operation
+  transfers in both directions to a supported tag and the exact positive
+  eight-byte target following it. Boundary completion edges are decoded
+  separately by the terminator reader.
+* [`exact`, `unique`, `refused` and `moved`](PsiSiteExecution.lean)
+  characterize successful decoding, exclude a second description for the
+  same bytes and profile, and reject a failed read or a different lookup.
+  `fetch` gives the linked action at any PC, even in an unused block.
+* `frames` establishes the decoded action and indexed VM selection at
+  the current PC and every saved return PC of every modeled reachable
+  state. `lazy_runs` allows an independent choice of validated translation
+  at each step. At every such PC at least one choice exists and all
+  accepted choices fetch the same byte-derived action. None can select
+  an unbound slot. A rejected translation has no successor. The lazy
+  model and the retained translation have the same reachable states.
+* `paired` combines the frame result with the installation, identity, roster,
+  call and control checks. Both installations have a start, agree on
+  provider lookups, linked code and reachable states, and exclude
+  `.badCode`, `.internal` and `.reentered` under the hosted contracts.
+  The argument uses no execution trace.
+
+Retained control replay and the loop and service translation checks
+with an image require this comparison. A standalone call graph check
+cannot establish executable identity. The reader stops after the machine
+table. Whole-module validation, later layout and provider tables, the
+correspondence of the live interpreter to the model and the behavior of
+external providers still need independent justification. Neither the
+receipt nor this theorem changes the admission paths in ordinary builds.
 
 ### Remaining implementation assumptions
 
@@ -802,6 +861,26 @@ of the reviewed code to the model, host implementations, toolchains,
 loader and deployment remain trusted. Embedded instances require a bound
 adapter contract. The raw resumable API cannot replace such a binding
 with an arbitrary handler at each quantum.
+
+### Diagnose a machine body refusal
+
+Keep the original publication, library root and Build. A different SDK
+can change scalar identities before the reader reaches the first machine.
+From this directory, with the matching `PsiSiteWire.olean` and its imports
+on `LEAN_PATH`, run the reader once on all saved images in a profile.
+
+```sh
+lean -DwarningAsError=true --run PsiSiteWireCheck.lean --probe output "$IMAGE" "$OTHER_IMAGE"
+```
+
+Use `plain` when there is no service Build. For a service Build use its
+selected `exit`, `output` or `console` profile. A missing file or failed
+read gives a nonzero batch result even when later images pass. Check
+the first refusal against the pinned wire schema and test a malformed
+variant of the same field. If reading succeeds, compare the control
+report with the held bytes and recheck the installed VM. The probe skips
+that comparison and issues no receipt. Full verification derives the
+profile from the Build and checks the installations independently.
 
 ## Reproduce
 
@@ -828,6 +907,17 @@ direct and saved bytes together, while preserving the neutral reports.
 Bad framing, a changed entry, an unsupported count, a real exit image
 and an exit image with the count and the next four bytes cleared must
 all fail. Synthetic graph fixtures must fail executable replay.
+
+With the same issued publication, the verifier moves a dormant call,
+redirects a jump, changes a return into an abort and switches the entry
+block in both control and VM reports. Each altered report must fail the
+machine body check. [The reader controls](PsiSiteWireCheck.lean) check
+wrapping and saturating binary terms against malformed tags, widths
+and child handles. They change operation tags, target bytes and the
+suspension marker, then shorten the semantic limit at every byte of
+the second machine while keeping later bytes in the buffer. Only
+the checker reads these inputs.
+The unchanged pair must still pass.
 
 The process exit control uses the bundled system provider. Direct and
 saved runs must both return 42. Removing the links, dropping a site,
@@ -995,6 +1085,40 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Machine body and control comparison
+
+The new check used the Linux x86-64 compiler at the
+[pinned revision](#reproduce) and all 195 reviewed source pins.
+On the issued 31-machine image both original installations passed before
+and after the four coordinated control changes were refused. The reader
+refused 11 changes in the body and all 723 shorter section limits for
+the second machine. On Wrapping Collatz Max, swapping both branch arms
+and their VM indices kept the two reports consistent. The machine bytes
+alone ruled out that pair. The unchanged pair passed with 668 sites and
+the loop source check. With the staged output library, LED Mixer passed
+service translation with 113 machines and 1,398 sites. Its saturating
+addition in a scalar invariant precedes the machine table. The reader
+requires both operand handles to reach the next field correctly.
+
+Across 392 program roots and two application roots the paired local
+source results were unchanged. Standalone and Wrapping Collatz Max
+passed. The first refusals for the other samples were 386 unsupported
+Builds, three missing Builds and one unsupported product. Both applications
+were outside the local Build grammar.
+
+The retained Construction pair below passed with the same publication
+digest and a new independent check of all 137,363 sites. Fresh ordinary
+direct and saved installations with the reviewed console library and
+receiver lock also matched that fixed publication. Reusing a byte-identical
+Build from a different project directory failed with `wrong project owner`.
+
+```text
+serial-pair rows=137402 directory=checked identity=checked targets=checked control-bytes=checked service-build=checked exit-bytes=checked control=checked
+```
+
+The extra 39 rows are blocking declarations. The service Build and
+installation checks leave the application source proof open.
 
 ### Complete publication records and machine directories
 

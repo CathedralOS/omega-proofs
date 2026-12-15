@@ -1,5 +1,5 @@
 import PsiCallAdmission
-import PsiCallGraph
+import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
 
@@ -394,6 +394,8 @@ private def verifyTargets (kind : CallGraph.Profile) (pub : ByteArray)
     (code : List Control.Description) : IO Unit := do
   unless CallGraph.check kind pub code do
     throw (IO.userError "Unsupported or mismatched Psi call targets")
+  unless SiteWire.check kind pub code do
+    throw (IO.userError "Unsupported or mismatched Psi machine bodies")
 
 -- Use exactly the installation returned by validateDispatch. Reopening
 -- the image here would check a second snapshot of a possibly changed file.
@@ -416,7 +418,7 @@ private def verifyIdentities (control : Option (List Control.Description × List
       let some plan := ServiceBuild.extract project.source | throw (IO.userError "Unsupported service Build")
       pure (some (ServiceAdmission.profile plan))
   verifyTargets kind pub code
-  return " directory=checked identity=checked targets=checked"
+  return " directory=checked identity=checked targets=checked control-bytes=checked"
 
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with

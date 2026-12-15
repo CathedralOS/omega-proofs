@@ -11,7 +11,7 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
-PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked"
+PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked control-bytes=checked"
 MODULES = {
     "PsiCompilerSource": {"source_exact": psi.CLASSICAL},
     "PsiCompilerLower": {"source_safe": ("propext", "Quot.sound"),
@@ -218,6 +218,19 @@ TARGETS = {
                   for name in ("both", "checked", "stale", "sections", "all_runs", "roster", "missing", "complete", "paired")},
     "PsiCallGraph": {f"Compiler.CallGraph.{name}": psi.CLASSICAL
                      for name in ("exact", "changed", "action", "preserved", "paired")},
+    "PsiSiteFields": {},
+    "PsiSiteTerms": {},
+    "PsiSiteContract": {},
+    "PsiSiteOp": {},
+    "PsiSiteCall": {f"Compiler.SiteWire.{name}": ("propext", "Quot.sound")
+                    for name in ("call_target", "target_origin")},
+    "PsiSiteTerminator": {},
+    "PsiSiteBody": {},
+    "PsiSitePrefix": {},
+    "PsiSiteTables": {},
+    "PsiSiteWire": {},
+    "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
+                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "lazy_runs", "paired")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -290,6 +303,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
+    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -699,6 +714,17 @@ def roster_controls(stage, replay, env, rows, control, vm, captures):
         reject(report.replace(f",{old},", f",{new},"), ";".join(parts), lowered,
                dispatch.replace(f",{old},", f",{new},"), "call targets")
     print("Refused coordinated call replacement, reordering and changed multiplicity.", flush=True)
+
+    # A generic VM instruction does not say where the call is. Even
+    # the correct sequence of call targets can hide a different block.
+    body = "2:1:0/1,l,c:3,j:1:2/2,r"
+    if sites.split(";")[1] != body or lowered.split(";")[1] != "2:1/g,g,g/g":
+        raise RuntimeError("Missing generic dispatch control")
+    for edited in ("2:1:0/1,c:3,l,j:1:2/2,r", "2:1:0/1,l,c:3,j:1:1/2,r",
+                   "2:1:0/1,l,c:3,j:1:2/2,a", "2:2:0/1,l,c:3,j:1:2/2,r"):
+        changed_vm = lowered.replace(";2:1/g,g,g/g;", ";2:2/g,g,g/g;") if edited.startswith("2:2:") else lowered
+        reject(report, sites.replace(body, edited, 1), changed_vm, dispatch, "machine bodies")
+    print("Refused moved call, redirected jump, changed return and coordinated entry block.", flush=True)
 
 
 def identity_controls(replay, env, captures):
@@ -1586,6 +1612,8 @@ def mandatory_controls(omega, binary, entry, env, stage):
     replay, issued_rows, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
     identity_controls(replay, env, retained)
     roster_controls(stage, replay, env, issued_rows, control, manifest, retained)
+    print(verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiSiteWireCheck.lean", issued],
+                     cwd=SOURCE, env=env).strip(), flush=True)
     if not outcome.endswith(" boundary-table=empty control=checked"):
         raise RuntimeError(f"Missing explicit zero table: {outcome}")
     proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
@@ -2282,6 +2310,31 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "declaration-encoding/src/terms/proposition.rs",
             "declaration-encoding/src/terms/integer.rs",
             "declaration-encoding/src/terms/scalar.rs",
+            "callable-encoding/src/catalogs.rs",
+            "callable-encoding/src/contracts.rs",
+            "callable-encoding/src/proof_declarations.rs",
+            "callable-encoding/src/reach.rs",
+            "callable-encoding/src/results.rs",
+            "declaration-encoding/src/crash_routes.rs",
+            "declaration-encoding/src/invocations.rs",
+            "declaration-encoding/src/places.rs",
+            "declaration-encoding/src/structural_fields.rs",
+            "declaration-encoding/src/terms/content.rs",
+            "declaration-encoding/src/terms/table.rs",
+            "wire/src/codecs/block_wire/block_wire.rs",
+            "wire/src/codecs/block_wire/call_operations.rs",
+            "wire/src/codecs/block_wire/scalar_operations.rs",
+            "wire/src/codecs/block_wire/storage_operations.rs",
+            "wire/src/codecs/module_wire/calls/calling_signature_wire.rs",
+            "wire/src/codecs/module_wire/proofs/closed_conformance_wire.rs",
+            "wire/src/codecs/module_wire/scalars/scalar_block_invariant_wire.rs",
+            "wire/src/codecs/module_wire/storage/unoptimized_behavior_wire.rs",
+            "wire/src/codecs/service_schema_wire.rs",
+            "wire/src/codecs/structural_wire/structural_place_wire.rs",
+            "wire/src/codecs/wire_fields.rs",
+            "wire/src/semantic_module/machine_wire.rs",
+            "wire/src/semantic_module/provider_candidate_wire.rs",
+            "wire/src/foundation_validation/declarations/unoptimized_behavior.rs",
             "wire/src/semantic_module/semantic_module.rs",
             "wire/src/codecs/module_wire/module_wire.rs",
             "wire/src/codecs/module_wire/calls/callable_wire.rs",
@@ -2305,6 +2358,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "declaration-encoding/src/fields.rs",
         ))
         expected.update(omega / path for path in (
+            "source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs",
+            "source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs",
+            "source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/structural_path_encoding.rs",
             "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/publication.rs",
             "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/runtime_provisions.rs",
             "source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs",
