@@ -692,6 +692,9 @@ both the program identity and the complete manifest. Reload checks the
 expected identities for the root and every component, then sends the
 reconstructed roster through the same gate as an in-memory program.
 The interpreter repeats its own check before dispatch.
+The Rust plan uses the two digests and therefore relies on their
+collision resistance. The Lean installation comparison checks bytes
+as well.
 
 The focused Rust regression compiles a real host provider. It rebuilds
 a valid publication with identical semantic bytes and a different debug
@@ -763,7 +766,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega 5ea85386](https://github.com/CathedralOS/Omega/commit/5ea85386057bb45f21fba89bdd610491ed82dbc1).
+The mandatory manifest matches [Omega 05c825f6](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -953,6 +956,45 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Complete publication records and machine directories
+
+The ordinary invocation checks below used the Linux x86-64 development
+compiler built at [Omega 5ea85386](https://github.com/CathedralOS/Omega/commit/5ea85386057bb45f21fba89bdd610491ed82dbc1)
+in [Omega #18028](https://github.com/CathedralOS/Omega/pull/18028).
+The next commit on the branch changed only skill documentation.
+The final source pins follow the merge. Two pinned self-host publishers
+changed on main to support structural parameters in declaration order.
+They still submit the resulting bytes to the same whole-module check.
+The publication and parameter encoders themselves remain trusted.
+
+The restricted source theorem admitted 0 of 392 program roots, 0 of 2
+application roots and 2 of 1,592 specification roots. Separately, paired
+local-source checking admitted Standalone and Wrapping Collatz Max
+(2 of 392 programs and 0 of 2 applications). Of the other program roots,
+386 first failed the local Build grammar, three lacked a Build and one
+had an unsupported product. These classifications do not establish
+that any rejected program deadlocks.
+
+Construction used the [reviewed Linux console installation](examples/construction-host/README.md).
+The current application changed two Alpha implementation files since
+the preceding paired run. The Build, application entry, staged library,
+package key and authorized receiver lock were unchanged. The fresh
+64,418,594-byte publication matched both installed images byte for byte.
+Its SHA-256 in this checkout was
+`751d60374fa659429cf179384429257887e11ae5e78a71bfad89b325546ae8b2`.
+The installed pair had 665 machines, 25,316 blocks, 137,363 control
+sites and 14,097 direct calls. Independent rechecking of the retained
+pair returned the following result.
+
+```text
+serial-pair rows=137402 directory=checked identity=checked service-build=checked exit-bytes=checked control=checked
+```
+
+This is a Build and installation result. The complete application still
+reports `call-source=outside-build`. The one-unit budget obtains the
+installation. It does not supply a trace hypothesis, prove completion
+or establish instruction-by-instruction preservation from source.
 
 ### Exit declarations
 
