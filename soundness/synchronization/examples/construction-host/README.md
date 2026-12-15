@@ -72,6 +72,14 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
     source/application/construction/main.omg
 ```
 
+The staged project supplies the reviewed host lock. The workload command
+builds the application at `$OMEGA/source/application/construction`. Keep
+its original `build.omg` with the recorded canonical project directory
+when rechecking retained images. A byte-identical Build in
+`$stage/project` has a different local package key when the paths differ.
+Use a fresh publication to test a relocated application. The key identifies
+the product and directory. Compare source contents independently.
+
 Expect `service-translation profile=console boundaries=13` before the
 launches and `service-build=checked profile=console direct+saved` after
 both installations. A missing or different provider fails the check.

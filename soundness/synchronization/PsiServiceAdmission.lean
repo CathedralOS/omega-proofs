@@ -69,23 +69,24 @@ instance (q ms e) : Decidable (Agrees q ms e) := by unfold Agrees; infer_instanc
 
 -- Preflight is independent of installation. The caller cannot choose
 -- offsets, service IDs, provider machines or a different profile.
-def translation (build : ByteArray) (q : Request) (ms : List Control.Description) :
+def translation (build : ServiceBuild.Project) (q : Request) (ms : List Control.Description) :
     Option Evidence := do
-  let b ← ServiceBuild.extract build
+  let b ← ServiceBuild.extract build.source
   let d ← EntryNames.decode? q.bytes
   let r ← ServiceWire.decode? (profile b) q.bytes
   let e : Evidence := ⟨b,d,r⟩
-  if Agrees q ms e then some e else none
+  if build.Bound b r.entryOwner ∧ Agrees q ms e then some e else none
 
-def Published (build : ByteArray) (q : Request) (ms : List Control.Description)
+def Published (build : ServiceBuild.Project) (q : Request) (ms : List Control.Description)
     (e : Evidence) : Prop :=
-  ServiceBuild.extract build = some e.plan ∧ ServiceBuild.Allowed e.plan ∧
-  CallSource.serviceTokens build = some (ServiceBuild.render e.plan) ∧
+  ServiceBuild.extract build.source = some e.plan ∧ ServiceBuild.Allowed e.plan ∧
+  CallSource.serviceTokens build.source = some (ServiceBuild.render e.plan) ∧
   EntryNames.decode? q.bytes = some e.directory ∧
   (∀ x, (q.entry,x) ∈ e.directory.names ↔ x = e.plan.entry) ∧
-  ServiceWire.decode? e.kind q.bytes = some e.wire ∧ Fits e.kind e.wire ∧ Agrees q ms e
+  ServiceWire.decode? e.kind q.bytes = some e.wire ∧ Fits e.kind e.wire ∧
+  build.Bound e.plan e.wire.entryOwner ∧ Agrees q ms e
 
-variable {build : ByteArray} {q : Request} {ms : List Control.Description} {e : Evidence}
+variable {build : ServiceBuild.Project} {q : Request} {ms : List Control.Description} {e : Evidence}
   {offers : Offers} {table : Bindings} {published installed : ExitLinks.Links}
 
 theorem publishes (ok : translation build q ms = some e) : Published build q ms e := by
@@ -97,11 +98,24 @@ theorem publishes (ok : translation build q ms = some e) : Published build q ms 
   next agree =>
     cases rest
     obtain ⟨allowed,tokens⟩ := ServiceBuild.extract_exact src
-    refine ⟨src,allowed,tokens,dir,?_,wire,(ServiceWire.exact wire).2,agree⟩
+    refine ⟨src,allowed,tokens,dir,?_,wire,(ServiceWire.exact wire).2,agree.1,agree.2⟩
     intro x
-    rw [← EntryNames.lookup_iff dir, agree.2.2.2.2.2.1]
+    rw [← EntryNames.lookup_iff dir, agree.2.2.2.2.2.2.1]
     exact ⟨fun eq => (Option.some.inj eq).symm, fun eq => congrArg some eq.symm⟩
   · contradiction
+
+-- The same bytes in the same service profile determine exactly one
+-- accepted entry owner. This direction needs no collision assumption.
+theorem same_owner {other : ServiceBuild.Project} {alt : Evidence}
+    {requests : List Control.Description}
+    (a : translation build q ms = some e)
+    (b : translation other q requests = some alt) (kind : e.kind = alt.kind) :
+    build.owner e.plan = other.owner alt.plan := by
+  obtain ⟨_,_,_,_,_,left,_,ea,_⟩ := publishes a
+  obtain ⟨_,_,_,_,_,right,_,eb,_⟩ := publishes b
+  rw [kind] at left
+  have equal := Option.some.inj (left.symm.trans right)
+  rw [← (ServiceBuild.owner_exact ea).2.2, ← (ServiceBuild.owner_exact eb).2.2, equal]
 
 variable {live : Nat → Bool}
 
@@ -121,14 +135,14 @@ instance (q offers table ms published installed live e) :
   unfold Installed
   infer_instance
 
-def check (build : ByteArray) (q : Request) (offers : Offers) (table : Bindings)
+def check (build : ServiceBuild.Project) (q : Request) (offers : Offers) (table : Bindings)
     (ms : List Control.Description) (published installed : ExitLinks.Links)
     (live : Nat → Bool) : Bool :=
   match translation build q ms with
   | none => false
   | some e => decide (Installed q offers table ms published installed live e)
 
-def Covered (build : ByteArray) (q : Request) (offers : Offers) (table : Bindings)
+def Covered (build : ServiceBuild.Project) (q : Request) (offers : Offers) (table : Bindings)
     (ms : List Control.Description) (published installed : ExitLinks.Links)
     (live : Nat → Bool) : Prop :=
   ∃ e, Published build q ms e ∧ Installed q offers table ms published installed live e ∧
@@ -145,11 +159,30 @@ theorem coverage (ok : check build q offers table ms published installed live = 
     have bound := of_decide_eq_true ok
     have ⟨_,_,_,sitesOk,links,_,_⟩ := bound
     refine ⟨e,issued,bound,(ExitLinks.exact_links links).1,?_⟩
-    have ⟨_,_,_,_,_,_,_,agree⟩ := issued
+    have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
     have ⟨_,_,_,_,_,_,_,_,_,_,known⟩ := agree
     intro k hk
     obtain ⟨v, hit⟩ := Option.isSome_iff_exists.mp (known k hk)
     exact ⟨v,(sitesOk k hk).trans hit,hit⟩
+
+-- Even replacing every dispatch report and service binding cannot attach
+-- the image to a different project key. The Build and the decoded entry
+-- are checked before any of those reports can contribute evidence.
+theorem mismatch {plan : ServiceBuild.Plan} {r : Reading}
+    (read : ServiceBuild.extract build.source = some plan)
+    (wire : ServiceWire.decode? (profile plan) q.bytes = some r)
+    (wrong : r.entryOwner ≠ build.owner plan) :
+    check build q offers table ms published installed live = false := by
+  cases h : check build q offers table ms published installed live with
+  | false => rfl
+  | true =>
+    obtain ⟨e,issued,_,_,_⟩ := coverage h
+    obtain ⟨src,_,_,_,_,decoded,_,bound,_⟩ := issued
+    have same := Option.some.inj (read.symm.trans src)
+    subst plan
+    have bytes := Option.some.inj (wire.symm.trans decoded)
+    subst r
+    exact (wrong (ServiceBuild.owner_exact bound).2.2).elim
 
 -- The selected service plan fixes every installed action, including
 -- dormant sites. Changing both provider reports cannot change this fact.
@@ -171,7 +204,7 @@ theorem candidates (ok : check build q offers table ms published installed live 
       e.wire.candidates = offers.map (fun (k,t) => (ms.length+k,t)) ∧
       e.wire.flags = ms.map Control.Description.declaration := by
   obtain ⟨e,issued,bound,_,_⟩ := coverage ok
-  have ⟨_,_,_,_,_,_,_,agree⟩ := issued
+  have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
   have ⟨_,_,_,_,_,_,_,_,flags,physical,_⟩ := agree
   exact ⟨e,issued,by rw [bound.1]; exact physical,flags⟩
 
@@ -236,7 +269,7 @@ theorem all_runs (env : Environment) (control : Control.check c ms vm = true)
   exact ⟨cap,bytes,entry,by rw [← bytes, ← entry]; exact coverage ok,safe⟩
 
 private theorem output_kind {plan : ServiceBuild.Plan} (issued : Published build q ms e)
-    (read : ServiceBuild.extract build = some plan)
+    (read : ServiceBuild.extract build.source = some plan)
     (pair : plan.services.Perm ServiceBuild.output) : e.kind = .output := by
   have same : e.plan = plan := Option.some.inj (issued.1.symm.trans read)
   have size : plan.services.length = 2 := pair.length_eq
@@ -250,7 +283,7 @@ private theorem forbidden : ∀ id ∈ inputRoles,
 -- site can be fetched, even if the package offers the provider and the
 -- host grants the same service to a different installation.
 theorem no_input {plan : ServiceBuild.Plan} {env : Environment} {s : Config}
-    (read : ServiceBuild.extract build = some plan)
+    (read : ServiceBuild.extract build.source = some plan)
     (pair : plan.services.Perm ServiceBuild.output)
     (control : Control.check c ms vm = true)
     (ok : check build q offers table ms published installed live = true)
@@ -289,6 +322,8 @@ theorem no_input {plan : ServiceBuild.Plan} {env : Environment} {s : Config}
 #print axioms no_input
 #print axioms publishes
 #print axioms coverage
+#print axioms same_owner
+#print axioms mismatch
 #print axioms candidates
 #print axioms unique
 #print axioms site

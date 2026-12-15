@@ -206,10 +206,12 @@ TARGETS = {
         "exact", "malformed", "contiguous", "lookup_iff", "unique", "entry_member",
     )},
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
+    "PsiSourceDigest": {f"Compiler.SourceDigest.{name}": ("propext", "Quot.sound")
+                        for name in ("digest", "digest_size")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
-                        for name in ("extract_exact", "services_exact")},
+                        for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "candidates", "unique", "site", "all_runs", "no_input",
+        "publishes", "coverage", "same_owner", "mismatch", "candidates", "unique", "site", "all_runs", "no_input",
     )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -277,7 +279,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiCallSource", "PsiSourceDigest", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
 
@@ -1317,6 +1320,32 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     image = issued.read_bytes()
     wrong = work / "replacement.psi"
     forged = [wrong if arg in (issued, retained) else arg for arg in checked]
+
+    def wrong_owner(project, publication):
+        preflight = [*entry, "--service-translation", project, root, publication, control]
+        reason = verify.run(preflight, cwd=SOURCE, env=env, expected=(1,))
+        if "wrong project owner" not in reason:
+            raise RuntimeError(f"Unexpected project identity refusal: {reason}")
+
+    # These real Builds select the same entry and services. Leave all
+    # executable and provider evidence unchanged and switch just the Build.
+    construction = omega / "source/application/construction/build.omg"
+    wrong_owner(construction, issued)
+    refuse([construction if a == build else a for a in checked])
+    # Replace all binary and textual copies of the entry package together.
+    # Agreement between the image's own copies cannot supply the source key.
+    matches = set(re.findall(rb"package:([0-9a-f]{64})::declaration\(path\(main\.omg::entry_start\)", image))
+    if len(matches) != 1:
+        raise RuntimeError("Expected one semantic entry package")
+    key = matches.pop()
+    raw = bytes.fromhex(key.decode())
+    changed = bytes([raw[0] ^ 1]) + raw[1:]
+    if raw not in image:
+        raise RuntimeError("Missing binary entry owner")
+    wrong.write_bytes(image.replace(key, changed.hex().encode()).replace(raw, changed))
+    wrong_owner(build, wrong)
+    refuse(forged)
+    print("Refused Construction against CLI MVP and a coordinated entry package change.", flush=True)
     mutations = 0
     for needle, copies in (
         (b"LinuxX86Console::write_line", 7),
@@ -1568,14 +1597,30 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
     renamed = stage / "renamed.psi"
     pos = int(name[1])
     renamed.write_bytes(image[:pos] + b"X" + image[pos+1:])
-    changed_build = stage / "changed-build.omg"
-    changed_build.write_text(build.read_text().replace("entry_start", "main"))
-    for changed in ([renamed if a in images else a for a in service],
-                    [changed_build if a == build else a for a in service]):
-        refusal = verify.run(changed, cwd=SOURCE, env=env, expected=(1,))
+    def refuse_service(cmd):
+        refusal = verify.run(cmd, cwd=SOURCE, env=env, expected=(1,))
         if "Unsupported or mismatched dispatch" not in refusal:
-            raise RuntimeError(f"Unexpected entry refusal: {refusal}")
-    print(f"Rechecked both service installations and refused two entry substitutions. {name_report}", flush=True)
+            raise RuntimeError(f"Unexpected service refusal: {refusal}")
+
+    refuse_service([renamed if a in images else a for a in service])
+    # Vary the directory, product and entry independently. Only edit the
+    # temporary exit-program fixture and restore it before the next check.
+    original = build.read_bytes()
+    relocated = stage / "relocated" / "build.omg"
+    relocated.parent.mkdir()
+    relocated.write_bytes(original)
+    refuse_service([relocated if a == build else a for a in service])
+    try:
+        for before, after in ((b"entry_start", b"main"), (b"exit_identity", b"exit_distinct")):
+            if original.count(before) != 1:
+                raise RuntimeError("Review the temporary service Build")
+            build.write_bytes(original.replace(before, after))
+            refuse_service(service)
+    finally:
+        build.write_bytes(original)
+    if verify.run(service, cwd=SOURCE, env=env).strip() != result:
+        raise RuntimeError("Restored service Build changed the pair")
+    print(f"Refused two entry substitutions, a moved Build and a changed product. {name_report}", flush=True)
     forged = [wrong if arg in images else arg for arg in replay]
     reason = verify.run(forged, cwd=SOURCE, env=env, expected=(1,))
     if "Unsupported or mismatched dispatch" not in reason:
@@ -2152,6 +2197,14 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         ))
         expected.update(omega / path for path in (
             "source-rust/application/src/commands/inspect.rs",
+            "source-rust/foundation/wire/src/crypto/blake3.rs",
+            "source-rust/foundation/wire/src/digest_encoder.rs",
+            "source-rust/subsystems/package-manager/dependencies/declarations/identity.rs",
+            "source-rust/subsystems/package-manager/dependencies/prepare_project/prepare_project.rs",
+            "source-rust/subsystems/package-manager/dependencies/source/acquisition.rs",
+            "source-rust/subsystems/package-manager/source-acquisition/identity/git.rs",
+            "source-rust/subsystems/package-manager/source-acquisition/identity/local.rs",
+            "source-rust/subsystems/package-manager/source-acquisition/identity/mod.rs",
             "source-rust/foundation/record-storage/reader.rs",
             "source-rust/foundation/record-storage/writer.rs",
             "source-rust/foundation/record-storage/values.rs",
@@ -2260,6 +2313,8 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if split or mandatory:
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if mandatory:
+        digest = [lean, "-DwarningAsError=true", "--run", "PsiSourceDigestCheck.lean"]
+        print(verify.run(digest, cwd=SOURCE, env=env).strip(), flush=True)
         self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
         publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
         print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)

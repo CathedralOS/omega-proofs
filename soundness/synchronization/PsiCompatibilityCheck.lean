@@ -238,7 +238,7 @@ private structure Expected where
   installed : ByteArray
   control : Option (List Control.Description × List Vm.Lowered)
   source : Option LocalPackage
-  serviceBuild : Option ByteArray
+  serviceBuild : Option ServiceBuild.Project
 
 -- This intermediate comparison checks the typed model only. It cannot
 -- authorize a control replay. Retain the inputs to the byte decision.
@@ -360,10 +360,15 @@ private def replayFile (legacy : Bool) (report path : String) (expected : Option
     throw (IO.userError "Unsupported or mismatched dispatch")
   return result
 
-private def buildAt (path : System.FilePath) : IO (Option ByteArray) := do
+-- Use the same canonical external-local directory as the package manager.
+-- The image cannot nominate its own project path or supply a package key.
+private def buildAt (path : System.FilePath) : IO (Option ServiceBuild.Project) := do
   if !(← path.pathExists) then return none
   if (← path.symlinkMetadata).type != .file then return none
-  return some (← IO.FS.readBinFile path)
+  let resolved ← IO.FS.realPath path
+  let some parent := resolved.parent | return none
+  if resolved.fileName != some "build.omg" then return none
+  return some ⟨parent.toString, ← IO.FS.readBinFile resolved⟩
 
 private def selection (p : ServiceBuild.Plan) : String :=
   if p.entry != "entry_start" then "entry"
@@ -373,13 +378,14 @@ private def selection (p : ServiceBuild.Plan) : String :=
     | .console => "console"
 
 -- Called only after rejection. No diagnostic can create evidence.
-private def serviceRefusal (build bytes : ByteArray) : String := Id.run do
-  let some plan := ServiceBuild.extract build | return "unsupported Build"
+private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : String := Id.run do
+  let some plan := ServiceBuild.extract build.source | return "unsupported Build"
   if (EntryNames.decode? bytes).isNone then return "invalid entry directory"
   let p := ServiceAdmission.profile plan
   match (ServiceWire.observe p).run ⟨bytes,0,bytes.size,0⟩ with
   | .error why => return why
   | .ok (r,_) =>
+    if !decide (build.Bound plan r.entryOwner) then return "wrong project owner"
     if decide (ServiceWire.Fits p r) then return "entry, provider or control disagreement"
     return "unexpected services or boundary declarations"
 
@@ -392,7 +398,7 @@ def main (args : List String) : IO Unit := do
       match ← buildAt (System.FilePath.mk root / "build.omg") with
       | none => IO.println "missing-build"
       | some src =>
-        match ServiceBuild.extract src with
+        match ServiceBuild.extract src.source with
         | none => IO.println "build"
         | some p => IO.println (selection p)
     return

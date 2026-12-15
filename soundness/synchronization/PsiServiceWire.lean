@@ -321,6 +321,7 @@ def expected (p : Profile) : List Row :=
 
 structure Reading where
   entry : Nat
+  entryOwner : ByteArray
   references : List Nat
   flags : List Bool
   candidates : List (Nat × Nat)
@@ -328,7 +329,7 @@ structure Reading where
   declarations : List Row
   countPos : Nat
   requirementPos : Nat
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 -- Include non-root services, owner namespaces and inherited capabilities.
 -- The bundled exit-only profile and the reviewed console package publish
@@ -355,6 +356,11 @@ def observe (p : Profile) : Read Reading := do
   for i in [0:p.publicExit+1] do
     let some row := scope.rows[i]? | throw "missing service machine"
     checkMachine spans p (i+1) row
+  -- checkMachine above checks the same first row against every repeated
+  -- entry identity. Retain its raw owner for the Build comparison.
+  let some (_,header) := scope.rows[0]? | throw "missing entry row"
+  let some owner := header.package | throw "missing entry owner"
+  need (owner.size == 32 && owner.data.any (· != 0)) "invalid entry owner"
   let flags := (scope.rows.toList.take n).map fun (decl,_) => decl.mayBlock
   let (rows, roots) ← structuralWithServices (p != .exit) (if p == .output then spans else #[])
   let graph ← rows.mapM fun (id,i,parents) => do pure (id, ← nameAt spans i, parents)
@@ -371,7 +377,7 @@ def observe (p : Profile) : Read Reading := do
     let (row,offset) ← signature spans k declaration.1
     declarations := row :: declarations
     if k == 9 then pos := offset
-  return ⟨entry, scope.plan.boundaries, flags, scope.plan.candidates, services, declarations.reverse, countPos, pos⟩
+  return ⟨entry, owner, scope.plan.boundaries, flags, scope.plan.candidates, services, declarations.reverse, countPos, pos⟩
 
 def Fits (p : Profile) (r : Reading) : Prop :=
   r.references = List.range' 1 p.roles.length ∧
