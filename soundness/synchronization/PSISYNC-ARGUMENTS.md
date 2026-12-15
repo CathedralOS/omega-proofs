@@ -12,6 +12,10 @@ one installation, with one cursor table. A caller can wait for the table
 or hold it. Each call can have only one of those roles at a time. There is
 no lock request, allocation, guest access, or callback from a holder.
 
+* Every acquisition uses a supplied table size, fullness and growth
+  capacity. `Table.plan` checks the actual growth decision for that
+  snapshot. Progress must hold for every such snapshot, even if another
+  caller changed the table between attempts.
 * `invariant` proves unique ownership and a bound on protected metadata
   work at every reachable state. A read reserves its byte range and a
   close removes a descriptor in constant work. Opening preserves the
@@ -30,6 +34,9 @@ no lock request, allocation, guest access, or callback from a holder.
   the remaining retry budget. If another opener wins the race, a new
   allocation requires a strictly larger full table. `read_bounds`
   checks the copied length against the immutable payload and destination.
+  For each open descriptor, `read_prefix` proves that any sequence of
+  successful reservations consumes exactly the requested prefix up to
+  the end of the payload. Copies can finish in a different order.
 
 [PsiArgumentSerial](PsiArgumentSerial.lean) adds the private-table
 condition used by a serial invocation. `serial` proves existence of a

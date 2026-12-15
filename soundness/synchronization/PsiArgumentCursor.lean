@@ -31,6 +31,33 @@ inductive Plan : Request → Nat → After → Prop where
   | grow (full : spare ≤ slots) (room : slots < limit)
       (larger : slots < capacity) : Plan (.open spare) slots (.allocate capacity)
 
+-- A visit sees the size chosen by the actual table, which may have
+-- changed since the previous visit. Full means no free slot and no
+-- unused capacity. The spare allocation may round up by any amount.
+structure Table where
+  slots : Nat
+  bound : slots ≤ limit
+  full : Bool
+  capacity : Nat
+  larger : slots < capacity
+
+def Table.after (table : Table) : Request → After
+  | .open spare =>
+    if table.full ∧ spare ≤ table.slots ∧ table.slots < limit then
+      .allocate table.capacity
+    else .returned
+  | _ => .returned
+
+theorem Table.plan (table : Table) (op : Request) :
+    Plan op table.slots (table.after op) := by
+  cases op with
+  | «open» spare =>
+    simp only [after]
+    split
+    · next h => exact .grow h.2.1 h.2.2 table.larger
+    · exact .finish
+  | _ => exact .finish
+
 inductive Phase where
   | idle
   | waiting (request : Request)
@@ -54,38 +81,38 @@ def resume : After → Phase
 -- but a healthy contended lock cannot manufacture a failed operation.
 -- An allocating caller has released the lock. Its completion depends on
 -- the host allocator, outside this internal wait relation.
-inductive Step (poison : Bool) (s : State) (i : Nat) : State → Prop where
+inductive Step (poison : Bool) (table : Table) (s : State) (i : Nat) : State → Prop where
   | request (ready : s i = .idle) (op : Request) :
-      Step poison s i (put s i (.waiting op))
-  | acquire (healthy : poison = false) (pending : s i = .waiting op) (available : Free s)
-      (bound : slots ≤ limit) (action : Plan op slots next) :
-      Step poison s i (put s i (.inside (work op slots) next))
+      Step poison table s i (put s i (.waiting op))
+  | acquire (healthy : poison = false) (pending : s i = .waiting op) (available : Free s) :
+      Step poison table s i (put s i (.inside (work op table.slots) (table.after op)))
   | poisoned (fault : poison = true) (pending : s i = .waiting op) (available : Free s) :
-      Step poison s i (put s i .idle)
+      Step poison table s i (put s i .idle)
   | metadata (holding : s i = .inside (n + 1) next) :
-      Step poison s i (put s i (.inside n next))
+      Step poison table s i (put s i (.inside n next))
   | unlock (holding : s i = .inside 0 next) :
-      Step poison s i (put s i (resume next))
+      Step poison table s i (put s i (resume next))
   | allocated (ready : s i = .allocating size) :
-      Step poison s i (put s i (.waiting (.open size)))
+      Step poison table s i (put s i (.waiting (.open size)))
 
 inductive Reachable : State → Prop where
   | init : Reachable (fun _ => .idle)
-  | step : Reachable s → Step poison s i t → Reachable t
+  | step : Reachable s → Step poison table s i t → Reachable t
 
 def Invariant (s : State) : Prop :=
   (∀ i j, Holds s i → Holds s j → i = j) ∧
   ∀ i n r, s i = .inside n r → n ≤ 2 * limit + 1
 
-private theorem other {s t i} (step : Step poison s i t) {j} (different : j ≠ i) :
+private theorem other {s t i} (step : Step poison table s i t) {j} (different : j ≠ i) :
     t j = s j := by
   cases step <;> simp [put, different]
 
-private theorem updated {s t i} (inv : Invariant s) (step : Step poison s i t)
+private theorem updated {s t i} (inv : Invariant s) (step : Step poison table s i t)
     {n r} (held : t i = .inside n r) :
     n ≤ 2 * limit + 1 ∧ ∀ j, Holds s j → j = i := by
   cases step with
-  | acquire _ pending free bound action =>
+  | acquire _ pending free =>
+    have bound := table.bound
     simp [put] at held
     refine ⟨?_, fun j has => False.elim (free j has)⟩
     rw [← held.1]
@@ -101,7 +128,7 @@ private theorem updated {s t i} (inv : Invariant s) (step : Step poison s i t)
 theorem invariant {s} (reached : Reachable s) : Invariant s := by
   induction reached with
   | init => simp [Invariant, Holds]
-  | @step s poison i t _ step ih =>
+  | @step s poison table i t _ step ih =>
     constructor
     · rintro j k ⟨n,r,hj⟩ ⟨m,q,hk⟩
       by_cases left : j = i
@@ -124,22 +151,22 @@ theorem invariant {s} (reached : Reachable s) : Invariant s := by
       exact ih.2 j n r held
 
 theorem contention {s i req j} (pending : s i = Phase.waiting req)
-    (owner : Holds s j) : ¬ ∃ t, Step poison s i t := by
+    (owner : Holds s j) : ¬ ∃ t, Step poison table s i t := by
   rintro ⟨t,step⟩
   cases step <;> simp_all [Free] <;> grind
 
 -- Regardless of how long a caller was queued, healthy acquisition can
 -- only enter its own critical section. Other callers leave it pending.
 theorem no_busy_error {s t i j req} (pending : s i = Phase.waiting req)
-    (step : Step false s j t) :
+    (step : Step false table s j t) :
     (i ≠ j ∧ t i = .waiting req) ∨
-    (i = j ∧ ∃ slots next, Plan req slots next ∧ t i = .inside (work req slots) next) := by
+    (i = j ∧ t i = .inside (work req table.slots) (table.after req)) := by
   by_cases same : i = j
   · subst j
     right
     refine ⟨rfl,?_⟩
     cases step with
-    | acquire _ wait _ _ plan => rw [pending] at wait; cases wait; exact ⟨_,_,plan,by simp [put]⟩
+    | acquire _ wait _ => rw [pending] at wait; cases wait; simp [put]
     | _ => simp_all
   · exact .inl ⟨same, (other step same).trans pending⟩
 
@@ -155,9 +182,9 @@ def rank : Phase → Nat
   | _ => 0
 
 theorem owner_step {s i} (owner : Holds s i) :
-    (∃ t, Step poison s i t) ∧
-    (∀ t, Step poison s i t → rank (t i) < rank (s i)) ∧
-    (∀ j t, j ≠ i → Step poison s j t → t i = s i) := by
+    (∃ t, Step poison table s i t) ∧
+    (∀ t, Step poison table s i t → rank (t i) < rank (s i)) ∧
+    (∀ j t, j ≠ i → Step poison table s j t → t i = s i) := by
   obtain ⟨n,r,held⟩ := owner
   refine ⟨?_,?_,fun _ _ diff step => other step (Ne.symm diff)⟩
   · cases n with
@@ -171,19 +198,19 @@ theorem owner_step {s i} (owner : Holds s i) :
 
 -- A nonempty group of blocked actors closed under internal suppliers.
 -- Activity by another, unrelated actor cannot excuse a partial deadlock.
-def ClosedWait (poison : Bool) (s : State) : Prop :=
+def ClosedWait (poison : Bool) (table : Table) (s : State) : Prop :=
   ∃ members : Nat → Prop, (∃ i, members i) ∧
-    ∀ i, members i → s i ≠ .idle ∧ (¬ ∃ t, Step poison s i t) ∧ ∀ j, Holds s j → members j
+    ∀ i, members i → s i ≠ .idle ∧ (¬ ∃ t, Step poison table s i t) ∧ ∀ j, Holds s j → members j
 
-theorem no_closed_wait (poison : Bool) (s : State) : ¬ ClosedWait poison s := by
+theorem no_closed_wait (poison : Bool) (table : Table) (s : State) : ¬ ClosedWait poison table s := by
   rintro ⟨members,⟨i,inside⟩,blocked⟩
   obtain ⟨busy,stuck,closed⟩ := blocked i inside
-  have free : Free s := fun j owner => (blocked j (closed j owner)).2.1 (owner_step (poison := poison) owner).1
+  have free : Free s := fun j owner => (blocked j (closed j owner)).2.1 (owner_step (poison := poison) (table := table) owner).1
   cases h : s i with
   | idle => exact busy h
   | waiting op =>
     cases poison with
-    | false => exact stuck ⟨_,.acquire rfl h free (Nat.zero_le _) .finish⟩
+    | false => exact stuck ⟨_,.acquire rfl h free⟩
     | true => exact stuck ⟨_,.poisoned rfl h free⟩
   | inside _ _ => exact free i ⟨_,_,h⟩
   | allocating _ => exact stuck ⟨_,.allocated h⟩
@@ -199,6 +226,24 @@ theorem read_bounds {offset length : Nat} (valid : offset ≤ length) (requested
   unfold takeCount
   omega
 
+-- Linearization order is the order in which the guard is held, not
+-- the order in which copies finish. Between open and close, each
+-- successful read reserves [old, advance length old count).
+def advance (length offset requested : Nat) : Nat :=
+  offset + takeCount offset length requested
+
+-- Any finite prefix of any such order consumes exactly this prefix
+-- of the payload, even for zero lengths, truncation and repeated EOF.
+theorem read_prefix {offset length : Nat} (valid : offset ≤ length) (sizes : List Nat) :
+    sizes.foldl (advance length) offset = min length (offset + sizes.sum) := by
+  induction sizes generalizing offset with
+  | nil => simp [Nat.min_eq_right valid]
+  | cons size rest ih =>
+    rw [List.foldl_cons, ih (offset := advance length offset size) (read_bounds valid size).2.1, List.sum_cons]
+    unfold advance takeCount
+    omega
+
+#print axioms Table.plan
 #print axioms invariant
 #print axioms contention
 #print axioms no_busy_error
@@ -206,5 +251,6 @@ theorem read_bounds {offset length : Nat} (valid : offset ≤ length) (requested
 #print axioms owner_step
 #print axioms no_closed_wait
 #print axioms read_bounds
+#print axioms read_prefix
 
 end Omega.Synchronization.Compiler.ArgumentCursor

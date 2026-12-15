@@ -251,8 +251,9 @@ TARGETS = {
         "Compiler.ArgumentCursor.invariant": ("propext", "Quot.sound"),
         "Compiler.ArgumentCursor.growth": psi.CLASSICAL,
         "Compiler.ArgumentCursor.read_bounds": psi.CLASSICAL,
+        "Compiler.ArgumentCursor.read_prefix": psi.CLASSICAL,
         **{f"Compiler.ArgumentCursor.{name}": ("propext",)
-           for name in ("contention", "no_busy_error", "owner_step", "no_closed_wait")},
+           for name in ("Table.plan", "contention", "no_busy_error", "owner_step", "no_closed_wait")},
     },
     "PsiArgumentSerial": {f"Compiler.ArgumentCursor.{name}": psi.CLASSICAL
                           for name in ("decreases", "serial", "dispatch")},

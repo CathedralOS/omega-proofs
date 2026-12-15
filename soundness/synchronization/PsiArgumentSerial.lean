@@ -17,11 +17,14 @@ def remaining : Phase → Nat
   | .inside n .returned => n + 1
   | .inside n (.allocate capacity) => budget capacity + n + 2
 
-theorem decreases {s i t poison} (busy : s i ≠ .idle) (act : Step poison s i t) :
+theorem decreases {s i t poison table} (busy : s i ≠ .idle) (act : Step poison table s i t) :
     remaining (t i) < remaining (s i) := by
   cases act with
   | request ready _ => contradiction
-  | @acquire op _ _ healthy pending available bound plan =>
+  | @acquire op healthy pending available =>
+    have bound := table.bound
+    have plan := table.plan op
+    generalize table.after op = next at *
     simp only [put, ite_true, pending]
     cases plan with
     | finish =>
@@ -42,17 +45,17 @@ theorem decreases {s i t poison} (busy : s i ≠ .idle) (act : Step poison s i t
 inductive Completes (i : Nat) : State → Prop where
   | done (idle : s i = Phase.idle) : Completes i s
   | progress (active : s i ≠ Phase.idle)
-      (enabled : ∀ poison, ∃ t, Step poison s i t)
-      (next : ∀ poison t, Step poison s i t → Completes i t) : Completes i s
+      (enabled : ∀ poison table, ∃ t, Step poison table s i t)
+      (next : ∀ poison table t, Step poison table s i t → Completes i t) : Completes i s
 
 theorem serial {s i} (alone : Private s i) : Completes i s := by
   by_cases idle : s i = .idle
   · exact .done idle
   refine .progress idle ?_ ?_
-  · intro poison
+  · intro poison table
     apply Classical.byContradiction
     intro stuck
-    apply no_closed_wait poison s
+    apply no_closed_wait poison table s
     refine ⟨(· = i), ⟨i,rfl⟩, ?_⟩
     rintro _ rfl
     refine ⟨idle,stuck,?_⟩
@@ -61,7 +64,7 @@ theorem serial {s i} (alone : Private s i) : Completes i s := by
     intro different
     rw [alone j different] at holding
     contradiction
-  · intro poison t act
+  · intro poison table t act
     apply serial
     intro j diff
     cases act <;> simp [put, diff, alone j diff]
