@@ -177,6 +177,12 @@ TARGETS = {
             "changed_slot_refused", "paired_runs",
         )},
     },
+    "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
+    "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
+                         for name in ("invariant", "reach_iff")},
+    "PsiCallPackage": {f"Compiler.CallPackage.{name}": psi.CLASSICAL
+                       for name in ("build_exact", "resolves", "complete")},
+    "PsiCallAdmission": {"Compiler.CallAdmission.all_runs": psi.CLASSICAL},
     "PsiRebind": {
         "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
         "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
@@ -216,6 +222,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
+    "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
 
 
@@ -571,12 +578,14 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
-def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False, control=False):
+def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False, control=False, calls=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
     import tempfile
 
+    if calls and not (split and control):
+        raise ValueError("Call-source checking requires paired control replay")
     if not published.is_file() or not published.stat().st_size:
         raise ValueError(f"Missing independent publication for {source}. Refresh the census.")
 
@@ -637,8 +646,12 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             elif manifest.read_bytes() != (root / "direct.vm").read_bytes():
                 raise RuntimeError(f"Changed indexed translation on reload: {source}")
             options = ["--control", issued, manifest]
+            if calls:
+                options = ["--call-source", (omega / source).parent, *options]
         result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
                              published, retained, *extra], cwd=SOURCE, env=env)
+        if calls and not result.strip().endswith(" source=checked control=checked"):
+            raise RuntimeError(f"Missing source-to-control agreement: {source}")
         if control and not result.strip().endswith(" control=checked"):
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
@@ -1246,33 +1259,79 @@ def wasm_image_controls(lean, env, out, omega):
     print(report, flush=True)
 
 
-def check_workload(lean, check_theorems, args):
-    """Require independent publication and the same installation on both paths."""
-    if len(args) != 3:
-        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY MAIN")
-    omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
-    main = (omega / args[2]).resolve(strict=True)
+def call_profiles(entry, env, out, mains):
+    """A candidate has a checked source graph. Publication and both launches still have to agree."""
+    manifest = out / "call-roots"
+    manifest.write_text("".join(f"{p.parent}\n" for p in mains))
+    results = verify.run([*entry, "--call-roots", manifest], cwd=SOURCE, env=env).splitlines()
+    known = {"missing-build", "build", "source-kind", "product", "resolution", "candidate"}
+    if len(results) != len(mains) or not set(results) <= known:
+        raise RuntimeError("Incomplete call-source inventory")
+    return results
+
+
+def source_snapshot(root):
+    """Separate the host's exact input check from the theorem about tokenization."""
+    files = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Unsupported link in call package: {path}")
+        if path.suffix == ".omg" and path.is_file():
+            files[path.relative_to(root)] = path.read_bytes()
+    return files
+
+
+def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
-    if main.name != "main.omg":
-        raise ValueError("Expected the workload's main.omg")
+    candidate = profile == "candidate"
+    before = source_snapshot(main.parent) if candidate else None
+    status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
+    if status != "report":
+        raise RuntimeError(f"{source}: {status} {report}")
+    published = (out / "images" / source).with_suffix(".psi")
+    summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
+    print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
+    direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
+                                     3600, split=True, control=True, calls=candidate)
+    print(f"{source} direct={direct} saved={saved}", flush=True)
+    if (direct, saved) != ("checked", "checked"):
+        raise RuntimeError(f"Missing paired installation for {source}")
+    if candidate and source_snapshot(main.parent) != before:
+        raise RuntimeError(f"Call package changed during qualification: {source}")
+    control = (out / "published.control").read_text()
+    result = "checked" if candidate else f"outside-{profile}"
+    print(f"call-source={result} control=checked machines={control.count(';') + 1} "
+          f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
+          flush=True)
+
+
+def check_workload(lean, check_theorems, args):
+    """Check one workload or survey both corpora and require every candidate to pair."""
+    if len(args) not in (2, 3):
+        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN]")
+    omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
     check_boundary()
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         host_projection(lean, env, out, omega, mandatory=True)
-        status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
-        if status != "report":
-            raise RuntimeError(f"{source}: {status} {report}")
-        published = (out / "images" / source).with_suffix(".psi")
-        summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
-        print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
-        direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
-                                         3600, split=True, control=True)
-        print(f"{source} direct={direct} saved={saved}", flush=True)
-        if (direct, saved) != ("checked", "checked"):
-            raise RuntimeError(f"Missing paired installation for {source}")
-        control = (out / "published.control").read_text()
-        print(f"control=checked machines={control.count(';') + 1} blocks={control.count('/')} "
-              f"sites={control.count(',')} direct_calls={control.count(',c:')}")
+        if len(args) == 3:
+            main = (omega / args[2]).resolve(strict=True)
+            if main.name != "main.omg" or not main.is_relative_to(omega):
+                raise ValueError("Expected the workload's main.omg under Omega")
+            [profile] = call_profiles(entry, env, out, [main])
+            return paired_workload(omega, binary, entry, env, out, main, profile)
+        for corpus in ("samples/programs", "source/application"):
+            root = omega / corpus
+            mains = sorted(p for p in root.rglob("main.omg")
+                           if corpus != "source/application" or "tests" not in p.relative_to(root).parts)
+            if not mains:
+                raise RuntimeError(f"Missing {corpus} corpus")
+            profiles = call_profiles(entry, env, out, mains)
+            print(f"{corpus} source classifications {dict(sorted(Counter(profiles).items()))}", flush=True)
+            for main, profile in zip(mains, profiles):
+                if profile == "candidate":
+                    paired_workload(omega, binary, entry, env, out, main, profile)
+            print(f"{corpus} paired call-source {profiles.count('candidate')}/{len(mains)}", flush=True)
 
 
 def check_mandatory(lean, check_theorems, args):
