@@ -136,3 +136,12 @@ tape with SHA-256
 The independent replay checked 137,402 rows in both captures. These
 observations establish that the checked profile has real executions.
 The theorem is independent of this input and its output.
+
+The same six files and Build were also compiled in another directory.
+The new publication had the same instruction projection and SHA-256
+`74366e0110116d18621e857325a561d5f5273080b9d8b22ae9aae6ba59cdba04`.
+It failed service preflight against the original directory with
+`wrong project owner`. Its own Build, instructions, provider inventory
+and direct and saved installations passed. The two checks used different
+external project keys. A reviewer should expect a fresh local build to
+have its own key and publication hash.

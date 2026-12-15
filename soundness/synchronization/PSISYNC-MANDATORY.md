@@ -969,7 +969,7 @@ python3 verify_soundness.py --synchronization
 python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN"
 ```
 
-The second command checks the 207 source pins and runs
+The second command checks the 210 source pins and runs
 [PsiRustCursorCheck](PsiRustCursorCheck.lean) on the pinned selector.
 With current Lean imports, the focused check from the synchronization
 directory is
@@ -1223,9 +1223,12 @@ A fresh Linux x86-64 Construction publication matched the prior
 With the [reviewed console package](examples/construction-host/README.md)
 and receiving lock, the checker verified the service Build, 13 boundaries,
 665 machines, 25,316 blocks, 137,363 instruction positions and 14,097
-direct calls. The launch budget was one unit. The receipt included
-`call-source=outside-build`. This measures installation agreement and
-does not certify the application's source or completion.
+direct calls. The initial launch budget was one unit. The receipt included
+`call-source=outside-build`, which remains correct for the local grammar.
+The [Construction check](PSISYNC-CONSTRUCTION.md) subsequently qualified
+the same image with the separate source marker and service checks and
+two full launches on a valid input. Successful completion on that input
+is a test result. The safety theorem requires no completion premise.
 
 Standalone and Wrapping Collatz Max passed paired local source checking
 (2 of 392 program roots and 0 of 2 application roots). The first program
