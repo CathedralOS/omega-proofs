@@ -250,9 +250,11 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       pure installed
     | some _ => do
       let checked ← Mandatory.certify request source offers published table (some installed) live
-      if let some (code, vm) := target.control then
-        guard (Control.check checked code vm)
-      pure checked.val
+      match target.control with
+      | none => pure checked.val
+      | some (code, vm) => do
+        let ticket ← Control.issue checked code vm
+        pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
   return (rows.length, selected)
 

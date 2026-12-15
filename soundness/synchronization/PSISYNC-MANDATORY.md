@@ -10,7 +10,7 @@ producer trust or a selected test cannot authorize another launch.
 | Execution family | Admission boundary | Remaining obligation |
 | --- | --- | --- |
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
-| Rust interpreter | Check the whole module on publication and raw entry. Hosted launches also check the exact installation before the first quantum. | Rust correspondence, external adapter contracts and source extraction |
+| Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM checks each indexed translation before use. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
 | Self-host Psi | Both source and saved execution check the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
@@ -116,6 +116,67 @@ through calls, transfers, returns, rows, pauses, resumes and polling.
 Induction over runs gives the hosted execution relation and preserves
 the identity and provider conclusions above for a fixed installation.
 
+### Ordinary Psi control and indexed execution
+
+Two calls can have the same neutral synchronization tag and different
+destinations. The hosted checker also needs the actual instruction at the
+current machine, block and position. [PsiCursor](PsiCursor.lean) checks
+every block, including dormant ones. Each operation has a continuation,
+each block has a terminator and every successor is present. Calls push
+the next PC. A normal return pops that PC or stops at the root. Both
+conditional arms and every structural case are possible. The proof
+permits recursion, loops, sponsor pauses and external waits without a
+step bound. It treats invalid data and crashes as explicit failures.
+
+[PsiVm](PsiVm.lean) resolves each indexed callee and both coordinates of
+every fast edge against the immutable source roster. A generic site reads
+the original instruction at that position. The checker requires equal
+lengths and compares every site in order. `run_iff` covers lazy selection
+of any accepted translation at each step. `manifest_iff` proves that a
+single checked translation of all machines has exactly the same
+reachable states as the cursor. A missing machine cannot make the
+theorem hold by eliminating its runs. `manifest_available` establishes
+a usable instruction for every ready PC.
+
+[PsiControl](PsiControl.lean) rebuilds the ordered calls, raw slots,
+synchronization rows and trailing may-block declaration of each body.
+It requires exact agreement with the source of the mandatory
+certificate. A provider call or transfer uses the target found for that
+particular slot. `provider_exact` proves the lookup. A scheduler cannot
+select another member of the same body. The checker refuses instructions
+it cannot represent, including indirect calls, suspension crossings,
+assembly exits and cleanup that invokes a machine. A crash route bucket
+holds predicates only. `call_outcome` covers a sponsored call entering
+its target or stopping with an error that stays stopped on resume.
+
+The image-backed checker uses `issue` to bind the mandatory certificate
+to the ordered inventory and the static translation. For each issued
+certificate and every contracted environment, `all_runs` gives the
+mandatory launch decision, an initial state and equivalent reachable
+states in both models. For every reachable state
+`replay_safe` preserves the bytes, entry, linked inventory and absence
+of internal deadlock, reentry and invalid instruction fetch.
+`Cursor.progress` allows explicit errors, external waiting and budget
+pauses. It makes no termination or fairness claim.
+
+The production VM validates a machine before caching it. A mismatch
+is a cached error. Validation reads callee IDs without recursively
+initializing another machine. A direct or saved `run --keep` writes
+`psi.vm` by translating the same admitted image one machine at a time.
+This static reconstruction includes dormant bodies and is independent
+of which instructions ran. It does not capture the in-memory cache.
+`psi inspect` projects canonical control from the closed image.
+Neither text file grants execution authority. Rust enforces local
+control validation in ordinary runs without loading a Lean process.
+
+The model trusts the Rust projection of instructions, including the
+choice of local operations, the generic dispatch implementation and
+cleanup classification. It also assumes faithful PC and stack updates
+and the existing host contracts. Operand values, memory safety, actual
+Rust execution and equivalence of target-specific layout decisions are
+outside this proof. The stronger control check qualifies a subset of
+hosted launches. Other executions retain their existing admission rule.
+
 [PsiRebind](PsiRebind.lean) extends the model to repeated admission
 during an outstanding external wait. Only a previously unbound dormant
 slot (fact 253) may acquire a provider. The image, entry, raw bodies,
@@ -130,8 +191,10 @@ external adapter contract remain trusted.
 The Rust raw runner owns a private frame. Each production dispatch takes
 a single-use borrow of the frame, handler and component table. The
 self-host runner nests its loop inside the admission check shared by
-source and saved execution. Both
-implementations retain separate synthetic instruction tests.
+source and saved execution. Both implementations retain separate
+synthetic instruction tests.
+
+### Remaining implementation assumptions
 
 The Rust implementation recomputes the decision in process. Lean
 independently checks the finite decision rules and replays retained
@@ -160,7 +223,8 @@ it against the expression `19 + 23`. Every single-bit change must fail.
 Run the driver test separately to compare the writer to that vector.
 With a compiler argument it additionally checks fence refusal before ordinary publication,
 run and retained run. It compares independent publication to direct and
-saved execution of the launch-grant fixture and requires paired replay.
+saved execution of the launch-grant fixture and requires paired replay,
+identical indexed manifests and successful control validation.
 Without that argument it checks the source and models only.
 
 To qualify one workload, supply its path relative to the Omega checkout.
@@ -174,7 +238,9 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/applicat
 The workload check uses a sibling `build.omg` when present. It requires
 independent publication, direct capture and saved capture of the exact
 same bytes. Lean must accept both installations and their provider graphs
-must agree. A launch missing its provider fails this check. An application
+must agree. The checker compares both indexed manifests and requires
+all code positions to pass control validation. A launch missing its
+provider fails this check. An application
 can pass direct admission while failing paired qualification. The
 one-unit work budget measures admission only.
 
@@ -191,7 +257,7 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 79 source pins correspond to merged Omega `4dc3f43da599`.
+The 94 source pins correspond to Omega `a70629a4eb94`.
 The scalar reader may narrow the call graph for a target contract.
 It still screens the entire module catalog before returning a program.
 Both standalone publication and the saved-output drivers consume this

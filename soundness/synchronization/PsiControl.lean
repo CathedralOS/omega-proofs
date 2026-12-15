@@ -129,6 +129,35 @@ theorem replay_safe (ok : check c ms vm = true)
   obtain ⟨same, linked⟩ := inventory_ok env ok
   exact ⟨held, bytes, entry, same, linked, rest⟩
 
+-- A successful image-backed check carries the mandatory certificate,
+-- the source inventory equality and the fixed manifest decision together.
+def issue (c : Mandatory.CertifiedPsi q bs offers catalog table capture live)
+    (ms : List Description) (vm : List Vm.Lowered) :
+    Option { proof : Mandatory.CertifiedPsi q bs offers catalog table capture live //
+      check proof ms vm = true } :=
+  if h : check c ms vm = true then some ⟨c, h⟩ else none
+
+theorem all_runs (env : Environment)
+    (ticket : { proof : Mandatory.CertifiedPsi q bs offers catalog table capture live //
+      check proof ms vm = true }) :
+    let installed := ticket.val
+    let code := link table ms
+    Mandatory.launch q bs offers catalog table capture live = some installed.val ∧
+    Vm.ManifestReach installed env code vm (initial code installed.val.entry) ∧
+    (∀ t, Vm.ManifestReach installed env code vm t ↔ Cursor.Reach installed env code t) ∧
+    ∀ t, Vm.ManifestReach installed env code vm t →
+      t.stop ≠ some .badCode ∧ t.mode ≠ .internal ∧ t.mode ≠ .reentered := by
+  have ok := ticket.property
+  refine ⟨ticket.val.property, start ok, ?_, ?_⟩
+  · have approved := ((Bool.and_eq_true _ _).mp ok).2
+    intro t
+    rw [Vm.manifest_iff]
+    exact ⟨And.right, fun path => ⟨approved, path⟩⟩
+  · intro t path
+    obtain ⟨_, _, _, _, _, safe⟩ := replay_safe ok path
+    exact safe
+
+#print axioms all_runs
 #print axioms provider_exact
 #print axioms inventory_ok
 #print axioms start

@@ -142,7 +142,7 @@ TARGETS = {
         "Compiler.Control.provider_exact": ("propext",),
         "Compiler.Control.call_outcome": ("propext", "Quot.sound"),
         **{f"Compiler.Control.{name}": psi.CLASSICAL for name in (
-            "inventory_ok", "start", "replay_safe",
+            "inventory_ok", "start", "replay_safe", "all_runs",
         )},
     },
     "PsiRebind": {
