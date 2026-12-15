@@ -12,6 +12,36 @@ theorem exact : check kind pub ms = true ↔
   | error _ => simp
   | ok result => cases result; simp
 
+-- The provider roster is read before any machine. An image with the
+-- same machine bodies but a different selection, owner, target or
+-- refinement cannot inherit a successful comparison.
+theorem providers (ok : check kind pub ms = true) :
+    ∃ r exits rows next,
+      (providerSection kind).run ⟨pub,0,pub.size,0⟩ =
+        .ok ((r,exits,rows),next) ∧
+      providers? kind pub = some r ∧ providerPolicy kind exits r := by
+  obtain ⟨stop,success⟩ := exact.mp ok
+  unfold providers?
+  unfold read machineSection at success
+  cases h : (providerSection kind).run ⟨pub,0,pub.size,0⟩ with
+  | error e => simp only [StateT.run_bind, h] at success; contradiction
+  | ok pair =>
+    obtain ⟨⟨inventory,exits,expected⟩,next⟩ := pair
+    by_cases yes : providerPolicy kind exits inventory
+    · exact ⟨inventory,exits,expected,next,rfl,rfl,yes⟩
+    · simp only [StateT.run_bind, h] at success
+      simp [Bind.bind, Except.bind, ExitWire.need, yes] at success
+      contradiction
+
+theorem changed_provider {p : ServiceWire.Profile}
+    (mismatch : ∀ r, providers? (some p) pub = some r → ¬providerPolicy (some p) false r) :
+    check (some p) pub ms = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨r,exits,_,_,_,agree,valid⟩ := providers ok
+  apply mismatch r agree
+  cases p <;> exact valid
+
 theorem unique (ok : check kind pub ms = true) (next : check kind pub other = true) :
     ms = other :=
   Option.some.inj ((of_decide_eq_true ok).symm.trans (of_decide_eq_true next))
@@ -151,6 +181,8 @@ theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
   exact ⟨fun pc mem => ⟨frames aok aRun pc mem, frames bok bRun pc mem⟩,safe state path⟩
 
 #print axioms exact
+#print axioms providers
+#print axioms changed_provider
 #print axioms unique
 #print axioms refused
 #print axioms moved

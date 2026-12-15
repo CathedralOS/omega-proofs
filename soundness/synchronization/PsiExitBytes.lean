@@ -807,7 +807,7 @@ private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
 
 -- Read both lists from one cursor. Even if the physical count is
 -- cleared, earlier references to boundary callables must not disappear.
-private def classified : Read (Option Nat × List Nat × Catalog) := do
+def classifiedWithNames : Read (Identities × Option Nat × List Nat × Catalog) := do
   let (entry, (wrapping,plan), spans) ← envelopeWith catalogScalars catalogScope
   let ids := plan.boundaries
   match wrapping with
@@ -819,11 +819,13 @@ private def classified : Read (Option Nat × List Nat × Catalog) := do
   match ← word32 with
   | 0 =>
     emptyLists 1 -- the no-boundary subset also has no calling signatures
-    return (wrapping.map Prod.snd,ids,.empty entry pos)
+    return (spans,wrapping.map Prod.snd,ids,.empty entry pos)
   | 2 =>
     need wrapping.isNone "Wrapping cannot admit a service"
-    return (none,ids,.exits (← boundaries entry))
+    return (spans,none,ids,.exits (← boundaries entry))
   | _ => throw s!"unsupported boundary count at {pos}"
+
+private def classified : Read (Option Nat × List Nat × Catalog) := Prod.snd <$> classifiedWithNames
 
 def observe : Read (List Nat × Catalog) :=
   Prod.snd <$> classified

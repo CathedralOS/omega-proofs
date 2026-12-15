@@ -97,35 +97,53 @@ private def serviceSchema : Read Unit := do
 private def entryContract : Read Unit := do
   discard serviceText; nonzero; ident; ident; digest
 
-private def selection : Read Unit := do
-  discard serviceText; tag 1 -- fused composition
-  for _ in [0:4] do ident
-  if ← flag then ident
+-- Keep identities and both custody fields from the declaration reader's
+-- own cursor. The wire does not give names by their text in these tables.
+def providerName (spans : Identities) : Read String := do
+  ServiceWire.nameAt spans (← word32)
+
+private def selection (spans : Identities) : Read ServiceWire.Selection := do
+  let target ← serviceText
+  tag 1 -- fused composition
+  let schema ← providerName spans
+  let application ← providerName spans
+  let declaration ← providerName spans
+  let provider ← providerName spans
+  let specialization ← if ← flag then some <$> providerName spans else pure none
   tag 1
   let key ← packageKey
   tag 1; tag 1 -- package custody with a present package
-  need ((← packageKey) == key) "provider and custody package differ"
+  let custodian ← packageKey
+  need (custodian == key) "provider and custody package differ"
+  return ⟨target,schema,application,declaration,provider,specialization,
+    ServiceWire.keyHex key,ServiceWire.keyHex custodian⟩
 
 -- Read from byte zero up to the unoptimized behavior table. The empty
--- catalog already consumed the empty calling-signature count. This is
--- framing only. No service selection or declaration grants permission.
-def prefixTables (kind : CallGraph.Profile) : Read Unit := do
+-- catalog already consumed the empty calling-signature count.
+def prefixTables (kind : CallGraph.Profile) :
+    Read (Identities × Bool × List ServiceWire.Selection) := do
   need ((← get).pos == 0) "expected publication start"
-  match kind with
-  | none =>
-    let some catalog := reconcile (← ExitWire.observe) | throw "inconsistent boundary references"
+  let (spans,exitCatalog) ← match kind with
+  | none => do
+    let (names,_,observed) ← classifiedWithNames
+    let some catalog := reconcile observed | throw "inconsistent boundary references"
     match catalog with
-    | .empty .. => pure ()
-    | .exits _ => callingSignatures
-  | some profile =>
-    let service ← ServiceWire.observe profile
+    | .empty .. => pure (names,false)
+    | .exits _ => do
+      callingSignatures
+      pure (names,true)
+  | some profile => do
+    let (service,names) ← ServiceWire.observeWithNames profile
     need (decide (ServiceWire.Fits profile service)) "inconsistent service declarations"
     callingSignatures
+    pure (names,false)
   table callingAbi
   table callingPolicy
   table serviceSchema
   table entryContract
-  table selection
+  let mut selected := []
+  for _ in [0:(← count)] do selected := (← selection spans) :: selected
   emptyLists 2 -- provider exports, opaque representations
+  return (spans,exitCatalog,selected.reverse)
 
 end Omega.Synchronization.Compiler.SiteWire

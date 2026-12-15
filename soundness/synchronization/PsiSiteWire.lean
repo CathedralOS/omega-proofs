@@ -41,9 +41,40 @@ private def behaviors : Read (Array (List Invocation)) := do
 -- preceding tables. The cursor limit is the end of PSITERM. Neither
 -- caller-supplied offsets nor searches for plausible byte patterns enter
 -- this projection. The decoder of the remaining module fields is trusted.
-def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
-  prefixTables kind
+def providerSection (kind : CallGraph.Profile) :
+    Read (ServiceWire.Providers × Bool × Array (List Invocation)) := do
+  let (spans,exitCatalog,selections) ← prefixTables kind
   let expected ← behaviors
+  let rows ← candidates spans
+  return (⟨selections,rows⟩,exitCatalog,expected)
+
+def providers? (kind : CallGraph.Profile) (pub : ByteArray) : Option ServiceWire.Providers :=
+  match (providerSection kind).run ⟨pub,0,pub.size,0⟩ with
+  | .ok ((inventory,_),_) => some inventory
+  | .error _ => none
+
+-- Without a Build, only the independent, reconciled boundary reader
+-- can distinguish the two-exit catalog from an empty one. The provider
+-- rows themselves never select the policy. For a multi-target exit
+-- package, check each inactive row and require unique known targets.
+-- ServiceAdmission separately requires the exact ordered Build roster.
+def providerPolicy (kind : CallGraph.Profile) (exits : Bool) (r : ServiceWire.Providers) : Prop :=
+  match kind with
+  | none => r = (if exits then ServiceWire.expectedProviders .exit [] else ⟨[],[]⟩)
+  | some .exit =>
+    let ts := r.selections.map (·.target)
+    ts.Nodup ∧ (∀ t ∈ ts, t ∈ ["linux_x86_64","windows_x86_64","windows_arm64",
+      "linux_arm64","macos_arm64","macos_x86_64"]) ∧ r = ServiceWire.expectedProviders .exit ts
+  | some p => r = ServiceWire.expectedProviders p []
+
+instance (kind exits r) : Decidable (providerPolicy kind exits r) := by
+  cases kind with
+  | none => unfold providerPolicy; infer_instance
+  | some p => cases p <;> unfold providerPolicy <;> infer_instance
+
+def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
+  let (providers,exitCatalog,expected) ← providerSection kind
+  need (decide (providerPolicy kind exitCatalog providers)) "unexpected provider selections or candidates"
   machineTables
   need ((← count) == expected.size) "different number of executable machines"
   return expected

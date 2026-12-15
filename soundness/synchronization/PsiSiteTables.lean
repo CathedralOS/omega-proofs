@@ -1,24 +1,57 @@
 import PsiSiteContract
 import PsiSiteTerms
+import PsiSitePrefix
 
 namespace Omega.Synchronization.Compiler.SiteWire
 open ExitWire
 
--- provider_candidate_wire.rs. These are candidate declarations in the
--- module. Decoding one does not select a provider or authorize a service.
-private def candidate : Read Unit := do
-  nonzero -- boundary
-  for _ in [0:4] do ident
+-- Keep the candidate row in wire order. Its slot is a boundary ID, not
+-- the larger declaration ID stored in the proof scope. An offered method
+-- remains subject to the separate installation and live-service checks.
+private def candidate (spans : Identities) : Read ServiceWire.Candidate := do
+  let boundary ← word64
+  need (boundary > 0) "missing candidate boundary"
+  let requirement ← providerName spans
+  let sourceRequirement ← providerName spans
+  let application ← providerName spans
+  let receiving ← providerName spans
   emptyLists 1 -- receiving regions
-  for _ in [0:4] do ident
-  if ← flag then digest
-  nonzero -- machine
-  table do -- signature parameters
-    discard word32; nonzero; multiplicity; access
+  let provider ← providerName spans
+  let declaration ← providerName spans
+  let callable ← providerName spans
+  let sourceCallable ← providerName spans
+  let owner ← if ← flag then do
+    let c ← get
+    digest
+    pure (some (ServiceWire.keyHex (c.bytes.extract c.pos (c.pos+32))))
+  else pure none
+  let machine ← word64
+  need (machine > 0) "missing candidate machine"
+  let mut parameters := []
+  for _ in [0:(← count)] do
+    let index ← word32
+    let typeId ← word64
+    let kind ← byte
+    let mode ← byte
+    need (typeId > 0 && 1 ≤ kind && kind ≤ 3 && 1 ≤ mode && mode ≤ 4) "invalid candidate parameter"
     emptyLists 2 -- qualifications and projected qualifications
-  table do discard word32; discard word32 -- positional refinement
+    parameters := (index,typeId,kind,mode) :: parameters
+  let mut refinement := []
+  for _ in [0:(← count)] do refinement := (← word32, ← word32) :: refinement
   emptyLists 1 -- required domains
-  ids -- service ceiling
+  let mut ceiling := []
+  for _ in [0:(← count)] do
+    let id ← word64
+    need (id > 0) "missing candidate service"
+    ceiling := id :: ceiling
+  return ⟨boundary,requirement,sourceRequirement,application,receiving,provider,declaration,
+    callable,sourceCallable,owner,machine,parameters.reverse,refinement.reverse,ceiling.reverse⟩
+
+def candidates (spans : Identities) : Read (List ServiceWire.Candidate) := do
+  emptyLists 1 -- external providers
+  let mut rows := []
+  for _ in [0:(← count)] do rows := (← candidate spans) :: rows
+  return rows.reverse
 
 -- callable-encoding/src/catalogs.rs. No dynamic callable descriptors,
 -- invocation parameters, suspension or termination premises.
@@ -72,11 +105,9 @@ private def scalarPredicate : Read Unit := do
   table valueDecl
   siteProposition
 
--- module_wire/module_wire.rs, external_providers through
+-- module_wire/module_wire.rs, provider instance requirements through
 -- declaration_contracts. Stop immediately before the machine count.
 def machineTables : Read Unit := do
-  emptyLists 1 -- external providers
-  table candidate
   emptyLists 3 -- instance requirements, callable contracts and descriptors
   table do tag 1; callableEnvelope -- named machines
   table do tag 1; callableEnvelope -- boundaries

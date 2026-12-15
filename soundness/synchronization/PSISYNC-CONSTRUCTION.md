@@ -32,6 +32,7 @@ The following checks must agree on **one publication**.
 | [Blocking calls](PsiConstructionGraph.lean) | All 28 marked application machines and 11 marked provider machines correspond to the declared graph. Repeated calls, unmarked machines and dormant code are included. |
 | [Tail calls](PsiConstructionLoops.lean) | All six recursive groups have the required entry jumps, complete body partitions and successor transfers. Each region preserves its ordered marked calls and input operations after separating out the cyclic jump. |
 | [All service sites](PsiConstructionSlots.lean) | The exact service sequences for 19 machines cover all 23 service instructions, including copied outputs, process exits and dormant slice methods. A raw write cannot replace a raw read even when both dispatch facts are 4. |
+| [Executable providers](PsiSiteWire.lean) | Two fused Linux x86-64 selections and all eight candidate records match the reviewed profile. The provider, custodian and source package keys, methods, call targets, structural arguments, refinements and service ceilings must agree. |
 | [Installation](PsiServiceAdmission.lean) and [control](PsiSiteExecution.lean) | Mandatory admission, immutable publication and provider agreement, checked VM translation and independent instruction decoding share the installed image. |
 | [Provider selection](PsiConstructionAdapter.lean) | The active system Build has the four literal bindings. The reviewed Rust selector maps Linux x86-64 system calls 0 and 1 to read and write respectively. The two tables are checked independently. |
 | [Runtime](PsiConstructionRuntime.lean) | A wait can only originate at a permitted descriptor. Its slot, declaration, completion bit, installed binding and Build policy agree. The first wait needs no prior host reply. |
@@ -53,6 +54,25 @@ method and system call of an outstanding descriptor to those tables.
 and coordinated substitutions. The selector comparison covers a fixed
 Rust fragment inside an independently pinned file. The binding accessor,
 descriptor adapter and ABI implementation are all pinned for review.
+
+## Why the second provider table matters
+
+Construction has 665 local machines. The declaration table numbers the
+public process exit as 673. The body table calls it slot 8. Both must
+identify machine 9. The inspector reports the pair (8, 9), and the
+installation grants the exit action to that target. Changing the body
+target to machine 8 leaves the declarations and instruction stream
+intact. Comparing only the declarations with the report misses that
+change.
+
+[ServiceAdmission.roster](PsiServiceAdmission.lean) proves the two
+numberings agree with the ordered offers for every accepted service
+installation. [SiteWire.providers](PsiSiteExecution.lean) proves that
+a successful body check reads exactly the expected records from the
+publication, including unused methods. The exit, output and console
+profiles have separate policies. A matching candidate confers no
+permission to use it. For example, the output profile includes the
+console input candidates and leaves their slots unbound.
 
 ## What the self-host runner still needs
 

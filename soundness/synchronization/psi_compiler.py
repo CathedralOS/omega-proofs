@@ -206,7 +206,8 @@ TARGETS = {
         )},
         "Compiler.ExitOrigin.transfer": ("propext",),
     },
-    "PsiServiceWire": {"Compiler.ServiceWire.exact": psi.CLASSICAL},
+    "PsiServiceWire": {f"Compiler.ServiceWire.{name}": psi.CLASSICAL
+                       for name in ("exact", "provider_pairs")},
     "PsiEntryNames": {f"Compiler.EntryNames.{name}": psi.CLASSICAL for name in (
         "exact", "malformed", "contiguous", "lookup_iff", "unique", "entry_member",
     )},
@@ -231,7 +232,8 @@ TARGETS = {
     "PsiSiteTables": {},
     "PsiSiteWire": {},
     "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
-                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "lazy_runs", "paired")},
+                         for name in ("exact", "providers", "changed_provider", "unique", "refused",
+                                      "moved", "fetch", "frames", "lazy_runs", "paired")},
     "PsiRustCursor": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
                       for name in ("accepted", "exact", "operation", "terminator", "invalid", "rejected")},
     "PsiRustDispatch": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
@@ -239,7 +241,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "same_owner", "mismatch", "candidates", "unique", "site", "all_runs", "no_input",
+        "publishes", "coverage", "same_owner", "mismatch", "candidates", "roster", "bad_roster", "unique", "site", "all_runs", "no_input",
     )},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
@@ -338,9 +340,9 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
-    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
+    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -1419,6 +1421,27 @@ def service_controls(omega, binary, entry, env, stage):
         service_fixture(omega, binary, entry, env, stage / profile, library, profile, sample)
 
 
+def inactive_targets(entry, env, out, main, published):
+    # The two labels have equal wire lengths. Swap them without changing
+    # any other byte. Local uniqueness, Linux and its candidate all survive.
+    image = published.read_bytes()
+    first, second = b"linux_arm64", b"macos_arm64"
+    if image.count(first) != 1 or image.count(second) != 1:
+        raise RuntimeError("Review the inactive exit target locations")
+    left, right = image.index(first), image.index(second)
+    if left >= right:
+        raise RuntimeError("Review the inactive exit target order")
+    wrong = out / "reordered.psi"
+    wrong.write_bytes(image[:left] + second + image[left+len(first):right] +
+                      first + image[right+len(second):])
+    reason = verify.run([*entry, "--service-translation", main.with_name("build.omg"),
+                         (out / "published.entry").read_text().strip(), wrong, out / "published.control"],
+                        cwd=SOURCE, env=env, expected=(1,))
+    if "wrong executable provider roster" not in reason:
+        raise RuntimeError(f"Unexpected inactive target refusal: {reason}")
+    print("Refused reordered inactive exit targets with unchanged Linux provider.", flush=True)
+
+
 def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     import subprocess
 
@@ -1491,6 +1514,25 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     image = issued.read_bytes()
     wrong = work / "replacement.psi"
     forged = [wrong if arg in (issued, retained) else arg for arg in checked]
+
+    # Locate the exit candidate in the executable section, independently
+    # of the scope and dispatch. Only this negative test uses the offset.
+    controls = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiSiteWireCheck.lean",
+                           "--providers", issued], cwd=SOURCE, env=env).strip()
+    position, summary = controls.splitlines()
+    match = re.fullmatch(r"exit candidate offset=([0-9]+)", position)
+    if not match or "Refused 23 provider changes" not in summary:
+        raise RuntimeError(f"Unexpected provider controls: {controls}")
+    offset = int(match[1])
+    if image[offset:offset+8] != (9).to_bytes(8, "little"):
+        raise RuntimeError("Review the console exit candidate")
+    wrong.write_bytes(image[:offset] + bytes([8]) + image[offset+1:])
+    reason = verify.run([*entry, "--service-translation", build, root, wrong, control],
+                        cwd=SOURCE, env=env, expected=(1,))
+    if "wrong executable provider roster" not in reason:
+        raise RuntimeError(f"Unexpected provider refusal: {reason}")
+    refuse(forged)
+    print(summary, "Refused a redirected exit in every installed copy.", flush=True)
 
     def wrong_owner(project, publication):
         preflight = [*entry, "--service-translation", project, root, publication, control]
@@ -2329,6 +2371,8 @@ def check_mandatory(lean, check_theorems, args):
             sample = omega / "samples/programs/algorithms/dijkstra_binary_heap/main.omg"
             [profile] = call_profiles(entry, env, out, [sample])
             report = paired_workload(omega, binary, entry, env, out, sample, profile)
+            inactive_targets(entry, env, out, sample,
+                             (out / "images" / sample.relative_to(omega)).with_suffix(".psi"))
             reverse = re.search(r" exits=([1-9][0-9]*):([1-9][0-9]*),\2:\2 ", report)
             if not reverse or reverse[1] == reverse[2]:
                 raise RuntimeError("Dijkstra lost the primitive-first exit control")
