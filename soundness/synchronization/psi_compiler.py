@@ -104,6 +104,34 @@ TARGETS = {
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
+    "PsiSavedOutput": {
+        "Compiler.SavedOutput.missing_entry": ("propext",),
+        "Compiler.SavedOutput.any_driver": ("propext",),
+        **{f"Compiler.SavedOutput.{name}": psi.CLASSICAL for name in (
+            "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
+        )},
+    },
+    "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
+        "batch_exact", "same_catalog",
+    )},
+    "PsiWasmBytes": {
+        "Compiler.WasmBytes.exact_image": ("propext",),
+        "Compiler.WasmBytes.step_refines": ("propext", "Quot.sound"),
+        "Compiler.WasmBytes.all_steps": ("propext", "Quot.sound"),
+        "Compiler.WasmBytes.source_bound": psi.CLASSICAL,
+        "Compiler.WasmBytes.run_safe": psi.CLASSICAL,
+    },
+    "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
+        "run_refines", "run_safe",
+    )},
+    "PsiRebind": {
+        "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
+        "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
+        **{f"Compiler.Rebind.{name}": psi.CLASSICAL for name in (
+            "component_refused", "active_body", "transport_step", "transport",
+            "history_refines", "history_safe",
+        )},
+    },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row", "leaf_safe",
     )},
@@ -133,6 +161,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
+    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiRebind",
 )}
 
 
@@ -1077,6 +1106,62 @@ def mandatory_controls(omega, binary, entry, env, stage):
     print(f"Refused unsupported source before publication and execution. {outcome}")
 
 
+def wasm_image_controls(lean, env, out, omega):
+    # The Omega driver test compares its entire output to this vector.
+    # Lean independently constructs the source and validates the bytes.
+    driver = omega / "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native"
+    source = (driver / "saved_psi_to_native_test.omg").read_text()
+    test = source.partition("public machine test_freestanding_closed_module(")[2].partition("\n}")[0]
+    match = re.search(r"let expected:\s*\[u8;\s*48\]\s*=\s*\[([^]]+)\];", test)
+    if (not match or "build_constant_add_psiart_v4(buffers, 19u64, 23u64, true)" not in test
+            or "bytes_eq(@buffers.image_output[..48u64], @expected[..])" not in test):
+        raise RuntimeError("Missing freestanding Wasm driver comparison")
+    image = bytes(int(x) for x in re.findall(r"(\d+)u8", match[1]))
+    if len(image) != 48:
+        raise RuntimeError("Unexpected freestanding Wasm image length")
+    original = out / "freestanding.wasm"
+    original.write_bytes(image)
+    mutations = []
+    for bit in range(len(image) * 8):
+        changed = bytearray(image)
+        changed[bit // 8] ^= 1 << (bit % 8)
+        path = out / f"mutated-{bit}.wasm"
+        path.write_bytes(changed)
+        mutations.append(path)
+    command = [lean, "-DwarningAsError=true", "--run", "PsiWasmBytesCheck.lean"]
+    report = verify.run([*command, original, *mutations], cwd=SOURCE, env=env).strip()
+    if report != "saved-wasm32 entry=1 bytes=48 result=42 outcome=trap rejected=384":
+        raise RuntimeError(f"Unexpected Wasm image check: {report}")
+    verify.run([*command, mutations[0]], cwd=SOURCE, env=env, expected=(1,))
+    print(report, flush=True)
+
+
+def check_workload(lean, check_theorems, args):
+    """Require independent publication and the same installation on both paths."""
+    if len(args) != 3:
+        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY MAIN")
+    omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
+    main = (omega / args[2]).resolve(strict=True)
+    source = main.relative_to(omega)
+    if main.name != "main.omg":
+        raise ValueError("Expected the workload's main.omg")
+    check_boundary()
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        host_projection(lean, env, out, omega, mandatory=True)
+        status, report = publish_sample(omega, binary, binary, main, out, 3600)
+        if status != "report":
+            raise RuntimeError(f"{source}: {status} {report}")
+        published = (out / "images" / source).with_suffix(".psi")
+        summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
+        print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
+        direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
+                                         3600, split=True)
+        print(f"{source} direct={direct} saved={saved}", flush=True)
+        if (direct, saved) != ("checked", "checked"):
+            raise RuntimeError(f"Missing paired installation for {source}")
+
+
 def check_mandatory(lean, check_theorems, args):
     """Review the mandatory host and replay independently of older split-mode pins."""
     if len(args) not in (1, 2):
@@ -1086,6 +1171,7 @@ def check_mandatory(lean, check_theorems, args):
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         host_projection(lean, env, out, omega, mandatory=True)
+        wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
         print("Reviewed mandatory source pins, serial invocation and installation replay.")
         if len(args) == 2:
@@ -1142,13 +1228,45 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/compiler/psi-to-native/wasm/src/lib.rs",
             "source-rust/subsystems/compiler/psi/artifact/codec/lib.rs",
             "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs",
+            "source-rust/subsystems/interpreter/embedding/call_observations.rs",
+            "source-rust/subsystems/interpreter/embedding/instance/certified.rs",
             "source-rust/subsystems/interpreter/embedding/instance/component_binding.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/execution.rs",
             "source-rust/subsystems/interpreter/embedding/program/execution.rs",
             "source-rust/subsystems/interpreter/host/retained-image/retained_image.rs",
             "source-rust/subsystems/interpreter/interpreter.rs",
+            "source/application/commands/build_command.omg",
             "source/application/commands/run.omg",
+            "source/application/source_to_native/application_image.omg",
+            "source/application/source_to_native/canonical_thirteen_stage.omg",
+            "source/application/source_to_native/source_to_native.omg",
+            "source/subsystems/compiler/facade/compiler.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
             "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_contracts.omg",
+            "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg",
+            "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/canonical_native_pipeline.omg",
+            "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/canonical_native_pipeline_test.omg",
+            "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/psiart_to_canonical_native.omg",
+            "source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/build.omg",
+            "source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/full_native_pipeline.omg",
+            "source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/full_native_pipeline_test.omg",
+            "source/subsystems/compiler/psi-to-native/driver/psi_to_native.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_to_native.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_to_native_test.omg",
+            "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/saved_psi_wasm.omg",
+            "source/subsystems/compiler/psi-to-native/representations/abstract-operations/abstract_operation_program.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/atomics_and_memory64.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/leb128.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/module_codec.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/build.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/saved_psi_to_wasm.omg",
+            "source/subsystems/compiler/psi-to-native/targets/wasm/saved_psi_to_wasm_test.omg",
+            "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/psiart_multifunc_bridge_test.omg",
+            "source/subsystems/compiler/psi/artifact/codec/scalar_inspection.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
+            "source/subsystems/compiler/psi/verify/verify.omg",
             "source/subsystems/interpreter/build.omg",
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",
