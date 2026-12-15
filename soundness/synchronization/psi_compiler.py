@@ -1203,15 +1203,20 @@ def check_host_review(lean, check_theorems, args):
 
 
 def service_controls(omega, binary, entry, env, stage):
-    """Compile a real console sample without installing a receiving host lock."""
-    import subprocess
+    """Check two real Linux Builds without installing a receiving host lock."""
     import sys
 
     example = SOURCE / "examples/construction-host"
     library = stage / "console-library"
     verify.run([sys.executable, "-B", example / "stage_library.py", omega / "source/library", library],
                cwd=SOURCE, env=env)
-    work = stage / "console"
+    for profile, sample in (("console", "basics/cli_mvp"), ("output", "algorithms/topological_order")):
+        service_fixture(omega, binary, entry, env, stage / profile, library, profile, sample)
+
+
+def service_fixture(omega, binary, entry, env, work, library, profile, sample):
+    import subprocess
+
     work.mkdir()
     scratch = work / "direct"
     scratch.mkdir()
@@ -1219,7 +1224,7 @@ def service_controls(omega, binary, entry, env, stage):
              **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
     for key in ("OMEGA_HOST_PACKAGE_LOCK", "OMEGA_HOST_PACKAGE_LOCK_BLAKE3"):
         local.pop(key, None)
-    main = omega / "samples/programs/basics/cli_mvp/main.omg"
+    main = omega / "samples/programs" / sample / "main.omg"
     build = main.with_name("build.omg")
     before = source_snapshot(main.parent)
     # This test uses the temporary SDK only for this child. Keep the
@@ -1233,7 +1238,7 @@ def service_controls(omega, binary, entry, env, stage):
     rows.write_text(projection(scan))
     control.write_text(control_projection(scan.splitlines()))
     root = machine_entry(scan)
-    compare_services(entry, env, build, "console", issued, root, control)
+    compare_services(entry, env, build, profile, issued, root, control)
     direct = subprocess.run([binary, "run", "--keep", *target, "--psi-work-budget", "1",
                              build.relative_to(omega)], cwd=omega, env=local, timeout=240,
                             capture_output=True, stdin=subprocess.DEVNULL)
@@ -1257,6 +1262,23 @@ def service_controls(omega, binary, entry, env, stage):
     refuse([*entry, *args])
     other = omega / "samples/programs/algorithms/dijkstra_binary_heap/build.omg"
     refuse([other if a == build else a for a in checked])
+    if profile == "output":
+        # All graph inputs remain consistent. The two dispatch tables
+        # agree with one another even after granting the dormant host read.
+        original = dispatch.read_text()
+        if original.count("10:0:253:0") != 1 or original.count("26fd00007901") != 1:
+            raise RuntimeError("Review the unbound descriptor read")
+        grant = work / "granted"
+        grant.write_text(original.replace("10:0:253:0", "10:0:4:0").replace("26fd00007901", "260400007901"))
+        verify.run([entry[0], "-DwarningAsError=true", "PsiOutputExamples.lean"], cwd=SOURCE,
+                   env={**env, "PSISYNC_OUTPUT_TEST": str(work), "PSISYNC_OUTPUT_VM": str(dispatch.with_name("psi.vm"))})
+        refuse([*(grant if a == dispatch else a for a in checked), grant, retained])
+        console = omega / "samples/programs/basics/cli_mvp/build.omg"
+        refuse([console if a == build else a for a in checked])
+        print(f"Checked shared array references and refused a coordinated input grant. {result}", flush=True)
+        qualification_controls(omega, binary, entry, local, work)
+        return
+
     # Preserve equality of the publication and every installed byte, the
     # unchanged reports and the VM. Each changed field must matter by itself.
     image = issued.read_bytes()
@@ -1294,6 +1316,38 @@ def service_controls(omega, binary, entry, env, stage):
         rows.write_text(original)
     print(f"Refused missing and mismatched Builds, {mutations} coordinated image changes and a dormant offer. {result}",
           flush=True)
+
+
+def qualification_controls(omega, binary, entry, env, work):
+    """Hold both singleton domains and the emitted control to the LED fixture."""
+    build = omega / "samples/programs/arithmetic/led_mixer/build.omg"
+    issued, control = work / "led.psi", work / "led.control"
+    verify.run([binary, "build", "--target", "linux_x86_64", "--emit-psi", issued,
+                build.relative_to(omega)], cwd=omega, env=env)
+    scan = verify.run([binary, "psi", "inspect", "--artifact", issued], cwd=omega, env=env)
+    control.write_text(control_projection(scan.splitlines()))
+    root = machine_entry(scan)
+    compare_services(entry, env, build, "output", issued, root, control)
+    # Locate the two-domain catalog independently, without assuming its
+    # position or identity-table indices. Change one field per replay.
+    from struct import pack
+
+    image = issued.read_bytes()
+    marker = pack("<IQQBI", 2, 1, 4, 1, 0)
+    if image.count(marker) != 1:
+        raise RuntimeError("Review the LED scalar catalog")
+    start = image.index(marker)
+    changed = work / "led-changed.psi"
+    for offset, value in ((4, 0), (12, 5), (30, 1), (31, 32), (33, 1),
+                          (36, 1), (44, 4), (109, 3), (121, 0)):
+        if image[start+offset] == value:
+            raise RuntimeError(f"Ineffective scalar qualification control at {offset}")
+        changed.write_bytes(image[:start+offset] + bytes([value]) + image[start+offset+1:])
+        result = verify.run([*entry, "--service-translation", build, root, changed, control],
+                            cwd=SOURCE, env=env, expected=(1,))
+        if "Service selection and publication disagree" not in result:
+            raise RuntimeError(f"Unexpected scalar qualification rejection: {result}")
+    print("Refused altered scalar domains, carrier types and completion records.", flush=True)
 
 
 def mandatory_controls(omega, binary, entry, env, stage):
@@ -1788,6 +1842,11 @@ def check_mandatory(lean, check_theorems, args):
                 raise RuntimeError("Dijkstra lost the primitive-first exit control")
 
 
+def scalar_output(lean, env, compiler):
+    command = [lean, "-DwarningAsError=true", "--run", "PsiScalarOutputCheck.lean", compiler]
+    print(verify.run(command, cwd=SOURCE, env=env).strip(), flush=True)
+
+
 def self_fetch(lean, env, out, engine, wire):
     command = [lean, "-DwarningAsError=true", "--run", "PsiSelfFetchCheck.lean"]
     print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
@@ -1995,6 +2054,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if mandatory:
         self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
+        scalar_output(lean, env, omega / "source/subsystems/compiler")
     if split:
         check.append("--split")
     elif not mandatory:

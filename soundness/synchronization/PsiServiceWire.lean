@@ -346,7 +346,7 @@ private def hierarchy (p : Profile) : List (Nat × String × List Nat) :=
     (i+1, traitName name, if i == n+2 then [n+1,n+2] else [])
 
 def observe (p : Profile) : Read Reading := do
-  let (entry, scope, spans) ← serviceEnvelope
+  let (entry, scope, spans) ← if p == .output then outputEnvelope else serviceEnvelope
   let n := scope.rows.size - p.roles.length
   need (p.publicExit < n) "missing provider machines"
   let machines := (List.range' 1 n).map fun id => (id,1,id)

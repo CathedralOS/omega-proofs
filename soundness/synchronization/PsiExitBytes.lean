@@ -242,11 +242,10 @@ def consoleProofScope : Read ServiceScope := do
     rows := rows.push (decl,header)
   return ⟨rows, ← scopePlan⟩
 
--- codecs/term_wire.rs, scalar_qualification_wire::Catalog. Besides the
--- empty catalog, accept one unrestricted u64 domain, one singleton set
--- and only vacuous completions with a matching value coercion. This
--- checks framing and local references. Type and semantic validation of
--- machine, edge and value IDs still require their respective bodies.
+-- codecs/term_wire.rs, scalar_qualification_wire::Catalog. Check singleton
+-- sets and vacuous completions with matching value coercions. This checks
+-- framing and local references. Assignment of the correct domain to each
+-- value, machine and edge still requires validation against the bodies.
 private def qualificationEdge (previous : Nat × Nat) : Read (Nat × Nat) := do
   let machine ← word64
   let edge ← word64
@@ -261,10 +260,43 @@ private def qualificationValues : Read (Nat × Nat) := do
   need (source != 0 && destination != 0 && source != destination) "invalid scalar value transfer"
   return (source, destination)
 
-def scalarQualifications : Read Unit := do
-  match ← count with
+private def qualificationBody (domains : List Nat) : Read Unit := do
+  let mut last := (0, 0)
+  let mut returns := []
+  for _ in [0:(← count)] do
+    let key ← qualificationEdge last
+    let values ← qualificationValues
+    tag 1 -- completion
+    need ((← word32) == 0) "unsupported completion argument"
+    need (domains.contains (← word64)) "unknown return domain"
+    need ((← count) == 1) "expected one scalar origin"
+    tag 2 -- vacuous
+    returns := (key, values) :: returns
+    last := key
+  need ((← count) == domains.length) "expected one scalar qualification set per domain"
+  for domain in domains do
+    let set ← word64
+    need (set != 0 && (domains.length == 1 || set == domain)) "unexpected set ID"
+    need ((← count) == 1 && (← word64) == domain) "expected singleton domain set"
+  emptyLists 2 -- field and primitive qualifications
+  let mut pending := returns.reverse
+  last := (0, 0)
+  for _ in [0:(← count)] do
+    let key ← qualificationEdge last
+    need ((← word32) == 0) "unsupported coercion argument"
+    let values ← qualificationValues
+    if let (expected, pair) :: tail := pending then
+      if key == expected then
+        need (values == pair) "mismatched scalar completion"
+        pending := tail
+    last := key
+  need pending.isEmpty "missing scalar completion coercion"
+  emptyLists 2 -- float and integer entry ranges
+
+-- Original service profile: empty or one unrestricted u64 domain.
+private def baseQualifications : Nat → Read Unit
   | 0 => emptyLists 7
-  | 1 =>
+  | 1 => do
     let domain ← word64
     need (domain != 0) "zero scalar domain"
     nonzero -- semantic domain
@@ -274,46 +306,58 @@ def scalarQualifications : Read Unit := do
     tag 2; tag 2 -- unsigned integer
     need ((← word16) == 64) "unsupported scalar domain width"
     tag 0; tag 0; tag 0 -- no predicate, establishment routes or access policy
-    let mut last := (0, 0)
-    let mut returns := []
-    for _ in [0:(← count)] do
-      let key ← qualificationEdge last
-      let values ← qualificationValues
-      tag 1 -- completion
-      need ((← word32) == 0) "unsupported completion argument"
-      need ((← word64) == domain) "unknown return domain"
-      need ((← count) == 1) "expected one scalar origin"
-      tag 2 -- vacuous
-      returns := (key, values) :: returns
-      last := key
-    need ((← count) == 1) "expected one scalar qualification set"
-    nonzero -- set ID
-    need ((← count) == 1 && (← word64) == domain) "expected singleton domain set"
-    emptyLists 2 -- field and primitive qualifications
-    let mut pending := returns.reverse
-    last := (0, 0)
-    for _ in [0:(← count)] do
-      let key ← qualificationEdge last
-      need ((← word32) == 0) "unsupported coercion argument"
-      let values ← qualificationValues
-      if let (expected, pair) :: tail := pending then
-        if key == expected then
-          need (values == pair) "mismatched scalar completion"
-          pending := tail
-      last := key
-    need pending.isEmpty "missing scalar completion coercion"
-    emptyLists 2 -- float and integer entry ranges
+    qualificationBody [domain]
   | _ => throw "unsupported scalar qualification catalog"
+
+def scalarQualifications : Read Unit := do baseQualifications (← count)
+
+-- Retain identity spans rather than trusting indices supplied by a report.
+abbrev Identities := Array (Nat × Nat)
+
+-- Match both the toolchain declaration and its instantiated carrier.
+-- Escaping happens at each level of the nominal declaration.
+private def scalarEscape (s : String) : String :=
+  (((s.replace "\\" "\\\\").replace "(" "\\(").replace ")" "\\)").replace "," "\\,"
+
+private def scalarName (kind ty : String) : String :=
+  let formal := scalarEscape s!"nominal(toolchain-owner,path({kind}::T))"
+  let decl := scalarEscape s!"declaration(path({kind}),owner(named(name({formal}))))"
+  let owner := "fbd4ef0e323410235564cc6e711d899f825bf74700242a8dcec5ee6cd260e239"
+  let nominal := scalarEscape s!"nominal(toolchain-source-owner(32:{owner}),path({decl}))"
+  let carrier := scalarEscape s!"compiler-type(atom({ty}))"
+  s!"generic(name({nominal}),named(name({carrier})))"
+
+-- The additional output profile uses exactly local IDs 1,2 with semantic
+-- IDs 4,5. No predicate, establishment routes or access policy.
+private def outputDomain (names : Identities) (id : Nat) : Read (String × Nat × Nat) := do
+  need ((← word64) == id && (← word64) == id + 3) "wrong scalar domain identity"
+  tag 1; emptyLists 1
+  let some (pos,n) := names[← scopeName]? | throw "unknown domain name"
+  let some name := String.fromUTF8? ((← get).bytes.extract pos (pos+n)) | throw "bad domain name"
+  tag 2 -- integer
+  let sign ← byte
+  let width ← word16
+  tag 0; tag 0; tag 0
+  return (name,sign,width)
+
+-- The count selects a single reader. A failed two-domain read never
+-- falls back to the original reader, even on a truncated catalog.
+private def outputQualifications (names : Identities) : Read Unit := do
+  let n ← count
+  if n != 2 then return ← baseQualifications n
+  let a ← outputDomain names 1
+  let b ← outputDomain names 2
+  need ((a == (scalarName "Trapping" "u64",2,64) && b == (scalarName "Wrapping" "i32",1,32)) ||
+        (a == (scalarName "Saturating" "u8",2,8) && b == (scalarName "Wrapping" "u8",2,8)))
+    "unsupported scalar domain pair"
+  qualificationBody [1,2]
 
 private def magic (s : String) : Read Unit := do
   for b in s.toUTF8.data do tag b.toNat
 
 -- Reject every other artifact format. The semantic cursor cannot read
 -- optimizer, debug or publication bytes as declaration evidence.
--- Retain identity spans rather than trusting indices supplied by a report.
-abbrev Identities := Array (Nat × Nat)
-
-private def envelopeWith {α : Type} (scalars : Read Unit) (scope : Read α) :
+private def envelopeWith {α : Type} (scalars : Identities → Read Unit) (scope : Read α) :
     Read (Nat × α × Identities) := do
   magic "PSIART"; tag 0; tag 0
   need ((← word16) == 4) "unsupported artifact"
@@ -341,18 +385,21 @@ private def envelopeWith {α : Type} (scalars : Read Unit) (scope : Read α) :
     skip n
   emptyLists 5 -- theorem parameters, applications, citations, indexed theorems, carriers
   emptyLists 2 -- identity formations and proof bytes
-  scalars -- eight scalar qualification tables
+  scalars spans -- eight scalar qualification tables
   emptyLists 3 -- quotient representations, operations, adaptations
   tag 0; emptyLists 1 -- no folded target or dependencies
   emptyLists 4 -- scalar applications, ranges, predicates and completions
   return (entry, ← scope, spans)
 
 def envelope : Read (Nat × List Nat) := do
-  let (entry, ids, _) ← envelopeWith (emptyLists 8) proofScope
+  let (entry, ids, _) ← envelopeWith (fun _ => emptyLists 8) proofScope
   return (entry, ids)
 
 def serviceEnvelope : Read (Nat × ServiceScope × Identities) :=
-  envelopeWith scalarQualifications consoleProofScope
+  envelopeWith (fun _ => scalarQualifications) consoleProofScope
+
+def outputEnvelope : Read (Nat × ServiceScope × Identities) :=
+  envelopeWith outputQualifications consoleProofScope
 
 -- Restricted PSITERM 325 framing. IDs are ordered in each catalog. References
 -- into other catalogs and the truth of clauses remain separate obligations.
