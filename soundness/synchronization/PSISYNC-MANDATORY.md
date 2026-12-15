@@ -240,9 +240,9 @@ independent publication, direct capture and saved capture of the exact
 same bytes. Lean must accept both installations and their provider graphs
 must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
-provider fails this check. An application
-can pass direct admission while failing paired qualification. The
-one-unit work budget measures admission only.
+provider fails this check. An application can pass direct admission
+while failing paired qualification. The one-unit work budget measures
+admission only.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
@@ -257,7 +257,13 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 94 source pins correspond to Omega `a70629a4eb94`.
+The 94 source pins correspond to merged Omega `94c1481e6fb4`.
+The seven submitted Rust files match the tested head. The two other
+pins that changed during integration cover the self-host interpreter
+and its tests. That change records nested array shapes and computes
+checked strides for scalar views. The whole-module synchronization
+decision still precedes execution. The arithmetic and memory semantics
+of those views remain outside the control proof.
 The scalar reader may narrow the call graph for a target contract.
 It still screens the entire module catalog before returning a program.
 Both standalone publication and the saved-output drivers consume this
@@ -274,6 +280,33 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+On Linux x86-64 at Omega `a70629a4eb94`, independent publication,
+ordinary source launch and saved launch agreed for both samples. Lean
+checked every position of the indexed translation, including generic
+sites. The launch-grant source fixture also passed the paired check
+with 512 sites.
+
+| Program | Bytes | Machines | Blocks | Direct calls | Sites | Boundary obligations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standalone | 160,985 | 31 | 138 | 52 | 512 | 0 |
+| Dijkstra binary heap | 502,886 | 63 | 277 | 101 | 996 | 2 |
+
+A separate untruncated Dijkstra test returned the expected exit code
+154 with 2,652 work units on both paths. The executable, dispatch and
+VM manifest matched byte for byte. With the executable fixed, changing
+a direct call to a local operation, redirecting a call to another valid
+index, swapping the conditional arms, changing a provider slot, naming
+an absent case target, altering the entry or truncating the manifest
+each caused refusal. Neither a completed test nor its work count enters
+the theorem.
+
+The restricted v6 source measurement at this revision still accepted
+0 of 388 program roots, 2 of 1,592 spec fixtures and 0 of 2 application
+roots. The hosted results above begin at published Psi and give no
+additional credit to the source measurement.
+
+### Earlier installation measurements
 
 On Linux x86-64 at Omega `17ed8c04b8a`, the standalone sample matched
 on both paths with 160,985 bytes, 512 rows and zero obligations. The
