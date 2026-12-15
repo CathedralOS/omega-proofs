@@ -26,6 +26,7 @@ b617de664ec3e05e6e041f53ece1f4dc9342d7a0b15ad1002dde91eb1098e5bd  source-rust/su
 dfc156633340347fd6b6a97e7282ea77f5ee2fdeb4faa452ea6ad75502de9830  source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/wire.rs
 7989031a0c7575b8d204e6d779afdd1f081d95f59de5b1c518b508e1db1db2bb  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/atomic_operations.rs
 80f092d05241e374c84da004bc85d9be3b9f8e9d815e30e7d2d2de1effc85149  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/terminator_wire.rs
+44376528a5a36ca62b0a6775a14b712594c7203966f7d82d4143e247bce4610f  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/calls/callable_wire.rs
 b01ad0b126d79aead16c0f58d17c3ab749a5f958b132ddaeef16f56a5cbe33db  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/module_wire.rs
 32e5e1a290c09d1318a1de48650cbf3a67029d954287f582da85a5fc84d2dfa3  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/proofs/proof_scope_wire.rs
 bc6746a4b0215cf9c424244e7edfb74d93e95d7789e251b982ec7aadcc36d5a9  source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/scalars/folded_constant_wire.rs

@@ -256,20 +256,32 @@ saved runs each need their own local grant. The text evidence cannot
 create one. The ordinary interpreter does these checks in process.
 It does not run the independent Lean verifier.
 
-### Reading the public requirement from the executable
+### Reading boundary declarations from the executable
 
-Two reports may agree on a false public requirement. The stronger
-image-backed control check now reads the declarations from the
-executable whenever it sees process exits. A successful result
-includes `exit-bytes=checked`. Plain projection and installation
-reports cannot establish this result.
+Two matching reports can agree on a false public requirement or omit
+every exit. A failed decode used to look like an empty table when
+neither report named an exit. Every image-backed control replay now
+requires one of two positive readings of the executable. Projection
+and installation reports alone cannot establish either reading.
+
+| Control result | Required evidence |
+| --- | --- |
+| `boundary-table=empty` | The proof scope names no boundary. The selected entry matches. The physical boundary count is zero, followed by an empty calling signature table. All typed bodies, including dormant ones, have no boundary sites. Offers, bindings and exit lists are empty. |
+| `exit-bytes=checked` | The proof scope names exactly the two process exits in declaration order. All boundary sites are exits. The selected entry, physical public requirement, ordered links and installed provider pass the checks below. |
+
+An empty boundary table says nothing about other effects. The independent
+whole-module screen, mandatory installation and VM checks still apply.
+Ordinary boundary calls and broader metadata currently fail this extra
+control check, even if an installation by itself would be legal.
 
 [PsiExitBytes](PsiExitBytes.lean) starts at byte zero of a PSIART v4
 artifact. It checks the envelope lengths, confines the semantic cursor
 to PSITERM 325 with vocabulary 143, and walks the name, proof,
 structural and service tables in order. No argument supplies the
-declaration offset. The supported table has two checked declarations,
-a public provider and a sealed primitive, each taking one signed
+declaration offset. `agreement` proves the boundary IDs read from the
+proof scope agree with the table in the same traversal. Clearing the count
+cannot erase surviving references. The nonempty profile has two checked
+declarations, a public provider and a sealed primitive, each taking one signed
 32-bit argument. It requires both completion tags and the primitive's
 reference to that very public ID. Unsupported shapes fail control
 qualification. A decoded pair cannot be hidden by stripping the sites
@@ -286,6 +298,14 @@ and the next instruction finishes in the model when both steps have
 budget and neither fails. `all_runs` preserves the initial state,
 cursor equivalence and safety of every admitted execution, including
 pauses and errors. The theorem does not require an execution trace.
+
+`coverage` characterizes the two possible results of `covers`.
+`unsupported` excludes a failed read, and `nonempty` requires both
+sites and an actual installation link on a decoded exit image.
+`covered_runs` carries this distinction through launch and every reachable
+VM state on the installed bytes and entry. The typed graph comparison in
+[the model examples](PsiControlExamples.lean) checks provider substitution,
+branch order and dormant slots without issuing a control receipt.
 
 The reader checks a prefix. It relies on the host for canonical
 artifact validity, instruction and offer extraction in later tables,
@@ -454,7 +474,13 @@ Run the driver test separately to compare the writer to that vector.
 With a compiler argument it additionally checks fence refusal before ordinary publication,
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay,
-identical indexed manifests and successful control validation.
+identical indexed manifests and a positive empty-table result.
+It changes each of the 32 count bits. It also replaces the published,
+direct and saved bytes together, while preserving the neutral reports.
+Bad framing, a changed entry, an unsupported count, a real exit image
+and an exit image with the count and the next four bytes cleared must
+all fail. Synthetic graph fixtures must fail executable replay.
+
 The process exit control uses the bundled system provider. Direct and
 saved runs must both return 42. Removing the links, dropping a site,
 reordering sites or changing the primitive's requirement must fail on
@@ -463,14 +489,17 @@ changing all three requirements are separate refusals. The executable
 test changes the primitive's requirement in all three copies. It also
 checks refusal by the ordinary loader before dispatch.
 [The byte controls](PsiExitBytesCheck.lean) change each of the 64 bits
-individually and reject ten malformed or truncated inputs.
+individually, reject ten malformed or truncated inputs and check that
+an erased count disagrees with the original scope references.
 The verifier also compiles and pairs the local import control and the
 Dijkstra binary heap sample. The sample exercises a primitive before
-its public use in the serialized order. The model tests
-change the selected entry, introduce a dormant blocking declaration,
-remove the image evidence and mutate the source package while preserving the original control. All eleven
-package mutations must fail at publication comparison and paired replay.
-Without the compiler argument it checks the source and models only.
+its public use in the serialized order. The tests change the selected
+entry, introduce a dormant blocking declaration, remove the image evidence
+and mutate the source package while preserving the original control.
+All eleven package changes must fail publication comparison and, when
+the compiler is supplied, replay against the actual direct and saved
+images. Without the compiler argument the verifier checks the sources,
+models and synthetic refusals only.
 
 Omit the workload path to survey `samples/programs` and `source/application`
 with the local call reader. The application census excludes test roots.

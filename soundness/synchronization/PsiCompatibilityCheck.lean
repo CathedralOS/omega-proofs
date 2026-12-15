@@ -232,7 +232,18 @@ private structure Expected where
   control : Option (List Control.Description × List Vm.Lowered)
   source : Option CallPackage.Bundle
 
-private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
+-- This intermediate comparison checks the typed model only. It cannot
+-- authorize a control replay. Retain the inputs to the byte decision.
+private structure Compared where
+  rows : Nat
+  installed : Hosted.Installation
+  offers : Hosted.Link.Offers
+  table : Hosted.Link.Bindings
+  declared : ExitLinks.Links
+  links : ExitLinks.Links
+
+private def compareGraph (legacy : Bool) (report dispatch : String)
+    (image : Option Expected) : Option Compared := do
   let (_, xs, published, some layout, slots, offers, declared) ← parseReport report | none
   let version :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
   guard (version == if legacy then "psisync-v6.2" else "psisync-v6.4")
@@ -296,15 +307,32 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       | some (code, vm) => do
         let ticket ← Control.issue checked code vm
         guard (ExitLinks.check code table declared links)
-        -- No option selects a weaker exit check. A decoded pair must
-        -- also have real sites, even if the reports have erased all exits.
-        if !links.isEmpty || (ExitWire.decode? request.bytes).isSome then
-          guard (ExitOrigin.check request table code declared links)
         if let some src := target.source then
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
-  return (rows.length, selected)
+  return ⟨rows.length, selected, offers, table, declared, links⟩
+
+-- Unit tests can compare typed graphs with no executable. This pure
+-- relation accepts no image, performs no I/O and returns no installation.
+def modelAgreement (report first second control lowered : String) (root : Nat) : Bool :=
+  let equal : Option Bool := do
+    let parsed ← parseControl control
+    let vm ← parseVm lowered
+    let model : Expected := ⟨root, ByteArray.mk #[1], ByteArray.mk #[1], some (parsed,vm), none⟩
+    let a ← compareGraph false report first (some model)
+    let b ← compareGraph false report second (some model)
+    return Hosted.Link.matchesInstallation a.installed b.installed
+  equal.getD false
+
+private def validateDispatch (legacy : Bool) (report dispatch : String)
+    (image : Option Expected) : Option (Nat × Hosted.Installation) := do
+  let graph ← compareGraph legacy report dispatch image
+  if let some target := image then
+    if let some (code, _) := target.control then
+      let q : Hosted.Request := ⟨target.published, target.root⟩
+      guard (ExitOrigin.covers q graph.offers graph.table code graph.declared graph.links)
+  return (graph.rows, graph.installed)
 
 private def replayFile (legacy : Bool) (report path : String) (expected : Option Expected) :
     IO (Nat × Hosted.Installation) := do
@@ -352,7 +380,7 @@ def main (args : List String) : IO Unit := do
       pure (some (code, vm), rest)
     | _ => pure (none, args)
   let origin := match control with
-    | some (code, _) => if (ExitLinks.ids code).isEmpty then "" else " exit-bytes=checked"
+    | some (code, _) => if (ExitLinks.ids code).isEmpty then " boundary-table=empty" else " exit-bytes=checked"
     | none => ""
   let suffix := origin ++ (if source.isSome then " source=checked control=checked"
     else if control.isSome then " control=checked" else "")

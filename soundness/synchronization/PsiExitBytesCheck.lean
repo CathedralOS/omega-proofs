@@ -4,6 +4,19 @@ open Omega.Synchronization.Compiler
 
 -- Locate the field by walking the image. No external offsets or facts.
 def main (args : List String) : IO Unit := do
+  if let ["--empty", path] := args then
+    let image ← IO.FS.readBinFile path
+    let some (.empty entry pos) := ExitWire.catalog? image |
+      throw (IO.userError "Missing an empty boundary table")
+    unless image.extract pos (pos + 4) == ByteArray.mk #[0,0,0,0] do
+      throw (IO.userError "Wrong zero-count position")
+    for bit in [:32] do
+      let i := pos + bit / 8
+      let changed := image.set! i (UInt8.ofNat (2 ^ (bit % 8)))
+      if let some (.empty ..) := ExitWire.catalog? changed then
+        throw (IO.userError s!"Count bit {bit} was ignored")
+    IO.println s!"empty-entry={entry} count-offset={pos} rejected=32"
+    return
   let [path, publicId, primitive] := args | throw (IO.userError "Expected image and exit IDs")
   let image ← IO.FS.readBinFile path
   let some d := ExitWire.decode? image | throw (IO.userError "Unsupported exit declarations")
@@ -29,4 +42,18 @@ def main (args : List String) : IO Unit := do
     ExitOrigin.le64 (image.size - 36 - bodySize) ++ (ByteArray.mk #[0]) ++
     ExitOrigin.le64 1 ++ image.extract 35 image.size
   if (ExitWire.decode? shorter).isSome then throw (IO.userError "Read past semantic end")
-  IO.println s!"requirement-offset={d.requirementPos} rejected=74"
+  -- A zero count and an empty calling-signature count on their own
+  -- would let this altered image masquerade as a boundary-free one.
+  let locate : ExitWire.Read Nat := do
+    discard ExitWire.envelope
+    ExitWire.structural
+    return (← get).pos
+  let .ok (pos, _) := locate.run ⟨image,0,image.size,0⟩ |
+    throw (IO.userError "Missing physical table position")
+  let erased := image.extract 0 pos ++ ExitOrigin.le64 0 ++ image.extract (pos + 8) image.size
+  let .ok ((ids, .empty entry atPos), _) := ExitWire.observe.run ⟨erased,0,erased.size,0⟩ |
+    throw (IO.userError "Expected apparently empty table")
+  unless ids == [d.publicId, d.primitive] && entry == d.entry && pos == atPos &&
+      (ExitWire.catalog? erased).isNone do
+    throw (IO.userError "A zero count hid a declared exit")
+  IO.println s!"requirement-offset={d.requirementPos} boundary-offset={pos} rejected=75"

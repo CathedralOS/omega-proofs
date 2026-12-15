@@ -1,6 +1,6 @@
 -- Read a restricted PSIART v4 / PSITERM 325 prefix from byte zero.
 -- The declaration positions are determined by consuming preceding fields.
--- Only the two process exit declarations contribute authorization evidence.
+-- Require a positive reading of an empty table or both process exits.
 -- Other metadata is framed, not independently typechecked.
 namespace Omega.Synchronization.Compiler.ExitWire
 
@@ -117,17 +117,20 @@ private def scopeHeader : Read Unit := do
   if ← flag then emptyLists 1 else scopeText -- synchronous targets or diagnostic
 
 -- module_wire/proofs/proof_scope_wire.rs. These summaries frame the
--- declaration table. They do not authorize a call or discharge an obligation.
-def proofScope : Read Unit := do
+-- declaration table. Boundary references are cross-checks, never grants.
+def proofScope : Read (List Nat) := do
   table do
     tag 2 -- callable declaration
     scopeDeclaration
   table scopeHeader
-  table do
+  let mut ids := []
+  for _ in [0:(← count)] do
     discard word32
     let kind ← byte
     need (kind == 1 || kind == 2) "unknown proof callable"
-    nonzero -- machine or boundary
+    let id ← word64
+    need (id != 0) "zero callable ID"
+    if kind == 2 then ids := id :: ids -- calls/callable_wire.rs
   discard flag -- has obligations
   tag 0 -- no unscoped recipe
   table do
@@ -147,13 +150,14 @@ def proofScope : Read Unit := do
       emptyLists 1 -- static binding forest
     emptyLists 1 -- cleanup
   emptyLists 2 -- recursive components and pending evaluation conditions
+  return ids.reverse
 
 private def magic (s : String) : Read Unit := do
   for b in s.toUTF8.data do tag b.toNat
 
 -- Reject every other artifact format. The semantic cursor cannot read
 -- optimizer, debug or publication bytes as declaration evidence.
-def envelope : Read Nat := do
+def envelope : Read (Nat × List Nat) := do
   magic "PSIART"; tag 0; tag 0
   need ((← word16) == 4) "unsupported artifact"
   let body ← word64
@@ -182,8 +186,7 @@ def envelope : Read Nat := do
   emptyLists 3 -- quotient representations, operations, adaptations
   tag 0; emptyLists 1 -- no folded target or dependencies
   emptyLists 4 -- scalar applications, ranges, predicates and completions
-  proofScope
-  return entry
+  return (entry, ← proofScope)
 
 -- Restricted PSITERM 325 framing. IDs are ordered in each catalog. References
 -- into other catalogs and the truth of clauses remain separate obligations.
@@ -385,8 +388,7 @@ private def signature (kind : Nat) : Read Unit := do
 
 -- This first profile has exactly a public provider and a sealed process
 -- exit primitive. Parse each entire record to locate its successor.
-def boundaries (entry : Nat) : Read Declarations := do
-  need ((← word32) == 2) "expected two exit declarations"
+private def boundaries (entry : Nat) : Read Declarations := do
   let publicId ← header
   tag 0 -- provider
   signature 1
@@ -399,14 +401,65 @@ def boundaries (entry : Nat) : Read Declarations := do
   signature 0
   return ⟨entry,publicId,primitive,requirement,requirementPos⟩
 
-def readDeclarations : Read Declarations := do
-  let entry ← envelope
-  structural
-  boundaries entry
+-- Keep an unsupported or truncated prefix distinct from an observed zero
+-- count. The entry and count position come from this same traversal.
+inductive Catalog where
+  | empty (entry countPos : Nat)
+  | exits (d : Declarations)
+  deriving Repr, DecidableEq
 
-def decode? (bytes : ByteArray) : Option Declarations :=
-  match readDeclarations.run ⟨bytes,0,bytes.size,0⟩ with
+def Catalog.expected : Catalog → List Nat
+  | .empty .. => []
+  | .exits d => [d.publicId, d.primitive]
+
+-- Read both lists from one cursor. Even if the physical count is
+-- cleared, earlier references to boundary callables must not disappear.
+def observe : Read (List Nat × Catalog) := do
+  let (entry, ids) ← envelope
+  structural
+  let pos := (← get).pos
+  match ← word32 with
+  | 0 =>
+    emptyLists 1 -- the no-boundary subset also has no calling signatures
+    return (ids, .empty entry pos)
+  | 2 => return (ids, .exits (← boundaries entry))
+  | _ => throw s!"unsupported boundary count at {pos}"
+
+def reconcile (reading : List Nat × Catalog) : Option Catalog :=
+  if reading.1 = reading.2.expected then some reading.2 else none
+
+def catalog? (bytes : ByteArray) : Option Catalog :=
+  match observe.run ⟨bytes,0,bytes.size,0⟩ with
   | .error _ => none
-  | .ok (decls, _) => some decls
+  | .ok (reading, _) => reconcile reading
+
+theorem agreement {bytes result} (h : catalog? bytes = some result) :
+    ∃ next, observe.run ⟨bytes,0,bytes.size,0⟩ = .ok ((result.expected, result), next) := by
+  unfold catalog? at h
+  split at h
+  · contradiction
+  next pair state read =>
+    rcases pair with ⟨ids, table⟩
+    simp only [reconcile] at h
+    split at h
+    next matchIds =>
+      cases Option.some.inj h
+      exact ⟨state, by simpa [matchIds] using read⟩
+    · contradiction
+
+-- Keep the exit-only diagnostic distinct from the admission decision.
+def readCatalog : Read Catalog := do
+  let some table := reconcile (← observe) | throw "scope and boundary table disagree"
+  return table
+
+def readDeclarations : Read Declarations := do
+  let .exits d ← readCatalog | throw "expected two exit declarations"
+  return d
+
+def decode? (bytes : ByteArray) : Option Declarations := do
+  let .exits d ← catalog? bytes | none
+  return d
+
+#print axioms agreement
 
 end Omega.Synchronization.Compiler.ExitWire
