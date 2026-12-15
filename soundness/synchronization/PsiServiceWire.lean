@@ -33,7 +33,7 @@ def consoleKey := "2f377f5035f9b10cfbf6c5a63ce58fdc0f1c200830ba4c72d10e25061866d
 
 def Profile.packageKey (p : Profile) :=
   if p != .exit then consoleKey
-  else "95a95a477d56c5b94a578e2fc917b2e45c2976f103db63a219a2103c784bdcfb"
+  else "0b219315122692284eff6e657a11ca62c349fa7a95ff6fa531640c188010cdda"
 
 private def consoleOwner (io : Bool) :=
   if io then "console.omg::LinuxX86ConsoleIo" else "console.omg::Console"
@@ -213,7 +213,7 @@ private def keyHex (bytes : ByteArray) : String :=
     (s.push digits[b.toNat / 16]!).push digits[b.toNat % 16]!) ""
 
 private def providerContract (p : Profile) (id : Nat) : Nat :=
-  if p == .exit then 0x836cb7116e0457d7a40259e0ea0865d3aea97c9b1562806490edb802866ef8fd
+  if p == .exit then 0x7d9cbb5837df8fd00fb0e7f291f29b79a18f443af61ee87c34a56b1ae4d0563a
   else match id with
     | 1 => 0x373fa9044db2c685a72640a9cb77eb2b6c4d01cfb420a6f27dbf9924298883c8
     | 2 => 0xafde89ecd073f854ae172696cb889839d8dc658279c192abbf6eed64856e52ad

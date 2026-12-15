@@ -240,6 +240,7 @@ TARGETS = {
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
         "publishes", "coverage", "same_owner", "mismatch", "candidates", "unique", "site", "all_runs", "no_input",
     )},
+    "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
     "PsiCallPackage": {f"Compiler.CallPackage.{name}": psi.CLASSICAL
@@ -309,7 +310,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
-    "PsiRustCursor", "PsiRustDispatch",
+    "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -1692,7 +1693,8 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(42 as i32);
 }
 """)
-    replay, rows, _, _, captures, published, outcome = paired(build, "exit", 42)
+    replay, rows, exit_control, _, captures, published, outcome = paired(build, "exit", 42)
+    compare_services(entry, env, build, "exit", published, "1", exit_control)
     reject_as_empty(published.read_bytes())
     print("Refused matching neutral reports over a real exit image.", flush=True)
     record = re.search(r" exits=([1-9][0-9]*):\1,([1-9][0-9]*):\1 ", rows.read_text())
@@ -1745,6 +1747,27 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
             raise RuntimeError(f"Unexpected service refusal: {refusal}")
 
     refuse_service([renamed if a in images else a for a in service])
+    # An SDK inventory change can affect both fields without changing a
+    # provider's path or public method. Replace every copy consistently
+    # and require the service reader to identify the precise disagreement.
+    owner = b"0b219315122692284eff6e657a11ca62c349fa7a95ff6fa531640c188010cdda"
+    previous = b"95a95a477d56c5b94a578e2fc917b2e45c2976f103db63a219a2103c784bdcfb"
+    contract = bytes.fromhex("7d9cbb5837df8fd00fb0e7f291f29b79a18f443af61ee87c34a56b1ae4d0563a")
+    prior_contract = bytes.fromhex("836cb7116e0457d7a40259e0ea0865d3aea97c9b1562806490edb802866ef8fd")
+    if owner not in image or bytes.fromhex(owner.decode()) not in image or contract not in image:
+        raise RuntimeError("Missing reviewed process exit owner or method contract")
+    moved = image.replace(owner, previous).replace(bytes.fromhex(owner.decode()), bytes.fromhex(previous.decode()))
+    replaced = image.replace(contract, prior_contract)
+    stale = stage / "stale-provider.psi"
+    for altered, expected in ((moved, "package"), (replaced, "contract"),
+                              (moved.replace(contract, prior_contract), "package")):
+        stale.write_bytes(altered)
+        preflight = [*entry, "--service-translation", build, "1", stale, exit_control]
+        reason = verify.run(preflight, cwd=SOURCE, env=env, expected=(1,))
+        if f"wrong provider {expected}" not in reason:
+            raise RuntimeError(f"Unexpected exit provider refusal: {reason}")
+        refuse_service([stale if a in images else a for a in service])
+    print("Refused stale exit provider package, contract and combined substitution.", flush=True)
     # Vary the directory, product and entry independently. Only edit the
     # temporary exit-program fixture and restore it before the next check.
     original = build.read_bytes()
