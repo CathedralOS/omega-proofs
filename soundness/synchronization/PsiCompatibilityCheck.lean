@@ -1,5 +1,5 @@
 import PsiCallAdmission
-import PsiExitOrigin
+import PsiServiceAdmission
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -231,6 +231,7 @@ private structure Expected where
   installed : ByteArray
   control : Option (List Control.Description × List Vm.Lowered)
   source : Option CallPackage.Bundle
+  serviceBuild : Option ByteArray
 
 -- This intermediate comparison checks the typed model only. It cannot
 -- authorize a control replay. Retain the inputs to the byte decision.
@@ -292,7 +293,7 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
   let indirect := bs.any fun b => reached.contains b.id && Serial.computed b
   let active := if indirect then closure (entry :: catalog) bs else reached
   let live := active.contains
-  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty, none, none⟩
+  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty, none, none, none⟩
   let installed : Hosted.Installation := ⟨target.installed, entry, bs, catalog⟩
   let request : Hosted.Request := ⟨target.published, target.root⟩
   let selected ← match image with
@@ -319,7 +320,7 @@ def modelAgreement (report first second control lowered : String) (root : Nat) :
   let equal : Option Bool := do
     let parsed ← parseControl control
     let vm ← parseVm lowered
-    let model : Expected := ⟨root, ByteArray.mk #[1], ByteArray.mk #[1], some (parsed,vm), none⟩
+    let model : Expected := ⟨root, ByteArray.mk #[1], ByteArray.mk #[1], some (parsed,vm), none, none⟩
     let a ← compareGraph false report first (some model)
     let b ← compareGraph false report second (some model)
     return Hosted.Link.matchesInstallation a.installed b.installed
@@ -331,7 +332,11 @@ private def validateDispatch (legacy : Bool) (report dispatch : String)
   if let some target := image then
     if let some (code, _) := target.control then
       let q : Hosted.Request := ⟨target.published, target.root⟩
-      guard (ExitOrigin.covers q graph.offers graph.table code graph.declared graph.links)
+      match target.serviceBuild with
+      | some build =>
+        guard (ServiceAdmission.check build q graph.offers graph.table code graph.declared graph.links)
+      | none =>
+        guard (ExitOrigin.covers q graph.offers graph.table code graph.declared graph.links)
   return (graph.rows, graph.installed)
 
 private def replayFile (legacy : Bool) (report path : String) (expected : Option Expected) :
@@ -343,9 +348,40 @@ private def replayFile (legacy : Bool) (report path : String) (expected : Option
     throw (IO.userError "Unsupported or mismatched dispatch")
   return result
 
+private def buildAt (path : System.FilePath) : IO (Option ByteArray) := do
+  if !(← path.pathExists) then return none
+  if (← path.symlinkMetadata).type != .file then return none
+  return some (← IO.FS.readBinFile path)
+
+private def selection (p : ServiceBuild.Plan) : String :=
+  if p.entry != "entry_start" then "entry"
+  else match ServiceAdmission.profile p with
+    | .exit => "exit"
+    | .console => "console"
+
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with
   -- checked control can return source=checked.
+  if let ["--service-roots", list] := args then
+    for root in (← IO.FS.readFile list).splitOn "\n" do
+      if root.isEmpty then continue
+      match ← buildAt (System.FilePath.mk root / "build.omg") with
+      | none => IO.println "missing-build"
+      | some src =>
+        match ServiceBuild.extract src with
+        | none => IO.println "build"
+        | some p => IO.println (selection p)
+    return
+  if let ["--service-translation", path, root, image, publication] := args then
+    let some build ← buildAt path | throw (IO.userError "Missing service Build")
+    let some id := ident root | throw (IO.userError "Invalid entry")
+    let some code := parseControl (← IO.FS.readFile publication).trimAscii.toString |
+      throw (IO.userError "Unsupported control")
+    let q : Hosted.Request := ⟨← IO.FS.readBinFile image, id⟩
+    let some e := ServiceAdmission.translation build q code |
+      throw (IO.userError "Service selection and publication disagree")
+    IO.println s!"service-translation profile={selection e.plan} boundaries={e.wire.declarations.length} machines={code.length}"
+    return
   if let ["--call-roots", list] := args then
     for root in (← IO.FS.readFile list).splitOn "\n" do
       if root.isEmpty then continue
@@ -362,6 +398,12 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError "Source and publication disagree")
     IO.println s!"call-translation machines={graph.length} calls={(graph.flatMap Prod.snd).length}"
     return
+  let (serviceBuild, args) ← match args with
+    | "--service-build" :: path :: "--control" :: rest => do
+      let some src ← buildAt path | throw (IO.userError "Missing service Build")
+      pure (some src, "--control" :: rest)
+    | "--service-build" :: _ => throw (IO.userError "Service Build requires control and installation")
+    | _ => pure (none, args)
   let (source, args) ← match args with
     | "--call-source" :: path :: "--control" :: rest => do
       let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
@@ -382,7 +424,7 @@ def main (args : List String) : IO Unit := do
   let origin := match control with
     | some (code, _) => if (ExitLinks.ids code).isEmpty then " boundary-table=empty" else " exit-bytes=checked"
     | none => ""
-  let suffix := origin ++ (if source.isSome then " source=checked control=checked"
+  let suffix := (if serviceBuild.isSome then " service-build=checked" else "") ++ origin ++ (if source.isSome then " source=checked control=checked"
     else if control.isSome then " control=checked" else "")
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
@@ -394,11 +436,11 @@ def main (args : List String) : IO Unit := do
       let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
       let before ← IO.FS.readBinFile published
       if before.isEmpty then throw (IO.userError "Missing executable")
-      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control, source⟩)
+      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control, source, serviceBuild⟩)
       match rest with
       | [] => IO.println s!"serial-installation rows={n}{suffix}"
       | [second, image] =>
-        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control, source⟩)
+        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control, source, serviceBuild⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
         IO.println s!"serial-pair rows={n}{suffix}"

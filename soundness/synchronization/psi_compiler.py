@@ -191,7 +191,16 @@ TARGETS = {
         )},
         "Compiler.ExitOrigin.transfer": ("propext",),
     },
+    "PsiServiceWire": {"Compiler.ServiceWire.exact": psi.CLASSICAL},
+    "PsiEntryNames": {f"Compiler.EntryNames.{name}": psi.CLASSICAL for name in (
+        "exact", "malformed", "contiguous", "lookup_iff", "unique", "entry_member",
+    )},
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
+    "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
+                        for name in ("extract_exact", "services_exact")},
+    "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
+        "publishes", "coverage", "unique", "all_runs",
+    )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
     "PsiCallPackage": {f"Compiler.CallPackage.{name}": psi.CLASSICAL
@@ -237,7 +246,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
-    "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
+    "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
 
 
@@ -594,14 +604,17 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
-def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False, control=False, calls=False):
+def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *,
+                     split=False, control=False, calls=False, services=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
     import tempfile
 
-    if calls and not (split and control):
-        raise ValueError("Call-source checking requires paired control replay")
+    if (calls or services) and not (split and control):
+        raise ValueError("Source checking requires paired control replay")
+    if calls and services:
+        raise ValueError("Local-only and service-bearing Builds are disjoint")
     if not published.is_file() or not published.stat().st_size:
         raise ValueError(f"Missing independent publication for {source}. Refresh the census.")
 
@@ -664,8 +677,12 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             options = ["--control", issued, manifest]
             if calls:
                 options = ["--call-source", (omega / source).parent, *options]
+            if services:
+                options = ["--service-build", omega / build, *options]
         result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
                              published, retained, *extra], cwd=SOURCE, env=env)
+        if services and not result.strip().endswith(" service-build=checked exit-bytes=checked control=checked"):
+            raise RuntimeError(f"Missing Build service agreement: {source}")
         if calls and not result.strip().endswith(" source=checked control=checked"):
             raise RuntimeError(f"Missing source-to-control agreement: {source}")
         evidence = " exit-bytes=checked " if " exits=" in actual else " boundary-table=empty "
@@ -1182,6 +1199,98 @@ def check_host_review(lean, check_theorems, args):
             split_workloads(omega, [*entry, "--v62"], env, out, Path(args[1]).resolve())
 
 
+def service_controls(omega, binary, entry, env, stage):
+    """Compile a real console sample without installing a receiving host lock."""
+    import shutil
+    import subprocess
+
+    example = SOURCE / "examples/construction-host"
+    sdk = omega / "source/library"
+    library = stage / "console-library"
+    library.mkdir()
+    for name in ("core", "arch", "build", "allocation", "allocation_bump"):
+        shutil.copytree(sdk / name, library / name)
+    shutil.copyfile(sdk / "packages.tsv", library / "packages.tsv")
+    for line in (example / "inventory.sha256").read_text().splitlines():
+        digest, name = line.split()
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError(f"Invalid inventory name {name}")
+        data = ((example if name == "build.omg" else sdk / "system") / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError(f"Review the console package input {name}")
+        path = library / "system" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    work = stage / "console"
+    work.mkdir()
+    scratch = work / "direct"
+    scratch.mkdir()
+    local = {**env, "OMEGA_LIBRARY_ROOT": str(library),
+             **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
+    for key in ("OMEGA_HOST_PACKAGE_LOCK", "OMEGA_HOST_PACKAGE_LOCK_BLAKE3"):
+        local.pop(key, None)
+    main = omega / "samples/programs/basics/cli_mvp/main.omg"
+    build = main.with_name("build.omg")
+    before = source_snapshot(main.parent)
+    # This test uses the temporary SDK only for this child. Keep the
+    # ordinary environment and the receiving host's authority untouched.
+    issued = work / "published.psi"
+    target = ["--target", "linux_x86_64"]
+    verify.run([binary, "build", *target, "--emit-psi", issued, build.relative_to(omega)],
+               cwd=omega, env=local)
+    scan = verify.run([binary, "psi", "inspect", "--artifact", issued], cwd=omega, env=local)
+    rows, control = work / "rows", work / "control"
+    rows.write_text(projection(scan))
+    control.write_text(control_projection(scan.splitlines()))
+    root = machine_entry(scan)
+    compare_services(entry, env, build, "console", issued, root, control)
+    direct = subprocess.run([binary, "run", "--keep", *target, "--psi-work-budget", "1",
+                             build.relative_to(omega)], cwd=omega, env=local, timeout=240,
+                            capture_output=True, stdin=subprocess.DEVNULL)
+    if direct.returncode != 200 or b"Work budget exhausted" not in direct.stderr:
+        raise RuntimeError(f"Missing console installation: {direct.stderr[:512]!r}")
+    [dispatch] = scratch.glob("*/psi.dispatch")
+    retained = dispatch.with_name("program.oterm")
+    if source_snapshot(main.parent) != before or retained.read_bytes() != issued.read_bytes():
+        raise RuntimeError("The console source or publication changed")
+    args = ["--control", control, dispatch.with_name("psi.vm"), rows, dispatch, root, issued, retained]
+    checked = [*entry, "--service-build", build, *args]
+    result = verify.run(checked, cwd=SOURCE, env=env).strip()
+    if not result.endswith(" service-build=checked exit-bytes=checked control=checked"):
+        raise RuntimeError(f"Missing console check: {result}")
+
+    def refuse(cmd):
+        reason = verify.run(cmd, cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in reason:
+            raise RuntimeError(f"Unexpected service refusal: {reason}")
+
+    refuse([*entry, *args])
+    other = omega / "samples/programs/algorithms/dijkstra_binary_heap/build.omg"
+    refuse([other if a == build else a for a in checked])
+    # Preserve equality of the publication and every installed byte, the
+    # unchanged reports and the VM. Each changed field must matter by itself.
+    image = issued.read_bytes()
+    wrong = work / "replacement.psi"
+    forged = [wrong if arg in (issued, retained) else arg for arg in checked]
+    for needle in (b"LinuxX86Console::write_line", b"NativeProcessExit::exit_process",
+                   bytes.fromhex("4eefdb41805c2afdb359161619bb0fe0d00eb470a60fbd946a7bc5e423979532"),
+                   bytes.fromhex("536e550ca6d90ccc3e696750b67370d6d32f74eaa914d4263d4b08d1d01088cf")):
+        pos = image.index(needle)
+        wrong.write_bytes(image[:pos] + bytes([image[pos] ^ 1]) + image[pos+1:])
+        refuse(forged)
+    original = rows.read_text()
+    if " offers=1:2,2:3," not in original:
+        raise RuntimeError("Expected console offers")
+    # Keep the selected call target. Change only the dormant offer.
+    rows.write_text(original.replace(" offers=1:2,2:3,", " offers=1:2,2:2,"))
+    try:
+        refuse(checked)
+    finally:
+        rows.write_text(original)
+    print(f"Refused missing and mismatched Builds, four coordinated image changes and a dormant offer. {result}",
+          flush=True)
+
+
 def mandatory_controls(omega, binary, entry, env, stage):
     """Exercise product entry paths. Only the bytes from this build may earn paired credit."""
     import subprocess
@@ -1354,6 +1463,27 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
     images = {published, *(path.with_name("program.oterm") for path in captures)}
     if len(images) != 3 or not images.issubset(replay):
         raise RuntimeError("Missing independent exit images")
+    name_report = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiEntryNamesCheck.lean",
+                              published, "entry_start"], cwd=SOURCE, env=env).strip()
+    name = re.fullmatch(r"machines=[1-9][0-9]* entry=entry_start name-offset=([0-9]+) rejected=83 renamed=observed",
+                        name_report)
+    if not name:
+        raise RuntimeError(f"Unexpected publication check: {name_report}")
+    service = [*entry, "--service-build", build, *replay[len(entry):]]
+    result = verify.run(service, cwd=SOURCE, env=env).strip()
+    if not result.endswith(" service-build=checked exit-bytes=checked control=checked"):
+        raise RuntimeError(f"Missing mandatory exit service replay: {result}")
+    renamed = stage / "renamed.psi"
+    pos = int(name[1])
+    renamed.write_bytes(image[:pos] + b"X" + image[pos+1:])
+    changed_build = stage / "changed-build.omg"
+    changed_build.write_text(build.read_text().replace("entry_start", "main"))
+    for changed in ([renamed if a in images else a for a in service],
+                    [changed_build if a == build else a for a in service]):
+        refusal = verify.run(changed, cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in refusal:
+            raise RuntimeError(f"Unexpected entry refusal: {refusal}")
+    print(f"Rechecked both service installations and refused two entry substitutions. {name_report}", flush=True)
     forged = [wrong if arg in images else arg for arg in replay]
     reason = verify.run(forged, cwd=SOURCE, env=env, expected=(1,))
     if "Unsupported or mismatched dispatch" not in reason:
@@ -1442,6 +1572,26 @@ def call_profiles(entry, env, out, mains):
     return results
 
 
+def service_profiles(entry, env, out, mains):
+    """Measure literal Build selection separately from source and executable coverage."""
+    manifest = out / "service-roots"
+    manifest.write_text("".join(f"{p.parent}\n" for p in mains))
+    results = verify.run([*entry, "--service-roots", manifest], cwd=SOURCE, env=env).splitlines()
+    known = {"missing-build", "build", "entry", "exit", "console"}
+    if len(results) != len(mains) or not set(results) <= known:
+        raise RuntimeError("Incomplete service selection inventory")
+    return results
+
+
+def compare_services(entry, env, build, profile, published, root, control):
+    args = ["--service-translation", build, root, published, control]
+    result = verify.run([*entry, *args], cwd=SOURCE, env=env).strip()
+    count = {"exit": 2, "console": 13}[profile]
+    if not re.fullmatch(f"service-translation profile={profile} boundaries={count} machines=[1-9][0-9]*", result):
+        raise RuntimeError(f"Missing service translation check for {build}")
+    print(result, flush=True)
+
+
 def source_snapshot(root):
     """Separate the host's exact input check from the theorem about tokenization."""
     files = {}
@@ -1465,24 +1615,32 @@ def compare_publication(entry, env, stage, root):
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
-    before = source_snapshot(main.parent) if candidate else None
+    [service] = service_profiles(entry, env, out, [main])
+    selected = service in ("exit", "console")
+    build = main.with_name("build.omg")
+    before = source_snapshot(main.parent) if candidate or selected else None
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
     summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
     print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
+    if before is not None and source_snapshot(main.parent) != before:
+        raise RuntimeError(f"Package changed during publication: {source}")
+    if selected:
+        compare_services(entry, env, build, service, published, (out / "published.entry").read_text(),
+                         out / "published.control")
     if candidate:
-        if source_snapshot(main.parent) != before:
-            raise RuntimeError(f"Call package changed during publication: {source}")
         compare_publication(entry, env, out, main.parent)
     direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
-                                     3600, split=True, control=True, calls=candidate)
+                                     3600, split=True, control=True, calls=candidate, services=selected)
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
-    if candidate and source_snapshot(main.parent) != before:
-        raise RuntimeError(f"Call package changed during qualification: {source}")
+    if before is not None and source_snapshot(main.parent) != before:
+        raise RuntimeError(f"Package changed during qualification: {source}")
+    if selected:
+        print(f"service-build=checked profile={service} direct+saved", flush=True)
     control = (out / "published.control").read_text()
     result = "checked" if candidate else f"outside-{profile}"
     origin = " exit-bytes=checked" if " exits=" in report else " boundary-table=empty"
@@ -1515,6 +1673,8 @@ def check_workload(lean, check_theorems, args):
             if not mains:
                 raise RuntimeError(f"Missing {corpus} corpus")
             profiles = call_profiles(entry, env, out, mains)
+            services = service_profiles(entry, env, out, mains)
+            print(f"{corpus} Build selections only {dict(sorted(Counter(services).items()))}", flush=True)
             print(f"{corpus} source classifications {dict(sorted(Counter(profiles).items()))}", flush=True)
             for main, profile in zip(mains, profiles):
                 if profile == "candidate":
@@ -1610,6 +1770,7 @@ def check_mandatory(lean, check_theorems, args):
         if len(args) == 2:
             binary = Path(args[1]).resolve(strict=True)
             mandatory_controls(omega, binary, entry, env, out)
+            service_controls(omega, binary, entry, env, out)
             # Use a real compilation of the restored same-named worker package.
             paired_workload(out, binary, entry, env, out, calls, "candidate")
             # Require a real program too. Its sealed primitive precedes
@@ -1696,6 +1857,14 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         # production schema even when the envelope marker is unchanged.
         expected.update(root / "compiler/psi/artifact" / path for path in (
             "codec/codec.rs",
+            "publication/machine_provenance.rs",
+            "publication/published_entry.rs",
+            "wire/src/verification/obligation_evidence.rs",
+            "wire/src/codecs/structural_wire/structural_result_wire.rs",
+            "declaration-encoding/src/access/mode.rs",
+            "declaration-encoding/src/terms/proposition.rs",
+            "declaration-encoding/src/terms/integer.rs",
+            "declaration-encoding/src/terms/scalar.rs",
             "wire/src/semantic_module/semantic_module.rs",
             "wire/src/codecs/module_wire/module_wire.rs",
             "wire/src/codecs/module_wire/calls/callable_wire.rs",
@@ -1720,6 +1889,12 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         ))
         expected.update(omega / path for path in (
             "source-rust/application/src/commands/inspect.rs",
+            "source-rust/foundation/record-storage/reader.rs",
+            "source-rust/foundation/record-storage/writer.rs",
+            "source-rust/foundation/record-storage/values.rs",
+            "source-rust/foundation/record-storage/derive/derive.rs",
+            "source-rust/subsystems/compiler/foundation/semantic-records/src/source/compiler_evaluation.rs",
+            "source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs",
             "source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs",
             "source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs",
             "source-rust/subsystems/interpreter/instructions/calls/boundary_calls.rs",

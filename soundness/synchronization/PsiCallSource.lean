@@ -46,31 +46,38 @@ private def flush (word : List Char) (acc : List String) :=
 private inductive Mode where
   | normal | line | quoted
 
-private def lex (input : List Char) (mode : Mode) (word : List Char) (acc : List String) :
+private def lex (build : Bool) (input : List Char) (mode : Mode) (word : List Char) (acc : List String) :
     Option (List String) :=
   match mode, input with
   | .quoted, [] => none
   | .quoted, '"' :: cs =>
     if word.isEmpty then none
-    else lex cs .normal [] (("\"" ++ String.ofList word.reverse ++ "\"") :: acc)
-  | .quoted, c :: cs => if wordChar c then lex cs .quoted (c :: word) acc else none
+    else lex build cs .normal [] (("\"" ++ String.ofList word.reverse ++ "\"") :: acc)
+  | .quoted, c :: cs => if wordChar c then lex build cs .quoted (c :: word) acc else none
   | _, [] => some (flush word acc).reverse
-  | .line, '\n' :: cs => lex cs .normal [] acc
-  | .line, _ :: cs => lex cs .line [] acc
-  | .normal, '/' :: '/' :: cs => lex cs .line [] (flush word acc)
-  | .normal, ':' :: ':' :: cs => lex cs .normal [] ("::" :: flush word acc)
-  | .normal, '"' :: cs => lex cs .quoted [] (flush word acc)
+  | .line, '\n' :: cs => lex build cs .normal [] acc
+  | .line, _ :: cs => lex build cs .line [] acc
+  | .normal, '/' :: '/' :: cs => lex build cs .line [] (flush word acc)
+  | .normal, '.' :: '.' :: cs =>
+    let rest := flush word acc
+    lex build cs .normal [] (if build then ".." :: rest else "." :: "." :: rest)
+  | .normal, ':' :: ':' :: cs => lex build cs .normal [] ("::" :: flush word acc)
+  | .normal, '"' :: cs => lex build cs .quoted [] (flush word acc)
   | .normal, c :: cs =>
-    if wordChar c then lex cs .normal (c :: word) acc
-    else if " \t\n".contains c then lex cs .normal [] (flush word acc)
-    else if "./;(){}|:@=,".contains c then lex cs .normal [] (String.singleton c :: flush word acc)
+    if wordChar c then lex build cs .normal (c :: word) acc
+    else if " \t\n".contains c then lex build cs .normal [] (flush word acc)
+    else if "./;(){}|:@=,".contains c || (build && "[]<>".contains c) then
+      lex build cs .normal [] (String.singleton c :: flush word acc)
     else none
 termination_by input.length
 
-def tokens (src : ByteArray) : Option (List String) := do
+private def tokenize (build : Bool) (src : ByteArray) : Option (List String) := do
   let bytes := src.data.toList
   guard (bytes.all fun b => b == 9 || b == 10 || (32 ≤ b && b ≤ 126))
-  lex (bytes.map fun b => Char.ofNat b.toNat) .normal [] []
+  lex build (bytes.map fun b => Char.ofNat b.toNat) .normal [] []
+
+def tokens (src : ByteArray) := tokenize false src
+def serviceTokens (src : ByteArray) := tokenize true src
 
 private abbrev Tokens := List String
 
