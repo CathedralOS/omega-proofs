@@ -184,6 +184,11 @@ TARGETS = {
         "Compiler.ExitLinks.all_runs": psi.CLASSICAL,
         "Compiler.ExitLinks.paired_ids": psi.CLASSICAL,
     },
+    "PsiExitBytes": {},
+    "PsiExitOrigin": {
+        **{f"Compiler.ExitOrigin.{name}": psi.CLASSICAL for name in ("origin", "unique", "all_runs")},
+        "Compiler.ExitOrigin.transfer": ("propext",),
+    },
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -230,7 +235,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
-    "PsiExitLinks", "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
 
 
@@ -661,6 +666,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
                              published, retained, *extra], cwd=SOURCE, env=env)
         if calls and not result.strip().endswith(" source=checked control=checked"):
             raise RuntimeError(f"Missing source-to-control agreement: {source}")
+        if control and " exits=" in actual and " exit-bytes=checked " not in result:
+            raise RuntimeError(f"Missing executable exit check: {source}")
         if control and not result.strip().endswith(" control=checked"):
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
@@ -1233,10 +1240,10 @@ def mandatory_controls(omega, binary, entry, env, stage):
         outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
         if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
             raise RuntimeError(f"Missing paired installation or control check: {outcome}")
-        return replay, rows, control, manifest, captures, outcome
+        return replay, rows, control, manifest, captures, published, outcome
 
     source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
-    replay, _, control, manifest, _, outcome = paired(source, "issued", 0)
+    replay, _, control, manifest, _, _, outcome = paired(source, "issued", 0)
     # Preserve all bytes and provider rows. Only the independent code
     # evidence changes, so success cannot come from the old tag check.
     original = manifest.read_text()
@@ -1276,11 +1283,39 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(42 as i32);
 }
 """)
-    replay, rows, _, _, captures, outcome = paired(build, "exit", 42)
+    replay, rows, _, _, captures, published, outcome = paired(build, "exit", 42)
     record = re.search(r" exits=([1-9][0-9]*):\1,([1-9][0-9]*):\1 ", rows.read_text())
     if not record or record[1] == record[2]:
         raise RuntimeError("Missing the two public and primitive exit sites")
     public, primitive = record.groups()
+    if not outcome.endswith(" exit-bytes=checked control=checked"):
+        raise RuntimeError(f"Missing byte-backed public requirement: {outcome}")
+    proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
+                        published, public, primitive], cwd=SOURCE, env=env).strip()
+    found = re.fullmatch(r"requirement-offset=([0-9]+) rejected=74", proof)
+    if not found:
+        raise RuntimeError(f"Unexpected declaration check: {proof}")
+    # Change the executable in all three places. Equality of the byte
+    # strings, claims and VM translations must no longer suffice.
+    offset = int(found[1])
+    image = published.read_bytes()
+    if image[offset:offset+8] != int(public).to_bytes(8, "little"):
+        raise RuntimeError("Expected the public requirement in the executable")
+    altered = image[:offset] + int(primitive).to_bytes(8, "little") + image[offset+8:]
+    wrong = stage / "substituted.psi"
+    wrong.write_bytes(altered)
+    folder, refused = run("exit-substitution", "run", "--keep", *target, wrong)
+    if (refused.returncode != 200 or b"hosted primitive differs" not in refused.stderr
+            or any(folder.glob("*/program.oterm")) or any(folder.glob("*/psi.dispatch"))):
+        raise RuntimeError(f"Expected refusal before installation: {refused.stderr[:512]!r}")
+    images = {published, *(path.with_name("program.oterm") for path in captures)}
+    if len(images) != 3 or not images.issubset(replay):
+        raise RuntimeError("Missing independent exit images")
+    forged = [wrong if arg in images else arg for arg in replay]
+    reason = verify.run(forged, cwd=SOURCE, env=env, expected=(1,))
+    if "Unsupported or mismatched dispatch" not in reason:
+        raise RuntimeError(f"Unexpected byte substitution refusal: {reason}")
+
     links = record[0].rstrip()
     for path in [rows, *captures]:
         text = path.read_text()
@@ -1298,11 +1333,21 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
                     raise RuntimeError(f"Unexpected exit link refusal: {reason}")
         finally:
             path.write_text(text)
-    # Dropping the extension from both sides cannot downgrade image replay.
-    for path in [rows, *captures]:
-        path.write_text(path.read_text().replace(links, ""))
-    verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
-    print(f"Process exit 42 on both paths. Rejected 13 exit link substitutions. {outcome}", flush=True)
+    # Remove all three records, then substitute one consistent but
+    # incorrect requirement in all three. The effect rows are identical.
+    originals = {path: path.read_text() for path in [rows, *captures]}
+    try:
+        for changed in ("", f" exits={public}:{public},{primitive}:{primitive}"):
+            for path, text in originals.items():
+                path.write_text(text.replace(links, changed))
+            reason = verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+            if "Unsupported or mismatched dispatch" not in reason:
+                raise RuntimeError(f"Unexpected coordinated substitution refusal: {reason}")
+    finally:
+        for path, text in originals.items():
+            path.write_text(text)
+    print(f"Process exit 42 on both paths. Refused 14 link changes and a replaced executable. "
+          f"{proof} {outcome}", flush=True)
 
 
 def wasm_image_controls(lean, env, out, omega):
@@ -1389,7 +1434,8 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         raise RuntimeError(f"Call package changed during qualification: {source}")
     control = (out / "published.control").read_text()
     result = "checked" if candidate else f"outside-{profile}"
-    print(f"call-source={result} control=checked machines={control.count(';') + 1} "
+    origin = " exit-bytes=checked" if " exits=" in report else ""
+    print(f"call-source={result}{origin} control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
 
@@ -1583,6 +1629,31 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
                          omega / "source-rust/application/src/execution/execution.rs"})
     if mandatory:
         manifest = "PSISYNC-MANDATORY.sha256"
+        # The independently decoded PSIART prefix has to track the
+        # production schema even when the envelope marker is unchanged.
+        expected.update(root / "compiler/psi/artifact" / path for path in (
+            "codec/codec.rs",
+            "wire/src/semantic_module/semantic_module.rs",
+            "wire/src/codecs/module_wire/module_wire.rs",
+            "wire/src/codecs/module_wire/proofs/proof_scope_wire.rs",
+            "wire/src/codecs/module_wire/scalars/scalar_application_wire.rs",
+            "wire/src/codecs/module_wire/scalars/scalar_condition_wire.rs",
+            "wire/src/codecs/module_wire/scalars/folded_constant_wire.rs",
+            "wire/src/codecs/term_wire.rs",
+            "wire/src/codecs/structural_wire/structural_type_wire.rs",
+            "wire/src/codecs/structural_wire/structural_field_wire.rs",
+            "wire/src/codecs/structural_wire/structural_signature_wire.rs",
+            "wire/src/codecs/block_wire/terminator_wire.rs",
+            "callable-encoding/src/machine_declarations.rs",
+            "callable-encoding/src/signatures.rs",
+            "declaration-encoding/src/results.rs",
+            "declaration-encoding/src/domains.rs",
+            "declaration-encoding/src/content_projections.rs",
+            "declaration-encoding/src/quotients.rs",
+            "declaration-encoding/src/terms/scalar_types.rs",
+            "declaration-encoding/src/wire.rs",
+            "declaration-encoding/src/fields.rs",
+        ))
         expected.update(omega / path for path in (
             "source-rust/application/src/commands/inspect.rs",
             "source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs",
@@ -1864,7 +1935,19 @@ def control_checks(entry, env, out):
     vm.write_text(lowered)
     check = [*entry, "--control", code, vm, report]
     command = [*check, dispatch, "1", image, image]
-    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=10 control=checked":
+    # An arbitrary nonempty byte string cannot back a process exit.
+    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+    # Keep the call, branch, provider and VM controls with a second
+    # ordinary call. The real completion is exercised by mandatory_controls.
+    report.write_text("psisync-v6.1 report rows=11 obligations=2 first_row=4 first_tag=38 "
+                      "layout=1:0:2,2:7,3:9 slots=7:0,8:0 offers=7:3,7:2 map=0000002600260000000000")
+    dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2:3,2:7,3:9 "
+                        "bindings=7:0:2:3,8:0:4:0 pairs=00000000000026020000260400000000000000000000")
+    source = source.replace("/7,x:8", "/7,b:8,u")
+    lowered = lowered.replace("/g;", "/g,u;")
+    code.write_text(source)
+    vm.write_text(lowered)
+    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=11 control=checked":
         raise RuntimeError("Missing checked VM control")
     verify.run(command[:-3], cwd=SOURCE, env=env, expected=(1,))
     # An order change preserves each lookup. A different authorized
@@ -1872,8 +1955,8 @@ def control_checks(entry, env, out):
     other = out / "control.reload"
     original = dispatch.read_text()
     pair = [*command, other, image]
-    other.write_text(original.replace("7:0:2:3,8:1:5:0", "8:1:5:0,7:0:2:3"))
-    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=10 control=checked":
+    other.write_text(original.replace("7:0:2:3,8:0:4:0", "8:0:4:0,7:0:2:3"))
+    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=11 control=checked":
         raise RuntimeError("Reordered bindings changed the installed VM")
     other.write_text(original.replace("1:0:2:3", "1:0:2:2").replace("7:0:2:3", "7:0:2:2"))
     verify.run([*check, other, "1", image, image], cwd=SOURCE, env=env)

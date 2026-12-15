@@ -1,5 +1,5 @@
 import PsiCallAdmission
-import PsiExitLinks
+import PsiExitOrigin
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -296,6 +296,10 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       | some (code, vm) => do
         let ticket ← Control.issue checked code vm
         guard (ExitLinks.check code table declared links)
+        -- No option selects a weaker exit check. A decoded pair must
+        -- also have real sites, even if the reports have erased all exits.
+        if !links.isEmpty || (ExitWire.decode? request.bytes).isSome then
+          guard (ExitOrigin.check request table code declared links)
         if let some src := target.source then
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val
@@ -347,8 +351,11 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "Malformed Psi VM translation")
       pure (some (code, vm), rest)
     | _ => pure (none, args)
-  let suffix := if source.isSome then " source=checked control=checked"
-    else if control.isSome then " control=checked" else ""
+  let origin := match control with
+    | some (code, _) => if (ExitLinks.ids code).isEmpty then "" else " exit-bytes=checked"
+    | none => ""
+  let suffix := origin ++ (if source.isSome then " source=checked control=checked"
+    else if control.isSome then " control=checked" else "")
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
     match extra with
