@@ -42,15 +42,17 @@ def compareRest (read : Reader) (first : File) : List Product → Bool → Optio
     let f ← verify read next
     compareRest read first rest (disagree || decide (f ≠ first))
 
-def publish (read : Reader) (quota : Nat) : List Product → Option File
+-- The caller supplies the actual workspace bound. For an unlimited
+-- request the quota can equal that bound. Neither one establishes identity.
+def publish (read : Reader) (capacity quota : Nat) : List Product → Option File
   | [] => none
   | first :: rest => do
     let f ← verify read first
-    if 0 < f.bytes.length ∧ f.bytes.length ≤ 65536 ∧ f.bytes.length ≤ quota then
+    if 0 < f.bytes.length ∧ f.bytes.length ≤ capacity ∧ f.bytes.length ≤ quota then
       compareRest read f rest false
     else none
 
-variable {read : Reader} {first out : File} {xs : List Product} {quota : Nat}
+variable {read : Reader} {first out : File} {xs : List Product} {capacity quota : Nat}
 
 private theorem compare_exact {flag : Bool} :
     compareRest read first xs flag = some out ↔
@@ -65,8 +67,8 @@ private theorem compare_exact {flag : Bool} :
       grind
 
 theorem batch_exact :
-    publish read quota xs = some out ↔
-    xs ≠ [] ∧ 0 < out.bytes.length ∧ out.bytes.length ≤ 65536 ∧
+    publish read capacity quota xs = some out ↔
+    xs ≠ [] ∧ 0 < out.bytes.length ∧ out.bytes.length ≤ capacity ∧
     out.bytes.length ≤ quota ∧ ∀ p ∈ xs, verify read p = some out := by
   cases xs with
   | nil => simp [publish]
@@ -79,7 +81,7 @@ theorem batch_exact :
 
 -- Every requested target is justified by a single decoded catalog
 -- for the exact bytes published. Digest injectivity is unnecessary.
-theorem same_catalog (ok : publish read quota xs = some out) :
+theorem same_catalog (ok : publish read capacity quota xs = some out) :
     ∃ c, read out.bytes = some c ∧ c.manifest = out.manifest ∧
       Mandatory.selfHost c.input.complete c.input.slots (rows c.input) = true ∧
       (∀ blocked, ¬ Compatibility.BlockWitness (rows c.input) blocked) ∧
@@ -114,11 +116,13 @@ private def fixture : Reader := fun _ =>
   some ⟨⟨some 1, true, false, [], [], 0, [[]], false⟩, [2], [4],
     fun target => if target = "unknown" then none else some 1⟩
 
-example : publish fixture 1 [sample, { sample with target := "mac" }] =
+example : publish fixture 1 1 [sample, { sample with target := "mac" }] =
     some ⟨[3], [4]⟩ := by decide
-example : publish fixture 1 [sample, { sample with image := [5] }, sample] = none := by decide
-example : publish fixture 1 [sample, { sample with target := "unknown" }] = none := by decide
-example : publish fixture 0 [sample] = none := by decide
+example : publish fixture 1 1 [sample, { sample with image := [5] }, sample] = none := by decide
+example : publish fixture 1 1 [sample, { sample with target := "unknown" }] = none := by decide
+example : publish fixture 1 0 [sample] = none := by decide
+
+example : publish fixture 0 1 [sample] = none := by decide
 
 #print axioms batch_exact
 #print axioms same_catalog

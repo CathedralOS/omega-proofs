@@ -81,7 +81,7 @@ selection, call linking and binary encoding remain trust boundaries.
 [PsiPortableBatch](PsiPortableBatch.lean) models standalone Psi
 publication across multiple target requests. A successful batch implies
 every requested target checked the same complete bytes and manifest,
-met the inclusive quota, and resolved its contract to the checked
+fit both the workspace and the inclusive quota, and resolved its contract to the checked
 entry. A later agreement cannot erase an earlier disagreement. Even
 identical fingerprints and manifests cannot authorize different bytes.
 The proof assumes one fixed catalog decoder and target lookup and
@@ -212,6 +212,17 @@ Dijkstra binary heap sample matched on both paths with 502,886 bytes,
 passed with 512 rows. Its separate Build requests ProgramLaunch and
 correctly fails without that permission. These are selected controls,
 so no fraction of the full program corpus follows from these counts.
+
+On the same revision, Construction published 67,681,859 bytes with
+133,907 rows and 166 obligations. The direct installation matched.
+The saved launch had no host provider for console input. A separate
+offline package review of Construction for Linux x86-64 stopped before
+issuing a lock. Publication of the bundled `system` package failed on
+its global callback declaration (machine 0, tag 152). The workload
+command therefore exits unsuccessfully for that bare saved image.
+One application passed direct admission and zero passed paired
+qualification out of one tried. Resolving this requires a checked
+provider installation that meets the callback policy.
 
 ### Earlier measurements
 
