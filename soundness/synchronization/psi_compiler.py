@@ -101,6 +101,7 @@ TARGETS = {
         )},
     },
     "PsiSavedOutput": {
+        "Compiler.SavedOutput.missing_entry": ("propext",),
         "Compiler.SavedOutput.any_driver": ("propext",),
         **{f"Compiler.SavedOutput.{name}": psi.CLASSICAL for name in (
             "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
@@ -1173,6 +1174,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/compiler/psi/artifact/codec/scalar_inspection.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
+            "source/subsystems/compiler/psi/verify/verify.omg",
             "source/subsystems/interpreter/build.omg",
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",

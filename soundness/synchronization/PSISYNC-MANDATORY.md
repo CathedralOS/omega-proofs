@@ -22,8 +22,8 @@ certify emitted machine code or guarantee that a supplier is available.
 
 The scalar decoder constructs an executable input only after it checks
 the same artifact's complete catalog. An incomplete scan, obligation in
-any body or supplier slot returns an unsupported shape. Missing entries
-prevent lowering. The direct, canonical and full native drivers consume
+any body or supplier slot returns an unsupported shape. A missing root returns its
+own refusal with the fingerprint and no executable program. The direct, canonical and full native drivers consume
 this shared result. No driver needs to remember to check a flag. This
 also tightens scalar verification for non-executable consumers. General
 artifact inspection remains separate.
@@ -64,7 +64,8 @@ The screen depends on faithful extraction of rows and declarations.
 
 [PsiSavedOutput](PsiSavedOutput.lean) proves that any driver composed
 with the modeled decoder can succeed only after the shared rule accepts
-the exact input passed to that driver. A nonzero row in any body prevents
+the exact input passed to that driver. If there is no entry, no driver
+receives a program. A nonzero row in any body prevents
 selection. The modeled native and Wasm selection rules also check every
 operation in every entry block, including unreachable blocks. The Wasm
 theorem restricts the projected instruction kinds. Helpers are represented
@@ -138,10 +139,13 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 70 source pins correspond to Omega `f6d42f3c702`. The Linux x86-64
+The 71 source pins correspond to Omega `2574a18621a`. The Linux x86-64
 test compiler was built at `3ae790574a6` before integrating the next
 upstream native driver. All six interpreter tests passed at that revision,
 including exhaustion and resumption at an operation and a selected edge.
+With the same compiler, the full native pipeline and standalone verifier
+passed all eight tests on the pinned sources. The refusal checks include
+a missing root, invalid target, corrupt bytes and undersized destination.
 
 The direct driver tests cover the six supported native target profiles,
 a byte-for-byte comparison of the 48-byte Wasm module, and refusal of

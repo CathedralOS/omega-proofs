@@ -19,6 +19,7 @@ inductive Operation where
   | unsupported (tag : Nat)
 
 structure Input where
+  entry : Option Nat
   complete : Bool
   slots : Bool
   globals : List Nat
@@ -50,7 +51,9 @@ def supported (target : Target) : Operation → Bool
 -- The scalar decoder withholds the input on refusal. No output driver
 -- receives a flag that it could ignore.
 def decode (p : Input) : Option Input :=
-  if Mandatory.selfHost p.complete p.slots (rows p) then some p else none
+  match p.entry with
+  | none => none
+  | some _ => if Mandatory.selfHost p.complete p.slots (rows p) then some p else none
 
 -- Driver-specific restrictions can only reject more inputs.
 def select (target : Target) (p : Input) : Option Input :=
@@ -69,10 +72,17 @@ variable {target : Target} {p q : Input}
 theorem any_driver {α : Type} (emit : Input → Option α) {image : α}
     (ok : (decode p).bind emit = some image) :
     Mandatory.selfHost p.complete p.slots (rows p) = true ∧ emit p = some image := by
-  unfold decode at ok
-  split at ok
-  · exact ⟨by assumption, ok⟩
-  · contradiction
+  cases h : p.entry with
+  | none => simp [decode, h] at ok
+  | some id =>
+    simp only [decode, h] at ok
+    split at ok
+    · exact ⟨by assumption, ok⟩
+    · contradiction
+
+theorem missing_entry {α : Type} (emit : Input → Option α) (h : p.entry = none) :
+    (decode p).bind emit = none := by
+  simp [decode, h]
 
 theorem admitted (ok : select target p = some q) :
     q = p ∧ Mandatory.selfHost q.complete q.slots (rows q) = true ∧
@@ -138,7 +148,7 @@ theorem wasm_closed (ok : select .wasm32 p = some q) :
 
 -- Positive controls keep the profile inhabited. A dormant effect rules
 -- out native admission even when the selected entry is an empty return.
-private def unitInput : Input := ⟨true, false, [], [], 0, [[]], false⟩
+private def unitInput : Input := ⟨some 1, true, false, [], [], 0, [[]], false⟩
 example : select .native unitInput = some unitInput := by rfl
 example : select .wasm32 unitInput = some unitInput := by rfl
 example : select .native { unitInput with others := [[0, 76]] } = none := by rfl
@@ -150,6 +160,7 @@ example : select .canonical branchInput = some branchInput := by rfl
 example : select .canonical { unitInput with blocks := [[], [.unsupported 0]] } = none := by rfl
 example : select .wasm32 { unitInput with blocks := [[], []] } = none := by rfl
 
+#print axioms missing_entry
 #print axioms any_driver
 #print axioms admitted
 #print axioms every_block
