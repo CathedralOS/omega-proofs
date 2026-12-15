@@ -59,78 +59,147 @@ def indexList : Read Unit := do skip (4 * (← count))
 def emptyLists (n : Nat) : Read Unit := do
   for _ in [0:n] do need ((← word32) == 0) "unsupported table"
 
-private def scopeText : Read Unit := do
+private def readText : Read String := do
   let n ← word32
   need (n ≤ 1048576) "oversize proof scope text"
   let c ← get
   skip n
-  need (String.fromUTF8? (c.bytes.extract c.pos (c.pos + n))).isSome "invalid proof scope text"
+  let some text := String.fromUTF8? (c.bytes.extract c.pos (c.pos + n)) |
+    throw "invalid proof scope text"
+  return text
 
-private def scopeDigest : Read Unit := do
+private def scopeText : Read Unit := discard readText
+
+private def scopeDigest : Read ByteArray := do
   let c ← get
   digest
-  need ((c.bytes.extract c.pos (← get).pos).data.any (· != 0)) "empty commitment or package"
+  let key := c.bytes.extract c.pos (← get).pos
+  need (key.data.any (· != 0)) "empty commitment or package"
+  return key
+
+private def scopeName : Read Nat := do
+  let name ← word32
+  need (name < (← get).names) "unknown name"
+  return name
 
 -- callable-encoding/src/machine_declarations.rs
-private def declarationFields : Read Unit := do
-  ident; ident; ident -- machine, state, semantic declaration
-  table ident -- parameter types
-  ident; ident -- callable and result type
-  scopeDigest
-  tag 0; tag 0 -- no published suspension or blocking
+structure CallFields where
+  machine : Nat
+  state : Nat
+  semantic : Nat
+  callable : Nat
+  contract : ByteArray
 
--- A checked boundary must have an ordinary, unextended declaration.
+private def declarationFields : Read CallFields := do
+  let machine ← scopeName
+  let state ← scopeName
+  let semantic ← scopeName
+  table ident -- parameter types
+  let name ← scopeName
+  ident -- result type
+  let contract ← scopeDigest
+  tag 0 -- no published suspension
+  return ⟨machine,state,semantic,name,contract⟩
+
+structure ScopeDecl where
+  fields : CallFields
+  mayBlock : Bool
+  specialized : Bool
+  encoded : ByteArray
+
+structure ScopeHeader where
+  package : Option ByteArray
+  eligible : Bool
+  supplied : Bool
+  evaluation : String
+
+structure ScopePlan where
+  callables : List (Nat × Nat × Nat)
+  candidates : List (Nat × Nat)
+
+def ScopePlan.boundaries (p : ScopePlan) : List Nat :=
+  p.callables.filterMap fun (_,kind,id) => if kind == 2 then some id else none
+
+structure ServiceScope where
+  rows : Array (ScopeDecl × ScopeHeader)
+  plan : ScopePlan
+
+-- A checked exit boundary must have an ordinary, unextended declaration.
 def declaration : Read Unit := do
-  declarationFields
-  tag 0
+  discard declarationFields
+  tag 0; tag 0 -- no blocking or extension flags
 
 -- Proof scope also accepts specialization without capture. The extension
 -- mask is exactly 0 or 1, excluding crypto rounds and unknown bits.
-private def scopeDeclaration : Read Unit := do
-  declarationFields
-  if ← flag then
+private def scopeDeclaration : Read ScopeDecl := do
+  tag 2 -- callable declaration
+  let start ← get
+  let fields ← declarationFields
+  let mayBlock ← flag
+  let specialized ← flag
+  if specialized then
     for _ in [0:4] do -- template, entry, callable and semantic declaration
       let i ← word32
       need (0 < i && i < (← get).names) "missing specialization identity"
-    scopeDigest -- template commitment
+    discard scopeDigest -- template commitment
     tag 0 -- no capture
+  return ⟨fields,mayBlock,specialized,start.bytes.extract start.pos (← get).pos⟩
 
-private def scopeHeader : Read Unit := do
-  discard word32 -- declaration
-  tag 1; ident -- resolved callable
-  if ← flag then scopeDigest -- provider package
-  discard flag; discard flag -- product eligible, supplies checked body
+-- Only the console metadata reader can frame a local request. AuthorityRequest
+-- contains two present ProviderPackage values. This check conveys no authority.
+private def localRequest (package : Option ByteArray) : Read Unit := do
+  let some key := package | throw "authority request without package"
+  tag 1
+  need ((← scopeDigest) == key) "authority requester differs from package"
+  tag 1
+  need ((← scopeDigest) == key) "authority owner differs from package"
+
+private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read ScopeHeader := do
+  let id ← word32
+  tag 1 -- resolved callable
+  let name ← scopeName
+  let package ← if ← flag then some <$> scopeDigest else pure none
+  let eligible ← flag
+  let supplied ← flag
   emptyLists 1 -- type parameters
   tag 1 -- available compiler evaluation declaration
-  scopeText
+  let evaluation ← readText
   let owner ← byte
   need (1 ≤ owner && owner ≤ 5) "unknown compiler evaluation custody"
   if owner == 1 then
     tag 1 -- package custody requires a present package key
-    scopeDigest
+    let key ← scopeDigest
+    if expected.isSome then need (some key == package) "inconsistent header custody"
   table scopeText -- service names
-  tag 0; tag 0 -- no suspension or blocking
+  tag 0 -- no suspension
+  let mayBlock ← flag
+  match expected with
+  | none => need (!mayBlock) "blocking evaluation outside console profile"
+  | some row => need (row == (id, name, mayBlock)) "proof header disagrees with declaration"
   discard flag; discard flag -- local termination and entry requirements
   tag 0 -- no linear carrier
   if ← flag then scopeText -- invocation refusal
-  tag 1; emptyLists 1 -- no authority requests
+  tag 1 -- resolved selections
+  match ← count with
+  | 0 => pure ()
+  | 1 =>
+    need (expected.isSome && owner == 1) "unexpected authority request"
+    localRequest package
+  | _ => throw "multiple authority requests"
   if ← flag then emptyLists 1 else scopeText -- synchronous targets or diagnostic
+  return ⟨package,eligible,supplied,evaluation⟩
 
 -- module_wire/proofs/proof_scope_wire.rs. These summaries frame the
 -- declaration table. Boundary references are cross-checks, never grants.
-def proofScope : Read (List Nat) := do
-  table do
-    tag 2 -- callable declaration
-    scopeDeclaration
-  table scopeHeader
-  let mut ids := []
+private def scopePlan : Read ScopePlan := do
+  let mut callables := []
   for _ in [0:(← count)] do
-    discard word32
+    let index ← word32
     let kind ← byte
     need (kind == 1 || kind == 2) "unknown proof callable"
     let id ← word64
     need (id != 0) "zero callable ID"
-    if kind == 2 then ids := id :: ids -- calls/callable_wire.rs
+    callables := (index,kind,id) :: callables -- calls/callable_wire.rs
   discard flag -- has obligations
   tag 0 -- no unscoped recipe
   table do
@@ -141,7 +210,9 @@ def proofScope : Read (List Nat) := do
     discard word32
     indexList; indexList -- declaration dependencies and signatures
   indexList; indexList -- declarations and obligation owners
-  table do discard word32; discard word32 -- provider candidate pair
+  let mut candidates := []
+  for _ in [0:(← count)] do
+    candidates := (← word32, ← word32) :: candidates
   table do
     discard word32 -- machine
     table do
@@ -150,14 +221,100 @@ def proofScope : Read (List Nat) := do
       emptyLists 1 -- static binding forest
     emptyLists 1 -- cleanup
   emptyLists 2 -- recursive components and pending evaluation conditions
-  return ids.reverse
+  return ⟨callables.reverse,candidates.reverse⟩
+
+def proofScope : Read (List Nat) := do
+  table do
+    need (!(← scopeDeclaration).mayBlock) "blocking declaration outside console profile"
+  table (discard (scopeHeader none))
+  return (← scopePlan).boundaries
+
+-- Retain the declaration-to-callable map and provider candidate pairs.
+-- These are checked independently of the extracted report and dispatch.
+def consoleProofScope : Read ServiceScope := do
+  let n ← count
+  let mut decls := #[]
+  for _ in [0:n] do decls := decls.push (← scopeDeclaration)
+  need ((← count) == n) "incomplete proof headers"
+  let mut rows := #[]
+  for decl in decls do
+    let header ← scopeHeader (some (rows.size + 1, decl.fields.callable, decl.mayBlock))
+    rows := rows.push (decl,header)
+  return ⟨rows, ← scopePlan⟩
+
+-- codecs/term_wire.rs, scalar_qualification_wire::Catalog. Besides the
+-- empty catalog, accept one unrestricted u64 domain, one singleton set
+-- and only vacuous completions with a matching value coercion. This
+-- checks framing and local references. Type and semantic validation of
+-- machine, edge and value IDs still require their respective bodies.
+private def qualificationEdge (previous : Nat × Nat) : Read (Nat × Nat) := do
+  let machine ← word64
+  let edge ← word64
+  need (machine != 0 && edge != 0 &&
+        (previous.1 < machine || (previous.1 == machine && previous.2 < edge)))
+    "zero or unordered scalar qualification edge"
+  return (machine, edge)
+
+private def qualificationValues : Read (Nat × Nat) := do
+  let source ← word64
+  let destination ← word64
+  need (source != 0 && destination != 0 && source != destination) "invalid scalar value transfer"
+  return (source, destination)
+
+def scalarQualifications : Read Unit := do
+  match ← count with
+  | 0 => emptyLists 7
+  | 1 =>
+    let domain ← word64
+    need (domain != 0) "zero scalar domain"
+    nonzero -- semantic domain
+    tag 1; emptyLists 1 -- explicit empty required memberships
+    let identity ← word32
+    need (0 < identity && identity < (← get).names) "unknown scalar domain name"
+    tag 2; tag 2 -- unsigned integer
+    need ((← word16) == 64) "unsupported scalar domain width"
+    tag 0; tag 0; tag 0 -- no predicate, establishment routes or access policy
+    let mut last := (0, 0)
+    let mut returns := []
+    for _ in [0:(← count)] do
+      let key ← qualificationEdge last
+      let values ← qualificationValues
+      tag 1 -- completion
+      need ((← word32) == 0) "unsupported completion argument"
+      need ((← word64) == domain) "unknown return domain"
+      need ((← count) == 1) "expected one scalar origin"
+      tag 2 -- vacuous
+      returns := (key, values) :: returns
+      last := key
+    need ((← count) == 1) "expected one scalar qualification set"
+    nonzero -- set ID
+    need ((← count) == 1 && (← word64) == domain) "expected singleton domain set"
+    emptyLists 2 -- field and primitive qualifications
+    let mut pending := returns.reverse
+    last := (0, 0)
+    for _ in [0:(← count)] do
+      let key ← qualificationEdge last
+      need ((← word32) == 0) "unsupported coercion argument"
+      let values ← qualificationValues
+      if let (expected, pair) :: tail := pending then
+        if key == expected then
+          need (values == pair) "mismatched scalar completion"
+          pending := tail
+      last := key
+    need pending.isEmpty "missing scalar completion coercion"
+    emptyLists 2 -- float and integer entry ranges
+  | _ => throw "unsupported scalar qualification catalog"
 
 private def magic (s : String) : Read Unit := do
   for b in s.toUTF8.data do tag b.toNat
 
 -- Reject every other artifact format. The semantic cursor cannot read
 -- optimizer, debug or publication bytes as declaration evidence.
-def envelope : Read (Nat × List Nat) := do
+-- Retain identity spans rather than trusting indices supplied by a report.
+abbrev Identities := Array (Nat × Nat)
+
+private def envelopeWith {α : Type} (scalars : Read Unit) (scope : Read α) :
+    Read (Nat × α × Identities) := do
   magic "PSIART"; tag 0; tag 0
   need ((← word16) == 4) "unsupported artifact"
   let body ← word64
@@ -176,17 +333,26 @@ def envelope : Read (Nat × List Nat) := do
   let names ← count
   need (names > 0) "empty identity table"
   modify fun c => { c with names }
+  let mut spans := #[]
   for i in [0:names] do
     let n ← word32
     need ((n == 0) == (i == 0)) "empty identity"
+    spans := spans.push ((← get).pos, n)
     skip n
   emptyLists 5 -- theorem parameters, applications, citations, indexed theorems, carriers
   emptyLists 2 -- identity formations and proof bytes
-  emptyLists 8 -- scalar qualification catalog
+  scalars -- eight scalar qualification tables
   emptyLists 3 -- quotient representations, operations, adaptations
   tag 0; emptyLists 1 -- no folded target or dependencies
   emptyLists 4 -- scalar applications, ranges, predicates and completions
-  return (entry, ← proofScope)
+  return (entry, ← scope, spans)
+
+def envelope : Read (Nat × List Nat) := do
+  let (entry, ids, _) ← envelopeWith (emptyLists 8) proofScope
+  return (entry, ids)
+
+def serviceEnvelope : Read (Nat × ServiceScope × Identities) :=
+  envelopeWith scalarQualifications consoleProofScope
 
 -- Restricted PSITERM 325 framing. IDs are ordered in each catalog. References
 -- into other catalogs and the truth of clauses remain separate obligations.
@@ -206,30 +372,31 @@ private def intKind (kind width : Nat) : Read Unit := do
   tag kind
   need ((← word16) == width) "unsupported integer width"
 
-private def typeScalar : Read Unit := do
+private def typeScalar (console primitive : Bool) : Read Unit := do
   match ← byte with
   | 1 => pure () -- Boolean
   | 2 =>
     let k ← byte
     let w ← word16
-    need ((k == 1 && w == 32) || ((k == 2 || k == 3) && w == 64))
-      "expected i32, u64 or address64"
+    let extra := (primitive && k == 1 && w == 64) || (k == 2 && (w == 8 || w == 32))
+    need ((console && extra) || (k == 1 && w == 32) || ((k == 2 || k == 3) && w == 64))
+      "unsupported structural integer"
   | _ => throw "unsupported structural scalar"
 
 -- structural_wire/{structural_type_wire,structural_field_wire}.rs
 private def sharedBytes : Read Unit := do tag 1; tag 2 -- borrowed, shared
 
-private def fields : Read Unit := orderedRows (pure ()) do
+private def fields (console : Bool) : Read Unit := orderedRows (pure ()) do
   ident; ident
   tag 1 -- relevant
   if ← flag then nonzero -- inline carrier
   match ← byte with
-  | 1 => typeScalar
+  | 1 => typeScalar console false
   | 2 => nonzero
   | 7 => sharedBytes; tag 1 -- ValidUtf8
   | _ => throw "unsupported structural field"
 
-private def cases : Read Unit := orderedRows ident do ident; fields
+private def cases (console : Bool) : Read Unit := orderedRows ident do ident; fields console
 
 -- terms/{proposition,scalar,integer}.rs. Only the indicated postorder trees
 -- are supported. Check all row counts, arities and zero-based child handles.
@@ -240,28 +407,44 @@ private def fieldTerm (kind : Nat) (inCase := false) : Read Unit := do
     expect32 2; tag 3; nonzero
   else expect32 1
   tag 1; nonzero
-  intKind kind 64
+  intKind kind (if kind == 1 then 32 else 64)
 
 private def unsignedTerm : Read Unit := do
   expect32 1; tag 3; intKind 2 64
   tag 2; discard word64
   need ((← word64) == 0) "literal exceeds u64"
 
+-- Only nonnegative i32 bounds. Signed integer payloads occupy 128 bits.
+private def signedBound : Read Unit := do
+  expect32 1; tag 3; intKind 1 32
+  tag 1
+  need ((← word64) < 2147483648 && (← word64) == 0) "unsupported i32 bound"
+
 private def membership : Read Unit := do
   tag 13; nonzero; emptyLists 1; nonzero -- root, path, case
 
-private def clauses (isSum : Bool) : Read Unit := do
+private def clauses (console isSum : Bool) : Read Unit := do
   let n ← count
   need (n > 0) "empty requires wrapper"
   for _ in [0:n] do
     if isSum then
-      expect32 6
-      membership
-      tag 6; unsignedTerm; fieldTerm 2 true
-      tag 6; fieldTerm 2 true; unsignedTerm
-      membership
-      tag 7; expect32 3; expect32 1; expect32 2; expect32 3 -- conjunction
-      tag 10; expect32 2; expect32 0; expect32 4 -- disjunction
+      match ← word32 with
+      | 6 =>
+        membership
+        tag 6; unsignedTerm; fieldTerm 2 true
+        tag 6; fieldTerm 2 true; unsignedTerm
+        membership
+        tag 7; expect32 3; expect32 1; expect32 2; expect32 3 -- conjunction
+        tag 10; expect32 2; expect32 0; expect32 4 -- disjunction
+      | 7 =>
+        need console "unsupported sum clause"
+        membership; membership
+        tag 6; signedBound; fieldTerm 1 true
+        tag 6; fieldTerm 1 true; signedBound
+        membership
+        tag 7; expect32 3; expect32 2; expect32 3; expect32 4
+        tag 10; expect32 3; expect32 0; expect32 1; expect32 5
+      | _ => throw "unsupported sum clause"
     else
       expect32 1
       match ← byte with
@@ -269,7 +452,7 @@ private def clauses (isSum : Bool) : Read Unit := do
       | 6 => fieldTerm 2; unsignedTerm -- field ≤ literal
       | _ => throw "unsupported record clause"
 
-private def typeRows : Read Unit := orderedRows (tag 0) do -- no quotient carrier
+private def typeRows (console : Bool) : Read Unit := orderedRows (tag 0) do -- no quotient carrier
   ident; ident
   let linear ← flag
   tag (if linear then 0 else 1) -- no-code cleanup
@@ -279,13 +462,16 @@ private def typeRows : Read Unit := orderedRows (tag 0) do -- no quotient carrie
   need (if linear then mult == 3 else mult == 1 || mult == 2) "unsupported multiplicity"
   tag 0 -- no nominal cleanup
   match ← byte with
-  | 1 => fields -- packed
+  | 1 => fields console -- packed
   | 2 => nonzero; tag 0; discard word64 -- literal array extent
-  | 3 => cases
-  | 4 => sharedBytes
-  | 6 => typeScalar
-  | 17 => tag 1; fields; clauses false
-  | 18 => cases; clauses true
+  | 3 => cases console
+  | 4 =>
+    tag 1 -- borrowed byte sequence
+    let access ← byte
+    need (access == 2 || (console && (access == 0 || access == 3))) "unsupported byte view access"
+  | 6 => typeScalar console true
+  | 17 => tag 1; fields console; clauses console false
+  | 18 => cases console; clauses console true
   | _ => throw "unsupported structural type"
 
 private def projectionString : Read Unit := do
@@ -307,13 +493,14 @@ private def intervalProjection : Read Unit := do
     expect32 3; embedding; embedding
     tag 5; expect32 0; expect32 1 -- add
 
-private def domains : Read Unit := orderedRows (pure ()) do
+private def domains (console : Bool) : Read Unit := orderedRows (pure ()) do
   nonzero -- semantic domain
   tag 1; emptyLists 1 -- explicit empty required memberships
   tag 1 -- complete predicate theory
   ident; nonzero; ident -- identity, carrier, subject identity
   tag 1; nonzero; expect32 1 -- predicate subject and one proposition row
   match ← byte with
+  | 1 => need console "unsupported truth predicate"; tag 0; tag 0 -- Truth, no byte predicate or projection
   | 4 =>
     expect32 1; tag 39; tag 1; nonzero; emptyLists 1 -- ValidUtf8(root)
     expect32 1; tag 2; tag 1 -- Boolean true
@@ -329,23 +516,60 @@ private def domains : Read Unit := orderedRows (pure ()) do
   if ← flag then emptyLists 1 -- no establishment routes
   tag 0 -- no access policy
 
-private def serviceIds : Read Unit := orderedRows (pure ()) (pure ())
+-- structural_result_wire.rs. The qualification key is ordered by machine,
+-- edge and argument ordinal, with no establishment routes in this profile.
+private def qualificationChanges (console : Bool) : Read Unit := do
+  let n ← count
+  need (console || n ≤ 1) "unsupported qualification changes"
+  let mut last := (0, 0, 0)
+  for _ in [0:n] do
+    let machine ← word64
+    let edge ← word64
+    let arg ← word32
+    need (machine != 0 && edge != 0) "empty qualification identity"
+    let (m, e, a) := last
+    need (m < machine || (m == machine && (e < edge || (e == edge && a < arg))))
+      "unordered qualification changes"
+    last := (machine, edge, arg)
+    nonzero; nonzero; emptyLists 1 -- source, destination, no establishments
+
+-- Every parent must have been declared earlier. In particular, the
+-- supported service graph has no cycles, and concrete roots are declared.
+private def serviceIds (declared : Array Nat) : Read (List Nat) := do
+  let mut ids := #[]
+  let mut last := 0
+  for _ in [0:(← count)] do
+    let id ← word64
+    need (last < id && declared.binSearchContains id (· < ·)) "bad service reference"
+    ids := ids.push id
+    last := id
+  return ids.toList
 
 -- module_wire/module_wire.rs, structural_types through reborrow_restored_call_uses.
 -- Leave boundary_machines (including its u32 count) to the next reader.
-def structural : Read Unit := do
-  typeRows
+def structuralWithServices (console : Bool) : Read (List (Nat × Nat × List Nat) × List Nat) := do
+  typeRows console
   emptyLists 1 -- structural referents
-  domains
-  let changes ← count
-  need (changes ≤ 1) "unsupported qualification change table"
-  if changes == 1 then
-    nonzero; nonzero; discard word32 -- machine, edge, argument
-    nonzero; nonzero; emptyLists 1 -- source, destination, no establishments
-  orderedRows (pure ()) do ident; serviceIds -- services and parents
-  serviceIds -- concrete root service reach
+  domains console
+  qualificationChanges console
+  let mut declared := #[]
+  let mut rows := #[]
+  let mut last := 0
+  for _ in [0:(← count)] do
+    let id ← word64
+    need (last < id) "zero or unordered service ID"
+    let name ← word32
+    need (0 < name && name < (← get).names) "unknown service name"
+    let parents ← serviceIds declared
+    rows := rows.push (id, name, parents)
+    declared := declared.push id
+    last := id
+  let roots ← serviceIds declared
   emptyLists 1 -- no installation dependencies
   emptyLists 4 -- view and lifecycle plans, view inputs and restored call uses
+  return (rows.toList, roots)
+
+def structural : Read Unit := discard (structuralWithServices false)
 
 structure Declarations where
   entry : Nat

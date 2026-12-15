@@ -16,7 +16,12 @@ compiler configuration and checker policy are untouched.
 
 ## Stage the inputs
 
-Use [Omega 94c1481e](https://github.com/CathedralOS/Omega/commit/94c1481e6fb41a445709d332eb36baae69cc5a66).
+Use [Omega d1b11d56](https://github.com/CathedralOS/Omega/commit/d1b11d5674b95a3d558f35716cedf68c7d2715d8).
+The bundled package identity includes the surrounding SDK inventory.
+Copying all of a newer core directory changed the package key even with
+identical provider files. The staging helper checks and copies the 135
+support inputs and 17 system inputs into a new directory. It leaves the
+installed SDK and receiving host configuration untouched.
 Set OMEGA and OMEGA_BIN to absolute paths to that checkout and its
 compiler. Run the following in Bash at the root of omega-proofs.
 
@@ -27,19 +32,10 @@ stage=$(mktemp -d)
 sdk="$OMEGA/source/library"
 export OMEGA_LIBRARY_ROOT="$stage/library"
 unset OMEGA_HOST_PACKAGE_LOCK OMEGA_HOST_PACKAGE_LOCK_BLAKE3
-mkdir -p "$stage/project" "$stage/library/system"
-cp -a "$sdk"/{core,build,arch,allocation,allocation_bump,packages.tsv} "$stage/library/"
+mkdir "$stage/project"
+python3 "$example/stage_library.py" "$sdk" "$OMEGA_LIBRARY_ROOT"
 cp "$OMEGA"/source/application/construction/*.omg "$stage/project/"
 (cd "$stage/project" && sha256sum --check "$example/application.sha256")
-while read -r hash file; do
-    if [[ "$file" == build.omg ]]; then
-        cp "$example/build.omg" "$stage/library/system/"
-    else
-        mkdir -p "$stage/library/system/$(dirname "$file")"
-        cp "$sdk/system/$file" "$stage/library/system/$file"
-    fi
-done <"$example/inventory.sha256"
-(cd "$stage/library/system" && sha256sum --check "$example/inventory.sha256")
 ```
 
 ## Review and pin the receiving host
@@ -75,6 +71,12 @@ export OMEGA_HOST_PACKAGE_LOCK_BLAKE3="${digest%% *}"
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
     source/application/construction/main.omg
 ```
+
+Expect `service-translation profile=console boundaries=13` before the
+launches and `service-build=checked profile=console direct+saved` after
+both installations. A missing or different provider fails the check.
+The same installation can be tested with
+`samples/programs/basics/cli_mvp/main.omg` when authorized by the host.
 
 The work budget measures admission. Lean checks every instruction
 position and the installed provider graph independently of execution
