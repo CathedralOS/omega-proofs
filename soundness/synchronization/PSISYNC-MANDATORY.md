@@ -752,6 +752,45 @@ The mandatory controls first accept a pair. They then change each field
 in one record and in both records together, try empty, short and extended
 records, and remove one record. The restored pair must pass again.
 
+### Calls in the semantic proof scope
+
+The directory can agree even when a caller names a different machine.
+With all 31 machines and 512 rows intact, changing machine 2's call from
+3 to 4 in the control, row layout and both dispatch graphs passed the
+directory and identity checks. Both targets exist and the indexed VM
+uses generic dispatch at that site. Only reports changed in this test.
+
+[PsiExitBytes](PsiExitBytes.lean) now retains the callee declarations
+from the PSITERM proof scope. The reader starts at byte zero and bounds
+its reads by the semantic section. It rejects call binders, state and
+operator references, static arguments and cleanup lists in this profile.
+[PsiCallGraph](PsiCallGraph.lean) checks that each caller appears once
+in order, that the complete callable map uses the supported machine and
+boundary numbering, and that every target resolves. It selects the same
+scope grammar as the ordinary catalog or the checked service Build.
+
+For each caller, compare the ordered list of direct targets and the
+ordered list of boundary IDs separately. Preserve duplicates and empty
+lists. Seven machines in Construction interleave the two kinds differently
+in their blocks and in the scope. A boundary ID identifies the requested
+operation. The installed provider and its permission require the separate
+link and service checks.
+
+`exact` recovers the plan read from the publication. `changed` excludes a
+different pair of target lists under the same profile and publication.
+`preserved` proves that linking preserves direct calls, including calls
+in dormant blocks. `paired` combines this result with the existing
+publication, provider, reachability and safety guarantees for both
+installations. A replay with checked control requires `targets=checked`.
+The mandatory tests reject a changed target, a swap, and a change in
+which target repeats while keeping the set of targets fixed.
+
+This check binds the graph to the call summary in the executable. It
+does not recover the individual call positions or the interleaving of
+the two kinds from the machine bodies. Correspondence between the
+summary, the actual instructions and the production decoder is still
+an implementation obligation.
+
 ### Remaining implementation assumptions
 
 The Rust implementation recomputes the decision in process. Lean
@@ -968,6 +1007,15 @@ changed on main to support structural parameters in declaration order.
 They still submit the resulting bytes to the same whole-module check.
 The publication and parameter encoders themselves remain trusted.
 
+After the merge, a fresh build at `05c825f6d0cf` passed the mandatory
+checks and all nine tests in `PublishCanonicalPsiartTests::run`. Its
+direct and saved Construction launches passed against the fixed
+pre-merge publication with the same directory, identity, service, exit
+and control checks. The call summary check below then used the retained
+pair and the same independent publication. A broader
+`ResolvePipelineTests::run` on an earlier baseline reached its
+1,450-second limit without a verdict.
+
 The restricted source theorem admitted 0 of 392 program roots, 0 of 2
 application roots and 2 of 1,592 specification roots. Separately, paired
 local-source checking admitted Standalone and Wrapping Collatz Max
@@ -988,8 +1036,13 @@ sites and 14,097 direct calls. Independent rechecking of the retained
 pair returned the following result.
 
 ```text
-serial-pair rows=137402 directory=checked identity=checked service-build=checked exit-bytes=checked control=checked
+serial-pair rows=137402 directory=checked identity=checked targets=checked service-build=checked exit-bytes=checked control=checked
 ```
+
+All 14,097 direct calls and 23 boundary calls matched the per-caller
+lists. Replacing a single boundary 4 with boundary 2 in the control
+failed at the target check even though the same service policy permits
+both. The original service translation passed with 13 declarations.
 
 This is a Build and installation result. The complete application still
 reports `call-source=outside-build`. The one-unit budget obtains the
