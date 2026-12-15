@@ -395,6 +395,8 @@ private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : 
 private def verifyIdentities (required : Bool) (pub : ByteArray)
     (copies : List (String × Hosted.Installation)) : IO String := do
   if !required then return ""
+  unless Cohort.checkRoster pub (copies.map Prod.snd) do
+    throw (IO.userError "Unsupported or mismatched Psi machine directory")
   let retained ← copies.mapM fun (path, installed) => do
     let parent := (System.FilePath.mk path).parent.getD "."
     let record ← try IO.FS.readBinFile (parent / "psi.identity")
@@ -402,7 +404,7 @@ private def verifyIdentities (required : Bool) (pub : ByteArray)
     pure (⟨installed.bytes, record⟩ : Cohort.Retained)
   unless (Cohort.check pub retained).isSome do
     throw (IO.userError "Unsupported or mismatched Psi publication identity")
-  return " identity=checked"
+  return " directory=checked identity=checked"
 
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with

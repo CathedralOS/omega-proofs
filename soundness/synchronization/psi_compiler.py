@@ -214,7 +214,7 @@ TARGETS = {
     "PsiManifest": {f"Compiler.Manifest.{name}": psi.CLASSICAL
                     for name in ("exact", "lengths", "malformed")},
     "PsiCohort": {f"Compiler.Cohort.{name}": psi.CLASSICAL
-                  for name in ("both", "checked", "stale", "sections", "all_runs", "paired")},
+                  for name in ("both", "checked", "stale", "sections", "all_runs", "roster", "missing", "complete", "paired")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -646,6 +646,43 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
+def roster_controls(stage, replay, env, rows, control, vm, captures):
+    """Change all descriptions together while keeping both images and receipts fixed."""
+    report = rows.read_text().strip()
+    sites = control.read_text().strip()
+    lowered = vm.read_text().strip()
+    dispatch = captures[0].read_text().strip()
+    if (dispatch != captures[1].read_text().strip() or not sites.startswith("psi control-v1 1:1:0/1,u;")
+            or not lowered.startswith("psi vm-v1 1:1/u;") or " entry=1 graph=1:0," not in dispatch):
+        raise RuntimeError("Expected a neutral entry and dormant machines on both launches")
+
+    def reject(summary, code, manifest, graph):
+        changes = {}
+        for path, text in ((rows, summary), (control, code), (vm, manifest),
+                           (captures[0], graph), (captures[1], graph)):
+            changed = stage / f"roster-{len(changes)}"
+            changed.write_text(text)
+            changes[path] = changed
+        if not changes.keys() <= set(replay):
+            raise RuntimeError("The roster control lost an input")
+        command = [changes.get(arg, arg) for arg in replay]
+        result = verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched Psi machine directory" not in result:
+            raise RuntimeError(f"Unexpected machine directory refusal: {result}")
+
+    reject("psisync-v6.1 report rows=1 obligations=0 first_row=0 first_tag=0 layout=1:0 map=00",
+           "psi control-v1 1:1:0/1,u", "psi vm-v1 1:1/u",
+           "psisync-v6.4 dispatch entry=1 graph=1:0 pairs=0000")
+    count = sites.count(";") + 1
+    n = len(report.split(" map=")[1]) // 2
+    extra = f",{count+1}:{n}"
+    reject(report.replace(f" rows={n} ", f" rows={n+1} ").replace(" map=", extra + " map=") + "00",
+           sites + f";{count+1}:1:0/1,u", lowered + f";{count+1}:1/u",
+           dispatch.replace(" pairs=", extra + " pairs=") + "0000")
+    print(f"Refused coordinated reductions to one machine and expansion to {count+1} from {count}.",
+          flush=True)
+
+
 def identity_controls(replay, env, captures):
     """All other installation, dispatch and control inputs stay fixed."""
     first, second = (path.with_name("psi.identity") for path in captures)
@@ -677,7 +714,7 @@ def identity_controls(replay, env, captures):
         if second.with_suffix(".held").exists():
             second.with_suffix(".held").rename(second)
         second.write_bytes(saved)
-    if " identity=checked " not in verify.run(replay, cwd=SOURCE, env=env):
+    if " directory=checked identity=checked " not in verify.run(replay, cwd=SOURCE, env=env):
         raise RuntimeError("Missing restored publication result")
     print("Refused 12 missing, stale or malformed publication identity cases.", flush=True)
 
@@ -774,7 +811,7 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
-        if control and " identity=checked " not in result:
+        if control and " directory=checked identity=checked " not in result:
             raise RuntimeError(f"Missing publication identity agreement: {source}")
         if split and mode == "direct":
             shutil.copyfile(dispatch, first)
@@ -1334,7 +1371,7 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     args = ["--control", control, dispatch.with_name("psi.vm"), rows, dispatch, root, issued, retained]
     checked = [*entry, "--service-build", build, *args]
     result = verify.run(checked, cwd=SOURCE, env=env).strip()
-    if " identity=checked " not in result:
+    if " directory=checked identity=checked " not in result:
         raise RuntimeError("Missing console publication identity")
     if not result.endswith(" service-build=checked exit-bytes=checked control=checked"):
         raise RuntimeError(f"Missing console check: {result}")
@@ -1522,14 +1559,15 @@ def mandatory_controls(omega, binary, entry, env, stage):
         outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
         if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
             raise RuntimeError(f"Missing paired installation or control check: {outcome}")
-        if " identity=checked " not in outcome:
+        if " directory=checked identity=checked " not in outcome:
             raise RuntimeError(f"Missing paired publication identities: {outcome}")
         print(f"{label} {outcome}", flush=True)
         return replay, rows, control, manifest, captures, published, outcome
 
     source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
-    replay, _, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
+    replay, issued_rows, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
     identity_controls(replay, env, retained)
+    roster_controls(stage, replay, env, issued_rows, control, manifest, retained)
     if not outcome.endswith(" boundary-table=empty control=checked"):
         raise RuntimeError(f"Missing explicit zero table: {outcome}")
     proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
@@ -1877,7 +1915,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     if loops:
         result = "loop-source=checked"
     origin = " exit-bytes=checked" if " exits=" in report else " boundary-table=empty"
-    print(f"{result}{origin} identity=checked control=checked machines={control.count(';') + 1} "
+    print(f"{result}{origin} directory=checked identity=checked control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
     return projection(report)

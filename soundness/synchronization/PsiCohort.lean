@@ -1,5 +1,6 @@
 import PsiManifest
 import PsiControl
+import PsiEntryNames
 
 namespace Omega.Synchronization.Compiler.Cohort
 
@@ -85,6 +86,51 @@ theorem all_runs {q : Request} {bs : List Body} {offers : Offers} {catalog : Lis
   exact ⟨held, bytes ▸ read, fun r mem =>
     ⟨(all r mem).1.trans bytes,(all r mem).2.2.symm⟩, unique,safe⟩
 
+-- Agreement among the reports, dispatches and VM alone cannot rule out
+-- dropping the same dormant machines everywhere. Read the complete ordered
+-- directory from the independent publication and bind the installed bodies.
+def matchesDirectory (d : EntryNames.Names) (p : Installation) : Bool :=
+  p.entry == d.entry && p.bodies.map Body.id == d.names.map Prod.fst
+
+def checkRoster (pub : ByteArray) (programs : List Installation) : Bool :=
+  match EntryNames.decode? pub with
+  | none => false
+  | some d => !programs.isEmpty && programs.all (matchesDirectory d)
+
+theorem roster {programs : List Installation} :
+    checkRoster pub programs = true ↔
+    ∃ d, EntryNames.decode? pub = some d ∧ programs ≠ [] ∧
+      ∀ p ∈ programs, p.entry = d.entry ∧ p.bodies.map Body.id = d.names.map Prod.fst := by
+  cases h : EntryNames.decode? pub <;> simp [checkRoster, h, matchesDirectory]
+
+theorem missing {programs : List Installation} {p : Installation} {d : EntryNames.Names}
+    (read : EntryNames.decode? pub = some d) (mem : p ∈ programs)
+    (bad : p.entry ≠ d.entry ∨ p.bodies.map Body.id ≠ d.names.map Prod.fst) :
+    checkRoster pub programs = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨e,decoded,_,all⟩ := roster.mp ok
+  cases Option.some.inj (decoded.symm.trans read)
+  exact bad.elim (fun h => h (all p mem).1) (fun h => h (all p mem).2)
+
+theorem complete {q : Request} {bs : List Body} {offers : Offers} {catalog : List Nat}
+    {table : Bindings} {capture : Option Installation} {live : Nat → Bool}
+    {c : CertifiedPsi q bs offers catalog table capture live}
+    {ms : List Control.Description} {vm : List Vm.Lowered} {programs : List Installation}
+    (env : Environment) (ok : Control.check c ms vm = true)
+    (checkedRoster : checkRoster q.bytes programs = true) (mem : c.val ∈ programs) :
+    ∃ d, EntryNames.decode? q.bytes = some d ∧ q.entry = d.entry ∧
+      ms.map Control.Description.id = d.names.map Prod.fst ∧
+      ms.map Control.Description.id = List.range' 1 d.names.length ∧
+      ms.length = d.names.length := by
+  obtain ⟨d,read,_,all⟩ := roster.mp checkedRoster
+  obtain ⟨entry,ids⟩ := all c.val mem
+  obtain ⟨_,_,_,selected,_⟩ := Mandatory.deadlock_free c.property env
+  rw [(Control.inventory_ok env ok).2, List.map_map] at ids
+  change ms.map Control.Description.id = d.names.map Prod.fst at ids
+  exact ⟨d,read,selected.trans entry,ids,ids.trans (EntryNames.contiguous read),
+    by simpa using congrArg List.length ids⟩
+
 -- Paired control replay checks the images returned by the two installations.
 -- The direct and saved live-set witnesses may differ. No ordering of the
 -- provider bindings or injectivity of a digest is required.
@@ -95,9 +141,14 @@ theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
     {ms : List Control.Description} {vm : List Vm.Lowered} {a b : ByteArray}
     (env : Environment) (ok : Control.check direct ms vm = true)
     (same : matchesInstallation direct.val saved.val = true)
+    (inventory : checkRoster q.bytes [direct.val,saved.val] = true)
     (records : check q.bytes [⟨direct.val.bytes,a⟩, ⟨saved.val.bytes,b⟩] = some id) :
     let x := Control.link left ms
     let y := Control.link right ms
+    (∃ d, EntryNames.decode? q.bytes = some d ∧ q.entry = d.entry ∧
+      ms.map Control.Description.id = d.names.map Prod.fst ∧
+      ms.map Control.Description.id = List.range' 1 d.names.length ∧
+      ms.length = d.names.length) ∧
     Manifest.read? q.bytes = some id ∧
     direct.val.bytes = q.bytes ∧ saved.val.bytes = q.bytes ∧
     (⟨direct.val.bytes,a⟩ : Retained).identity = id ∧ (⟨saved.val.bytes,b⟩ : Retained).identity = id ∧
@@ -111,7 +162,7 @@ theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
   obtain ⟨eqA,_,idA⟩ := all ⟨direct.val.bytes,a⟩ (by simp)
   obtain ⟨eqB,_,idB⟩ := all ⟨saved.val.bytes,b⟩ (by simp)
   obtain ⟨_,slots,code,start,equiv,safe⟩ := Control.paired_runs env ok same
-  exact ⟨read,eqA,eqB,idA.symm,idB.symm,slots,code,Control.start ok,start,equiv,
+  exact ⟨complete env ok inventory (by simp),read,eqA,eqB,idA.symm,idB.symm,slots,code,Control.start ok,start,equiv,
     fun s path => safe s (path.elim (equiv s).mp (fun h => h))⟩
 
 #print axioms both
@@ -119,6 +170,9 @@ theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
 #print axioms stale
 #print axioms sections
 #print axioms all_runs
+#print axioms roster
+#print axioms missing
+#print axioms complete
 #print axioms paired
 
 end Omega.Synchronization.Compiler.Cohort

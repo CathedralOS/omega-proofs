@@ -728,6 +728,23 @@ environment. Every such state excludes bad code, internal blocking and
 reentry. This quantifies over the model's permitted executions. It does
 not derive the production compiler or runtime from Lean.
 
+A matching identity alone cannot prevent coordinated omissions from
+the reports. In one real neutral fixture, a description of the entry
+alone could replace all 31 machines in the VM, control, published report
+and both dispatch reports together. The images and their valid identity
+records stayed fixed. The earlier comparison then accepted one row in
+place of 512. This is a verifier experiment with altered reports.
+
+The control checker now independently decodes the publication's machine
+directory and semantic entry. `roster` characterizes the exact match on
+every installed program. `missing` excludes any different entry or
+ordered list of IDs. `complete` proves that the checked control contains
+exactly the directory's IDs in order and has the same length. The pair
+theorem requires this check on both installations. The regression keeps
+the original images and rejects both the single-machine reduction and
+a coordinated addition of a fictitious 32nd machine. Full reconstruction
+of the instructions inside each machine remains an independent obligation.
+
 The mandatory controls first accept a pair. They then change each field
 in one record and in both records together, try empty, short and extended
 records, and remove one record. The restored pair must pass again.
@@ -831,7 +848,8 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
 The workload check uses a sibling `build.omg` when present. It requires
 independent publication, direct capture and saved capture of the exact
 same bytes. Lean must accept both installations and their provider graphs
-must agree. `identity=checked` requires both retained identity records
+must agree. `directory=checked` binds both machine rosters to the
+published directory. `identity=checked` requires both retained identity records
 to agree with the same independently decoded publication.
 The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
