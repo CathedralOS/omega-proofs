@@ -366,6 +366,8 @@ def check(lean, out, check_theorems, compiler=None):
                      cwd=source, env=env).strip(), flush=True)
     psi_compiler.exercise([lean, "-DwarningAsError=true", "--run", "PsiCompilerKernel.lean"],
                           env, out, compiler)
+    print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean", "--controls"],
+                     cwd=source, env=env).strip(), flush=True)
     psi_compiler.compatibility(lean, env, out, compiler)
     psi.exercise(lean, env, out)
     psi_production.exercise([lean, "-DwarningAsError=true", "--run", "PsiProductionKernel.lean"], env, out)

@@ -11,6 +11,7 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
+HOSTED_MAIN = Path("source/application/main.omg")
 CONSTRUCTION_MAINS = (Path("bootstrap/omega/construction/main.omg"),
                       Path("source/application/construction/main.omg"))
 PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked control-bytes=checked"
@@ -244,6 +245,8 @@ TARGETS = {
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
         "publishes", "coverage", "same_owner", "mismatch", "candidates", "roster", "bad_roster", "unique", "site", "all_runs", "no_input",
     )},
+    "PsiCliBuild": {f"Compiler.CliBuild.{name}": psi.CLASSICAL for name in ("exact", "changed")},
+    "PsiCliAdmission": {"Compiler.CliBuild.insufficient": psi.CLASSICAL},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -344,7 +347,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
-    "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
+    "PsiCliBuild", "PsiCliAdmission", "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -474,12 +477,20 @@ def measure_sources(entry, env, out, omega, epoch, register):
             raise RuntimeError(f"Review v6 admission changes for {corpus}: {admitted}")
 
 
+def review_cli(lean, env, omega):
+    """Inspect declarations only. This cannot authorize a launch or change corpus counts."""
+    print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
+                      "--survey", (omega / HOSTED_MAIN).parent], cwd=SOURCE, env=env).strip(), flush=True)
+
+
 def check(lean, check_theorems, args, *, build=False, sources_only=False):
     if len(args) != (2 if build else 1):
         raise ValueError("Use --psi-compiler OMEGA, --psi-source-measure OMEGA or --psi-build-compiler OMEGA NEW-HOST")
     psi_native.check_baseline()
     check_boundary()
     modules = {**psi.MODULES, **psi_nested.MODULES, **psi_production.MODULES, **MODULES}
+    if sources_only:
+        modules["PsiCliBuild"] = TARGETS["PsiCliBuild"]
     with psi_extension.checked_host(lean, check_theorems, modules, "PsiCompilerKernel",
                                     build=build) as (out, env, entry):
         omega = Path(args[0]).resolve(strict=True)
@@ -487,6 +498,7 @@ def check(lean, check_theorems, args, *, build=False, sources_only=False):
             exercise(entry, env, out)
             print("Measuring the restricted v6 source language only. No producer or host credit.")
             register = json.loads((SOURCE / "PSISYNC-V6.json").read_text())
+            review_cli(lean, env, omega)
             measure_sources(entry, env, out, omega, out / "generation", register)
             return
         exercise(entry, env, out, omega)
@@ -1972,7 +1984,7 @@ def service_profiles(entry, env, out, mains, *, products=False):
     results = verify.run([*entry, option, manifest], cwd=SOURCE, env=env).splitlines()
     known = {"missing-build", "build", "entry", "exit", "console", "output"}
     if products:
-        known.add("construction-console")
+        known.update(("construction-console", "hosted-cli"))
     if len(results) != len(mains) or not set(results) <= known:
         raise RuntimeError("Incomplete service selection inventory")
     return results
@@ -2094,6 +2106,10 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main], products=True)
+    if service == "hosted-cli":
+        raise RuntimeError("No certified profile supplies all hosted CLI services, including ProcessArguments")
+    if source == HOSTED_MAIN:
+        raise RuntimeError("Unreviewed hosted CLI Build or entry")
     construction = service == "construction-console"
     if source in CONSTRUCTION_MAINS and not construction:
         raise RuntimeError("Construction requires the full console service Build")
@@ -2194,6 +2210,11 @@ def check_workload(lean, check_theorems, args):
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         entry = replay_entry(lean, env, out)
+        if not args[2:]:
+            review_cli(lean, env, omega)
+        elif any((omega / p).resolve() == omega / HOSTED_MAIN for p in args[2:]):
+            print(verify.run([*entry, "--hosted-cli", (omega / HOSTED_MAIN).parent],
+                             cwd=SOURCE, env=env).strip(), flush=True)
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
