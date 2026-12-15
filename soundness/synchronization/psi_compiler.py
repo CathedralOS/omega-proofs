@@ -11,7 +11,7 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
-PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked"
+PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked control-bytes=checked"
 MODULES = {
     "PsiCompilerSource": {"source_exact": psi.CLASSICAL},
     "PsiCompilerLower": {"source_safe": ("propext", "Quot.sound"),
@@ -218,6 +218,19 @@ TARGETS = {
                   for name in ("both", "checked", "stale", "sections", "all_runs", "roster", "missing", "complete", "paired")},
     "PsiCallGraph": {f"Compiler.CallGraph.{name}": psi.CLASSICAL
                      for name in ("exact", "changed", "action", "preserved", "paired")},
+    "PsiSiteFields": {},
+    "PsiSiteTerms": {},
+    "PsiSiteContract": {},
+    "PsiSiteOp": {},
+    "PsiSiteCall": {f"Compiler.SiteWire.{name}": ("propext", "Quot.sound")
+                    for name in ("call_target", "target_origin")},
+    "PsiSiteTerminator": {},
+    "PsiSiteBody": {},
+    "PsiSitePrefix": {},
+    "PsiSiteTables": {},
+    "PsiSiteWire": {},
+    "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
+                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "paired")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -290,6 +303,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
+    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -699,6 +714,17 @@ def roster_controls(stage, replay, env, rows, control, vm, captures):
         reject(report.replace(f",{old},", f",{new},"), ";".join(parts), lowered,
                dispatch.replace(f",{old},", f",{new},"), "call targets")
     print("Refused coordinated call replacement, reordering and changed multiplicity.", flush=True)
+
+    # A generic VM instruction does not say where the call is. Even
+    # the correct sequence of call targets can hide a different block.
+    body = "2:1:0/1,l,c:3,j:1:2/2,r"
+    if sites.split(";")[1] != body or lowered.split(";")[1] != "2:1/g,g,g/g":
+        raise RuntimeError("Missing generic dispatch control")
+    for edited in ("2:1:0/1,c:3,l,j:1:2/2,r", "2:1:0/1,l,c:3,j:1:1/2,r",
+                   "2:1:0/1,l,c:3,j:1:2/2,a", "2:2:0/1,l,c:3,j:1:2/2,r"):
+        changed_vm = lowered.replace(";2:1/g,g,g/g;", ";2:2/g,g,g/g;") if edited.startswith("2:2:") else lowered
+        reject(report, sites.replace(body, edited, 1), changed_vm, dispatch, "machine bodies")
+    print("Refused moved call, redirected jump, changed return and coordinated entry block.", flush=True)
 
 
 def identity_controls(replay, env, captures):
