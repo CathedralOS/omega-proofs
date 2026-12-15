@@ -325,4 +325,95 @@ private def packed : Module :=
 #print axioms dormant
 #print axioms both_safe
 
+-- The canonical reader alone can carry an operation-level Trap site.
+-- Keep the original output theorem for read_program. The extra branch
+-- records crash coverage, without turning a shift into a wrapping opcode.
+def Op.isShift (x : Op) : Bool :=
+  x.kind == 91 && (x.constant == 6 || x.constant == 7)
+
+def inspectBody (native trap : Bool) (b : Body) : Bool :=
+  let seen := scan b.blocks.flatten false
+  b.ok && (b.supports || (native && seen && !b.emptyFrame && trap)) &&
+    b.blocks.flatten.all fun x => decide (allowed x.kind) || (seen && x.isShift)
+
+theorem strict_body (b : Body) (trap : Bool) :
+    inspectBody false trap b = b.checked := by
+  cases found : scan b.blocks.flatten false <;>
+    simp [inspectBody, Body.checked, Body.supports, found, Bool.and_assoc]
+
+theorem native_shift {x : Op} {native trap : Bool}
+    (ok : inspectBody native trap b = true) (mem : x ∈ b.blocks.flatten)
+    (tag : x.kind = 91) :
+    native = true ∧ trap = true ∧ b.ok = true ∧ b.emptyFrame = false ∧
+    (x.constant = 6 ∨ x.constant = 7) := by
+  have found : scan b.blocks.flatten false = true := by
+    cases h : scan b.blocks.flatten false with
+    | true => rfl
+    | false => exact (((scan_exact _ _).mp h).2 x mem tag).elim
+  simp only [inspectBody, Body.supports, found, Bool.not_true, Bool.and_false,
+    Bool.false_or, Bool.and_true, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at ok
+  have valid := ok.2 x mem
+  have bad : ¬ allowed 91 := by decide
+  simp [bad, Op.isShift, tag] at valid
+  exact ⟨ok.1.2.1.1, ok.1.2.2, ok.1.1, ok.1.2.1.2, valid⟩
+
+-- This is the input obligation, before translation or target-specific
+-- refusals. The crash bit is indexed by original machine ID.
+def inspected (native : Bool) (trap : Nat → Bool) (c : Catalog) (m : Module) : Bool :=
+  c.valid m && (m.bodies.map Body.id == m.declared) &&
+    m.bodies.any (fun x => m.entry == some x.id) &&
+    m.bodies.all (fun x => inspectBody native (trap x.id) x)
+
+variable {native : Bool} {trap : Nat → Bool}
+
+theorem inspection (ok : inspected native trap c m = true) :
+    c.roster = List.range' 1 c.count ∧ m.bodies.map Body.id = c.kept ∧
+    (∃ x ∈ m.bodies, m.entry = some x.id ∧ x.id ∈ c.roster ∧ c.seen x.id = true) ∧
+    (∀ x ∈ c.machines, c.seen x.id = true →
+      x.sealed = false ∧ ∀ id ∈ x.calls, id ∈ m.bodies.map Body.id) ∧
+    Mandatory.selfHost m.complete m.slots (c.rows m) = true ∧
+    ∀ x ∈ m.bodies, inspectBody native (trap x.id) x = true := by
+  simp only [inspected, Catalog.valid, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+    List.any_eq_true, List.all_eq_true] at ok
+  obtain ⟨⟨⟨⟨⟨⟨full,kept⟩,edges⟩,screen⟩,ids⟩,⟨x,mem,root⟩⟩,checked⟩ := ok
+  have eq := ids.trans kept
+  have member : x.id ∈ c.kept := by rw [← eq]; exact List.mem_map_of_mem mem
+  refine ⟨full,eq,⟨x,mem,root,List.mem_filter.mp member⟩,?_,screen,checked⟩
+  intro r hr seen
+  rw [ids]
+  simpa [seen] using edges r hr
+
+def retainedRows (c : Catalog) (m : Module) :=
+  m.globals ++ (c.machines.filter (fun x => c.seen x.id)).flatMap Machine.effects
+
+theorem inspected_safe (ok : inspected native trap c m = true) (blocked : Nat → Prop) :
+    ¬ Compatibility.BlockWitness (c.rows m) blocked ∧
+    ¬ Compatibility.BlockWitness (retainedRows c m) blocked := by
+  have safe := Mandatory.no_blocked_group (inspection ok).2.2.2.2.1 blocked
+  refine ⟨safe, ?_⟩
+  rintro ⟨worker,t,wait,mem,bad⟩
+  apply safe
+  refine ⟨worker,t,wait,?_,bad⟩
+  rcases List.mem_append.mp mem with h | h
+  · exact List.mem_append_left _ h
+  · obtain ⟨r,inside,has⟩ := List.mem_flatMap.mp h
+    exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨r,(List.mem_filter.mp inside).1,has⟩)
+
+private def shifted (n : UInt64) : Module :=
+  {packed with bodies := [{unit with writeTag := some 0, writeCount := none, blocks := [[{kind := 91,constant := n}], [op 1]]}, {unit with id := 3, blocks := [[op 34]]}]}
+
+#guard inspected true (· == 1) whole (shifted 6)
+#guard inspected true (· == 1) whole (shifted 7)
+#guard !inspected true (· == 1) whole (shifted 5)
+#guard !inspected false (· == 1) whole (shifted 6)
+#guard !inspected true (· == 3) whole (shifted 6)
+#guard !inspected true (· == 1) {whole with machines := whole.machines.set 1 ⟨2,[76],[],true⟩} (shifted 6)
+#guard !inspected true (· == 1) whole {(shifted 6) with slots := true}
+#guard !inspected true (· == 1) whole {(shifted 6) with entry := some 2}
+
+#print axioms strict_body
+#print axioms native_shift
+#print axioms inspection
+#print axioms inspected_safe
+
 end Omega.Synchronization.Compiler.ScalarOutput
