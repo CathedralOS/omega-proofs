@@ -268,7 +268,7 @@ installation reports alone cannot establish a control result.
 | --- | --- |
 | `boundary-table=empty` | The proof scope names no boundary. The selected entry matches. The physical boundary count is zero, followed by an empty calling signature table. All typed bodies, including dormant ones, have no boundary sites. Offers, bindings and exit lists are empty. |
 | `exit-bytes=checked` without a service Build | The proof scope names exactly the two process exits in declaration order. All boundary sites are exits. The selected entry, physical public requirement, ordered links and installed provider pass the checks below. |
-| `service-build=checked exit-bytes=checked` | The source selects the entry and service set. The image and installation agree on either the same two exits or the complete reviewed Linux console profile, including the two exits and all other slots. |
+| `service-build=checked exit-bytes=checked` | The named Build selects the entry, project key and service set. The image and installation agree on either the same two exits or the complete reviewed Linux console profile, including the two exits and all other slots. |
 
 An empty boundary table says nothing about other effects. The independent
 whole-module screen, mandatory installation and VM checks still apply.
@@ -329,13 +329,17 @@ compares all of the following before giving the installed graph credit.
    one of three exact service sets. Each includes ProcessExit. A Build
    can add StandardOutput alone or both StandardOutput and StandardInput.
    Each service occurs once. Service admission requires `main.omg::entry_start`.
+   The host reads a regular `build.omg` and supplies its canonical parent.
+   Lean derives the expected key from that directory and the parsed product.
 2. [PsiEntryNames](PsiEntryNames.lean) reads the semantic entry and the
    publication directory independently of the reports. It checks the
    section extents, canonical record lengths, consecutive IDs and source
    location records. The selected machine must have the Build entry name.
 3. [PsiServiceWire](PsiServiceWire.lean) reads the declaration associations,
    candidates, machine blocking flags, service graph, roots and complete
-   ordered boundary table. It checks provider package keys, semantic names,
+   ordered boundary table. It retains the first machine’s package key from
+   the declaration header after checking the repeated entry identities.
+   It checks provider package keys, semantic names,
    callables, states and contract commitments. Each boundary's encoded
    declaration must match its earlier proof-scope copy byte for byte.
    The reader covers the reviewed scalar qualification, structural and
@@ -348,6 +352,43 @@ compares all of the following before giving the installed graph credit.
    operations and 12 and 13 must be unbound. The independent installation
    check rejects an unbound site in the active closure. The exit provider
    must start with the sealed exit action.
+
+#### What the project key identifies
+
+CLI MVP and Construction have the same entry name and the same service
+set. Previously the checker accepted the CLI MVP Build against a retained
+Construction publication and both of its installations. Comparing the
+copies of the entry key inside the executable could only show that those
+copies agreed. The new check requires the independently computed key at
+publication and again on each installation.
+
+For a named external local project, [PsiSourceDigest](PsiSourceDigest.lean)
+computes 32 bytes of unkeyed BLAKE3. The local context hashes two fields,
+`omega-external-source-context-v1` and `omega-local-project-v1`, with
+little-endian 64-bit byte lengths. The package input has five fields with
+big-endian 64-bit byte lengths. In order they are
+`omega-package-key-identity-v1`, the product name, `external-local`,
+the raw context digest and the canonical absolute UTF-8 directory.
+This profile rejects unsupported roots. It never reads a project directory
+or an expected digest from a producer report.
+
+`owner_exact` gives the decoded key's size and equality. `same_owner`
+shows that two successful translations of one request under the same
+service profile have equal computed keys. `mismatch` rules out every
+installation for a different key regardless of offers, bindings, control
+and liveness. These statements use equality of the computed bytes.
+They require no assumption that the digest is injective. The host supplies
+the canonical path and stable files. The mandatory suite checks digest
+vectors, the framing and real Rust publications. Agreement with the Rust
+implementation for all inputs remains unproved.
+
+The key can survive a source edit in place. Keep all source comparisons
+and exact checks of the publication, installed image and VM. Moving a
+Build to a different directory usually changes the key. To establish a
+new Build correspondence there, republish and check both installations.
+This extra comparison leaves the ordinary saved-image loader unchanged.
+
+#### Service grants
 
 The output-only Build has the same eight candidates and 13 boundary
 declarations as the interactive console. Its roots are ProcessExit and
