@@ -59,12 +59,16 @@ def indexList : Read Unit := do skip (4 * (← count))
 def emptyLists (n : Nat) : Read Unit := do
   for _ in [0:n] do need ((← word32) == 0) "unsupported table"
 
-private def scopeText : Read Unit := do
+private def readText : Read String := do
   let n ← word32
   need (n ≤ 1048576) "oversize proof scope text"
   let c ← get
   skip n
-  need (String.fromUTF8? (c.bytes.extract c.pos (c.pos + n))).isSome "invalid proof scope text"
+  let some text := String.fromUTF8? (c.bytes.extract c.pos (c.pos + n)) |
+    throw "invalid proof scope text"
+  return text
+
+private def scopeText : Read Unit := discard readText
 
 private def scopeDigest : Read ByteArray := do
   let c ← get
@@ -79,14 +83,46 @@ private def scopeName : Read Nat := do
   return name
 
 -- callable-encoding/src/machine_declarations.rs
-private def declarationFields : Read Nat := do
-  ident; ident; ident -- machine, state, semantic declaration
+structure CallFields where
+  machine : Nat
+  state : Nat
+  semantic : Nat
+  callable : Nat
+  contract : ByteArray
+
+private def declarationFields : Read CallFields := do
+  let machine ← scopeName
+  let state ← scopeName
+  let semantic ← scopeName
   table ident -- parameter types
   let name ← scopeName
   ident -- result type
-  discard scopeDigest
+  let contract ← scopeDigest
   tag 0 -- no published suspension
-  return name
+  return ⟨machine,state,semantic,name,contract⟩
+
+structure ScopeDecl where
+  fields : CallFields
+  mayBlock : Bool
+  specialized : Bool
+  encoded : ByteArray
+
+structure ScopeHeader where
+  package : Option ByteArray
+  eligible : Bool
+  supplied : Bool
+  evaluation : String
+
+structure ScopePlan where
+  callables : List (Nat × Nat × Nat)
+  candidates : List (Nat × Nat)
+
+def ScopePlan.boundaries (p : ScopePlan) : List Nat :=
+  p.callables.filterMap fun (_,kind,id) => if kind == 2 then some id else none
+
+structure ServiceScope where
+  rows : Array (ScopeDecl × ScopeHeader)
+  plan : ScopePlan
 
 -- A checked exit boundary must have an ordinary, unextended declaration.
 def declaration : Read Unit := do
@@ -95,17 +131,19 @@ def declaration : Read Unit := do
 
 -- Proof scope also accepts specialization without capture. The extension
 -- mask is exactly 0 or 1, excluding crypto rounds and unknown bits.
-private def scopeDeclaration : Read (Nat × Bool) := do
+private def scopeDeclaration : Read ScopeDecl := do
   tag 2 -- callable declaration
-  let name ← declarationFields
+  let start ← get
+  let fields ← declarationFields
   let mayBlock ← flag
-  if ← flag then
+  let specialized ← flag
+  if specialized then
     for _ in [0:4] do -- template, entry, callable and semantic declaration
       let i ← word32
       need (0 < i && i < (← get).names) "missing specialization identity"
     discard scopeDigest -- template commitment
     tag 0 -- no capture
-  return (name, mayBlock)
+  return ⟨fields,mayBlock,specialized,start.bytes.extract start.pos (← get).pos⟩
 
 -- Only the console metadata reader can frame a local request. AuthorityRequest
 -- contains two present ProviderPackage values. This check conveys no authority.
@@ -116,15 +154,16 @@ private def localRequest (package : Option ByteArray) : Read Unit := do
   tag 1
   need ((← scopeDigest) == key) "authority owner differs from package"
 
-private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read Unit := do
+private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read ScopeHeader := do
   let id ← word32
   tag 1 -- resolved callable
   let name ← scopeName
   let package ← if ← flag then some <$> scopeDigest else pure none
-  discard flag; discard flag -- product eligible, supplies checked body
+  let eligible ← flag
+  let supplied ← flag
   emptyLists 1 -- type parameters
   tag 1 -- available compiler evaluation declaration
-  scopeText
+  let evaluation ← readText
   let owner ← byte
   need (1 ≤ owner && owner ≤ 5) "unknown compiler evaluation custody"
   if owner == 1 then
@@ -148,18 +187,19 @@ private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read Unit := 
     localRequest package
   | _ => throw "multiple authority requests"
   if ← flag then emptyLists 1 else scopeText -- synchronous targets or diagnostic
+  return ⟨package,eligible,supplied,evaluation⟩
 
 -- module_wire/proofs/proof_scope_wire.rs. These summaries frame the
 -- declaration table. Boundary references are cross-checks, never grants.
-private def scopePlan : Read (List Nat) := do
-  let mut ids := []
+private def scopePlan : Read ScopePlan := do
+  let mut callables := []
   for _ in [0:(← count)] do
-    discard word32
+    let index ← word32
     let kind ← byte
     need (kind == 1 || kind == 2) "unknown proof callable"
     let id ← word64
     need (id != 0) "zero callable ID"
-    if kind == 2 then ids := id :: ids -- calls/callable_wire.rs
+    callables := (index,kind,id) :: callables -- calls/callable_wire.rs
   discard flag -- has obligations
   tag 0 -- no unscoped recipe
   table do
@@ -170,7 +210,9 @@ private def scopePlan : Read (List Nat) := do
     discard word32
     indexList; indexList -- declaration dependencies and signatures
   indexList; indexList -- declarations and obligation owners
-  table do discard word32; discard word32 -- provider candidate pair
+  let mut candidates := []
+  for _ in [0:(← count)] do
+    candidates := (← word32, ← word32) :: candidates
   table do
     discard word32 -- machine
     table do
@@ -179,26 +221,26 @@ private def scopePlan : Read (List Nat) := do
       emptyLists 1 -- static binding forest
     emptyLists 1 -- cleanup
   emptyLists 2 -- recursive components and pending evaluation conditions
-  return ids.reverse
+  return ⟨callables.reverse,candidates.reverse⟩
 
 def proofScope : Read (List Nat) := do
   table do
-    let (_, mayBlock) ← scopeDeclaration
-    need (!mayBlock) "blocking declaration outside console profile"
-  table (scopeHeader none)
-  scopePlan
+    need (!(← scopeDeclaration).mayBlock) "blocking declaration outside console profile"
+  table (discard (scopeHeader none))
+  return (← scopePlan).boundaries
 
--- Console metadata pairs each callable with one header in declaration order.
--- A matching may-block flag does not certify any executable operation.
-def consoleProofScope : Read (List Nat) := do
+-- Retain the declaration-to-callable map and provider candidate pairs.
+-- These are checked independently of the extracted report and dispatch.
+def consoleProofScope : Read ServiceScope := do
   let n ← count
-  let mut rows := #[]
-  for i in [0:n] do
-    let row ← scopeDeclaration
-    rows := rows.push (i + 1, row)
+  let mut decls := #[]
+  for _ in [0:n] do decls := decls.push (← scopeDeclaration)
   need ((← count) == n) "incomplete proof headers"
-  for row in rows do scopeHeader (some row)
-  scopePlan
+  let mut rows := #[]
+  for decl in decls do
+    let header ← scopeHeader (some (rows.size + 1, decl.fields.callable, decl.mayBlock))
+    rows := rows.push (decl,header)
+  return ⟨rows, ← scopePlan⟩
 
 -- codecs/term_wire.rs, scalar_qualification_wire::Catalog. Besides the
 -- empty catalog, accept one unrestricted u64 domain, one singleton set
@@ -263,7 +305,6 @@ def scalarQualifications : Read Unit := do
     emptyLists 2 -- float and integer entry ranges
   | _ => throw "unsupported scalar qualification catalog"
 
-
 private def magic (s : String) : Read Unit := do
   for b in s.toUTF8.data do tag b.toNat
 
@@ -272,8 +313,8 @@ private def magic (s : String) : Read Unit := do
 -- Retain identity spans rather than trusting indices supplied by a report.
 abbrev Identities := Array (Nat × Nat)
 
-private def envelopeWith (scalars : Read Unit) (scope : Read (List Nat)) :
-    Read (Nat × List Nat × Identities) := do
+private def envelopeWith {α : Type} (scalars : Read Unit) (scope : Read α) :
+    Read (Nat × α × Identities) := do
   magic "PSIART"; tag 0; tag 0
   need ((← word16) == 4) "unsupported artifact"
   let body ← word64
@@ -310,7 +351,7 @@ def envelope : Read (Nat × List Nat) := do
   let (entry, ids, _) ← envelopeWith (emptyLists 8) proofScope
   return (entry, ids)
 
-def serviceEnvelope : Read (Nat × List Nat × Identities) :=
+def serviceEnvelope : Read (Nat × ServiceScope × Identities) :=
   envelopeWith scalarQualifications consoleProofScope
 
 -- Restricted PSITERM 325 framing. IDs are ordered in each catalog. References

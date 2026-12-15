@@ -48,6 +48,8 @@ def Agrees (q : Request) (ms : List Control.Description) (e : Evidence) : Prop :
   e.directory.names.lookup q.entry = some e.plan.entry ∧
   e.directory.names.map Prod.fst = ms.map Control.Description.id ∧
   (e.directory.names.drop 1).take e.kind.publicExit = names e.kind ∧
+  e.wire.flags = ms.map Control.Description.declaration ∧
+  e.wire.candidates = (providers e.kind).map (fun (k,t) => (ms.length+k,t)) ∧
   (∀ k ∈ keys ms, ((policy e.kind).lookup k).isSome = true)
 
 instance (q ms e) : Decidable (Agrees q ms e) := by unfold Agrees; infer_instance
@@ -126,7 +128,7 @@ theorem coverage (ok : check build q offers table ms published installed = true)
     have ⟨_,_,_,sitesOk,links,_,_⟩ := bound
     refine ⟨e,issued,bound,(ExitLinks.exact_links links).1,?_⟩
     have ⟨_,_,_,_,_,_,_,agree⟩ := issued
-    have ⟨_,_,_,_,_,_,_,_,known⟩ := agree
+    have ⟨_,_,_,_,_,_,_,_,_,_,known⟩ := agree
     intro k hk
     obtain ⟨v, hit⟩ := Option.isSome_iff_exists.mp (known k hk)
     exact ⟨v,(sitesOk k hk).trans hit,hit⟩
@@ -143,6 +145,57 @@ theorem unique {other : Bindings} {pub inst : ExitLinks.Links}
   | some e =>
     rw [read] at a b
     exact ((of_decide_eq_true a).2.2.2.1 k hk).trans ((of_decide_eq_true b).2.2.2.1 k hk).symm
+
+-- The provider list in the report is the declaration-level candidate
+-- list in the semantic section after shifting past the local machines.
+theorem candidates (ok : check build q offers table ms published installed = true) :
+    ∃ e, Published build q ms e ∧
+      e.wire.candidates = offers.map (fun (k,t) => (ms.length+k,t)) ∧
+      e.wire.flags = ms.map Control.Description.declaration := by
+  obtain ⟨e,issued,bound,_,_⟩ := coverage ok
+  have ⟨_,_,_,_,_,_,_,agree⟩ := issued
+  have ⟨_,_,_,_,_,_,_,_,flags,physical,_⟩ := agree
+  exact ⟨e,issued,by rw [bound.1]; exact physical,flags⟩
+
+-- Check the finite policy inside Lean, separately from checking an image.
+-- In particular no ordinary site can refer to an exit or vice versa.
+private theorem declared (p : Profile) :
+    ∀ row ∈ policy p, row.1 / 2 ∈ List.range' 1 p.roles.length ∧
+      valid row.1 row.2.1 row.2.2 = true ∧
+      (row.1 % 2 = 1 ↔ row.1 / 2 = p.publicExit ∨ row.1 / 2 = p.publicExit+1) := by
+  cases p <;> decide
+
+-- Start from an actual instruction, without assuming that it has been
+-- reported as an effect, is reachable, or appears in the active closure.
+theorem site (ok : check build q offers table ms published installed = true)
+    {m : Control.Description} {b : Control.BlockData} {id : Nat} {exit : Bool}
+    (machine : m ∈ ms) (block : b ∈ m.blocks) (slot : Control.Site.slot id exit ∈ b.sites) :
+    ∃ e, Published build q ms e ∧ id ∈ e.wire.references ∧
+      (exit = true ↔ id = e.kind.publicExit ∨ id = e.kind.publicExit+1) ∧
+      Control.action table (.slot id exit) = Control.action (policy e.kind) (.slot id exit) ∧
+      Control.action table (.slot id exit) ≠ .opaque := by
+  have key : Control.slotKey id exit ∈ keys ms := by
+    refine List.mem_flatMap.mpr ⟨Control.inventory m,List.mem_map_of_mem machine,?_⟩
+    refine List.mem_filterMap.mpr ⟨(38,Control.slotKey id exit),?_,rfl⟩
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨.slot id exit,
+      List.mem_flatMap.mpr ⟨b,block,slot⟩, rfl⟩)
+  obtain ⟨e,issued,_,_,known⟩ := coverage ok
+  obtain ⟨⟨fact,target⟩,hit,expected⟩ := known _ key
+  obtain ⟨left,right,rows,_⟩ := List.lookup_eq_some_iff.mp expected
+  have mem : (Control.slotKey id exit,fact,target) ∈ policy e.kind := by
+    simp [rows]
+  have ⟨ref,allowed,kind⟩ := declared e.kind _ mem
+  have div : Control.slotKey id exit / 2 = id := by cases exit <;> simp [Control.slotKey] <;> omega
+  have bit : Control.slotKey id exit % 2 = 1 ↔ exit = true := by
+    cases exit <;> simp [Control.slotKey, Nat.add_mod]
+  change valid (Control.slotKey id exit) fact target = true at allowed
+  change Control.slotKey id exit / 2 ∈ _ at ref
+  simp only [div, bit] at ref kind
+  have ⟨_,_,_,_,_,_,fits,_⟩ := issued
+  refine ⟨e,issued,by rw [fits.1]; exact ref,kind,?_,?_⟩
+  · simp only [Control.action, Control.resolvedAction, hit, expected]
+  · simp [Control.action, Control.resolvedAction, hit, allowed]
+    split <;> first | simp | split <;> simp
 
 variable {bs : List Body} {catalog : List Nat} {capture : Option Installation}
   {live : Nat → Bool} {c : Mandatory.CertifiedPsi q bs offers catalog table capture live}
@@ -166,7 +219,9 @@ theorem all_runs (env : Environment) (control : Control.check c ms vm = true)
 
 #print axioms publishes
 #print axioms coverage
+#print axioms candidates
 #print axioms unique
+#print axioms site
 #print axioms all_runs
 
 end Omega.Synchronization.Compiler.ServiceAdmission

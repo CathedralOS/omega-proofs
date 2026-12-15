@@ -199,7 +199,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "unique", "all_runs",
+        "publishes", "coverage", "candidates", "unique", "site", "all_runs",
     )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -1201,26 +1201,13 @@ def check_host_review(lean, check_theorems, args):
 
 def service_controls(omega, binary, entry, env, stage):
     """Compile a real console sample without installing a receiving host lock."""
-    import shutil
     import subprocess
+    import sys
 
     example = SOURCE / "examples/construction-host"
-    sdk = omega / "source/library"
     library = stage / "console-library"
-    library.mkdir()
-    for name in ("core", "arch", "build", "allocation", "allocation_bump"):
-        shutil.copytree(sdk / name, library / name)
-    shutil.copyfile(sdk / "packages.tsv", library / "packages.tsv")
-    for line in (example / "inventory.sha256").read_text().splitlines():
-        digest, name = line.split()
-        if Path(name).is_absolute() or ".." in Path(name).parts:
-            raise ValueError(f"Invalid inventory name {name}")
-        data = ((example if name == "build.omg" else sdk / "system") / name).read_bytes()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise RuntimeError(f"Review the console package input {name}")
-        path = library / "system" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    verify.run([sys.executable, "-B", example / "stage_library.py", omega / "source/library", library],
+               cwd=SOURCE, env=env)
     work = stage / "console"
     work.mkdir()
     scratch = work / "direct"
@@ -1272,12 +1259,27 @@ def service_controls(omega, binary, entry, env, stage):
     image = issued.read_bytes()
     wrong = work / "replacement.psi"
     forged = [wrong if arg in (issued, retained) else arg for arg in checked]
-    for needle in (b"LinuxX86Console::write_line", b"NativeProcessExit::exit_process",
-                   bytes.fromhex("4eefdb41805c2afdb359161619bb0fe0d00eb470a60fbd946a7bc5e423979532"),
-                   bytes.fromhex("536e550ca6d90ccc3e696750b67370d6d32f74eaa914d4263d4b08d1d01088cf")):
-        pos = image.index(needle)
-        wrong.write_bytes(image[:pos] + bytes([image[pos] ^ 1]) + image[pos+1:])
-        refuse(forged)
+    mutations = 0
+    for needle, copies in (
+        (b"LinuxX86Console::write_line", 7),
+        (b"NativeProcessExit::exit_process", 7),
+        (bytes.fromhex("4eefdb41805c2afdb359161619bb0fe0d00eb470a60fbd946a7bc5e423979532"), 2),
+        (bytes.fromhex("536e550ca6d90ccc3e696750b67370d6d32f74eaa914d4263d4b08d1d01088cf"), 7),
+
+    ):
+        positions = [m.start() for m in re.finditer(re.escape(needle), image)]
+        if len(positions) != copies:
+            raise RuntimeError(f"Review service identity multiplicity {len(positions)} for {needle!r}")
+        for pos in positions:
+            wrong.write_bytes(image[:pos] + bytes([image[pos] ^ 1]) + image[pos+1:])
+            refuse(forged)
+            mutations += 1
+    # The first copy is the semantic provider declaration. The body's
+    # repeated commitment is beyond the prefix and still checked by Rust.
+    pos = image.index(bytes.fromhex("373fa9044db2c685a72640a9cb77eb2b6c4d01cfb420a6f27dbf9924298883c8"))
+    wrong.write_bytes(image[:pos] + bytes([image[pos] ^ 1]) + image[pos+1:])
+    refuse(forged)
+    mutations += 1
     original = rows.read_text()
     if " offers=1:2,2:3," not in original:
         raise RuntimeError("Expected console offers")
@@ -1287,7 +1289,7 @@ def service_controls(omega, binary, entry, env, stage):
         refuse(checked)
     finally:
         rows.write_text(original)
-    print(f"Refused missing and mismatched Builds, four coordinated image changes and a dormant offer. {result}",
+    print(f"Refused missing and mismatched Builds, {mutations} coordinated image changes and a dormant offer. {result}",
           flush=True)
 
 

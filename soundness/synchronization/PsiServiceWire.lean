@@ -30,6 +30,10 @@ def methods := ["write_line", "write", "read_line", "read_byte", "write_byte",
 -- No other system package, even with the same method names, inherits this policy.
 def consoleKey := "2f377f5035f9b10cfbf6c5a63ce58fdc0f1c200830ba4c72d10e25061866d51e"
 
+def Profile.packageKey (p : Profile) :=
+  if p == .console then consoleKey
+  else "95a95a477d56c5b94a578e2fc917b2e45c2976f103db63a219a2103c784bdcfb"
+
 private def consoleOwner (io : Bool) :=
   if io then "console.omg::LinuxX86ConsoleIo" else "console.omg::Console"
 
@@ -69,9 +73,11 @@ private def arguments (k : Nat) : List String :=
   | 12 => [val,dst]
   | _ => [val,src]
 
-private def callable (k : Nat) :=
-  "named-callable(path(" ++ escape (symbol k) ++ "),parameters(" ++
-    escape (String.intercalate "," (arguments k)) ++ "),result-dispatch())"
+private def callName (name : String) (args : List String) :=
+  "named-callable(path(" ++ escape name ++ "),parameters(" ++
+    escape (String.intercalate "," args) ++ "),result-dispatch())"
+
+private def callable (k : Nat) := callName (symbol k) (arguments k)
 
 -- Exact declaration and contract bytes of the reviewed policy. We only
 -- use equality. No digest is assumed injective or used to select code.
@@ -194,10 +200,74 @@ structure Row where
   requirement : Option Nat
   deriving DecidableEq, Repr
 
-private def signature (spans : Identities) (k : Nat) : Read (Row × Nat) := do
+private def keyHex (bytes : ByteArray) : String :=
+  let digits := "0123456789abcdef".toList.toArray
+  bytes.data.foldl (fun s b =>
+    (s.push digits[b.toNat / 16]!).push digits[b.toNat % 16]!) ""
+
+private def providerContract (p : Profile) (id : Nat) : Nat :=
+  if p == .exit then 0x836cb7116e0457d7a40259e0ea0865d3aea97c9b1562806490edb802866ef8fd
+  else match id with
+    | 1 => 0x373fa9044db2c685a72640a9cb77eb2b6c4d01cfb420a6f27dbf9924298883c8
+    | 2 => 0xafde89ecd073f854ae172696cb889839d8dc658279c192abbf6eed64856e52ad
+    | 3 => 0xd7a5d3580eb3f7f16387641a260b6fe0b8a1947bfa571a72c3a4d35f3441c8a4
+    | 4 => 0x5953d140422b9e3845b82a143b8ecd10b6d8ffa7b072ab2c7587394767cba336
+    | 5 => 0x7fee2df5ae398a6c49850d9dce3ff2476f46abf33e962bbf3e7a5c07e3608c30
+    | 6 => 0xc698be7ebe9e060914d2735ee5a2a622078ed3458a59ad0589d4ab300208832b
+    | 7 => 0xc96b28a481c97bc5075372e379672372ce9c879e9f2068a8d197314d8b1ddca3
+    | _ => 0x8c06e8cbe45f3bc61b6f31a9a575de41cd2145e10ec835f79b7816a61df2c827
+
+-- Match the semantic declaration, owner, state and callable, not just
+-- the short label emitted in the publication. An entry comes from main.
+private def checkMachine (spans : Identities) (p : Profile) (id : Nat)
+    (row : ScopeDecl × ScopeHeader) : Read Unit := do
+  let (decl,hdr) := row
+  let some bytes := hdr.package | throw "machine without package"
+  let package := keyHex bytes
+  let entry := id == 1
+  let k := if p == .exit then 8 else id-1
+  let method := if entry then "entry" else methods[k-1]?.getD ""
+  let path := if entry then "main.omg::entry_start"
+    else if k == 8 then "process_exit.omg::NativeProcessExit::exit_process"
+    else "console.omg::LinuxX86Console::" ++ method
+  let nominal := fun name => "nominal(package-owner(32:" ++ package ++ "),path(" ++ name ++ "))"
+  let fn := callName (nominal path) (if entry then [] else arguments k)
+  let semantic := "package:" ++ package ++ "::declaration(path(" ++ path ++ ")," ++ fn ++ ")"
+  need (hdr.eligible && hdr.supplied && !decl.specialized && hdr.evaluation == fn)
+    "wrong machine header"
+  need ((← nameAt spans decl.fields.machine) == nominal path &&
+        (← nameAt spans decl.fields.state) == nominal (path ++ "::" ++ method) &&
+        (← nameAt spans decl.fields.semantic) == semantic &&
+        (← nameAt spans decl.fields.callable) == fn) "wrong semantic machine"
+  if !entry then
+    need (package == p.packageKey) "wrong provider package"
+    let digest := decl.fields.contract.data.foldl (fun n b => 256*n+b.toNat) 0
+    need (digest == providerContract p (id-1) && decl.mayBlock == [3,4,6].contains k)
+      "wrong provider contract"
+
+private def checkBoundary (spans : Identities) (k : Nat)
+    (row : ScopeDecl × ScopeHeader) : Read Unit := do
+  let (decl,hdr) := row
+  let tool := k == 8 || k == 9
+  let method := methods[k-1]?.getD ""
+  let role := if k == 8 then "ProcessExit::exit_process" else if k == 9 then method
+    else consoleOwner (k ≥ 10) ++ "::" ++ method
+  let prefixName := if tool then "toolchain" else "package:" ++ consoleKey
+  let semantic := prefixName ++ "::declaration(path(" ++ role ++ ")," ++ callable k ++ ")"
+  let state := if k == 8 then (owner k).replace "ProcessExit)" "ProcessExit::exit_process)"
+    else if k == 9 then (owner k).replace "ProcessExitPrimitive)" "ProcessExitPrimitive::entry)"
+    else symbol k
+  need (!hdr.eligible && !hdr.supplied && hdr.evaluation == method &&
+        hdr.package.map keyHex == (if tool then none else some consoleKey))
+    "wrong boundary header"
+  need ((← nameAt spans decl.fields.state) == state &&
+        (← nameAt spans decl.fields.semantic) == semantic) "wrong semantic boundary"
+
+private def signature (spans : Identities) (k : Nat) (decl : ScopeDecl) : Read (Row × Nat) := do
   let id ← word64
   tag 1 -- complete checked declaration
   need ((← key) == serviceDigest k) "wrong declaring service"
+  let start ← get
   let machine ← exactId spans (owner k)
   ident; ident -- state and semantic declaration
   index (arguments k).length
@@ -207,7 +277,10 @@ private def signature (spans : Identities) (k : Nat) : Read (Row × Nat) := do
   need ((← key) == contractDigest k) "wrong method contract"
   tag 0 -- cannot suspend
   let mayBlock ← flag
-  tag 0; index 0 -- no extensions or method arguments
+  tag 0 -- no extensions
+  need (start.bytes.extract start.pos (← get).pos == decl.encoded)
+    "scope and boundary declarations disagree"
+  index 0 -- no method arguments
   let mut pos := 0
   let mut requirement := none
   if k == 9 then
@@ -242,6 +315,8 @@ def expected (p : Profile) : List Row :=
 structure Reading where
   entry : Nat
   references : List Nat
+  flags : List Bool
+  candidates : List (Nat × Nat)
   services : List String
   declarations : List Row
   countPos : Nat
@@ -254,7 +329,7 @@ structure Reading where
 private def hierarchy (p : Profile) : List (Nat × String × List Nat) :=
   let target := fun name => match p with
     | .console => named ("targets::linux_x86_64::" ++ name)
-    | .exit => "nominal(package-owner(32:95a95a477d56c5b94a578e2fc917b2e45c2976f103db63a219a2103c784bdcfb),path(targets/linux_x86_64/entry.omg::" ++ name ++ "))"
+    | .exit => "nominal(package-owner(32:" ++ p.packageKey ++ "),path(targets/linux_x86_64/entry.omg::" ++ name ++ "))"
   let n := p.services.length
   let platform := [named "ProgramStorageEntry", target "LinuxX86_64PhysicalEntry",
     target "LinuxX86_64Application"]
@@ -263,7 +338,16 @@ private def hierarchy (p : Profile) : List (Nat × String × List Nat) :=
     (i+1, traitName name, if i == n+2 then [n+1,n+2] else [])
 
 def observe (p : Profile) : Read Reading := do
-  let (entry, refs, spans) ← serviceEnvelope
+  let (entry, scope, spans) ← serviceEnvelope
+  let n := scope.rows.size - p.roles.length
+  need (p.publicExit < n) "missing provider machines"
+  let machines := (List.range' 1 n).map fun id => (id,1,id)
+  let boundaries := (List.range' 1 p.roles.length).map fun id => (n+id,2,id)
+  need (scope.plan.callables == boundaries ++ machines) "wrong declaration mapping"
+  for i in [0:p.publicExit+1] do
+    let some row := scope.rows[i]? | throw "missing service machine"
+    checkMachine spans p (i+1) row
+  let flags := (scope.rows.toList.take n).map fun (decl,_) => decl.mayBlock
   let (rows, roots) ← structuralWithServices (p == .console)
   let graph ← rows.mapM fun (id,i,parents) => do pure (id, ← nameAt spans i, parents)
   need (graph == hierarchy p) "wrong service hierarchy"
@@ -273,11 +357,13 @@ def observe (p : Profile) : Read Reading := do
   index p.roles.length
   let mut declarations := []
   let mut pos := 0
-  for k in p.roles do
-    let (row,offset) ← signature spans k
+  for (k,i) in p.roles.zipIdx do
+    let some declaration := scope.rows[n+i]? | throw "missing boundary declaration"
+    checkBoundary spans k declaration
+    let (row,offset) ← signature spans k declaration.1
     declarations := row :: declarations
     if k == 9 then pos := offset
-  return ⟨entry, refs, services, declarations.reverse, countPos, pos⟩
+  return ⟨entry, scope.plan.boundaries, flags, scope.plan.candidates, services, declarations.reverse, countPos, pos⟩
 
 def Fits (p : Profile) (r : Reading) : Prop :=
   r.references = List.range' 1 p.roles.length ∧

@@ -261,18 +261,19 @@ It does not run the independent Lean verifier.
 Two matching reports can agree on a false public requirement or omit
 every exit. A failed decode used to look like an empty table when
 neither report named an exit. Every image-backed control replay now
-requires one of two positive readings of the executable. Projection
-and installation reports alone cannot establish either reading.
+requires positive evidence from the executable. Projection and
+installation reports alone cannot establish a control result.
 
 | Control result | Required evidence |
 | --- | --- |
 | `boundary-table=empty` | The proof scope names no boundary. The selected entry matches. The physical boundary count is zero, followed by an empty calling signature table. All typed bodies, including dormant ones, have no boundary sites. Offers, bindings and exit lists are empty. |
-| `exit-bytes=checked` | The proof scope names exactly the two process exits in declaration order. All boundary sites are exits. The selected entry, physical public requirement, ordered links and installed provider pass the checks below. |
+| `exit-bytes=checked` without a service Build | The proof scope names exactly the two process exits in declaration order. All boundary sites are exits. The selected entry, physical public requirement, ordered links and installed provider pass the checks below. |
+| `service-build=checked exit-bytes=checked` | The source selects the entry and service set. The image and installation agree on either the same two exits or the complete reviewed Linux console profile, including the two exits and all other slots. |
 
 An empty boundary table says nothing about other effects. The independent
 whole-module screen, mandatory installation and VM checks still apply.
-Ordinary boundary calls and broader metadata currently fail this extra
-control check, even if an installation by itself would be legal.
+Without a matching service Build, ordinary boundary calls fail this extra
+control check even if an installation by itself would be legal.
 
 [PsiExitBytes](PsiExitBytes.lean) starts at byte zero of a PSIART v4
 artifact. It checks the envelope lengths, confines the semantic cursor
@@ -315,6 +316,61 @@ status, the semantics of the actual adapter, or operating system
 behavior. The live program and domain check is still trusted. The
 source manifest pins the relevant decoder and runtime files for
 review. It does not verify them.
+
+### From a service Build to a checked installation
+
+A short machine name can appear in multiple places. Matching the published
+label alone missed a changed semantic declaration. A service check now
+compares all of the following before giving the installed graph credit.
+
+1. [PsiServiceBuild](PsiServiceBuild.lean) consumes the whole restricted
+   ASCII Build. `extract_exact` recovers its complete token stream.
+   `services_exact` requires unique targets including Linux x86-64 and
+   either ProcessExit alone or ProcessExit, StandardInput and StandardOutput
+   exactly once each. The service check requires `main.omg::entry_start`.
+2. [PsiEntryNames](PsiEntryNames.lean) reads the semantic entry and the
+   publication directory independently of the reports. It checks the
+   section extents, canonical record lengths, consecutive IDs and source
+   location records. The selected machine must have the Build entry name.
+3. [PsiServiceWire](PsiServiceWire.lean) reads the declaration associations,
+   candidates, machine blocking flags, service graph, roots and complete
+   ordered boundary table. It checks provider package keys, semantic names,
+   callables, states and contract commitments. Each boundary's encoded
+   declaration must match its earlier proof-scope copy byte for byte.
+   The reader covers the reviewed scalar qualification, structural and
+   console predicate shapes. It rejects an unknown shape.
+4. [PsiServiceAdmission](PsiServiceAdmission.lean) compares the machine
+   directory, all flags, every offered target and each installed binding
+   with those inputs. The exit-only case must still pass `ExitOrigin.covers`.
+   For the console, slots 1 through 7 call guest providers, 8 forwards to
+   the exit provider, 9 is the sealed primitive, 10 and 11 are descriptor
+   operations and 12 and 13 must be unbound. The independent installation
+   check rejects an unbound site in the active closure. The exit provider
+   must start with the sealed exit action.
+
+`candidates` proves exact agreement of the physical candidate list and
+machine flags with the supplied offers and control. `site` starts at any
+typed slot, including one in a dormant block. It establishes a declared
+ID, the correct completion bit and the reviewed action. `unique` fixes the
+binding even if both dispatch reports change together. `all_runs` retains
+the mandatory launch, reachable initial state, VM and cursor reachability
+equivalence, installed bytes and entry, and exclusion of bad code, internal
+blocking and reentry for every reachable modeled state.
+
+`--psi-workload` checks the service selection automatically on a matching
+Build. Preflight uses the publication before either run. Each installation
+must pass independently. Removing the Build cannot downgrade a console
+image to an exit-only receipt. The Build classification survey does no
+execution and issues no receipts.
+
+These checks cover a Build selection and a hosted control graph. The
+checker does not verify arbitrary Build execution or derive the Product
+bodies from source. It relies on faithful instruction extraction, canonical
+validity of the remaining semantic tables and operation seals, Rust
+execution, local provider authority and the behavior of external I/O.
+The receiver authenticates its own package lock. A provider name or digest
+does not grant permission. A successful ordinary compilation still does
+not imply that the independent verifier ran.
 
 ### From file-local calls to the hosted VM
 
@@ -526,15 +582,11 @@ same bytes. Lean must accept both installations and their provider graphs
 must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
-while failing paired qualification. The Construction command is a
-coverage probe. The current exit reader rejects its broader metadata
-and provider table. To reproduce the historical control result, use
-the recorded revisions and first
+while failing paired qualification. For Construction first
 [stage and review the console package](examples/construction-host/README.md).
-The historical package example has its own application revision. For a
-different application, review the complete source inventory again and
-create a fresh test lock. Never reuse its recorded decisions for changed
-inputs. The one-unit work budget measures admission only.
+Use the recorded library inventory and a host-authorized receiving lock.
+Review changed source inputs independently. The one-unit work budget
+measures admission only.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
@@ -583,10 +635,41 @@ It has 63 machines, 277 blocks and 996 sites. Its exit order is
 `2:1,1:1`. The smaller bundled service test has the opposite order.
 Dijkstra still reports `call-source=outside-build`.
 
-The earlier Construction results below apply to their recorded profile.
-The stronger check rejected the archived reviewed and standard images at
-their first nonempty scalar qualification domain table. Neither has a
-byte-backed exit result. A refusal here does not establish a deadlock.
+### Service selections and control
+
+On Omega `d1b11d5674b9`, the survey examined 392 program roots and two
+application roots. The selection counts only measure the literal Build.
+Four additional sample Builds used an entry outside this profile.
+
+| Corpus | Exit selection | Console selection | Other entry | Unsupported Build | Missing Build |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Programs | 27 | 196 | 4 | 162 | 3 |
+| Applications | 0 | 1 | 0 | 1 | 0 |
+
+The following are separate measurements on Linux x86-64. Each used the
+reviewed console package. Independent publication, direct and saved
+images were byte-identical within each row. The VM manifests and dispatch
+tables matched. Both installations passed the service, exit and control
+checks. The standard SDK's wider table has no such receipt.
+
+| Program | Bytes | Machines | Blocks | Sites | Rows | Typed boundary sites |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Construction | 66,533,036 | 603 | 23,227 | 135,285 | 135,324 | 23 |
+| CLI MVP | 661,515 | 97 | 393 | 1,315 | 1,328 | 10 |
+
+The Construction image had SHA-256
+`79aeb286aa863e3ea8ce060e626c876367e6e6b4caaa6625d918ebdfc6747af5`.
+The receiving host used its existing reviewed console supplier lock.
+The application was compiled from the seven files at the measured
+revision. The lock establishes no source proof for those files. The
+launch probes stopped at the one-unit budget. The restricted v6 count
+remains zero of two application roots.
+
+The mandatory controls use the console sample to exercise a missing or
+wrong Build, a dormant offer and 24 coordinated changes across the
+publication and installation. The separate exit fixture checks 83
+publication mutations and substitutions of the selected entry in the
+Build and in all three images.
 
 ### Local call packages
 
@@ -608,7 +691,7 @@ for a different file. Its full image has 33 machines and 56 calls.
 Both images passed independent publication and direct and saved replay.
 The control is excluded from the corpus counts.
 
-### Construction
+### Historical Construction measurements
 
 At Omega `94c1481e6fb4` on Linux x86-64, the unchanged Construction
 application passed paired control validation with the
