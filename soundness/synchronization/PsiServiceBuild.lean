@@ -1,4 +1,5 @@
 import PsiCallSource
+import PsiSourceDigest
 
 namespace Omega.Synchronization.Compiler.ServiceBuild
 open CallSource
@@ -20,6 +21,54 @@ structure Plan where
   arrayFirst : Bool
   bindFirst : Bool
   deriving DecidableEq, Repr
+
+-- The package manager gives named local products a nominal identity.
+-- The host supplies the canonical parent of build.omg. Do not infer this
+-- directory from the image, or use the key as evidence of source contents.
+structure Project where
+  directory : String
+  source : ByteArray
+
+def Project.local (p : Project) : Bool :=
+  let parts := p.directory.splitOn "/"
+  parts.head? == some "" && !parts.tail.isEmpty && !p.directory.contains '\x00' &&
+    parts.tail.all (fun s => !s.isEmpty && s != "." && s != "..")
+
+-- ExternalSourceContext uses the wire encoder (little endian).
+-- PackageKey and SourceLineage use big-endian field lengths.
+private def field (little : Bool) (s : ByteArray) : ByteArray :=
+  let header := (List.range 8).foldl (fun acc i =>
+    acc.push (s.size >>> (8 * (if little then i else 7-i))).toUInt8) ByteArray.empty
+  header ++ s
+
+def localContext : ByteArray :=
+  SourceDigest.digest (field true "omega-external-source-context-v1".toUTF8 ++
+    field true "omega-local-project-v1".toUTF8)
+
+def Project.owner (p : Project) (b : Plan) : ByteArray :=
+  SourceDigest.digest (field false "omega-package-key-identity-v1".toUTF8 ++
+    field false b.product.toUTF8 ++ field false "external-local".toUTF8 ++
+    field false localContext ++ field false p.directory.toUTF8)
+
+def Project.Bound (p : Project) (b : Plan) (recorded : ByteArray) : Prop :=
+  p.local = true ∧ p.directory.toUTF8.size < 2^64 ∧ b.product.toUTF8.size < 2^64 ∧
+    recorded = p.owner b
+
+instance (p : Project) (b : Plan) (recorded : ByteArray) : Decidable (p.Bound b recorded) := by
+  unfold Project.Bound
+  infer_instance
+
+theorem owner_exact {p : Project} {b : Plan} {recorded : ByteArray}
+    (ok : p.Bound b recorded) :
+    p.local = true ∧ recorded.size = 32 ∧ recorded = p.owner b := by
+  obtain ⟨root,_,_,rfl⟩ := ok
+  exact ⟨root, SourceDigest.digest_size _, rfl⟩
+
+#guard (Project.mk "/project/samples" .empty).local
+#guard ["", "/", "a", "/.", "/a/../b", "/a/", "/a//b", "/a\x00b"].all fun s =>
+  !(Project.mk s .empty).local
+
+#print axioms owner_exact
 
 def platforms := ["linux_x86_64","linux_arm64","windows_x86_64","windows_arm64",
   "macos_x86_64","macos_arm64","alpha_bootstrap"]
