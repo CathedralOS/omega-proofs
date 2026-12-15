@@ -184,9 +184,11 @@ TARGETS = {
         "Compiler.ExitLinks.all_runs": psi.CLASSICAL,
         "Compiler.ExitLinks.paired_ids": psi.CLASSICAL,
     },
-    "PsiExitBytes": {},
+    "PsiExitBytes": {"Compiler.ExitWire.agreement": psi.CLASSICAL},
     "PsiExitOrigin": {
-        **{f"Compiler.ExitOrigin.{name}": psi.CLASSICAL for name in ("origin", "unique", "all_runs")},
+        **{f"Compiler.ExitOrigin.{name}": psi.CLASSICAL for name in (
+            "origin", "unique", "all_runs", "coverage", "unsupported", "nonempty", "covered_runs",
+        )},
         "Compiler.ExitOrigin.transfer": ("propext",),
     },
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
@@ -666,8 +668,9 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
                              published, retained, *extra], cwd=SOURCE, env=env)
         if calls and not result.strip().endswith(" source=checked control=checked"):
             raise RuntimeError(f"Missing source-to-control agreement: {source}")
-        if control and " exits=" in actual and " exit-bytes=checked " not in result:
-            raise RuntimeError(f"Missing executable exit check: {source}")
+        evidence = " exit-bytes=checked " if " exits=" in actual else " boundary-table=empty "
+        if control and evidence not in result:
+            raise RuntimeError(f"Missing executable boundary check: {source}")
         if control and not result.strip().endswith(" control=checked"):
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
@@ -1243,7 +1246,41 @@ def mandatory_controls(omega, binary, entry, env, stage):
         return replay, rows, control, manifest, captures, published, outcome
 
     source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
-    replay, _, control, manifest, _, _, outcome = paired(source, "issued", 0)
+    replay, _, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
+    if not outcome.endswith(" boundary-table=empty control=checked"):
+        raise RuntimeError(f"Missing explicit zero table: {outcome}")
+    proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
+                        "--empty", issued], cwd=SOURCE, env=env).strip()
+    zero = re.fullmatch(r"empty-entry=1 count-offset=([0-9]+) rejected=32", proof)
+    if not zero:
+        raise RuntimeError(f"Unexpected empty table check: {proof}")
+    count = int(zero[1])
+    neutral = issued.read_bytes()
+    if neutral[count:count+4] != bytes(4):
+        raise RuntimeError("Missing physical zero count")
+    images = {issued, *(p.with_name("program.oterm") for p in retained)}
+    if len(images) != 3 or not images.issubset(replay):
+        raise RuntimeError("Missing independent no-boundary images")
+    replacement = stage / "changed-empty.psi"
+    neutral_replay = [replacement if a in images else a for a in replay]
+
+    def reject_as_empty(data):
+        replacement.write_bytes(data)
+        reason = verify.run(neutral_replay, cwd=SOURCE, env=env, expected=(1,))
+        if "Unsupported or mismatched dispatch" not in reason:
+            raise RuntimeError(f"Unexpected empty table refusal: {reason}")
+
+    # For this fixture the 35-byte envelope precedes the eight-byte
+    # semantic magic, two u16 versions and two entry tags.
+    if neutral[26] or neutral[49:57] != (1).to_bytes(8, "little"):
+        raise RuntimeError("Unexpected regression entry layout")
+    for damaged in (b"unreadable", neutral[1:], b"!" + neutral[1:],
+                    neutral[:49] + bytes([2]) + neutral[50:],
+                    neutral[:count] + bytes([1]) + neutral[count+1:],
+                    neutral[:count] + bytes([2]) + neutral[count+1:],
+                    neutral[:count+3] + bytes([128]) + neutral[count+4:]):
+        reject_as_empty(damaged)
+    print(f"Refused seven coordinated image replacements. {proof}", flush=True)
     # Preserve all bytes and provider rows. Only the independent code
     # evidence changes, so success cannot come from the old tag check.
     original = manifest.read_text()
@@ -1284,6 +1321,8 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
 }
 """)
     replay, rows, _, _, captures, published, outcome = paired(build, "exit", 42)
+    reject_as_empty(published.read_bytes())
+    print("Refused matching neutral reports over a real exit image.", flush=True)
     record = re.search(r" exits=([1-9][0-9]*):\1,([1-9][0-9]*):\1 ", rows.read_text())
     if not record or record[1] == record[2]:
         raise RuntimeError("Missing the two public and primitive exit sites")
@@ -1292,13 +1331,17 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
         raise RuntimeError(f"Missing byte-backed public requirement: {outcome}")
     proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
                         published, public, primitive], cwd=SOURCE, env=env).strip()
-    found = re.fullmatch(r"requirement-offset=([0-9]+) rejected=74", proof)
+    found = re.fullmatch(r"requirement-offset=([0-9]+) boundary-offset=([0-9]+) rejected=75", proof)
     if not found:
         raise RuntimeError(f"Unexpected declaration check: {proof}")
     # Change the executable in all three places. Equality of the byte
     # strings, claims and VM translations must no longer suffice.
-    offset = int(found[1])
+    offset, count = map(int, found.groups())
     image = published.read_bytes()
+    if image[count:count+4] != (2).to_bytes(4, "little"):
+        raise RuntimeError("Expected a pair of boundary declarations")
+    reject_as_empty(image[:count] + bytes(8) + image[count+8:])
+    print("Refused a cleared table count with surviving scope references.", flush=True)
     if image[offset:offset+8] != int(public).to_bytes(8, "little"):
         raise RuntimeError("Expected the public requirement in the executable")
     altered = image[:offset] + int(primitive).to_bytes(8, "little") + image[offset+8:]
@@ -1346,6 +1389,14 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
     finally:
         for path, text in originals.items():
             path.write_text(text)
+    calls = stage / "calls"
+    replay_calls, *_ = paired(calls / "build.omg", "installed-calls", 0)
+    installed = [*entry, "--call-source", calls, *replay_calls[len(entry):]]
+    receipt = verify.run(installed, cwd=SOURCE, env=env).strip()
+    if not receipt.endswith(" boundary-table=empty source=checked control=checked"):
+        raise RuntimeError(f"Missing installed source agreement: {receipt}")
+    call_mutations(calls, installed, "Unsupported or mismatched dispatch", env)
+    print("Rechecked all source substitutions on a real direct and saved pair.", flush=True)
     print(f"Process exit 42 on both paths. Refused 14 link changes and a replaced executable. "
           f"{proof} {outcome}", flush=True)
 
@@ -1434,7 +1485,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         raise RuntimeError(f"Call package changed during qualification: {source}")
     control = (out / "published.control").read_text()
     result = "checked" if candidate else f"outside-{profile}"
-    origin = " exit-bytes=checked" if " exits=" in report else ""
+    origin = " exit-bytes=checked" if " exits=" in report else " boundary-table=empty"
     print(f"call-source={result}{origin} control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
@@ -1497,8 +1548,8 @@ def call_controls(entry, env, out):
             "1", image, image, dispatch, image]
     if verify.run(before, cwd=SOURCE, env=env).strip() != "call-translation machines=3 calls=4":
         raise RuntimeError("Missing exact source calls before installation")
-    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=7 source=checked control=checked":
-        raise RuntimeError("Missing paired source agreement")
+    # Matching source, control and dispatch cannot certify arbitrary bytes.
+    verify.run(pair, cwd=SOURCE, env=env, expected=(1,))
     verify.run([*before[:-2], "2", code], cwd=SOURCE, env=env, expected=(1,))
     # Mark even a dormant machine may-block without changing any user call.
     sites = code.read_text()
@@ -1508,6 +1559,14 @@ def call_controls(entry, env, out):
         raise RuntimeError(f"Unexpected declaration failure: {reason}")
     code.write_text(sites)
     verify.run([*entry, "--call-source", root, report, dispatch], cwd=SOURCE, env=env, expected=(1,))
+    call_mutations(root, before, "Source and publication disagree", env)
+    print("Rejected a different entry, dormant declaration, report-only replay, fake image and "
+          "11 package changes.", flush=True)
+    return main
+
+
+def call_mutations(root, args, expected, env):
+    build, main, left, right = (root / f"{p}.omg" for p in ("build", "main", "a", "b"))
     text = main.read_text()
     mutations = (
         (main, text.replace("|p|", "|q|", 1)),           # another valid local worker
@@ -1526,16 +1585,11 @@ def call_controls(entry, env, out):
         original = file.read_text()
         file.write_text(changed)
         try:
-            for args, expected in ((before, "Source and publication disagree"),
-                                   (pair, "Unsupported or mismatched dispatch")):
-                reason = verify.run(args, cwd=SOURCE, env=env, expected=(1,))
-                if expected not in reason and "Unsupported source package" not in reason:
-                    raise RuntimeError(f"Unexpected call rejection: {reason}")
+            reason = verify.run(args, cwd=SOURCE, env=env, expected=(1,))
+            if expected not in reason and "Unsupported source package" not in reason:
+                raise RuntimeError(f"Unexpected call rejection: {reason}")
         finally:
             file.write_text(original)
-    print(f"Rejected a different entry, dormant declaration, report-only replay and {len(mutations)} package changes.",
-          flush=True)
-    return main
 
 
 def check_mandatory(lean, check_theorems, args):
@@ -1644,6 +1698,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "codec/codec.rs",
             "wire/src/semantic_module/semantic_module.rs",
             "wire/src/codecs/module_wire/module_wire.rs",
+            "wire/src/codecs/module_wire/calls/callable_wire.rs",
             "wire/src/codecs/module_wire/proofs/proof_scope_wire.rs",
             "wire/src/codecs/module_wire/scalars/scalar_application_wire.rs",
             "wire/src/codecs/module_wire/scalars/scalar_condition_wire.rs",
@@ -1928,9 +1983,7 @@ def self_projection(lean, env, out, omega):
 
 
 def control_checks(entry, env, out):
-    # Parser controls only. The synthetic identity here is never counted
-    # as a workload. A different direct target can also be a valid installed
-    # provider, so set membership would be insufficient.
+    # Synthetic control cannot authorize an executable with or without exits.
     report, dispatch, code, vm, image = (out / f"control.{suffix}" for suffix in
                                         ("rows", "dispatch", "sites", "vm", "image"))
     image.write_bytes(b"control parser fixture")
@@ -1946,8 +1999,8 @@ def control_checks(entry, env, out):
     command = [*check, dispatch, "1", image, image]
     # An arbitrary nonempty byte string cannot back a process exit.
     verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-    # Keep the call, branch, provider and VM controls with a second
-    # ordinary call. The real completion is exercised by mandatory_controls.
+    # Replace the exit by a second ordinary call. Its graph agrees, but
+    # the image has no decodable boundary table.
     report.write_text("psisync-v6.1 report rows=11 obligations=2 first_row=4 first_tag=38 "
                       "layout=1:0:2,2:7,3:9 slots=7:0,8:0 offers=7:3,7:2 map=0000002600260000000000")
     dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2:3,2:7,3:9 "
@@ -1956,65 +2009,12 @@ def control_checks(entry, env, out):
     lowered = lowered.replace("/g;", "/g,u;")
     code.write_text(source)
     vm.write_text(lowered)
-    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=11 control=checked":
-        raise RuntimeError("Missing checked VM control")
+    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
     verify.run(command[:-3], cwd=SOURCE, env=env, expected=(1,))
-    # An order change preserves each lookup. A different authorized
-    # provider must pass on its own and fail when paired with the first.
-    other = out / "control.reload"
-    original = dispatch.read_text()
-    pair = [*command, other, image]
-    other.write_text(original.replace("7:0:2:3,8:0:4:0", "8:0:4:0,7:0:2:3"))
-    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=11 control=checked":
-        raise RuntimeError("Reordered bindings changed the installed VM")
-    other.write_text(original.replace("1:0:2:3", "1:0:2:2").replace("7:0:2:3", "7:0:2:2"))
-    verify.run([*check, other, "1", image, image], cwd=SOURCE, env=env)
-    reason = verify.run(pair, cwd=SOURCE, env=env, expected=(1,))
-    if "Different installed provider graph" not in reason:
-        raise RuntimeError(f"Unexpected VM pairing refusal: {reason}")
-    for published, translated in (
-        (source.replace("c:2", "c:3"), lowered.replace("c:1", "c:2")),
-        (source.replace("b:7", "b:8"), lowered),
-        (source, lowered.replace("c:1", "l")),
-        (source, lowered.replace("c:1", "c:2")),
-        (source, lowered.replace("q:2:6:1:3:7:2", "q:3:7:2:2:6:1")),
-        (source, lowered.replace("3:7:2", "3:7:1")),
-        (source, lowered.replace("g,u", "l,u")),
-        (source, lowered.replace("l,r", "l,u")),
-    ):
-        code.write_text(published)
-        vm.write_text(translated)
-        verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-
-    # Keep the unbound instruction in the manifest. Selecting its machine
-    # as the entry or calling it transitively makes the installation fail.
-    report.write_text("psisync-v6.1 report rows=3 obligations=1 first_row=2 first_tag=38 "
-                      "layout=1:0,2:1 slots=7:0 map=002600")
-    dormant = "psisync-v6.4 dispatch entry=1 graph=1:0,2:1 bindings=7:0:253:0 pairs=000026fd0000"
-    dispatch.write_text(dormant)
-    code.write_text("psi control-v1 1:1:0/1,u;2:1:0/1,b:7,u")
-    vm.write_text("psi vm-v1 1:1/u;2:1/g,u")
-    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=3 control=checked":
-        raise RuntimeError("Missing checked dormant slot")
-    dispatch.write_text(dormant.replace("entry=1", "entry=2"))
-    verify.run([*check, dispatch, "2", image, image], cwd=SOURCE, env=env, expected=(1,))
-    dispatch.write_text(dormant.replace(":253:", ":250:").replace("26fd", "26fa"))
-    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-    dispatch.write_text(dormant)
-    vm.write_text("psi vm-v1 1:1/u;2:1/l,u")
-    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-    report.write_text("psisync-v6.1 report rows=6 obligations=1 first_row=5 first_tag=38 "
-                      "layout=1:0:2,2:2:3,3:4 slots=7:0 map=000000002600")
-    dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2,2:2:3,3:4 "
-                        "bindings=7:0:253:0 pairs=000000000000000026fd0000")
-    code.write_text("psi control-v1 1:1:0/1,c:2,u;2:1:0/1,c:3,u;3:1:0/1,b:7,u")
-    vm.write_text("psi vm-v1 1:1/c:1,u;2:1/c:2,u;3:1/g,u")
-    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
-    # Providing the descriptor must repair the identical two-call graph.
-    bound = dispatch.read_text().replace(":253:", ":4:").replace("26fd", "2604")
-    dispatch.write_text(bound)
-    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=6 control=checked":
-        raise RuntimeError("Bound descriptor did not restore the two-call graph")
+    # The positive parser and provider controls operate on typed graphs.
+    # No synthetic image may receive an executable control result.
+    verify.run([entry[0], "-DwarningAsError=true", "PsiControlExamples.lean"],
+               cwd=SOURCE, env=env)
 
 
 def dispatch_controls(entry, env, out):
