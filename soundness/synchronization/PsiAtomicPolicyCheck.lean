@@ -104,6 +104,7 @@ fn reviewed(row: SynchronizationRow) -> bool {
     match row {
         SynchronizationRow::Other(0) => true,
         SynchronizationRow::MayBlock => true,
+        SynchronizationRow::CallerTransfer => true,
         SynchronizationRow::Atomic(_) => true,
         SynchronizationRow::CatalogCall => true,
         SynchronizationRow::BoundaryCall(_) => true,
@@ -121,6 +122,9 @@ fn first_unreviewed_with(
     root: Option<TargetMachineCallable>,
     admit_row: impl Fn(SynchronizationRow) -> bool,
 ) -> Option<(u64, u8)> {
+    let caller = std::cell::LazyCell::new(
+        || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
+    );
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if rejected.is_some() {
@@ -129,6 +133,9 @@ fn first_unreviewed_with(
         let accepted = match row {
             SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
                 reviewed_boundary(module, id)
+                    || (matches!(row, SynchronizationRow::BoundaryCall(_))
+                        && module.activation_operation(id).is_some()
+                        && *caller)
             }
             _ => admit_row(row),
         };

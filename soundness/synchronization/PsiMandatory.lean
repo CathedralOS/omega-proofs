@@ -8,14 +8,15 @@ open NativeInput (Input)
 -- A sealed operation requires a decision even when a boundary call's
 -- wire tag is identical to that of a normal service.
 inductive Boundary where
-  | ordinary | reentrant | activation | interrupt
+  | ordinary | reentrant | activation | interrupt | callerOwned
   deriving DecidableEq
 
 abbrev Declarations := Nat → Option Boundary
 
 def permitted (decls : Declarations) (row : Input) : Bool :=
   NativeInput.reviewed row && match row with
-    | .call id | .exit id => decide (decls id = some .ordinary)
+    | .call id => decide (decls id = some .ordinary ∨ decls id = some .callerOwned)
+    | .exit id => decide (decls id = some .ordinary)
     | _ => true
 
 -- The first refusal sticks even across dormant bodies. Neither a caller
@@ -37,11 +38,11 @@ theorem no_escape {decls rows t} (bad : t ≠ 0) (row : Input.other t ∈ rows) 
   exact Bool.eq_false_iff.mpr fun ok => NativeInput.refusal row bad (refines ok)
 
 theorem no_reentry {decls : Declarations} {rows id}
-    (bad : decls id ≠ some .ordinary)
+    (bad : decls id ≠ some .ordinary) (unproved : decls id ≠ some .callerOwned)
     (row : Input.call id ∈ rows ∨ Input.exit id ∈ rows) : screen decls rows = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
-  rcases row with h | h <;> have p := screen_iff.mp ok _ h <;> simp [permitted, bad] at p
+  rcases row with h | h <;> have p := screen_iff.mp ok _ h <;> simp [permitted, bad, unproved] at p
 
 -- Publication can retain hardware rows for target validation. This
 -- never authorizes their execution in the portable interpreter.

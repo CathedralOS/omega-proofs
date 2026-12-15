@@ -17,7 +17,7 @@ def reviewed : Policy :=
    ((111,10), false),
    ((38,2), false), ((38,3), false),
    ((38,4), false), ((38,5), false), ((38,6), false), ((38,8), false),
-   ((38,11), false), ((38,12), false), ((38,253), true)]
+   ((38,11), false), ((38,12), false), ((38,13), false), ((127,14), false), ((38,253), true)]
 
 -- Review also excludes duplicate patterns. Thus any matching arm is
 -- exactly the first matching arm of the Rust table.
@@ -31,7 +31,7 @@ theorem row_iff {rules} (ok : review rules = true) (r : Row) (live : Bool) :
   subst rules
   rcases r with ⟨tag, fact⟩
   simp [permitted, reviewed, decode]
-  split <;> simp_all <;> grind
+  split <;> simp_all <;> grind (splits := 16)
 
 -- The host proposes a live set by traversing the installation. Neither
 -- its traversal order nor its completeness is a premise of the theorem.

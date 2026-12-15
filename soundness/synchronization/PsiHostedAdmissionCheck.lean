@@ -111,7 +111,7 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
   let [_, _] := source.splitOn (r#"fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | "# ++ (if legacy then "" else "11 | 12 | ") ++ r#"253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | "# ++ (if legacy then "" else "11 | 12 | 13 | ") ++ r#"253) | (true, 5) => target == 0,
         _ => false,
     }
 }
@@ -138,7 +138,10 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
                             return;
                         };
                         used.insert(key);
-"# ++ (if legacy then "" else r#"                        if fact == 12
+"# ++ (if legacy then "" else r#"                        if (fact == 13) != module.activation_operation(boundary_id).is_some() {
+                            complete = false;
+                        }
+                        if fact == 12
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
                                     Some(callable) => callable.execution.placement_operation().is_some(),
@@ -360,6 +363,6 @@ pub fn execute_installed_streaming(
 "#
       | throw (IO.userError "Unexpected Rust decision syntax")
   let some rules := parse splitMode legacy source | throw (IO.userError "Unexpected Rust decision syntax")
-  let expected := if legacy then reviewed.filter (fun row => row.1 != (38,11) && row.1 != (38,12)) else reviewed
+  let expected := if legacy then reviewed.filter (fun row => row.1 != (38,11) && row.1 != (38,12) && row.1 != (38,13) && row.1 != (127,14)) else reviewed
   unless rules == expected && (legacy || review rules) do throw (IO.userError "Unreviewed Rust admission table")
   IO.println "Reviewed Rust serial admission, ownership and invocation loop."
