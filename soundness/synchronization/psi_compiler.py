@@ -177,6 +177,12 @@ TARGETS = {
             "changed_slot_refused", "paired_runs",
         )},
     },
+    "PsiExitLinks": {
+        **{f"Compiler.ExitLinks.{name}": ("propext", "Quot.sound") for name in (
+            "exact_links", "functional", "site", "changed_host",
+        )},
+        "Compiler.ExitLinks.all_runs": psi.CLASSICAL,
+    },
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -223,7 +229,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
-    "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiExitLinks", "PsiCallSource", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
 
 
@@ -1191,37 +1197,45 @@ def mandatory_controls(omega, binary, entry, env, stage):
                 or any(folder.glob("*/program.oterm")) or any(folder.glob("*/psi.dispatch"))):
             raise RuntimeError(f"Expected fence refusal before {mode}: {output.stderr[:512]!r}")
 
+    def paired(source, label, expected):
+        published = stage / f"{label}.psi"
+        mode = ["build"] if source.name == "build.omg" else []
+        _, build = run(f"{label}-emit", *mode, "--emit-psi", published, *target, source)
+        build.check_returncode()
+        _, inspect = run(f"{label}-inspect", "psi", "inspect", "--artifact", published)
+        inspect.check_returncode()
+        report = inspect.stdout.decode()
+        rows = stage / f"{label}.rows"
+        rows.write_text(projection(report) + "\n")
+        control = stage / f"{label}.control"
+        control.write_text(control_projection(report.splitlines()))
+        manifest = stage / f"{label}.vm"
+        replay = [*entry, "--control", control, manifest, rows]
+        captures = []
+        for name, path in (("direct", source), ("reload", published)):
+            folder, result = run(f"{label}-{name}", "run", "--keep", *target, path)
+            if result.returncode != expected:
+                raise RuntimeError(f"Unexpected {label} {name} result {result.returncode}: {result.stderr[:512]!r}")
+            [dispatch] = folder.glob("*/psi.dispatch")
+            [image] = folder.glob("*/program.oterm")
+            if image.parent != dispatch.parent:
+                raise RuntimeError(f"Unpaired {name} installation")
+            captures.append(dispatch)
+            replay.append(dispatch)
+            lowered = dispatch.with_name("psi.vm").read_bytes()
+            if name == "direct":
+                manifest.write_bytes(lowered)
+                replay.extend([machine_entry(report), published])
+            elif manifest.read_bytes() != lowered:
+                raise RuntimeError("Saved image changed the VM translation")
+            replay.append(image)
+        outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
+        if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
+            raise RuntimeError(f"Missing paired installation or control check: {outcome}")
+        return replay, rows, control, manifest, captures, outcome
+
     source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
-    published = stage / "issued.psi"
-    _, build = run("emit", "--emit-psi", published, *target, source)
-    build.check_returncode()
-    _, inspect = run("inspect", "psi", "inspect", "--artifact", published)
-    inspect.check_returncode()
-    report = inspect.stdout.decode()
-    rows = stage / "issued.rows"
-    rows.write_text(projection(report) + "\n")
-    control = stage / "issued.control"
-    control.write_text(control_projection(report.splitlines()))
-    manifest = stage / "issued.vm"
-    replay = [*entry, "--control", control, manifest, rows]
-    for name, path in (("direct", source), ("reload", published)):
-        folder, result = run(name, "run", "--keep", *target, path)
-        result.check_returncode()
-        [dispatch] = folder.glob("*/psi.dispatch")
-        [image] = folder.glob("*/program.oterm")
-        if image.parent != dispatch.parent:
-            raise RuntimeError(f"Unpaired {name} installation")
-        replay.append(dispatch)
-        lowered = dispatch.with_name("psi.vm").read_bytes()
-        if name == "direct":
-            manifest.write_bytes(lowered)
-            replay.extend([machine_entry(report), published])
-        elif manifest.read_bytes() != lowered:
-            raise RuntimeError("Saved image changed the VM translation")
-        replay.append(image)
-    outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
-    if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
-        raise RuntimeError(f"Missing paired installation or control check: {outcome}")
+    replay, _, control, manifest, _, outcome = paired(source, "issued", 0)
     # Preserve all bytes and provider rows. Only the independent code
     # evidence changes, so success cannot come from the old tag check.
     original = manifest.read_text()
@@ -1239,6 +1253,55 @@ def mandatory_controls(omega, binary, entry, env, stage):
         finally:
             path.write_text(original if path == manifest else code)
     print(f"Refused unsupported source and five control substitutions. {outcome}")
+
+    # The ordinary bundled provider forwards the public operation to a
+    # distinct sealed primitive. They share the same public requirement.
+    package = stage / "exit-program"
+    package.mkdir()
+    build = package / "build.omg"
+    build.write_text("""use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "exit_identity" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}
+""")
+    (package / "main.omg").write_text("""use {omega}/language/core/process/process_exit.omg;
+machine entry_start() terminates? reaches |process_exit|::ProcessExit {
+    |process_exit|::ProcessExit::exit_process(42 as i32);
+}
+""")
+    replay, rows, _, _, captures, outcome = paired(build, "exit", 42)
+    record = re.search(r" exits=([1-9][0-9]*):\1,([1-9][0-9]*):\1 ", rows.read_text())
+    if not record or record[1] == record[2]:
+        raise RuntimeError("Missing the two public and primitive exit sites")
+    public, primitive = record.groups()
+    links = record[0].rstrip()
+    for path in [rows, *captures]:
+        text = path.read_text()
+        if text.count(links) != 1:
+            raise RuntimeError("Exit sites changed on installation")
+        if path != rows and (f"{primitive}:1:5:0" not in text or f"{public}:1:3:" not in text):
+            raise RuntimeError("Expected a checked provider and an isolated completion")
+        try:
+            for changed in ("", f" exits={public}:{public}",
+                            f" exits={primitive}:{public},{public}:{public}",
+                            f" exits={public}:{public},{primitive}:{primitive}"):
+                path.write_text(text.replace(links, changed))
+                reason = verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+                if "Unsupported or mismatched dispatch" not in reason:
+                    raise RuntimeError(f"Unexpected exit link refusal: {reason}")
+        finally:
+            path.write_text(text)
+    # Dropping the extension from both sides cannot downgrade image replay.
+    for path in [rows, *captures]:
+        path.write_text(path.read_text().replace(links, ""))
+    verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+    print(f"Process exit 42 on both paths. Rejected 13 exit link substitutions. {outcome}", flush=True)
 
 
 def wasm_image_controls(lean, env, out, omega):
@@ -1521,6 +1584,10 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         manifest = "PSISYNC-MANDATORY.sha256"
         expected.update(omega / path for path in (
             "source-rust/application/src/commands/inspect.rs",
+            "source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs",
+            "source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs",
+            "source-rust/subsystems/interpreter/instructions/calls/boundary_calls.rs",
+            "source-rust/subsystems/interpreter/embedding/instance/exit_admission_tests.rs",
             "source-rust/subsystems/interpreter/embedding/program/program.rs",
             "source-rust/subsystems/interpreter/instructions/vm.rs",
             "source-rust/subsystems/interpreter/instructions/vm/control.rs",
@@ -1630,7 +1697,11 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
                   ("(38, 12) => true", "(38, 252) => true"),
                   ("if fact == 12", "if false"),
                   ("(127, 14) => true", "(122, 14) => true"),
-                  ("if (fact == 13) !=", "if (fact == 13) =="))
+                  ("if (fact == 13) !=", "if (fact == 13) =="),
+                  ("exits.push((id.get(), required.get()));", "exits.push((id.get(), id.get()));"),
+                  ("exits.next() != Some(&(key.0, required.get()))", "false"),
+                  ("fact == 3 && required != boundary_id", "false"),
+                  ("exits.next().is_none()", "true"))
     for old, new in (*extra, ("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
@@ -1653,7 +1724,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
                      ("body.calls.push(target);", "body.calls.push(1);"),
                      ("if !resolution(key.1, fact, target)", "if false"),
                      ("self.bodies == expected", "true"),
-                     ("complete && same_catalog", "complete"),
+                     ("&& same_catalog", "&& true"),
                      ("if !projection.matches(artifact.closed_module().module())", "if false"),
                      ("closed.semantic_bytes() != artifact.semantic_bytes()", "false"),
                      ("self.instance.invoke(work)", "other.invoke(work)"),
@@ -1783,9 +1854,9 @@ def control_checks(entry, env, out):
                                         ("rows", "dispatch", "sites", "vm", "image"))
     image.write_bytes(b"control parser fixture")
     report.write_text("psisync-v6.1 report rows=10 obligations=2 first_row=4 first_tag=38 "
-                      "layout=1:0:2,2:6,3:8 slots=7:0,8:1 offers=7:3,7:2 map=00000026002600000000")
+                      "layout=1:0:2,2:6,3:8 slots=7:0,8:1 offers=7:3,7:2 exits=8:8 map=00000026002600000000")
     dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2:3,2:6,3:8 "
-                        "bindings=7:0:2:3,8:1:5:0 pairs=0000000000002602000026050000000000000000")
+                        "bindings=7:0:2:3,8:1:5:0 exits=8:8 pairs=0000000000002602000026050000000000000000")
     source = "psi control-v1 1:5:0/5,c:2,l,q:2:6:3:7/6,b:7,u/7,x:8;2:1:0/1,l,r;3:1:0/1,l,u"
     lowered = "psi vm-v1 1:5/c:1,l,q:2:6:1:3:7:2/g,u/g;2:1/l,r;3:1/l,u"
     code.write_text(source)
@@ -1857,9 +1928,9 @@ def dispatch_controls(entry, env, out):
     report = out / "dispatch-report"
     pairs = out / "dispatch-pairs"
     report.write_text("psisync-v6.1 report rows=6 obligations=5 first_row=2 first_tag=121 "
-                      "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 offers=7:2,8:1 map=007926262626")
+                      "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 offers=7:2,8:1 exits=8:8,10:8 map=007926262626")
     good = ("psisync-v6.4 dispatch entry=1 graph=1:0:2,2:3:1 "
-            "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 pairs=000079012602260326042605")
+            "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 exits=8:8,10:8 pairs=000079012602260326042605")
     pairs.write_bytes(b"")
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
     pairs.write_text(good)
@@ -1968,8 +2039,9 @@ def dispatch_controls(entry, env, out):
     # The last row is an unbound import. Its caller is outside the closed set.
     dormant = good.replace("1:0:2,2:3:1", "1:0:2,2:3:1,3:5").replace("2605", "26fd")
     isolated = ordinary.replace("2:3 slots", "2:3,3:5 slots").replace("10:1 offers", "10:0 offers")
+    isolated = isolated.replace(" exits=8:8,10:8", " exits=8:8")
     report.write_text(isolated)
-    dormant = dormant.replace("10:1:5:0", "10:0:253:0")
+    dormant = dormant.replace("10:1:5:0", "10:0:253:0").replace(" exits=8:8,10:8", " exits=8:8")
     pairs.write_text(dormant)
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
     # The caller's only direct edge is a loop. Reaching body 2 requires a

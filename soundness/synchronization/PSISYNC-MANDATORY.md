@@ -217,6 +217,41 @@ self-host runner nests its loop inside the admission check shared by
 source and saved execution. Both implementations retain separate
 synthetic instruction tests.
 
+### Process exit requirements
+
+The public exit and the primitive that completes it may use different
+boundary IDs. Both can end in the same modeled effect. Comparing the
+effect alone loses which public operation the host promised to handle.
+For example, `exits=1:1,2:1` records that site 1 and primitive 2 both
+require public boundary 1. Changing just the last field to 2 keeps the
+same provider, instruction count and effect rows.
+
+[PsiExitLinks](PsiExitLinks.lean) checks the ordered pairs of actual and
+public IDs at publication and installation. The list includes every
+occurrence, even repeated sites in dormant bodies. Image replay requires
+one pair per exit slot. Control replay also derives the list of actual
+IDs from the raw blocks. A checked transfer must use its own requirement
+and a nonzero provider. A host completion must have fact 5 and no machine
+target. Its public requirement need not have a separate instruction.
+Older diagnostics without links can only enter the report comparison.
+
+`site` gives the unique public requirement and route for each exit.
+`changed_host` rules out a substituted requirement with the same host
+effect and fixed publication. `all_runs` combines these checks with the
+mandatory launch, an initial configuration, cursor equivalence and the
+existing safety result for every modeled run.
+
+Rust derives the requirement separately from the installed program and
+the closed artifact. Both declarations must be process exits, and the
+public requirement must resolve to itself. The host checks a grant
+against the semantic program identity, the live simulated process domain
+and the complete demand at readiness, resume and completion. Direct and
+saved runs each need their own local grant. The text evidence cannot
+create one. Lean trusts faithful extraction of both declarations,
+correspondence of the live grant check and the adapter contract. A
+coordinated false projection is outside this proof. It makes no claim
+about the process exit status or the operating system.
+
 ### From file-local calls to the hosted VM
 
 A call to `|a|::worker()` and a call to `|b|::worker()` can have the same
@@ -358,7 +393,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega e2be2ab8](https://github.com/CathedralOS/Omega/commit/e2be2ab84d3393bc75c0f699a9b16c9d4f23c38a).
+The mandatory manifest matches [Omega d111c21c](https://github.com/CathedralOS/Omega/commit/d111c21c9915ea281ffece7003b9c0b267751e85).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -376,7 +411,11 @@ With a compiler argument it additionally checks fence refusal before ordinary pu
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay,
 identical indexed manifests and successful control validation.
-It also compiles and pairs the local import control. The model tests
+The process exit control uses the bundled system provider. Direct and
+saved runs must both return 42. Removing the links, dropping a site,
+reordering sites or changing the primitive's requirement must fail on
+each of the three records. Stripping all three together must also fail.
+The verifier also compiles and pairs the local import control. The model tests
 change the selected entry, introduce a dormant blocking declaration,
 remove the image evidence and mutate the source package while preserving the original control. All eleven
 package mutations must fail at publication comparison and paired replay.
@@ -455,7 +494,7 @@ prove refinement of the physical targets.
 
 ### Local call packages
 
-On Linux x86-64 with the pinned Omega `e2be2ab84d3`, the call package
+On Linux x86-64 with Omega `e2be2ab84d3`, the call package
 survey classified all program and application roots. A root outside the
 grammar has no call ticket. The table gives the first reason encountered
 in this profile. A different profile may still accept the same workload.

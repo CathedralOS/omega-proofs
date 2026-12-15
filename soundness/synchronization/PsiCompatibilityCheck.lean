@@ -1,4 +1,5 @@
 import PsiCallAdmission
+import PsiExitLinks
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -58,8 +59,14 @@ private def key (id kind : Nat) : Option Nat := do
   guard (id != 0 && kind < 2)
   return 2 * id + kind
 
+private def exitLinks (input : Option String) : Option ExitLinks.Links := do
+  (← records input).mapM fun row => do
+    let [id, requirement] := row | none
+    guard (id > 0 && requirement > 0)
+    return (id, requirement)
+
 private def parseReport (line : String) :
-    Option (Summary × List Nat × List Nat × Option String × List Nat × Hosted.Link.Offers) := do
+    Option (Summary × List Nat × List Nat × Option String × List Nat × Hosted.Link.Offers × ExitLinks.Links) := do
   let "psisync-v6.1" :: "report" :: n :: count :: row :: tag :: rest :=
     ((line.splitOn " scope=").headD "").splitOn " " | none
   let (layout, rest) ← splitField "layout=" rest
@@ -73,6 +80,7 @@ private def parseReport (line : String) :
     guard (id != 0 && target != 0)
     return (id, target)
   guard (offers.isEmpty || !slots.isEmpty)
+  let (exits, rest) ← splitField "exits=" rest
   let (catalog, data) ← trailing rest
   guard (data.startsWith "map=")
   let xs ← bytes (data.drop 4).toString
@@ -80,7 +88,7 @@ private def parseReport (line : String) :
     (← field "first_row=" row) (← field "first_tag=" tag)
   guard (!xs.isEmpty && decide (r = summarize xs))
   guard (catalog.isEmpty || xs.contains 111)
-  return (r, xs, catalog, layout, slots, offers)
+  return (r, xs, catalog, layout, slots, offers, ← exitLinks exits)
 
 private def validate (line : String) : Option String := do
   let (r, xs, _) ← parseReport line
@@ -225,7 +233,7 @@ private structure Expected where
   source : Option CallPackage.Bundle
 
 private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
-  let (_, xs, published, some layout, slots, offers) ← parseReport report | none
+  let (_, xs, published, some layout, slots, offers, declared) ← parseReport report | none
   let version :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
   guard (version == if legacy then "psisync-v6.2" else "psisync-v6.4")
   let (bindings, rest) ← splitField "bindings=" rest
@@ -233,7 +241,14 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
     let [id, kind, fact, target] := row | none
     guard (!legacy || (fact != 11 && fact != 12 && fact != 13))
     return (← key id kind, fact, target)
+  let (exits, rest) ← splitField "exits=" rest
   let (catalog, data) ← trailing rest
+  let links ← exitLinks exits
+  -- Historical report-only comparisons can lack the extension. An
+  -- image-backed check requires every public requirement on both sides.
+  if image.isSome || !declared.isEmpty || !links.isEmpty then
+    let ids := slots.filterMap fun k => if k % 2 == 1 then some (k / 2) else none
+    guard (ExitLinks.checkIds ids table declared links)
   guard (!legacy || !xs.contains 127)
   guard (xs.contains 111 == !catalog.isEmpty)
   let entry ← field "entry=" start
@@ -280,6 +295,7 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       | none => pure checked.val
       | some (code, vm) => do
         let ticket ← Control.issue checked code vm
+        guard (ExitLinks.check code table declared links)
         if let some src := target.source then
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val

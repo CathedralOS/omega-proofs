@@ -117,6 +117,16 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
 }
 
 "#) | none
+  let capture := r#"                if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {
+                    let Some(required) = row.exit_requirement(instance.program().module()) else {
+                        complete = false;
+                        return;
+                    };
+                    exits.push((id.get(), required.get()));
+                }
+"#
+  guard (legacy || ((source.splitOn capture).length == 2 &&
+    (source.splitOn "        let mut exits = self.exits.iter();\n").length == 2))
   let [_, _] := source.splitOn r#"                if let Some(key) = row.boundary_slot() {
                     let value = (fact, provider.map_or(0, |machine| machine.get()));
                     if bindings.insert(key, value).is_some_and(|old| old != value) {
@@ -138,7 +148,19 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
                             return;
                         };
                         used.insert(key);
-"# ++ (if legacy then "" else r#"                        if (fact == 13) != module.activation_operation(boundary_id).is_some() {
+"# ++ (if legacy then "" else r#"                        if key.1 {
+                            let Some(required) = row.exit_requirement(module) else {
+                                complete = false;
+                                return;
+                            };
+                            if exits.next() != Some(&(key.0, required.get()))
+                                || (fact == 3 && required != boundary_id)
+                            {
+                                complete = false;
+                                return;
+                            }
+                        }
+                        if (fact == 13) != module.activation_operation(boundary_id).is_some() {
                             complete = false;
                         }
                         if fact == 12
@@ -161,7 +183,7 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
                             body.calls.push(target);
                         }
 "#) | none
-  let [_, _] := source.splitOn r#"        let computed = expected.iter().any(|body| body.rows.contains(&(111, 10)));
+  let [_, _] := source.splitOn (r#"        let computed = expected.iter().any(|body| body.rows.contains(&(111, 10)));
         let same_catalog = if computed {
             self.catalog.iter().copied().eq(module
                 .execution
@@ -172,10 +194,15 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
         } else {
             self.catalog.is_empty()
         };
-        complete && same_catalog && used.len() == self.bindings.len() && self.bodies == expected
-    }
+"# ++ (if legacy then r#"        complete && same_catalog && used.len() == self.bindings.len() && self.bodies == expected
+"# else r#"        complete
+            && exits.next().is_none()
+            && same_catalog
+            && used.len() == self.bindings.len()
+            && self.bodies == expected
+"#) ++ r#"    }
 
-"# | none
+"#) | none
   let [_, _] := source.splitOn (r#"pub(super) struct Invocation<'host, 'artifact> {
     instance: TerminalInstance<'host, 'artifact>,
     report: String,
