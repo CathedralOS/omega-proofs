@@ -118,6 +118,7 @@ TARGETS = {
     "PsiSelfBytes": {
         "Compiler.SelfBytes.absent": ("propext", "Quot.sound"),
         "Compiler.SelfBytes.bound": psi.CLASSICAL,
+        "Compiler.SelfBytes.frame": ("propext", "Quot.sound"),
     },
     "PsiDirectTransfer": {
         "Compiler.Direct.closed_graph": ("propext",),
@@ -1300,7 +1301,10 @@ def self_fetch(lean, env, out, engine, wire):
         (0, "tag == 16u8 || tag == 18u8", "tag == 16u8 || tag == 17u8"),
         (0, "site.crossing = trailer.present;", "site.crossing = false;"),
         (0, "call.offset <= site.trailer_offset", "true"),
+        (0, "bid.value == target_block_id", "true"),
         (0, "expected.value != ocnt.value", "false"),
+        (0, "indexed.offset != r.offset", "false"),
+        (0, "ops_remaining = ocnt.value as u64;", "ops_remaining = 0u64;"),
         (0, "!admitted_operation(site, semantic, machines) -> yield_op(", "false -> yield_op("),
         (0, "&& !assembly.value", "&& true"),
         (0, "frame.ops_remaining - 1u64;", "frame.ops_remaining;"),

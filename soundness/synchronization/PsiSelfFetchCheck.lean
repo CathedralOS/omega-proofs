@@ -55,6 +55,17 @@ private def guards (engine wire : String) : Option Unit := do
   guard (once engine "let site: OperationSite = read_operation(reader, semantic);")
   guard (once engine "read_terminator(reader, semantic, machines).status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED")
   guard (once engine "expected.value != ocnt.value" && once engine "|| indexed.offset != r.offset")
+  let enter ← segment engine "machine enter_block(" "machine push_call_frame("
+  guard (ordered enter ["|st|::find_block_offset(vm, midx, target_block_id)", "transition off_res.found",
+    "offset: off_res.offset", "let bid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic)",
+    "mutable indexed: |wire|::WireReader = |wire|::WireReader { offset: r.offset }",
+    "bid.status == |codec|::CODEC_OK && bid.value == target_block_id",
+    "let ocnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic)",
+    "read_block_count(@mutable indexed, semantic, is_entry)",
+    "ocnt.status != |codec|::CODEC_OK || expected.status != |codec|::CODEC_OK || expected.value != ocnt.value",
+    "|| indexed.offset != r.offset", "true -> false,", "false -> {",
+    "vm.frames[fidx].block_id = target_block_id;", "vm.frames[fidx].block_offset = off_res.offset;",
+    "vm.frames[fidx].op_offset = r.offset;", "vm.frames[fidx].ops_remaining = ocnt.value as u64;"])
   guard (once engine "!|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused")
   guard (once engine "machine exec_atomic_access_op(" && once engine "exec_atomic_access_op(")
   guard (once engine "machine exec_boundary_call_op(" && once engine "exec_boundary_call_op(")

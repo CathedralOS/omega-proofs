@@ -242,8 +242,13 @@ all non-neutral arms of the ordinary wire projection. Independently,
 reachability implies the complete, slot-free module check and exclusion
 of a blocked-group witness in its rows.
 
-[PsiSelfBytes](PsiSelfBytes.lean) reads the operation or exit tag, IDs
-and optional fields from a byte list. Successful dispatch places the
+[PsiSelfBytes](PsiSelfBytes.lean) derives the first position in each
+block from the block ID and four-byte operation count in the same byte
+list. The value binder must agree with the independent parameter walk on
+both the first offset and count. The frame theorem reconstructs every
+active and suspended cursor from those fields and its remaining count.
+Block lookup and the parameter skipper remain trusted. The model reads
+the operation or exit tag, IDs and optional fields. Successful dispatch places the
 tag within the instruction, the absent marker at the computed end of
 the payload and the next cursor exactly one byte later. A call reads a
 nonzero eight-byte little-endian target entirely inside its payload.

@@ -155,7 +155,72 @@ example : readId [1,2,0,0,0,0,0] 0 = none := by decide
 example : trailer (1 :: id513) false 0 = some (true,9) := by decide
 example : trailer [1] false 0 = none := by decide
 
+-- The table supplies only the block header address. Keep the
+-- parameter skipper and the value binder independent. Even a successful
+-- binder cannot choose another instruction or a shorter suffix.
+structure Blocks where
+  locate : Nat → Nat → Option Nat
+  params : Bytes → Nat → Nat → Nat → Option Nat
+  bind : Bytes → Nat → Nat → Nat → Option (Nat × Nat)
+
+def blockEntry (d : Blocks) (b : Bytes) (owner block : Nat) : Option (Nat × Nat) := do
+  let i ← d.locate owner block
+  let id ← readId b i
+  guard (id = block)
+  let j ← d.params b owner block (i+8)
+  guard (i+8 ≤ j)
+  let n ← little b j 4
+  let (first, left) ← d.bind b owner block (i+8)
+  guard (first = j+4 ∧ left = n)
+  return (first, left)
+
+def image (p : Image) (d : Blocks) (k : Skip) (b : Bytes) :=
+  {p with entry := blockEntry d b, read := read k b}
+
+-- All active and saved frame positions derive from the ID and the
+-- four-byte operation count in this same immutable slice. This includes
+-- a restored caller whose next instruction is the block exit.
+theorem frame {p d k b stack pc} (path : Reach (image p d k b) stack) (live : pc ∈ stack) :
+    ∃ i j n, d.locate pc.owner pc.block = some i ∧
+      readId b i = some pc.block ∧ i+8 ≤ j ∧
+      d.params b pc.owner pc.block (i+8) = some j ∧ little b j 4 = some n ∧
+      d.bind b pc.owner pc.block (i+8) = some (j+4, n) ∧ pc.left ≤ n ∧
+      replay (image p d k b) (n-pc.left) ⟨pc.owner,pc.block,j+4,n⟩ = some pc := by
+  obtain ⟨first, left, ok, le, pos⟩ := exact_position ((invariant path).2 pc live)
+  change blockEntry d b pc.owner pc.block = some (first,left) at ok
+  simp only [blockEntry, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ok
+  obtain ⟨i, loc, id, atId, _, same, j, params, _, order, n, count, ⟨f,l⟩, binder, _, matchStart, result⟩ := ok
+  change (f,l) = (first,left) at result
+  cases result
+  have eq : id = pc.block := by
+    by_cases h : id = pc.block
+    · exact h
+    simp [guard, h] at same
+  have bounds : i + 8 ≤ j := by
+    by_cases h : i + 8 ≤ j
+    · exact h
+    simp [guard, h] at order
+  have agree : first = j + 4 ∧ left = n := by
+    by_cases h : first = j + 4 ∧ left = n
+    · exact h
+    simp [guard, h] at matchStart
+  obtain ⟨rfl, rfl⟩ := agree
+  exact ⟨i,j,left,loc,eq ▸ atId,bounds,params,count,binder,le,pos⟩
+
+private def sampleBlocks (first left : Nat) : Blocks :=
+  ⟨fun _ _ => some 0, fun _ _ _ i => some (i+16), fun _ _ _ _ => some (first, left)⟩
+
+-- Block 10, four empty parameter lists, one operation. Only the header
+-- is under test here. Reach.launch additionally demands the complete scan.
+private def header : Bytes := [10] ++ List.replicate 23 0 ++ [1,0,0,0]
+example : blockEntry (sampleBlocks 28 1) header 1 10 = some (28,1) := by decide
+example : blockEntry (sampleBlocks 28 1) header 1 11 = none := by decide
+example : blockEntry (sampleBlocks 29 1) header 1 10 = none := by decide
+example : blockEntry (sampleBlocks 28 0) header 1 10 = none := by decide
+example : blockEntry (sampleBlocks 28 1) (header.take 27) 1 10 = none := by decide
+
 #print axioms absent
 #print axioms bound
+#print axioms frame
 
 end Omega.Synchronization.Compiler.SelfBytes
