@@ -2,6 +2,7 @@ import PsiCallAdmission
 import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
+import PsiCliAdmission
 import PsiConstructionGraph
 
 open Omega.Synchronization.Compiler
@@ -456,6 +457,12 @@ private def serviceRoots (list : String) (products : Bool) : IO Unit := do
     match ← buildAt (System.FilePath.mk root / "build.omg") with
     | none => IO.println "missing-build"
     | some src =>
+      if products && src.source == CliBuild.expected.root then
+        let files ← CliBuild.readAt (System.FilePath.mk src.directory) src.source
+        unless CliBuild.check files do
+          throw (IO.userError "Unreviewed hosted CLI product, entry or host selection")
+        IO.println "hosted-cli"
+        continue
       match ServiceBuild.extract src.source with
       | none => IO.println "build"
       | some p =>
@@ -463,6 +470,10 @@ private def serviceRoots (list : String) (products : Bool) : IO Unit := do
         IO.println (label ++ selection p)
 
 def main (args : List String) : IO Unit := do
+  if let ["--hosted-cli", dir] := args then
+    CliBuild.report (← CliBuild.readProject (System.FilePath.mk dir))
+    let missing := CliBuild.unavailable.map Prod.snd
+    return ← IO.println s!"uncovered-entry-services={missing.length} {String.intercalate "," missing}"
   if let ["--service-roots", list] := args then return ← serviceRoots list false
   if let ["--service-products", list] := args then return ← serviceRoots list true
   if let ["--service-translation", path, root, image, publication] := args then

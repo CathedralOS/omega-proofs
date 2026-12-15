@@ -4,7 +4,7 @@
 The supported workload here is the seven-file `omega_construction`
 application. The [hosted CLI](https://github.com/CathedralOS/Omega/blob/2d166b0e0d6f252135814cd9c9faa4158a53aaf9/source/application/build.omg)
 uses an interpreted Build that selects a different product. It needs its
-own source, provider and runtime evidence.
+own [source, provider and runtime evidence](PSISYNC-HOSTED-CLI.md).
 
 A Build can select the right three services while its executable contains
 a different blocking call. Construction also writes to a host descriptor
