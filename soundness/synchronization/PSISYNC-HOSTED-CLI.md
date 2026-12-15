@@ -72,12 +72,12 @@ give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. The Linux argument review passes, then the host review stops at
-`source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs`.
-Of the 210 files in [the host review](PSISYNC-MANDATORY.sha256), 26
-changed and 34 are absent at their reviewed paths on this revision.
-This refusal is before compilation and execution. No reviewed hash
-has been replaced. Even with a matching host, the workload checker
+revision. The Linux argument review passes. The [host review](PSISYNC-MANDATORY.sha256)
+reports `changed=26 unavailable=34` across 210 files. The first
+change is in `host_imports.rs`. The old `psi-to-native/driver/driver.rs`
+is the first unavailable path. A renamed file cannot replace a reviewed
+input, even if its contents have stayed the same. The check refuses
+before compilation and execution. No reviewed hash has been replaced. Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 

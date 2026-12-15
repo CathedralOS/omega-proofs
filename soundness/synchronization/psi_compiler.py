@@ -2498,6 +2498,33 @@ def self_fetch(lean, env, out, engine, wire):
     print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
 
 
+def review_host_files(omega, manifest, expected):
+    """Require the full reviewed set, even after a partial source move."""
+    remaining = set(expected)
+    changed, unavailable = [], []
+    for line in manifest.read_text().splitlines():
+        digest, name = line.split()
+        file = omega / name
+        # Never read a path supplied by a duplicate or unexpected row.
+        if file not in remaining:
+            raise RuntimeError(f"Review the hosted admission boundary: {name}")
+        remaining.remove(file)
+        try:
+            if file.is_symlink() or not file.is_file():
+                unavailable.append(name)
+            elif digest != hashlib.sha256(file.read_bytes()).hexdigest():
+                changed.append(name)
+        except OSError:
+            unavailable.append(name)
+    if remaining:
+        raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(remaining)}")
+    if changed or unavailable:
+        first = (changed or unavailable)[0]
+        detail = f" first_unavailable={unavailable[0]}" if unavailable else ""
+        raise RuntimeError(f"Review the hosted admission boundary: {first} "
+                           f"changed={len(changed)} unavailable={len(unavailable)}{detail}")
+
+
 def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     # Review tripwire for changes to the unproved implementation. This
     # neither verifies rustc nor establishes that a supplied binary is fresh.
@@ -2726,14 +2753,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",
         ))
-    for line in (SOURCE / manifest).read_text().splitlines():
-        digest, name = line.split()
-        file = omega / name
-        if file not in expected or digest != hashlib.sha256(file.read_bytes()).hexdigest():
-            raise RuntimeError(f"Review the hosted admission boundary: {name}")
-        expected.remove(file)
-    if expected:
-        raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
+    review_host_files(omega, SOURCE / manifest, expected)
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
     if split or mandatory:
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
