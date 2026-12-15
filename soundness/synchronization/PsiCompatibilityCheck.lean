@@ -131,13 +131,14 @@ private structure Expected where
 private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
   let (_, xs, published, some layout, slots, offers) ← parseReport report | none
   let version :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
-  guard (version == if legacy then "psisync-v6.2" else "psisync-v6.3")
+  guard (version == if legacy then "psisync-v6.2" else "psisync-v6.4")
   let (bindings, rest) ← splitField "bindings=" rest
   let table ← (← records bindings).mapM fun row => do
     let [id, kind, fact, target] := row | none
-    guard (!legacy || (fact != 11 && fact != 12))
+    guard (!legacy || (fact != 11 && fact != 12 && fact != 13))
     return (← key id kind, fact, target)
   let (catalog, data) ← trailing rest
+  guard (!legacy || !xs.contains 127)
   guard (xs.contains 111 == !catalog.isEmpty)
   let entry ← field "entry=" start
   guard (data.startsWith "pairs=")

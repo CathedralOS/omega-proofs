@@ -11,7 +11,7 @@ abbrev Bindings := List (Nat × (Nat × Nat))
 def valid (slot fact target : Nat) : Bool :=
   decide (slot ≥ 2) &&
   if slot % 2 = 0 then
-    if fact = 2 then target != 0 else [4,6,8,11,12,253].contains fact && target == 0
+    if fact = 2 then target != 0 else [4,6,8,11,12,13,253].contains fact && target == 0
   else
     if fact = 3 then target != 0 else fact == 5 && target == 0
 
@@ -19,6 +19,7 @@ def origin (table : Bindings) (r : Row) : Nat :=
   match r.1 with
   | 0 => 0
   | 121 => 1
+  | 127 => 14
   | 111 => 10
   | 71 | 72 | 73 | 74 | 75 => 9
   | 38 => (table.lookup r.2).getD (255,0) |>.1
