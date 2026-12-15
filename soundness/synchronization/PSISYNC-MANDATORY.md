@@ -264,7 +264,8 @@ same bytes. Lean must accept both installations and their provider graphs
 must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
-while failing paired qualification. The one-unit work budget measures
+while failing paired qualification. For Construction, first
+[stage and review the console package](examples/construction-host/README.md). The one-unit work budget measures
 admission only.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
@@ -303,6 +304,38 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Construction
+
+At Omega `94c1481e6fb4` on Linux x86-64, the unchanged Construction
+application passed paired control validation with the
+[reviewed console package](examples/construction-host/README.md).
+This package has a different identity from the standard SDK. The
+application was published anew with that package and launched from
+the same seven source files. The receiver selected its own reviewed
+lock by path and BLAKE3 digest.
+
+| Installation | Bytes | Machines | Blocks | Direct calls | Sites | Rows | Obligations | Direct | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Standard SDK | 68,063,699 | 809 | 22,539 | 13,618 | 136,103 | 136,205 | 166 | Checked | Missing provider |
+| Reviewed console package | 66,036,818 | 555 | 21,479 | 13,335 | 132,683 | 132,722 | 62 | Checked | Checked |
+
+With the standard SDK, the checker retained 44 unbound call sites
+across 39 unreachable helpers. Neither an absent lock nor the other
+package's lock could supply its required console providers. With
+the reviewed package, the independent publication and both retained
+images had SHA-256 `c0747816f161f24cd8d46e6fa77f4dc7ba086c00e0d0b8a156da57951a8edc82`.
+The provider tables and VM manifests matched byte for byte. Changing
+the lock pin prevented dispatch. The host still has to implement the
+declared service contracts.
+
+Both launches used a budget of one work unit. The checked result
+concerns every permitted state of the modeled installed VM. The
+measurement covers one application and does not establish that it
+completes or that its source lowering is correct. The restricted v6
+source count remains separate.
+
+### Samples
 
 On Linux x86-64 at Omega `a70629a4eb94`, independent publication,
 ordinary source launch and saved launch agreed for both samples. Lean
