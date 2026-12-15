@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/7c294063900907e2149d6c1b5dc745dc8872cc38/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/7ca73edf0bfde12f56cfb3b892c3b6c3d2cab27b/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -31,6 +31,11 @@ does not read the transitive dependency bodies, resolve the constants,
 verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
+[Omega #18442](https://github.com/CathedralOS/Omega/pull/18442) moved
+two package dependencies under `project` and `source-acquisition`. The
+[controls](PsiCliBuildCheck.lean) reject either former path and the
+previous product with both old paths, even though the services agree.
+
 The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
 leaf-lock proof and production source review. The explicit workload
 command now checks it against the actual SDK. This does not add an
@@ -52,23 +57,24 @@ Use the Omega revision linked above and a path to its compiler. Run the
 following from the proof repository.
 
 ```sh
+export OMEGA_LIBRARY_ROOT="$OMEGA/source/library"
 python3 -B verify_soundness.py --synchronization
 python3 -B verify_soundness.py --psi-source-measure "$OMEGA"
 python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/main.omg
 ```
 
 The source survey reports declaration coverage separately from v6
-certification. On the linked revision v6 certified 0/1 applications,
+certification. On the [earlier survey revision](https://github.com/CathedralOS/Omega/tree/7c294063900907e2149d6c1b5dc745dc8872cc38), v6 certified 0/1 applications,
 0/392 program samples and 2/1,592 spec samples. None of those figures
 give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. Its original host review stopped at
-`source/application/commands/build_command.omg`. The current preflight
-also requires the newer argument adapter. Of the 210 files in
-[the host review](PSISYNC-MANDATORY.sha256), 27 changed and one is
-missing. This refusal is before compilation and execution. No reviewed
+revision. The Linux argument review passes, then the host review stops at
+`source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs`.
+Of the 210 files in [the host review](PSISYNC-MANDATORY.sha256), 36
+changed and one is missing on this revision. This refusal is before
+compilation and execution. No reviewed
 hash has been replaced. Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.

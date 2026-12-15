@@ -6,7 +6,19 @@ private def controls : IO Unit := do
   unless check expected do throw (IO.userError "Lost the reviewed hosted CLI")
   let product := fun ds rs ps ts => ({ expected with
     product := (renderProduct ds rs ps ts).toUTF8 } : Inputs)
+  -- Reverting either move or the whole previous product must fail,
+  -- even though service declarations and the entry are identical.
+  let oldPath := fun (store capture : Bool) => dependencies.map fun d =>
+    if store && d.path == "../subsystems/package-manager/project/bundled-build-store" then
+      { d with path := "../subsystems/package-manager/bundled-build-store" }
+    else if capture &&
+        d.path == "../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity" then
+      { d with path := "../subsystems/package-manager/local-capture-policy-and-identity", layout := .one }
+    else d
   let edits : List Inputs := [
+    product (oldPath true false) requests providers targets,
+    product (oldPath false true) requests providers targets,
+    product (oldPath true true) requests providers targets,
     { expected with root := (renderRoot "otherx.omg").toUTF8 },
     product dependencies.tail requests providers targets,
     product dependencies.reverse requests providers targets,
