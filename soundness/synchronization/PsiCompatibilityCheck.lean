@@ -404,9 +404,12 @@ private def verifyTargets (kind : CallGraph.Profile) (pub : ByteArray)
 -- the image here would check a second snapshot of a possibly changed file.
 -- The Build plan selects this additional check automatically. Never
 -- trust files, paths, names or a source digest supplied by the image.
+private def isConstruction (p : ServiceBuild.Plan) : Bool :=
+  p.product == "omega_construction"
+
 private def verifyConstruction (build : ServiceBuild.Project) (plan : ServiceBuild.Plan)
     (pub : ByteArray) (code : List Control.Description) : IO String := do
-  if plan.product != "omega_construction" then return ""
+  if !isConstruction plan then return ""
   let dir := System.FilePath.mk build.directory
   let entries ← dir.readDir
   let present := (entries.toList.map (·.fileName)).filter (·.endsWith ".omg")
@@ -444,19 +447,24 @@ private def verifyIdentities (control : Option (List Control.Description × List
       verifyConstruction project plan pub code
   return " directory=checked identity=checked targets=checked control-bytes=checked" ++ extra
 
+-- Keep the profile census stable. A paired workload also needs to know
+-- which product the checked Build selects, regardless of its directory.
+-- Neither survey can create an admission ticket.
+private def serviceRoots (list : String) (products : Bool) : IO Unit := do
+  for root in (← IO.FS.readFile list).splitOn "\n" do
+    if root.isEmpty then continue
+    match ← buildAt (System.FilePath.mk root / "build.omg") with
+    | none => IO.println "missing-build"
+    | some src =>
+      match ServiceBuild.extract src.source with
+      | none => IO.println "build"
+      | some p =>
+        let label := if products && isConstruction p then "construction-" else ""
+        IO.println (label ++ selection p)
+
 def main (args : List String) : IO Unit := do
-  -- Survey results never create tickets. Only image-backed replay with
-  -- checked control can return source=checked.
-  if let ["--service-roots", list] := args then
-    for root in (← IO.FS.readFile list).splitOn "\n" do
-      if root.isEmpty then continue
-      match ← buildAt (System.FilePath.mk root / "build.omg") with
-      | none => IO.println "missing-build"
-      | some src =>
-        match ServiceBuild.extract src.source with
-        | none => IO.println "build"
-        | some p => IO.println (selection p)
-    return
+  if let ["--service-roots", list] := args then return ← serviceRoots list false
+  if let ["--service-products", list] := args then return ← serviceRoots list true
   if let ["--service-translation", path, root, image, publication] := args then
     let some build ← buildAt path | throw (IO.userError "Missing service Build")
     let some id := ident root | throw (IO.userError "Invalid entry")

@@ -1084,7 +1084,9 @@ case a successful control check applies only to the installed image.
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/basics/standalone/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/arithmetic/wrapping_collatz_max/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg
-python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/construction/main.omg
+app=bootstrap/omega/construction
+if ! test -f "$OMEGA/$app/main.omg"; then app=source/application/construction; fi
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" "$app/main.omg"
 ```
 
 For example, on a host authorized for the reviewed console package,

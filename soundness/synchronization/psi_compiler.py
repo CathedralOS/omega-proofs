@@ -11,7 +11,8 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
-CONSTRUCTION = Path("source/application/construction/main.omg")
+CONSTRUCTION_MAINS = (Path("bootstrap/omega/construction/main.omg"),
+                      Path("source/application/construction/main.omg"))
 PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked control-bytes=checked"
 MODULES = {
     "PsiCompilerSource": {"source_exact": psi.CLASSICAL},
@@ -805,12 +806,15 @@ def identity_controls(replay, env, captures):
 
 
 def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *,
-                     split=False, control=False, calls=False, services=False, loops=False):
+                     split=False, control=False, calls=False, services=False, loops=False,
+                     construction=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
     import tempfile
 
+    if construction and not services:
+        raise ValueError("Construction requires service installation")
     if (calls or services or loops) and not (split and control):
         raise ValueError("Source checking requires paired control replay")
     if sum((calls, services, loops)) > 1:
@@ -883,8 +887,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
                 options = ["--service-build", omega / build, *options]
         result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
                              published, retained, *extra], cwd=SOURCE, env=env)
-        if source == CONSTRUCTION and services and " construction-waits=checked " not in result:
-            raise RuntimeError(f"Missing Construction blocking graph agreement: {source}")
+        if services and construction != (" construction-waits=checked " in result):
+            raise RuntimeError(f"Unexpected Construction blocking graph status: {source}")
         if services and not result.strip().endswith(" service-build=checked exit-bytes=checked control=checked"):
             raise RuntimeError(f"Missing Build service agreement: {source}")
         if loops and not result.strip().endswith(" boundary-table=empty loop-source=checked control=checked"):
@@ -1542,7 +1546,7 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
 
     # These real Builds select the same entry and services. Leave all
     # executable and provider evidence unchanged and switch just the Build.
-    construction = omega / "source/application/construction/build.omg"
+    construction = construction_main(omega).with_name("build.omg")
     wrong_owner(construction, issued)
     refuse([construction if a == build else a for a in checked])
     # Replace all binary and textual copies of the entry package together.
@@ -1951,15 +1955,48 @@ def call_profiles(entry, env, out, mains):
     return results
 
 
-def service_profiles(entry, env, out, mains):
+def construction_main(omega):
+    # Only the repository-wide fixture needs discovery. Explicit workloads
+    # are identified by the checked product and rechecked against their bytes.
+    paths = [omega / path for path in CONSTRUCTION_MAINS if (omega / path).is_file()]
+    if len(paths) != 1 or paths[0].resolve(strict=True) != paths[0]:
+        raise RuntimeError("Expected exactly one regular Construction application")
+    return paths[0]
+
+
+def service_profiles(entry, env, out, mains, *, products=False):
     """Measure literal Build selection separately from source and executable coverage."""
     manifest = out / "service-roots"
     manifest.write_text("".join(f"{p.parent}\n" for p in mains))
-    results = verify.run([*entry, "--service-roots", manifest], cwd=SOURCE, env=env).splitlines()
+    option = "--service-products" if products else "--service-roots"
+    results = verify.run([*entry, option, manifest], cwd=SOURCE, env=env).splitlines()
     known = {"missing-build", "build", "entry", "exit", "console", "output"}
+    if products:
+        known.add("construction-console")
     if len(results) != len(mains) or not set(results) <= known:
         raise RuntimeError("Incomplete service selection inventory")
     return results
+
+
+def construction_controls(entry, env, out, omega):
+    # An unrelated application can select the same console services.
+    # Conversely a move never waives the constructor's source and SDK checks.
+    root = out / "construction-products"
+    root.mkdir()
+    current = construction_main(omega)
+    moved = root / "moved/main.omg"
+    other = root / "other/main.omg"
+    build = current.with_name("build.omg").read_bytes()
+    for file, data in ((moved, build), (other, build.replace(b'"omega_construction"', b'"other"'))):
+        file.parent.mkdir()
+        file.with_name("build.omg").write_bytes(data)
+    mains = [current, moved, other]
+    if service_profiles(entry, env, out, mains) != ["console"] * 3:
+        raise RuntimeError("Construction controls require three identical service selections")
+    if service_profiles(entry, env, out, mains, products=True) != [
+            "construction-console", "construction-console", "console"]:
+        raise RuntimeError("Construction selection must follow the checked product")
+    print("Checked Construction product after a move and distinguished a renamed console Build.", flush=True)
 
 
 def compare_services(entry, env, build, profile, published, root, control):
@@ -2055,7 +2092,13 @@ def compare_loop(entry, env, stage, root, published):
 
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
-    if source == CONSTRUCTION:
+    before = source_snapshot(main.parent)
+    [service] = service_profiles(entry, env, out, [main], products=True)
+    construction = service == "construction-console"
+    if source in CONSTRUCTION_MAINS and not construction:
+        raise RuntimeError("Construction requires the full console service Build")
+    if construction:
+        service = "console"
         env = construction_library(omega, env)
         provider = Path(env["OMEGA_LIBRARY_ROOT"]) / "system/build.omg"
         print(check_console_adapter(entry[0], omega, env, provider), flush=True)
@@ -2063,14 +2106,10 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     loops = profile == "local-loop"
     if loops:
         env = loop_library(omega, env)
-    before = source_snapshot(main.parent)
-    [service] = service_profiles(entry, env, out, [main])
     selected = service in ("exit", "console", "output")
-    if source == CONSTRUCTION and service != "console":
-        raise RuntimeError("Construction requires the full console service Build")
     build = main.with_name("build.omg")
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True,
-                                    compiler_env=env if loops or source == CONSTRUCTION else None)
+                                    compiler_env=env if loops or construction else None)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
@@ -2081,7 +2120,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     if selected:
         compare_services(entry, env, build, service, published, (out / "published.entry").read_text(),
                          out / "published.control")
-    if source == CONSTRUCTION:
+    if construction:
         print(verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiConstructionCheck.lean",
                           main.parent, published], cwd=SOURCE, env=env).strip(), flush=True)
     if candidate:
@@ -2091,17 +2130,17 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         compare_loop(entry, env, out, main.parent, published)
     direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
                                      3600, split=True, control=True, calls=candidate, services=selected,
-                                     loops=loops)
+                                     loops=loops, construction=construction)
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
-    if source == CONSTRUCTION:
+    if construction:
         construction_library(omega, env)
     if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
-        if source == CONSTRUCTION:
+        if construction:
             print("construction-waits=checked direct+saved console-selector=checked", flush=True)
     if loops:
         loop_library(omega, env)
@@ -2352,10 +2391,11 @@ def check_mandatory(lean, check_theorems, args):
         wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
         control_checks(entry, env, out)
+        construction_controls(entry, env, out, omega)
         print(check_console_adapter(lean, omega, env,
                                     SOURCE / "examples/construction-host/build.omg"), flush=True)
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiConstructionCheck.lean",
-                          (omega / CONSTRUCTION).parent], cwd=SOURCE, env=env).strip(), flush=True)
+                          construction_main(omega).parent], cwd=SOURCE, env=env).strip(), flush=True)
         calls = call_controls(entry, env, out)
         loop_controls(omega, Path(args[1]).resolve(strict=True) if len(args) == 2 else None,
                       entry, env, out)

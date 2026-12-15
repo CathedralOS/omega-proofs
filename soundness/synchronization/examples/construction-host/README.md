@@ -30,11 +30,13 @@ set -eu
 example="$PWD/soundness/synchronization/examples/construction-host"
 stage=$(mktemp -d)
 sdk="$OMEGA/source/library"
+app=bootstrap/omega/construction
+if ! test -f "$OMEGA/$app/main.omg"; then app=source/application/construction; fi
 export OMEGA_LIBRARY_ROOT="$stage/library"
 unset OMEGA_HOST_PACKAGE_LOCK OMEGA_HOST_PACKAGE_LOCK_BLAKE3
 mkdir "$stage/project"
 python3 "$example/stage_library.py" "$sdk" "$OMEGA_LIBRARY_ROOT"
-cp "$OMEGA"/source/application/construction/*.omg "$stage/project/"
+cp "$OMEGA/$app"/*.omg "$stage/project/"
 (cd "$stage/project" && sha256sum --check "$example/application.sha256")
 ```
 
@@ -69,11 +71,11 @@ export OMEGA_HOST_PACKAGE_LOCK="$stage/project/omega.lock"
 digest=$(b3sum "$OMEGA_HOST_PACKAGE_LOCK")
 export OMEGA_HOST_PACKAGE_LOCK_BLAKE3="${digest%% *}"
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
-    source/application/construction/main.omg
+    "$app/main.omg"
 ```
 
 The staged project supplies the reviewed host lock. The workload command
-builds the application at `$OMEGA/source/application/construction`. Keep
+builds the application at `$OMEGA/$app` in either layout. Keep
 its original `build.omg` with the recorded canonical project directory
 when rechecking retained images. A byte-identical Build in
 `$stage/project` has a different local package key when the paths differ.
