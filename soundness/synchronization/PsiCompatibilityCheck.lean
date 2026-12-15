@@ -2,6 +2,7 @@ import PsiCallAdmission
 import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
+import PsiConstructionGraph
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -399,6 +400,25 @@ private def verifyTargets (kind : CallGraph.Profile) (pub : ByteArray)
 
 -- Use exactly the installation returned by validateDispatch. Reopening
 -- the image here would check a second snapshot of a possibly changed file.
+-- The Build plan selects this additional check automatically. Never
+-- trust files, paths, names or a source digest supplied by the image.
+private def verifyConstruction (build : ServiceBuild.Project) (plan : ServiceBuild.Plan)
+    (pub : ByteArray) (code : List Control.Description) : IO String := do
+  if plan.product != "omega_construction" then return ""
+  let dir := System.FilePath.mk build.directory
+  let entries ← dir.readDir
+  let present := (entries.toList.map (·.fileName)).filter (·.endsWith ".omg")
+  unless present.Perm ("build.omg" :: Construction.filenames) do
+    throw (IO.userError "Unexpected Construction source inventory")
+  let files ← Construction.filenames.mapM fun name => do
+    let path := dir / System.FilePath.mk name
+    unless (← path.symlinkMetadata).type == .file do
+      throw (IO.userError "Expected regular Construction source file")
+    pure (name, ← IO.FS.readBinFile path)
+  unless Construction.check ⟨build,files⟩ pub code do
+    throw (IO.userError "Construction source or blocking graph disagrees with publication")
+  return " construction-waits=checked"
+
 private def verifyIdentities (control : Option (List Control.Description × List Vm.Lowered))
     (build : Option ServiceBuild.Project) (pub : ByteArray)
     (copies : List (String × Hosted.Installation)) : IO String := do
@@ -412,13 +432,15 @@ private def verifyIdentities (control : Option (List Control.Description × List
     pure (⟨installed.bytes, record⟩ : Cohort.Retained)
   unless (Cohort.check pub retained).isSome do
     throw (IO.userError "Unsupported or mismatched Psi publication identity")
-  let kind ← match build with
-    | none => pure none
+  let extra ← match build with
+    | none => do
+      verifyTargets none pub code
+      pure ""
     | some project => do
       let some plan := ServiceBuild.extract project.source | throw (IO.userError "Unsupported service Build")
-      pure (some (ServiceAdmission.profile plan))
-  verifyTargets kind pub code
-  return " directory=checked identity=checked targets=checked control-bytes=checked"
+      verifyTargets (some (ServiceAdmission.profile plan)) pub code
+      verifyConstruction project plan pub code
+  return " directory=checked identity=checked targets=checked control-bytes=checked" ++ extra
 
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with
@@ -442,6 +464,7 @@ def main (args : List String) : IO Unit := do
     let some e := ServiceAdmission.translation build q code |
       throw (IO.userError s!"Service selection and publication disagree ({serviceRefusal build q.bytes})")
     verifyTargets (some e.kind) q.bytes code
+    let _ ← verifyConstruction build e.plan q.bytes code
     IO.println s!"service-translation profile={selection e.plan} boundaries={e.wire.declarations.length} machines={code.length}"
     return
   if let ["--call-roots", list] := args then

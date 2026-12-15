@@ -16,7 +16,7 @@ compiler configuration and checker policy are untouched.
 
 ## Stage the inputs
 
-Use [Omega 063deff3](https://github.com/CathedralOS/Omega/commit/063deff33b65efd56d929146d1a15930f8c42a48).
+Use [Omega 4829b146](https://github.com/CathedralOS/Omega/commit/4829b146a754f5d2c6e4407f8e30bce0464fe842).
 The bundled package identity includes the surrounding SDK inventory.
 Copying all of a newer core directory changed the package key even with
 identical provider files. The staging helper checks and copies the 135
@@ -78,11 +78,14 @@ its original `build.omg` with the recorded canonical project directory
 when rechecking retained images. A byte-identical Build in
 `$stage/project` has a different local package key when the paths differ.
 Use a fresh publication to test a relocated application. The key identifies
-the product and directory. Compare source contents independently.
+the product and directory. The [Construction review](../../PSISYNC-CONSTRUCTION.md) checks the seven
+source files independently of the package key.
 
 Expect `service-translation profile=console boundaries=13` before the
 launches and `service-build=checked profile=console direct+saved` after
-both installations. A missing or different provider fails the check.
+both installations. Construction also requires
+`construction-waits=checked direct+saved console-selector=checked`.
+A missing or different provider fails the check.
 On an authorized host, reuse the reviewed library and lock to compare
 `samples/programs/basics/cli_mvp/main.omg` with
 `samples/programs/algorithms/topological_order/main.omg` in one workload

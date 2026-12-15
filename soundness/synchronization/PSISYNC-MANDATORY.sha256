@@ -18,6 +18,8 @@ f6087fe7fc9c0ed9daad33e68d55b03be22fa0189134a380ec4f31ffddb1d9a9  source-rust/su
 79cac0246a98c401735d9ab889087b7f23f57fb7d2928d1eddab216d27043c99  source-rust/subsystems/compiler/psi-to-native/driver/driver.rs
 1feda54236be35ee14f14ccc7ab9899450603a98f61d293fe782c5f49de86a7d  source-rust/subsystems/compiler/psi-to-native/driver/image/components/components.rs
 a1fe5727e6fe6d5881f39087137052985413dc6252bba6d099e3a0e108b81cfd  source-rust/subsystems/compiler/psi-to-native/driver/synchronization.rs
+03ad9ff0590d7f85d27399736ddd672a1d9a2b64c3ce638fb9f2b009c86267c1  source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/calling/boundary/realizations.rs
+687ef665b42afa2f168b0cd99ffcffbd0aee63524324177b5857e8e6ac38c2c3  source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/descriptor_io.rs
 399450dffdb95024fe35e53a909b0b7467ed1f9f4010be8fc51633106a48b2fb  source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/admit_providers.rs
 d3cfb801a6c06b3ffa0c2ec63045d009fc7e215f4efdb9982827b0f2946fa520  source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/publication.rs
 d1ca50a825fe7cae600e79a5d98f0471d54c5d5558b14dfe34a01abf2d3346ae  source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/runtime_provisions.rs
@@ -113,6 +115,7 @@ a20d7c15cf77e76d0984ce02473dfd3aec30e2b272977a9b11adade621e44791  source-rust/su
 28ca9103dbfab48cd6bd5c5fa7fe2950e6be985c9927b445a5ed7774962b3de0  source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/clock.rs
 77d13278b3448f21c1d8c7b59fe8e8562a4b4793d62e66794e8c427ffacd51f9  source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs
 f6bdd71f5ba09837b1d28cfcebdb1731b623a3c304af53d0871c68743f43b589  source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs
+4836c53e628d3d5dddb57100c309b0ee2e58fb6d3be2eac93467c14e50f4b419  source-rust/subsystems/interpreter/host/src/execution/host_imports/io/descriptor_io.rs
 21f40c5a9ffe9222e213dbba01ca6a46b8863b201b4753b96b39dd0658a8333b  source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs
 6bba187d1b74e895ca6558aa750ce010a5e01771867b4c66c4a3f546aadbba9e  source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/mod.rs
 4cd8812f76c9e9d59209e921f4ecd5444eb1b515465bc9848d11d265e592935c  source-rust/subsystems/interpreter/host/src/execution/serial.rs
