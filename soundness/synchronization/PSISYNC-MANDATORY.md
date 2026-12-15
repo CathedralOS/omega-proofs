@@ -240,6 +240,12 @@ Older diagnostics without links can only enter the report comparison.
 effect and fixed publication. `all_runs` combines these checks with the
 mandatory launch, an initial configuration, cursor equivalence and the
 existing safety result for every modeled run.
+Given two independent mandatory admissions for one publication and
+identical installed bodies, `paired_ids` proves that after the first
+link check passes the second succeeds exactly when it preserves the
+ordered requirement list. At each position both launches resolve the
+same provider and action. This result applies before assuming success
+of the second link check.
 
 Rust derives the requirement separately from the installed program and
 the closed artifact. Both declarations must be process exits, and the

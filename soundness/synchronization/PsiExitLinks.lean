@@ -115,6 +115,48 @@ theorem all_runs (env : Environment) (verified : Control.check c ms vm = true)
   exact ⟨by simp [Control.issue, verified], launch, same, order, all, start, equivalent,
     fun _ path => Control.replay_safe verified path⟩
 
+-- The second mandatory installation need only agree on installed bodies.
+-- Its bytes, entry and catalog already match by independent admission.
+-- This applies to both the report-slot and full-control order checks.
+theorem paired_ids {ordered : List Nat} {right : Bindings} {second : Option Installation}
+    {other : Nat → Bool} (direct : Mandatory.CertifiedPsi q bs offers catalog table capture live)
+    (saved : Mandatory.CertifiedPsi q bs offers catalog right second other)
+    (bodies : direct.val.bodies = saved.val.bodies)
+    (ok : checkIds ordered table published installed = true) :
+    (∀ again, checkIds ordered right published again = true ↔ again = installed) ∧
+    ∀ i id : Nat, ordered[i]? = some id → ∃ req, installed[i]? = some (id,req) ∧
+      Route table id req ∧
+      table.lookup (Control.slotKey id true) = right.lookup (Control.slotKey id true) ∧
+      Control.resolvedAction table id true = Control.resolvedAction right id true := by
+  have firstReplay := (Mandatory.launch_iff.mp direct.property).2.2
+  have nextReplay := (Mandatory.launch_iff.mp saved.property).2.2
+  have d := firstReplay
+  have s := nextReplay
+  simp only [Gate.replay, certified, Bool.and_eq_true, decide_eq_true_eq] at d s
+  obtain ⟨da,db,_⟩ := Hosted.Link.exact_link d.2.2
+  obtain ⟨sa,sb,_⟩ := Hosted.Link.exact_link s.2.2
+  have same : matchesInstallation direct.val saved.val = true :=
+    decide_eq_true ⟨da.symm.trans sa, db.symm.trans sb, d.1.symm.trans s.1, bodies⟩
+  have slots := (Hosted.Link.paired firstReplay nextReplay same).2
+  have allowedEq : allowed table = allowed right := by
+    funext id req
+    simp only [allowed, slots]
+  have first := ok
+  simp only [checkIds, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at first
+  constructor
+  · intro again
+    constructor
+    · intro accepted
+      simp only [checkIds, Bool.and_eq_true, decide_eq_true_eq] at accepted
+      exact accepted.1.1.symm.trans first.1.1
+    · rintro rfl
+      simpa only [checkIds, allowedEq] using ok
+  · intro i id found
+    rw [← first.1.2, List.getElem?_map] at found
+    obtain ⟨⟨_,req⟩, hit, rfl⟩ := Option.map_eq_some_iff.mp found
+    exact ⟨req, hit, route (first.2 _ (List.mem_of_getElem? hit)).2, slots _,
+      by simp only [Control.resolvedAction, slots]⟩
+
 private def sample : List Control.Description :=
   [⟨1,1,false,[⟨1,[.slot 1 true]⟩]⟩,
    ⟨2,1,false,[⟨1,[.slot 2 true]⟩,⟨2,[.slot 7 false,.slot 2 true]⟩]⟩]
@@ -139,5 +181,6 @@ example : let xs := [(1,1),(2,0),(2,0)]; check sample bindings xs xs = false := 
 #print axioms site
 #print axioms changed_host
 #print axioms all_runs
+#print axioms paired_ids
 
 end Omega.Synchronization.Compiler.ExitLinks

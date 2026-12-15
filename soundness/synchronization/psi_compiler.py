@@ -182,6 +182,7 @@ TARGETS = {
             "exact_links", "functional", "site", "changed_host",
         )},
         "Compiler.ExitLinks.all_runs": psi.CLASSICAL,
+        "Compiler.ExitLinks.paired_ids": psi.CLASSICAL,
     },
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
