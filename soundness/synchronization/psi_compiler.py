@@ -120,6 +120,10 @@ TARGETS = {
         "Compiler.SelfBytes.bound": psi.CLASSICAL,
         "Compiler.SelfBytes.frame": ("propext", "Quot.sound"),
     },
+    "PsiSelfPublication": {f"Compiler.LocalPsi.{name}": psi.CLASSICAL for name in (
+        "tally_zero", "scan_iff", "parsed", "interpreted", "publication_iff", "admission",
+        "typed_neutral", "shared", "dormant", "no_blocked_group", "launch", "all_dispatches", "saved_frames",
+    )},
     "PsiDirectTransfer": {
         "Compiler.Direct.closed_graph": ("propext",),
         **{f"Compiler.Direct.{name}": ("propext", "Quot.sound") for name in (
@@ -143,6 +147,8 @@ TARGETS = {
     },
     "PsiScalarOutput": {f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
         "scan_exact", "selected", "incomplete", "bad_frame", "hidden_shift", "unsupported", "no_blocked",
+        "compact_ok", "ranked", "kept_entry", "retained", "dormant", "both_safe",
+        "strict_body", "native_shift", "inspection", "inspected_safe",
     )},
     "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
         "batch_exact", "same_catalog",
@@ -268,7 +274,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
-    "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
+    "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -2198,6 +2204,14 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/application/source_to_native/canonical_thirteen_stage.omg",
             "source/application/source_to_native/source_to_native.omg",
             "source/subsystems/compiler/facade/compiler.omg",
+            "source/subsystems/compiler/psi/artifact/codec/canonical_publish.omg",
+            "source/subsystems/compiler/psi/artifact/codec/closed_module.omg",
+            "source/subsystems/compiler/psi/artifact/codec/envelope.omg",
+            "source/subsystems/compiler/psi/artifact/codec/inspection_records.omg",
+            "source/subsystems/compiler/psi/artifact/codec/module_inspection.omg",
+            "source/subsystems/compiler/psi/artifact/wire/module_catalog.omg",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg",
+            "source/subsystems/compiler/source-to-psi/source_to_psi_envelope.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
             "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_contracts.omg",
             "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg",
@@ -2247,6 +2261,8 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if mandatory:
         self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
+        publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
+        print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
         scalar_output(lean, env, omega / "source/subsystems/compiler")
     if split:
         check.append("--split")
