@@ -41,14 +41,17 @@ private def behaviors : Read (Array (List Invocation)) := do
 -- preceding tables. The cursor limit is the end of PSITERM. Neither
 -- caller-supplied offsets nor searches for plausible byte patterns enter
 -- this projection. The decoder of the remaining module fields is trusted.
-def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
+def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
   prefixTables kind
   let expected ← behaviors
   machineTables
-  let n ← count
-  need (n == expected.size) "different number of executable machines"
+  need ((← count) == expected.size) "different number of executable machines"
+  return expected
+
+def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
+  let expected ← machineSection kind
   let mut descriptions := []
-  for i in [0:n] do
+  for i in [0:expected.size] do
     let (m,sites) ← machine (i+1)
     let some row := expected[i]? | throw "missing invocation table"
     need (decide (row = sites)) s!"changed executable calls in machine {i+1}"

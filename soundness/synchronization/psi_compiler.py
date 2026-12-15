@@ -1612,6 +1612,8 @@ def mandatory_controls(omega, binary, entry, env, stage):
     replay, issued_rows, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
     identity_controls(replay, env, retained)
     roster_controls(stage, replay, env, issued_rows, control, manifest, retained)
+    print(verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiSiteWireCheck.lean", issued],
+                     cwd=SOURCE, env=env).strip(), flush=True)
     if not outcome.endswith(" boundary-table=empty control=checked"):
         raise RuntimeError(f"Missing explicit zero table: {outcome}")
     proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
@@ -2308,6 +2310,31 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "declaration-encoding/src/terms/proposition.rs",
             "declaration-encoding/src/terms/integer.rs",
             "declaration-encoding/src/terms/scalar.rs",
+            "callable-encoding/src/catalogs.rs",
+            "callable-encoding/src/contracts.rs",
+            "callable-encoding/src/proof_declarations.rs",
+            "callable-encoding/src/reach.rs",
+            "callable-encoding/src/results.rs",
+            "declaration-encoding/src/crash_routes.rs",
+            "declaration-encoding/src/invocations.rs",
+            "declaration-encoding/src/places.rs",
+            "declaration-encoding/src/structural_fields.rs",
+            "declaration-encoding/src/terms/content.rs",
+            "declaration-encoding/src/terms/table.rs",
+            "wire/src/codecs/block_wire/block_wire.rs",
+            "wire/src/codecs/block_wire/call_operations.rs",
+            "wire/src/codecs/block_wire/scalar_operations.rs",
+            "wire/src/codecs/block_wire/storage_operations.rs",
+            "wire/src/codecs/module_wire/calls/calling_signature_wire.rs",
+            "wire/src/codecs/module_wire/proofs/closed_conformance_wire.rs",
+            "wire/src/codecs/module_wire/scalars/scalar_block_invariant_wire.rs",
+            "wire/src/codecs/module_wire/storage/unoptimized_behavior_wire.rs",
+            "wire/src/codecs/service_schema_wire.rs",
+            "wire/src/codecs/structural_wire/structural_place_wire.rs",
+            "wire/src/codecs/wire_fields.rs",
+            "wire/src/semantic_module/machine_wire.rs",
+            "wire/src/semantic_module/provider_candidate_wire.rs",
+            "wire/src/foundation_validation/declarations/unoptimized_behavior.rs",
             "wire/src/semantic_module/semantic_module.rs",
             "wire/src/codecs/module_wire/module_wire.rs",
             "wire/src/codecs/module_wire/calls/callable_wire.rs",
@@ -2331,6 +2358,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "declaration-encoding/src/fields.rs",
         ))
         expected.update(omega / path for path in (
+            "source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs",
+            "source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs",
+            "source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/structural_path_encoding.rs",
             "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/publication.rs",
             "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/runtime_provisions.rs",
             "source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs",
