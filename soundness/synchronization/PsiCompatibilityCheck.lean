@@ -388,8 +388,10 @@ private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : 
   | .error why => return why
   | .ok (r,_) =>
     if !decide (build.Bound plan r.entryOwner) then return "wrong project owner"
-    if decide (ServiceWire.Fits p r) then return "entry, provider or control disagreement"
-    return "unexpected services or boundary declarations"
+    if !decide (ServiceWire.Fits p r) then return "unexpected services or boundary declarations"
+    if SiteWire.providers? (some p) bytes ≠ some (ServiceWire.expectedProviders p) then
+      return "wrong executable provider roster"
+    return "entry, provider or control disagreement"
 
 private def verifyTargets (kind : CallGraph.Profile) (pub : ByteArray)
     (code : List Control.Description) : IO Unit := do

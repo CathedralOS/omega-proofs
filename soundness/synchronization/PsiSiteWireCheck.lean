@@ -64,9 +64,68 @@ private def locate : Read (ExitWire.Cursor × Nat × Nat × Nat) := do
   tag 0
   return (start,localKind,callKind,crossing)
 
+-- Substitutions use relative offsets in these test images only. Locate
+-- both tables by consuming the preceding fields from byte zero. Never
+-- pass a position or a replacement roster into the admission decision.
+private def providerCases (file : String) : IO Unit := do
+  let b ← IO.FS.readBinFile file
+  let kind := some ServiceWire.Profile.console
+  let start : ExitWire.Cursor := ⟨b,0,b.size,0⟩
+  let .ok (_,selections) := (SiteWire.prefixTables kind).run start |
+    throw (IO.userError "Expected fused console selections")
+  let .ok ((actual,_),after) := (SiteWire.providerSection kind).run start |
+    throw (IO.userError "Expected a complete candidate roster")
+  unless actual = ServiceWire.expectedProviders .console do
+    throw (IO.userError "Unexpected console provider roster")
+  let some declarations := ServiceWire.decode? .console b |
+    throw (IO.userError "Missing service declarations")
+  let .ok _ := (SiteWire.machineSection kind).run start |
+    throw (IO.userError "Original provider table failed recheck")
+  -- Two empty counts follow the last selection. Its package and custody
+  -- keys are separated by the custody kind and package-present byte.
+  let custody := selections.pos - 8 - 32
+  let owner := custody - 2 - 32
+  let target := owner - 2 - 4 * 4 - 1 - "linux_x86_64".utf8ByteSize
+  -- Each row has two IDs, eight identity indices, five counts, a
+  -- present key and a singleton ceiling. A slice adds one parameter
+  -- and a positional refinement. Change the last plain and slice rows.
+  let fixed := 2 * 8 + 8 * 4 + 5 * 4 + 33 + 8
+  let exitRow := after.pos - fixed
+  let sliceRow := exitRow - fixed - 22 - 8
+  let source := exitRow + 8 + 4 * 4 + 4 + 4 * 4 + 1
+  let machine := source + 32
+  let parameter := sliceRow + (machine - exitRow) + 8 + 4
+  let flip := fun (pos : Nat) => (pos,b[pos]! ^^^ 1)
+  let swapped := [flip owner,flip custody]
+  let edits : List (String × List (Nat × UInt8)) := [
+    ("target", [flip target]), ("schema", [flip (owner-18)]),
+    ("provider", [flip (owner-6)]), ("same wrong owner and custody", swapped),
+    ("source package", [flip source]), ("coordinated keys", flip source :: swapped),
+    ("duplicate slot", [(exitRow,7)]), ("candidate", [(machine,8)]),
+    ("target high byte", [flip (machine+7)]), ("requirement", [flip (exitRow+8)]),
+    ("source requirement", [flip (exitRow+12)]), ("application", [flip (exitRow+16)]),
+    ("receiver", [flip (exitRow+20)]), ("provider identity", [flip (exitRow+28)]),
+    ("provider declaration", [flip (exitRow+32)]), ("method", [flip (exitRow+36)]),
+    ("source method", [flip (exitRow+40)]), ("signature index", [flip parameter]),
+    ("signature type", [flip (parameter+4)]), ("multiplicity", [(parameter+12,2)]),
+    ("access", [(parameter+13,3)]), ("refinement", [flip (parameter+26)]),
+    ("service ceiling", [(after.pos-8,2)])]
+  for (field,changes) in edits do
+    let image := changes.foldl (fun data (pos,value) => data.set! pos value) b
+    -- A malformed frame or a changed proof scope would mask this issue.
+    unless ServiceWire.decode? .console image = some declarations do
+      throw (IO.userError s!"Changed declarations while testing {field}")
+    let .error reason := (SiteWire.machineSection kind).run ⟨image,0,image.size,0⟩ |
+      throw (IO.userError s!"Accepted changed {field}")
+    unless reason.startsWith "unexpected provider selections or candidates at " do
+      throw (IO.userError s!"Unexpected error for {field}: {reason}")
+  IO.println s!"exit candidate offset={machine}"
+  IO.println s!"Bound {actual.selections.length} selections and {actual.candidates.length} candidates. Refused {edits.length} provider changes."
+
 -- Test the independent reader before publication integrity checks could
 -- mask the result. None of these changed snapshots is eligible to run.
 def main (args : List String) : IO Unit := do
+  if let ["--providers",file] := args then return ← providerCases file
   if let "--probe" :: profile :: files := args then return ← probe profile files
   let [file] := args | throw (IO.userError "Expected the issued publication")
   scalarRows

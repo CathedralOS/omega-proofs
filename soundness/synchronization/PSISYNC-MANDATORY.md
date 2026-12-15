@@ -348,7 +348,15 @@ compares all of the following before giving the installed graph credit.
    declaration must match its earlier proof-scope copy byte for byte.
    The reader covers the reviewed scalar qualification, structural and
    console predicate shapes. It rejects an unknown shape.
-4. [PsiServiceAdmission](PsiServiceAdmission.lean) compares the machine
+4. [PsiSiteWire](PsiSiteWire.lean) reads the executable provider
+   selections and candidates from the same bytes. Each fused selection
+   must name the expected target, trait, implementation, package and
+   custodian. Each candidate must bind the correct source and receiving
+   applications, signatures, source package, machine and service ceiling.
+   Without a Build the reconciled boundary declarations select either
+   the empty roster or the exit-only roster. The body reader checks
+   the roster before it can accept a single machine.
+5. [PsiServiceAdmission](PsiServiceAdmission.lean) compares the machine
    directory, all flags, every offered target and each installed binding
    with those inputs. The exit-only case must still pass `ExitOrigin.covers`.
    For the console, slots 1 through 7 call guest providers, 8 forwards to
@@ -417,8 +425,17 @@ metadata framing and local references. Rust still checks assignment of
 the domains to body values. Declaring a numeric domain gives no
 permission to emit a trapping instruction.
 
-`candidates` proves exact agreement of the physical candidate list and
-machine flags with the supplied offers and control. `site` starts at any
+`candidates` compares the proof-scope declaration pairs and flags with the
+supplied offers and control. `roster` also requires the executable provider
+records. Shifting each executable boundary ID by the number of local
+machines recovers the declaration ID. Order, duplicates and unused
+entries matter. The substitution tests in
+[PsiSiteWireCheck](PsiSiteWireCheck.lean) keep the declarations fixed and
+change one or more fields of the executable roster. The mandatory test
+also redirects the exit provider to another local machine in every copy
+of a console image. Both preflight and installation must refuse it.
+
+`site` starts at any
 typed slot, including one in a dormant block. It establishes a declared
 ID, the correct completion bit and the reviewed action. `unique` fixes the
 binding even if both dispatch reports change together. `all_runs` retains

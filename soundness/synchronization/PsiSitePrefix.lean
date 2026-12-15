@@ -121,21 +121,22 @@ private def selection (spans : Identities) : Read ServiceWire.Selection := do
 -- Read from byte zero up to the unoptimized behavior table. The empty
 -- catalog already consumed the empty calling-signature count.
 def prefixTables (kind : CallGraph.Profile) :
-    Read (Identities × List ServiceWire.Selection) := do
+    Read (Identities × Bool × List ServiceWire.Selection) := do
   need ((← get).pos == 0) "expected publication start"
-  let spans ← match kind with
+  let (spans,exitCatalog) ← match kind with
   | none => do
     let (names,_,observed) ← classifiedWithNames
     let some catalog := reconcile observed | throw "inconsistent boundary references"
     match catalog with
-    | .empty .. => pure ()
-    | .exits _ => callingSignatures
-    pure names
+    | .empty .. => pure (names,false)
+    | .exits _ => do
+      callingSignatures
+      pure (names,true)
   | some profile => do
     let (service,names) ← ServiceWire.observeWithNames profile
     need (decide (ServiceWire.Fits profile service)) "inconsistent service declarations"
     callingSignatures
-    pure names
+    pure (names,false)
   table callingAbi
   table callingPolicy
   table serviceSchema
@@ -143,6 +144,6 @@ def prefixTables (kind : CallGraph.Profile) :
   let mut selected := []
   for _ in [0:(← count)] do selected := (← selection spans) :: selected
   emptyLists 2 -- provider exports, opaque representations
-  return (spans,selected.reverse)
+  return (spans,exitCatalog,selected.reverse)
 
 end Omega.Synchronization.Compiler.SiteWire

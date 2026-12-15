@@ -1494,6 +1494,25 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     wrong = work / "replacement.psi"
     forged = [wrong if arg in (issued, retained) else arg for arg in checked]
 
+    # Locate the exit candidate in the executable section, independently
+    # of the scope and dispatch. Only this negative test uses the offset.
+    controls = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiSiteWireCheck.lean",
+                           "--providers", issued], cwd=SOURCE, env=env).strip()
+    position, summary = controls.splitlines()
+    match = re.fullmatch(r"exit candidate offset=([0-9]+)", position)
+    if not match or "Refused 23 provider changes" not in summary:
+        raise RuntimeError(f"Unexpected provider controls: {controls}")
+    offset = int(match[1])
+    if image[offset:offset+8] != (9).to_bytes(8, "little"):
+        raise RuntimeError("Review the console exit candidate")
+    wrong.write_bytes(image[:offset] + bytes([8]) + image[offset+1:])
+    reason = verify.run([*entry, "--service-translation", build, root, wrong, control],
+                        cwd=SOURCE, env=env, expected=(1,))
+    if "wrong executable provider roster" not in reason:
+        raise RuntimeError(f"Unexpected provider refusal: {reason}")
+    refuse(forged)
+    print(summary, "Refused a redirected exit in every installed copy.", flush=True)
+
     def wrong_owner(project, publication):
         preflight = [*entry, "--service-translation", project, root, publication, control]
         reason = verify.run(preflight, cwd=SOURCE, env=env, expected=(1,))

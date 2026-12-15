@@ -42,24 +42,28 @@ private def behaviors : Read (Array (List Invocation)) := do
 -- caller-supplied offsets nor searches for plausible byte patterns enter
 -- this projection. The decoder of the remaining module fields is trusted.
 def providerSection (kind : CallGraph.Profile) :
-    Read (ServiceWire.Providers × Array (List Invocation)) := do
-  let (spans,selections) ← prefixTables kind
+    Read (ServiceWire.Providers × Bool × Array (List Invocation)) := do
+  let (spans,exitCatalog,selections) ← prefixTables kind
   let expected ← behaviors
   let rows ← candidates spans
-  return (⟨selections,rows⟩,expected)
+  return (⟨selections,rows⟩,exitCatalog,expected)
 
 def providers? (kind : CallGraph.Profile) (pub : ByteArray) : Option ServiceWire.Providers :=
   match (providerSection kind).run ⟨pub,0,pub.size,0⟩ with
   | .ok ((inventory,_),_) => some inventory
   | .error _ => none
 
-def providerPolicy : CallGraph.Profile → ServiceWire.Providers
-  | none => ⟨[],[]⟩
-  | some p => ServiceWire.expectedProviders p
+-- Without a Build, only the independent, reconciled boundary reader
+-- can distinguish the two-exit catalog from an empty one. The provider
+-- rows themselves never select the policy.
+def providerPolicy : CallGraph.Profile → Bool → ServiceWire.Providers
+  | none, false => ⟨[],[]⟩
+  | none, true => ServiceWire.expectedProviders .exit
+  | some p, _ => ServiceWire.expectedProviders p
 
 def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
-  let (providers,expected) ← providerSection kind
-  need (decide (providers = providerPolicy kind)) "unexpected provider selections or candidates"
+  let (providers,exitCatalog,expected) ← providerSection kind
+  need (decide (providers = providerPolicy kind exitCatalog)) "unexpected provider selections or candidates"
   machineTables
   need ((← count) == expected.size) "different number of executable machines"
   return expected
