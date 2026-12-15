@@ -831,7 +831,12 @@ The following results are in `Omega.Synchronization.Compiler.SiteWire`.
   `fetch` gives the linked action at any PC, even in an unused block.
 * `frames` establishes the decoded action and indexed VM selection at
   the current PC and every saved return PC of every modeled reachable
-  state. `paired` combines this with the installation, identity, roster,
+  state. `lazy_runs` allows an independent choice of validated translation
+  at each step. At every such PC at least one choice exists and all
+  accepted choices fetch the same byte-derived action. None can select
+  an unbound slot. A rejected translation has no successor. The lazy
+  model and the retained translation have the same reachable states.
+* `paired` combines the frame result with the installation, identity, roster,
   call and control checks. Both installations have a start, agree on
   provider lookups, linked code and reachable states, and exclude
   `.badCode`, `.internal` and `.reentered` under the hosted contracts.

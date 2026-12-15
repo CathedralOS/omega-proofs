@@ -230,7 +230,7 @@ TARGETS = {
     "PsiSiteTables": {},
     "PsiSiteWire": {},
     "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
-                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "paired")},
+                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "lazy_runs", "paired")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (

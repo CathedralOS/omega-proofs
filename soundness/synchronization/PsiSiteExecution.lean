@@ -72,6 +72,48 @@ theorem frames {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
   | none => simp [h] at ready
   | some op => exact ⟨slot,op,h,selected,held,checked,by simpa [h] using eq⟩
 
+-- A retained manifest witnesses one possible translation. The VM may
+-- also validate a different translation on each lazy cache miss. At
+-- every current or saved PC, every accepted choice must implement the
+-- action from the installed bytes. A refusal cannot advance the VM.
+theorem lazy_runs {q : Request} {bs : List Body} {offers : Offers} {catalog : List Nat}
+    {table : Bindings} {capture : Option Installation} {live : Nat → Bool}
+    {c : CertifiedPsi q bs offers catalog table capture live}
+    {vm : List Vm.Lowered} (env : Environment)
+    (ok : Control.check c ms vm = true) (bodies : check kind q.bytes ms = true) :
+    let code := Control.link table ms
+    Vm.Reach c env code (Cursor.initial code c.val.entry) ∧
+    (∀ s, Vm.Reach c env code s ↔ Vm.ManifestReach c env code vm s) ∧
+    ∀ s, Vm.Reach c env code s →
+      (∀ pc ∈ s.pc :: s.saved, ∃ op,
+        instruction kind c.val.bytes pc = some op ∧
+        (∃ site, Vm.accepted code pc site = true) ∧
+        (∀ site, Vm.accepted code pc site = true →
+          Vm.fetch code pc site = some (Control.action table op)) ∧
+        (∀ slot, Control.action table op ≠ .unbound slot)) ∧
+      (∀ site u t, Vm.step code site u s = some t ↔
+        Vm.accepted code s.pc site = true ∧ Cursor.step code u s = t) ∧
+      s.stop ≠ some .badCode ∧ s.mode ≠ .internal ∧ s.mode ≠ .reentered := by
+  let code := Control.link table ms
+  have equiv (s) : Vm.Reach c env code s ↔ Vm.ManifestReach c env code vm s := by
+    rw [Vm.run_iff, Vm.manifest_iff]
+    exact ⟨fun path => ⟨((Bool.and_eq_true _ _).mp ok).2,path⟩, And.right⟩
+  refine ⟨(equiv _).mpr (Control.start ok), equiv, ?_⟩
+  intro s run
+  have cursor := Vm.run_refines run
+  have admit := (Cursor.run_refines cursor).1
+  obtain ⟨_,same,_,_,safe⟩ := Vm.run_safe run
+  refine ⟨?_,fun _ _ _ => Vm.step_exact admit,safe⟩
+  intro pc member
+  rw [same] at bodies
+  obtain ⟨site,op,read,_,_,accepted,_⟩ := frames bodies ((equiv s).mp run) pc member
+  have found : Cursor.fetch code pc = some (Control.action table op) := by
+    rw [fetch bodies, read]
+    rfl
+  refine ⟨op,read,⟨site,accepted⟩,fun _ valid => (Vm.fetch_exact admit valid).trans found,?_⟩
+  intro slot bad
+  exact Cursor.unbound_unreachable cursor member slot (found.trans (congrArg some bad))
+
 -- The two launches may use independent provider and live-set witnesses.
 -- A certificate also supplies a start, ruling out vacuous safety.
 theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List Nat}
@@ -114,6 +156,7 @@ theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List 
 #print axioms moved
 #print axioms fetch
 #print axioms frames
+#print axioms lazy_runs
 #print axioms paired
 
 end Omega.Synchronization.Compiler.SiteWire
