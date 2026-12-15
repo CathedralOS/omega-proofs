@@ -1,5 +1,10 @@
 # Checking Construction with a Linux console provider
 
+Use the [pinned historical inputs](../../PSISYNC-CONSTRUCTION.md#reproduce).
+The standalone application was retired in
+[Omega PR 18336](https://github.com/CathedralOS/Omega/pull/18336).
+This example supplies no authority for the hosted CLI.
+
 A saved Psi program needs an installation chosen by the receiving host.
 The stock `system` package includes unrelated callback declarations that
 the mandatory review rejects. This example defines a separate Linux

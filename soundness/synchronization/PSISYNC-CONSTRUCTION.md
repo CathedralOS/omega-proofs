@@ -1,5 +1,11 @@
 # Construction and internal deadlock
 
+**Historical application.** [Omega retired the standalone constructor](https://github.com/CathedralOS/Omega/pull/18336).
+The supported workload here is the seven-file `omega_construction`
+application. The [hosted CLI](https://github.com/CathedralOS/Omega/blob/2d166b0e0d6f252135814cd9c9faa4158a53aaf9/source/application/build.omg)
+uses an interpreted Build that selects a different product. It needs its
+own source, provider and runtime evidence.
+
 A Build can select the right three services while its executable contains
 a different blocking call. Construction also writes to a host descriptor
 from code without a `blocks?` annotation. Either discrepancy matters for
@@ -125,11 +131,12 @@ transition while retaining the existing checks for neutral programs.
   tested publication has 64,418,594 bytes, 665 machines and 25,316 blocks.
   Widening storage alone leaves the admission obligation above open.
 
-## Checking a relocated product
+## Checking the historical layouts
 
 [Omega moved Construction](https://github.com/CathedralOS/Omega/pull/18309)
 from `source/application/construction` to `bootstrap/omega/construction`.
-The seven reviewed source files have the same digests in both layouts.
+The seven reviewed source files have the same digests in both layouts,
+including the [last tree before retirement](https://github.com/CathedralOS/Omega/tree/e3055ccf0319df128f8617c996c98c4dc70be989/bootstrap/omega/construction).
 The workload checker reads the product from the parsed Build before
 choosing the SDK checks. It requires the Construction blocking graph
 on both installations. Another product can request exactly the same
@@ -164,6 +171,29 @@ app=bootstrap/omega/construction
 if ! test -f "$OMEGA/$app/main.omg"; then app=source/application/construction; fi
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" "$app/main.omg"
 ```
+
+The reproducible baseline is the pinned release above. To check the
+relocation separately, stage the pinned compiler inputs in a fresh
+directory with just the later layout of Construction. Use a local Omega
+Git checkout containing both revisions. The following commands export
+only tracked files and leave the checkout untouched.
+
+```bash
+set -eu -o pipefail
+repo="$OMEGA"
+stage=$(mktemp -d)
+git -C "$repo" archive 4829b146a754f5d2c6e4407f8e30bce0464fe842 \
+    source source-rust samples | tar -x -C "$stage" --exclude=source/application/construction
+git -C "$repo" archive e3055ccf0319df128f8617c996c98c4dc70be989 \
+    bootstrap/omega/construction tests/bootstrap/construction/authored_packets | tar -x -C "$stage"
+test ! -e "$stage/source/application/construction"
+export OMEGA="$stage"
+```
+
+Run the mandatory checks and stage the reviewed console installation for
+that directory before requesting the paired workload. A checkout with
+neither application must fail the fixture check. Do not substitute the
+hosted CLI for a missing fixture.
 
 The mandatory command checks the marker grammar, the real source inventory
 and a changed file. The explicit workload also runs
