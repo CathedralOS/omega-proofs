@@ -20,7 +20,7 @@ def decode : Row → Effect
   | (38, 2) | (38, 3) => .provider
   | (38, 4) => .descriptor
   | (38, 5) => .exit
-  | (38, 6) => .localStep
+  | (38, 6) | (38, 11) | (38, 12) => .localStep
   | (38, 8) => .timer
   | _ => .unknown
 
@@ -125,6 +125,23 @@ theorem access_refines (env : Environment) (slot : Slot) (valid : Bool) (a : Acc
 
 #print axioms access_exact
 #print axioms access_refines
+
+-- The installed local adapters and checked access operations can finish
+-- or continue locally. I/O instead requires the external descriptor premise.
+inductive LocalReply where
+  | completed | trapped | rejected
+
+def localState : LocalReply → State
+  | .completed => .running
+  | .trapped | .rejected => .finished
+
+theorem installed_local (env : Environment) (reply : LocalReply) :
+    let s := localState reply
+    targets env (decode (38, 11)) s ∧ targets env (decode (38, 12)) s ∧
+    s ≠ .internal ∧ s ≠ .outside ∧ s ≠ .reentered := by
+  cases reply <;> simp [localState, decode, targets]
+
+#print axioms installed_local
 
 -- A closed numeric adapter can return a scalar or a classification
 -- aggregate, trap, or reject an invalid request. There is no pending

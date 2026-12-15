@@ -11,7 +11,7 @@ abbrev Bindings := List (Nat × (Nat × Nat))
 def valid (slot fact target : Nat) : Bool :=
   decide (slot ≥ 2) &&
   if slot % 2 = 0 then
-    if fact = 2 then target != 0 else [4,6,8,253].contains fact && target == 0
+    if fact = 2 then target != 0 else [4,6,8,11,12,253].contains fact && target == 0
   else
     if fact = 3 then target != 0 else fact == 5 && target == 0
 

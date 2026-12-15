@@ -73,7 +73,7 @@ private def hostedBranch := r#"    pub(super) fn prepare_hosted(
 
 "#
 
-private def parse (splitMode : Bool) (source : String) : Option Policy := do
+private def parse (splitMode legacy : Bool) (source : String) : Option Policy := do
   let [_, _] := source.splitOn r#"        let catalog = if computed {
             module
                 .execution
@@ -108,15 +108,15 @@ private def parse (splitMode : Bool) (source : String) : Option Policy := do
             return Err(invalid);
         }
 "# | none
-  let [_, _] := source.splitOn r#"fn resolution(exit: bool, fact: u8, target: u64) -> bool {
+  let [_, _] := source.splitOn (r#"fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | "# ++ (if legacy then "" else "11 | 12 | ") ++ r#"253) | (true, 5) => target == 0,
         _ => false,
     }
 }
 
-"# | none
+"#) | none
   let [_, _] := source.splitOn r#"                if let Some(key) = row.boundary_slot() {
                     let value = (fact, provider.map_or(0, |machine| machine.get()));
                     if bindings.insert(key, value).is_some_and(|old| old != value) {
@@ -132,13 +132,23 @@ private def parse (splitMode : Bool) (source : String) : Option Policy := do
             .collect();
         let mut used = std::collections::BTreeSet::new();
 "# | none
-  let [_, _] := source.splitOn r#"                        let key = row.boundary_slot().expect("boundary row");
+  let [_, _] := source.splitOn (r#"                        let key = row.boundary_slot().expect("boundary row");
                         let Some(&(fact, target)) = self.bindings.get(&key) else {
                             complete = false;
                             return;
                         };
                         used.insert(key);
-                        if !resolution(key.1, fact, target) {
+"# ++ (if legacy then "" else r#"                        if fact == 12
+                            && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
+                                match &boundary.declaration {
+                                    Some(callable) => callable.execution.placement_operation().is_some(),
+                                    None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
+                                }
+                            })
+                        {
+                            complete = false;
+                        }
+"#) ++ r#"                        if !resolution(key.1, fact, target) {
                             complete = false;
                         }
                         if target != 0 {
@@ -147,7 +157,7 @@ private def parse (splitMode : Bool) (source : String) : Option Policy := do
                             }
                             body.calls.push(target);
                         }
-"# | none
+"#) | none
   let [_, _] := source.splitOn r#"        let computed = expected.iter().any(|body| body.rows.contains(&(111, 10)));
         let same_catalog = if computed {
             self.catalog.iter().copied().eq(module
@@ -227,7 +237,8 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
 
 def main (args : List String) : IO Unit := do
   let splitMode := args.head? == some "--split"
-  let [path, caller] := if splitMode then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  let legacy := splitMode || args.head? == some "--v62"
+  let [path, caller] := if legacy then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
   let host ← IO.FS.readFile caller
   let [_, _] := host.splitOn (r#"pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
@@ -348,6 +359,7 @@ pub fn execute_installed_streaming(
 
 "#
       | throw (IO.userError "Unexpected Rust decision syntax")
-  let some rules := parse splitMode source | throw (IO.userError "Unexpected Rust decision syntax")
-  unless review rules do throw (IO.userError "Unreviewed Rust admission table")
+  let some rules := parse splitMode legacy source | throw (IO.userError "Unexpected Rust decision syntax")
+  let expected := if legacy then reviewed.filter (fun row => row.1 != (38,11) && row.1 != (38,12)) else reviewed
+  unless rules == expected && (legacy || review rules) do throw (IO.userError "Unreviewed Rust admission table")
   IO.println "Reviewed Rust serial admission, ownership and invocation loop."

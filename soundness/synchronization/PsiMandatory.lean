@@ -43,6 +43,33 @@ theorem no_reentry {decls : Declarations} {rows id}
   intro ok
   rcases row with h | h <;> have p := screen_iff.mp ok _ h <;> simp [permitted, bad] at p
 
+-- Publication can retain hardware rows for target validation. This
+-- never authorizes their execution in the portable interpreter.
+def hardware : Input → Bool
+  | .other tag => tag == 141 || tag == 142
+  | _ => false
+
+def publish (decls : Declarations) (rows : List Input) : Bool :=
+  rows.all fun row => hardware row || permitted decls row
+
+theorem publish_safe {decls rows} (ok : publish decls rows = true)
+    {row} (mem : row ∈ rows) (ordinary : hardware row = false) :
+    permitted decls row = true := by
+  have h := List.all_eq_true.mp ok row mem
+  simpa [ordinary] using h
+
+theorem no_hardware {decls rows} (ok : screen decls rows = true)
+    {row} (mem : row ∈ rows) : hardware row = false := by
+  cases row with
+  | other tag =>
+    by_cases z : tag = 0
+    · subst tag; decide
+    · exact False.elim (Bool.eq_false_iff.mp (no_escape z mem) ok)
+  | _ => rfl
+
+#print axioms publish_safe
+#print axioms no_hardware
+
 -- The self-host interpreter only executes a complete, nonempty scan
 -- with no boundary slots and no effects. The counters are recomputed
 -- from the loaded image. Incomplete scans (including overflow) refuse.
