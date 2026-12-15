@@ -106,23 +106,30 @@ TARGETS = {
     },
     "PsiSelfFetch": {
         "Compiler.SelfFetch.suffix_checked": (),
+        "Compiler.SelfFetch.scan_sound": ("propext", "Quot.sound"),
+        "Compiler.SelfFetch.exact_position": ("propext", "Quot.sound"),
+        "Compiler.SelfFetch.unique_address": ("propext", "Quot.sound"),
         "Compiler.SelfFetch.exact_fetch": ("propext", "Quot.sound"),
         "Compiler.SelfFetch.invariant": ("propext", "Quot.sound"),
         **{f"Compiler.SelfFetch.{name}": psi.CLASSICAL for name in (
             "policy", "no_escape", "no_blocked_group",
         )},
     },
+    "PsiSelfBytes": {
+        "Compiler.SelfBytes.absent": ("propext", "Quot.sound"),
+        "Compiler.SelfBytes.bound": psi.CLASSICAL,
+    },
     "PsiDirectTransfer": {
-        "Compiler.DirectTransfer.closed_graph": ("propext",),
-        **{f"Compiler.DirectTransfer.{name}": ("propext", "Quot.sound") for name in (
+        "Compiler.Direct.closed_graph": ("propext",),
+        **{f"Compiler.Direct.{name}": ("propext", "Quot.sound") for name in (
             "coverage", "bijection", "body_policy", "matched_call", "plan_used",
             "unmarked_call", "nonwaiting_atomic",
         )},
-        **{f"Compiler.DirectTransfer.{name}": psi.CLASSICAL for name in (
+        **{f"Compiler.Direct.{name}": psi.CLASSICAL for name in (
             "synchronous", "immediate_or_call", "invariant", "no_wait", "serial_transfer",
         )},
     },
-    "PsiPortableProvider": {f"Compiler.PortableProvider.{name}": psi.CLASSICAL for name in (
+    "PsiPortableProvider": {f"Compiler.Pending.{name}": psi.CLASSICAL for name in (
         "choice_iff", "serialize_iff", "all_bodies", "choice_refused",
         "exception_iff", "checkedLaunch_iff", "pending_no_install",
     )},
@@ -206,7 +213,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
-    "PsiSelfFetch", "PsiDirectTransfer", "PsiPortableProvider",
+    "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
 )}
 
@@ -1292,6 +1299,7 @@ def self_fetch(lean, env, out, engine, wire):
         (0, "tag <= 118u8 -> true", "tag <= 119u8 -> true"),
         (0, "tag == 16u8 || tag == 18u8", "tag == 16u8 || tag == 17u8"),
         (0, "site.crossing = trailer.present;", "site.crossing = false;"),
+        (0, "call.offset <= site.trailer_offset", "true"),
         (0, "expected.value != ocnt.value", "false"),
         (0, "!admitted_operation(site, semantic, machines) -> yield_op(", "false -> yield_op("),
         (0, "&& !assembly.value", "&& true"),
@@ -1420,6 +1428,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
             "source/subsystems/compiler/psi/verify/verify.omg",
+            "source/foundation/wire/codec_bytes.omg",
+            "source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg",
+            "source/subsystems/interpreter/storage.omg",
             "source/subsystems/interpreter/build.omg",
             "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",

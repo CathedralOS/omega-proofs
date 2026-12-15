@@ -1,6 +1,6 @@
 import PsiMandatory
 
-namespace Omega.Synchronization.Compiler.PortableProvider
+namespace Omega.Synchronization.Compiler.Pending
 open NativeInput (Input)
 open Mandatory (Boundary)
 
@@ -202,4 +202,4 @@ example : serialize {sample with globals := [.exit 1]} = false := by decide
 #print axioms exception_iff
 #print axioms checkedLaunch_iff
 #print axioms pending_no_install
-end Omega.Synchronization.Compiler.PortableProvider
+end Omega.Synchronization.Compiler.Pending

@@ -111,6 +111,26 @@ inductive Scanned (p : Image) : PC → Prop where
   | more {pc s} (ops : pc.left ≠ 0) (read : fetch p pc = some s)
       (ok : indexable p pc s = true) (tail : Scanned p (pc.next s)) : Scanned p pc
 
+-- Executable counterpart of the indexer's count-directed walk. The
+-- count is read from the indexed block header and includes no terminator.
+def scan (p : Image) : Nat → PC → Bool
+  | 0, pc => (fetch p pc).any (indexable p pc)
+  | n + 1, pc => (fetch p pc).any fun site =>
+    indexable p pc site && scan p n (pc.next site)
+
+theorem scan_sound {p pc n} (count : pc.left = n) (ok : scan p n pc = true) :
+    Scanned p pc := by
+  induction n generalizing pc with
+  | zero =>
+    simp only [scan] at ok
+    obtain ⟨s, found, valid⟩ : ∃ s, fetch p pc = some s ∧ indexable p pc s = true := by cases h : fetch p pc <;> simp_all
+    exact .last count found valid
+  | succ n ih =>
+    simp only [scan] at ok
+    obtain ⟨s, found, valid⟩ : ∃ s, fetch p pc = some s ∧ (indexable p pc s && scan p n (pc.next s)) = true := by cases h : fetch p pc <;> simp_all
+    obtain ⟨accepted, tail⟩ := Bool.and_eq_true _ _ |>.mp valid
+    exact .more (by omega) found accepted (ih (by simp [PC.next, count]) tail)
+
 -- Only block entry and a successful fetch can establish a position. In
 -- particular an arbitrary interior offset within the machine cannot.
 inductive Indexed (p : Image) : PC → Prop where
@@ -130,6 +150,47 @@ theorem suffix_checked {p pc} (atPC : Indexed p pc) : Scanned p pc := by
       rw [read] at found
       cases found
       exact tail
+
+-- Recompute the exact address from the first operation and its ordinal.
+-- Dispatch need not perform this linear walk on every instruction.
+def replay (p : Image) : Nat → PC → Option PC
+  | 0, start => some start
+  | n + 1, start => do
+    let pc ← replay p n start
+    let site ← fetch p pc
+    return pc.next site
+
+theorem exact_position {p pc} (here : Indexed p pc) :
+    ∃ offset count, p.entry pc.owner pc.block = some (offset, count) ∧ pc.left ≤ count ∧
+      replay p (count - pc.left) ⟨pc.owner,pc.block,offset,count⟩ = some pc := by
+  induction here with
+  | @entry pc _ start _ =>
+    exact ⟨pc.offset, pc.left, start, Nat.le_refl _, by simp [replay]⟩
+  | @advance pc site _ ops read ih =>
+    obtain ⟨offset, count, start, bound, atPC⟩ := ih
+    have ordinal : count - (pc.next site).left = count - pc.left + 1 := by
+      simp only [PC.next]
+      omega
+    refine ⟨offset, count, start, by simp only [PC.next]; omega, ?_⟩
+    rw [ordinal, replay]
+    change (replay p (count - pc.left) ⟨pc.owner,pc.block,offset,count⟩ >>= _) = _
+    rw [atPC]
+    simp [read]
+
+-- The same machine, block and remaining count can never designate two
+-- byte addresses, including across recursive activations and restoration.
+theorem unique_address {p a b} (left : Indexed p a) (right : Indexed p b)
+    (owner : a.owner = b.owner) (block : a.block = b.block) (count : a.left = b.left) :
+    a.offset = b.offset := by
+  obtain ⟨oa, na, ea, _, ra⟩ := exact_position left
+  obtain ⟨ob, nb, eb, _, rb⟩ := exact_position right
+  rw [owner, block] at ea
+  rw [ea] at eb
+  cases eb
+  rw [owner, block, count] at ra
+  rw [ra] at rb
+  cases rb
+  rfl
 
 def dispatch (p : Image) (pc : PC) : Option Site := do
   let s ← fetch p pc
@@ -156,10 +217,12 @@ theorem exact_fetch {p pc s} (ok : dispatch p pc = some s) :
 -- within the machine. A call must enter the exact local callee. Errors,
 -- exhaustion and rejection never create a new dispatch position.
 def Start (p : Image) (pc : PC) :=
-  pc.owner ∈ p.machines ∧ p.entry pc.owner pc.block = some (pc.offset, pc.left) ∧ Scanned p pc
+  pc.owner ∈ p.machines ∧ p.entry pc.owner pc.block = some (pc.offset, pc.left) ∧ scan p pc.left pc = true
 
+-- InvokeNoNormal cannot return to any saved instruction. Model the
+-- abnormal return as a terminal sink with no further fetch.
 def save (pc : PC) (s : Site) (rest : List PC) :=
-  if pc.left = 0 then rest else pc.next s :: rest
+  if pc.left = 0 then [] else pc.next s :: rest
 
 inductive Reach (p : Image) : List PC → Prop where
   | launch {pc} (gate : Mandatory.selfHost p.complete p.slots p.rows = true)
@@ -176,7 +239,7 @@ inductive Reach (p : Image) : List PC → Prop where
       (exit : pc.left = 0) (ret : s.tag ∈ [2,13,18]) : Reach p rest
 
 private theorem entry_ok {p pc} (start : Start p pc) : Indexed p pc :=
-  .entry start.1 start.2.1 start.2.2
+  .entry start.1 start.2.1 (scan_sound rfl start.2.2)
 
 theorem invariant {p stack} (path : Reach p stack) :
     Mandatory.selfHost p.complete p.slots p.rows = true ∧ ∀ pc ∈ stack, Indexed p pc := by
@@ -192,7 +255,7 @@ theorem invariant {p stack} (path : Reach p stack) :
     refine ⟨gate, List.forall_mem_cons.mpr ⟨entry_ok start, ?_⟩⟩
     unfold save
     split
-    · exact all.2
+    · simp
     · exact List.forall_mem_cons.mpr ⟨.advance all.1 (by assumption) (exact_fetch ok).1, all.2⟩
   | branch _ _ _ _ _ start ih =>
     exact ⟨ih.1, List.forall_mem_cons.mpr ⟨entry_ok start, (List.forall_mem_cons.mp ih.2).2⟩⟩
@@ -222,6 +285,9 @@ example : accepts [7] true ⟨17,false,some 7,20⟩ = false := by decide
 example : accepts [7] false ⟨255,false,none,20⟩ = false := by decide
 
 #print axioms policy
+#print axioms scan_sound
+#print axioms exact_position
+#print axioms unique_address
 #print axioms suffix_checked
 #print axioms exact_fetch
 #print axioms invariant

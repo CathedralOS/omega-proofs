@@ -1,6 +1,6 @@
 import PsiAtomicPolicy
 
-namespace Omega.Synchronization.Compiler.DirectTransfer
+namespace Omega.Synchronization.Compiler.Direct
 
 -- Project only the fields used by direct_caller_transfers. A plan's
 -- frontier commitment, loan and storage evidence need separate validation.
@@ -381,4 +381,4 @@ example : admit { sample with interrupts := 1 } = false := by decide
 #print axioms invariant
 #print axioms no_wait
 #print axioms serial_transfer
-end Omega.Synchronization.Compiler.DirectTransfer
+end Omega.Synchronization.Compiler.Direct

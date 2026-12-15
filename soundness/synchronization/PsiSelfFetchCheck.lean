@@ -68,7 +68,7 @@ private def guards (engine wire : String) : Option Unit := do
   let policy ← segment engine "machine admitted_operation(" "machine read_no_normal_callee("
   guard (ordered policy ["site.status != |codec|::CODEC_OK || site.crossing -> false,",
     "direct_operation(site.tag) -> {", "offset: site.payload", "|wire|::read_id(@mutable call, semantic)",
-    "callee.status == |codec|::CODEC_OK && |st|::find_machine_index(machines, callee.value).found",
+    "callee.status == |codec|::CODEC_OK && call.offset <= site.trailer_offset && |st|::find_machine_index(machines, callee.value).found",
     "_ -> local_operation(site.tag)"])
   let op ← segment engine "machine exec_one_op(" "machine exec_op_payload("
   guard (ordered op ["@tables.machines[..count]", "offset: frame.op_offset",

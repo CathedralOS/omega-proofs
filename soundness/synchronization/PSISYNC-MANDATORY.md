@@ -12,7 +12,7 @@ producer trust or a selected test cannot authorize another launch.
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
 | Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM checks each indexed translation before use. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
-| Self-host Psi | Both source and saved execution check the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
+| Self-host Psi | Both runners screen the image and recheck each fetched operation and exit against the active machine table before charging work. | Complete payload decoding, frame and handler correspondence |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
 | Self-host Wasm | The freestanding, core module and component producers all use the same scalar admission check. | Production byte validation, general lowering and host correspondence |
 
@@ -217,6 +217,71 @@ self-host runner nests its loop inside the admission check shared by
 source and saved execution. Both implementations retain separate
 synthetic instruction tests.
 
+### Self-host instruction identity
+
+The public runners pass one immutable semantic slice through the complete
+module screen, indexing and dispatch. Both index and execution read the
+same result declaration, tag, payload, suspension trailer, terminator and
+assembly marker. The binder checks that the operation count and first
+offset match the index decoder. Each fetch checks the live machine and
+block, the machine's extent and the local callee when required. A refused
+fetch cannot consume work or advance a frame. The production dispatcher
+has no host-service, atomic, indirect-call or external-completion arms.
+Synthetic handler tests first require ordinary refusal with unchanged
+work and cursor, then invoke the isolated handler from the test driver.
+
+[PsiSelfFetch](PsiSelfFetch.lean) proves that the count-directed scan
+covers the entire block through its exit. Every reachable frame, including
+a saved caller, has a cursor obtained by replay from that block's first
+instruction. Two such cursors with the same owner, block and remaining
+count have the same byte address. The implementation can advance once
+per instruction. It need not replay the prefix. A successful dispatch
+requires a positive tag decision, an absent crossing or assembly marker
+and a local target for either form of direct call. The decision excludes
+all non-neutral arms of the ordinary wire projection. Independently,
+reachability implies the complete, slot-free module check and exclusion
+of a blocked-group witness in its rows.
+
+[PsiSelfBytes](PsiSelfBytes.lean) reads the operation or exit tag, IDs
+and optional fields from a byte list. Successful dispatch places the
+tag within the instruction, the absent marker at the computed end of
+the payload and the next cursor exactly one byte later. A call reads a
+nonzero eight-byte little-endian target entirely inside its payload.
+[The source check](PsiSelfFetchCheck.lean) compares the positive lists
+with the ordinary interpreter and the non-neutral tags with the wire
+catalog. It checks the decision before charge and advancement. The
+source check and file digests detect drift. They cannot verify the
+behavior of a compiled binary.
+
+The proof treats declaration and kind-specific payload skippers as
+parameters. It requires faithful block and machine indexes, primitive
+reads, immutable input, frame storage and handler effects. Local branches
+may choose any indexed block of the same machine. A no-normal return
+has no continuation. The result does not establish value semantics,
+exact branch selection, cleanup behavior, fairness or termination.
+
+### Rust publication and suspension cases
+
+[PsiPortableProvider](PsiPortableProvider.lean) separates writing a
+portable artifact from installing it. For a pending provider choice,
+every candidate must resolve locally. Each synchronous service must exist
+and have requirements, and every leaf must have local providers and no
+nested services. Only serialization may use this exception. An unresolved
+call still fails native admission and strict installation, even with a
+captured installation. Replay checks the actual requested root and bytes.
+Faithful projection of the catalog and rows remains a trust boundary.
+
+[PsiDirectTransfer](PsiDirectTransfer.lean) checks a closed direct-call
+graph independently. Every marked operation must match a unique site
+and plan by operation, crossing and callee. All plans must be consumed.
+Mandatory waits, unsupported exits, unresolved targets and illegal
+atomic orderings fail. The checked stack model can recurse without
+entering a wait. This result requires the stronger independent graph
+check, including cleanup and exit targets. It does not justify the
+separate caller-owned activation path. Ordinary control replay continues
+to reject unrepresented crossings. Extraction, frontier and loan evidence
+and correspondence with actual frame transfers remain open.
+
 ### Remaining implementation assumptions
 
 The Rust implementation recomputes the decision in process. Lean
@@ -281,13 +346,15 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 94 source pins correspond to merged Omega `94c1481e6fb4`.
-The seven submitted Rust files match the tested head. The two other
-pins that changed during integration cover the self-host interpreter
-and its tests. That change records nested array shapes and computes
-checked strides for scalar views. The whole-module synchronization
-decision still precedes execution. The arithmetic and memory semantics
-of those views remain outside the control proof.
+The 97 source pins cover the compiler snapshot from
+[Omega #17498](https://github.com/CathedralOS/Omega/pull/17498). The
+additional pins cover the byte reader, declaration wire reader and
+interpreter frame storage. The review also covers upstream support for
+projected element copies, a short-output refusal in the PE driver and
+terminal crashes in the scalar native bridge. The latter still requires
+a host exception contract. The bridge discards the specific crash cause.
+Array layout, final native code and deployment remain outside the proof.
+
 The scalar reader may narrow the call graph for a target contract.
 It still screens the entire module catalog before returning a program.
 Both standalone publication and the saved-output drivers consume this
