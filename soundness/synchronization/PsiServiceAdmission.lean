@@ -2,6 +2,7 @@ import PsiServiceBuild
 import PsiEntryNames
 import PsiServiceWire
 import PsiExitOrigin
+import PsiSiteWire
 
 namespace Omega.Synchronization.Compiler.ServiceAdmission
 open Hosted Hosted.Link Serial Cursor ServiceWire
@@ -13,7 +14,7 @@ def profile (b : ServiceBuild.Plan) : Profile :=
   else if b.services.Perm ServiceBuild.output then .output else .console
 
 def providers (p : Profile) : Offers :=
-  (List.range' 1 p.publicExit).map fun k => (k,k+1)
+  p.offers
 
 def names (p : Profile) : List (Nat × String) :=
   (providers p).map fun (k,t) =>
@@ -63,6 +64,7 @@ def Agrees (q : Request) (ms : List Control.Description) (e : Evidence) : Prop :
   (e.directory.names.drop 1).take e.kind.publicExit = names e.kind ∧
   e.wire.flags = ms.map Control.Description.declaration ∧
   e.wire.candidates = (providers e.kind).map (fun (k,t) => (ms.length+k,t)) ∧
+  SiteWire.providers? (some e.kind) q.bytes = some (expectedProviders e.kind) ∧
   (∀ k ∈ keys ms, ((policy e.kind).lookup k).isSome = true)
 
 instance (q ms e) : Decidable (Agrees q ms e) := by unfold Agrees; infer_instance
@@ -160,7 +162,7 @@ theorem coverage (ok : check build q offers table ms published installed live = 
     have ⟨_,_,_,sitesOk,links,_,_⟩ := bound
     refine ⟨e,issued,bound,(ExitLinks.exact_links links).1,?_⟩
     have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
-    have ⟨_,_,_,_,_,_,_,_,_,_,known⟩ := agree
+    have ⟨_,_,_,_,_,_,_,_,_,_,_,known⟩ := agree
     intro k hk
     obtain ⟨v, hit⟩ := Option.isSome_iff_exists.mp (known k hk)
     exact ⟨v,(sitesOk k hk).trans hit,hit⟩
@@ -207,6 +209,21 @@ theorem candidates (ok : check build q offers table ms published installed live 
   have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
   have ⟨_,_,_,_,_,_,_,_,flags,physical,_⟩ := agree
   exact ⟨e,issued,by rw [bound.1]; exact physical,flags⟩
+
+-- Agreement is ordered and includes dormant offers. The proof scope
+-- numbers boundaries after all local machines. The executable table and
+-- inspector use unshifted IDs. A candidate is never a grant by itself.
+theorem roster (ok : check build q offers table ms published installed live = true) :
+    ∃ e r, Published build q ms e ∧ Installed q offers table ms published installed live e ∧
+      SiteWire.providers? (some e.kind) q.bytes = some r ∧
+      r = expectedProviders e.kind ∧ r.offers = offers ∧
+      e.wire.candidates = r.offers.map (fun (k,t) => (ms.length+k,t)) := by
+  obtain ⟨e,issued,bound,_,_⟩ := coverage ok
+  have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
+  have ⟨_,_,_,_,_,_,_,_,_,physical,decoded,_⟩ := agree
+  refine ⟨e,expectedProviders e.kind,issued,bound,decoded,rfl,?_,?_⟩
+  · rw [provider_pairs, bound.1]; rfl
+  · rw [provider_pairs]; exact physical
 
 -- Check the finite policy inside Lean, separately from checking an image.
 -- In particular no ordinary site can refer to an exit or vice versa.
@@ -325,6 +342,7 @@ theorem no_input {plan : ServiceBuild.Plan} {env : Environment} {s : Config}
 #print axioms same_owner
 #print axioms mismatch
 #print axioms candidates
+#print axioms roster
 #print axioms unique
 #print axioms site
 #print axioms all_runs

@@ -41,9 +41,25 @@ private def behaviors : Read (Array (List Invocation)) := do
 -- preceding tables. The cursor limit is the end of PSITERM. Neither
 -- caller-supplied offsets nor searches for plausible byte patterns enter
 -- this projection. The decoder of the remaining module fields is trusted.
-def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
-  prefixTables kind
+def providerSection (kind : CallGraph.Profile) :
+    Read (ServiceWire.Providers × Array (List Invocation)) := do
+  let (spans,selections) ← prefixTables kind
   let expected ← behaviors
+  let rows ← candidates spans
+  return (⟨selections,rows⟩,expected)
+
+def providers? (kind : CallGraph.Profile) (pub : ByteArray) : Option ServiceWire.Providers :=
+  match (providerSection kind).run ⟨pub,0,pub.size,0⟩ with
+  | .ok ((inventory,_),_) => some inventory
+  | .error _ => none
+
+def providerPolicy : CallGraph.Profile → ServiceWire.Providers
+  | none => ⟨[],[]⟩
+  | some p => ServiceWire.expectedProviders p
+
+def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
+  let (providers,expected) ← providerSection kind
+  need (decide (providers = providerPolicy kind)) "unexpected provider selections or candidates"
   machineTables
   need ((← count) == expected.size) "different number of executable machines"
   return expected

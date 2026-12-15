@@ -206,7 +206,8 @@ TARGETS = {
         )},
         "Compiler.ExitOrigin.transfer": ("propext",),
     },
-    "PsiServiceWire": {"Compiler.ServiceWire.exact": psi.CLASSICAL},
+    "PsiServiceWire": {f"Compiler.ServiceWire.{name}": psi.CLASSICAL
+                       for name in ("exact", "provider_pairs")},
     "PsiEntryNames": {f"Compiler.EntryNames.{name}": psi.CLASSICAL for name in (
         "exact", "malformed", "contiguous", "lookup_iff", "unique", "entry_member",
     )},
@@ -231,7 +232,8 @@ TARGETS = {
     "PsiSiteTables": {},
     "PsiSiteWire": {},
     "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
-                         for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "lazy_runs", "paired")},
+                         for name in ("exact", "providers", "changed_provider", "unique", "refused",
+                                      "moved", "fetch", "frames", "lazy_runs", "paired")},
     "PsiRustCursor": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
                       for name in ("accepted", "exact", "operation", "terminator", "invalid", "rejected")},
     "PsiRustDispatch": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
@@ -239,7 +241,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "same_owner", "mismatch", "candidates", "unique", "site", "all_runs", "no_input",
+        "publishes", "coverage", "same_owner", "mismatch", "candidates", "roster", "unique", "site", "all_runs", "no_input",
     )},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
@@ -338,9 +340,9 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
-    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
+    "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",

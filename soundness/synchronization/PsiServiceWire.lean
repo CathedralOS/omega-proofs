@@ -108,7 +108,7 @@ private def key : Read Nat := do
   for _ in [0:32] do n := 256 * n + (← byte)
   return n
 
-private def nameAt (spans : Identities) (id : Nat) : Read String := do
+def nameAt (spans : Identities) (id : Nat) : Read String := do
   let some (pos,n) := spans[id]? | throw "unknown identity"
   let some name := String.fromUTF8? ((← get).bytes.extract pos (pos+n)) |
     throw "bad identity encoding"
@@ -199,6 +199,83 @@ def demand (p : Profile) (role : Nat) : Nat :=
   else if inputRoles.contains role then (if p == .output then 6 else 2)
   else if p == .output then 2 else 3
 
+-- The executable contains a second account of the providers. Resolve
+-- every identity against the same immutable table as the declarations.
+structure Selection where
+  target : String
+  schema : String
+  application : String
+  declaration : String
+  provider : String
+  specialization : Option String
+  owner : String
+  custodian : String
+  deriving DecidableEq, Repr
+
+structure Candidate where
+  boundary : Nat
+  requirement : String
+  sourceRequirement : String
+  application : String
+  receiving : String
+  provider : String
+  declaration : String
+  callable : String
+  sourceCallable : String
+  owner : Option String
+  machine : Nat
+  parameters : List (Nat × Nat × Nat × Nat)
+  refinement : List (Nat × Nat)
+  ceiling : List Nat
+  deriving DecidableEq, Repr
+
+structure Providers where
+  selections : List Selection
+  candidates : List Candidate
+  deriving DecidableEq, Repr
+
+def Providers.offers (r : Providers) := r.candidates.map fun c => (c.boundary,c.machine)
+
+def Profile.offers (p : Profile) : List (Nat × Nat) :=
+  (List.range' 1 p.publicExit).map fun k => (k,k+1)
+
+private def providerPath (exit : Bool) :=
+  if exit then "process_exit.omg::NativeProcessExit" else "console.omg::LinuxX86Console"
+
+private def owned (p : Profile) (path : String) :=
+  "nominal(package-owner(32:" ++ p.packageKey ++ "),path(" ++ path ++ "))"
+
+private def selection (p : Profile) (exit : Bool) : Selection :=
+  let path := providerPath exit
+  let pkg := "package:" ++ p.packageKey ++ "::"
+  let schema := if exit then "toolchain::ProcessExit" else pkg ++ consoleOwner false
+  let application := traitName (if exit then named "ProcessExit" else packagePath (consoleOwner false))
+  ⟨"linux_x86_64",schema,application,owned p path,pkg ++ "conformance(" ++ path ++ ")",
+    none,p.packageKey,p.packageKey⟩
+
+-- The public exit is slot one in the exit-only profile, role eight in
+-- both console profiles. Scalar arguments have no structural refinements.
+private def candidate (p : Profile) (entry : Nat × Nat) : Candidate :=
+  let exit := entry.1 == p.publicExit
+  let k := if exit then 8 else entry.1
+  let selected := selection p exit
+  let name := providerPath exit ++ "::" ++ methods[k-1]?.getD ""
+  let fn := callName (owned p name) (arguments k)
+  let slice := [1,2,3,6,7].contains k
+  let ref := if inputRoles.contains k then 3 else 2
+  ⟨entry.1,callable k,callable k,selected.application,selected.application,
+    selected.provider,selected.declaration,fn,fn,some p.packageKey,entry.2,
+    if slice then [(0,ref,1,ref)] else [],if slice then [(0,0)] else [],[demand p k]⟩
+
+def expectedProviders (p : Profile) : Providers :=
+  ⟨selection p true :: (if p == .exit then [] else [selection p false]),
+    p.offers.map (candidate p)⟩
+
+theorem provider_pairs (p : Profile) : (expectedProviders p).offers = p.offers := by
+  simp [expectedProviders, Providers.offers, candidate, Function.comp_def]
+
+#print axioms provider_pairs
+
 structure Row where
   id : Nat
   mayBlock : Bool
@@ -207,7 +284,7 @@ structure Row where
   requirement : Option Nat
   deriving DecidableEq, Repr
 
-private def keyHex (bytes : ByteArray) : String :=
+def keyHex (bytes : ByteArray) : String :=
   let digits := "0123456789abcdef".toList.toArray
   bytes.data.foldl (fun s b =>
     (s.push digits[b.toNat / 16]!).push digits[b.toNat % 16]!) ""
@@ -346,7 +423,7 @@ private def hierarchy (p : Profile) : List (Nat × String × List Nat) :=
   (p.services.map named ++ platform ++ extra).zipIdx.map fun (name,i) =>
     (i+1, traitName name, if i == n+2 then [n+1,n+2] else [])
 
-def observe (p : Profile) : Read Reading := do
+def observeWithNames (p : Profile) : Read (Reading × Identities) := do
   let (entry, scope, spans) ← if p == .output then outputEnvelope else serviceEnvelope
   let n := scope.rows.size - p.roles.length
   need (p.publicExit < n) "missing provider machines"
@@ -377,7 +454,10 @@ def observe (p : Profile) : Read Reading := do
     let (row,offset) ← signature spans k declaration.1
     declarations := row :: declarations
     if k == 9 then pos := offset
-  return ⟨entry, owner, scope.plan.boundaries, flags, scope.plan.candidates, services, declarations.reverse, countPos, pos⟩
+  return (⟨entry, owner, scope.plan.boundaries, flags, scope.plan.candidates, services,
+    declarations.reverse, countPos, pos⟩, spans)
+
+def observe (p : Profile) : Read Reading := Prod.fst <$> observeWithNames p
 
 def Fits (p : Profile) (r : Reading) : Prop :=
   r.references = List.range' 1 p.roles.length ∧
