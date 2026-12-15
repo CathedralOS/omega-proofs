@@ -154,7 +154,8 @@ private def localRequest (package : Option ByteArray) : Read Unit := do
   tag 1
   need ((← scopeDigest) == key) "authority owner differs from package"
 
-private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read ScopeHeader := do
+private def scopeHeader (expected : Option (Nat × Nat × Bool)) (localOnly := false) :
+    Read ScopeHeader := do
   let id ← word32
   tag 1 -- resolved callable
   let name ← scopeName
@@ -170,7 +171,7 @@ private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read ScopeHea
     tag 1 -- package custody requires a present package key
     let key ← scopeDigest
     if expected.isSome then need (some key == package) "inconsistent header custody"
-  table scopeText -- service names
+  if localOnly then emptyLists 1 else table scopeText -- service names
   tag 0 -- no suspension
   let mayBlock ← flag
   match expected with
@@ -183,7 +184,7 @@ private def scopeHeader (expected : Option (Nat × Nat × Bool)) : Read ScopeHea
   match ← count with
   | 0 => pure ()
   | 1 =>
-    need (expected.isSome && owner == 1) "unexpected authority request"
+    need (!localOnly && expected.isSome && owner == 1) "unexpected authority request"
     localRequest package
   | _ => throw "multiple authority requests"
   if ← flag then emptyLists 1 else scopeText -- synchronous targets or diagnostic
@@ -260,7 +261,7 @@ private def qualificationValues : Read (Nat × Nat) := do
   need (source != 0 && destination != 0 && source != destination) "invalid scalar value transfer"
   return (source, destination)
 
-private def qualificationBody (domains : List Nat) : Read Unit := do
+private def qualificationBody (domains : List Nat) (canonicalSets := false) : Read Unit := do
   let mut last := (0, 0)
   let mut returns := []
   for _ in [0:(← count)] do
@@ -276,7 +277,7 @@ private def qualificationBody (domains : List Nat) : Read Unit := do
   need ((← count) == domains.length) "expected one scalar qualification set per domain"
   for domain in domains do
     let set ← word64
-    need (set != 0 && (domains.length == 1 || set == domain)) "unexpected set ID"
+    need (set != 0 && ((!canonicalSets && domains.length == 1) || set == domain)) "unexpected set ID"
     need ((← count) == 1 && (← word64) == domain) "expected singleton domain set"
   emptyLists 2 -- field and primitive qualifications
   let mut pending := returns.reverse
@@ -357,7 +358,7 @@ private def magic (s : String) : Read Unit := do
 
 -- Reject every other artifact format. The semantic cursor cannot read
 -- optimizer, debug or publication bytes as declaration evidence.
-private def envelopeWith {α : Type} (scalars : Identities → Read Unit) (scope : Read α) :
+private def envelopeWith {α β : Type} (scalars : Identities → Read β) (scope : β → Read α) :
     Read (Nat × α × Identities) := do
   magic "PSIART"; tag 0; tag 0
   need ((← word16) == 4) "unsupported artifact"
@@ -385,21 +386,21 @@ private def envelopeWith {α : Type} (scalars : Identities → Read Unit) (scope
     skip n
   emptyLists 5 -- theorem parameters, applications, citations, indexed theorems, carriers
   emptyLists 2 -- identity formations and proof bytes
-  scalars spans -- eight scalar qualification tables
+  let profile ← scalars spans -- eight scalar qualification tables
   emptyLists 3 -- quotient representations, operations, adaptations
   tag 0; emptyLists 1 -- no folded target or dependencies
   emptyLists 4 -- scalar applications, ranges, predicates and completions
-  return (entry, ← scope, spans)
+  return (entry, ← scope profile, spans)
 
 def envelope : Read (Nat × List Nat) := do
-  let (entry, ids, _) ← envelopeWith (fun _ => emptyLists 8) proofScope
+  let (entry, ids, _) ← envelopeWith (fun _ => emptyLists 8) (fun _ => proofScope)
   return (entry, ids)
 
 def serviceEnvelope : Read (Nat × ServiceScope × Identities) :=
-  envelopeWith (fun _ => scalarQualifications) consoleProofScope
+  envelopeWith (fun _ => scalarQualifications) (fun _ => consoleProofScope)
 
 def outputEnvelope : Read (Nat × ServiceScope × Identities) :=
-  envelopeWith outputQualifications consoleProofScope
+  envelopeWith outputQualifications (fun _ => consoleProofScope)
 
 -- Restricted PSITERM 325 framing. IDs are ordered in each catalog. References
 -- into other catalogs and the truth of clauses remain separate obligations.
@@ -510,7 +511,7 @@ private def hasTypeName (spans : Identities) (name : Nat) (expected : String) : 
 
 private def arrayName (n : Nat) := s!"array(named(name(u64)),literal({n}))"
 
-private def typeRows (console : Bool) (spans : Identities) : Read Unit := do
+private def typeRows (console : Bool) (spans : Identities) : Read (Array Nat) := do
   let mut last := 0
   let mut elements : Array Nat := #[]
   let mut arrays : Array (Nat × Nat) := #[]
@@ -545,7 +546,7 @@ private def typeRows (console : Bool) (spans : Identities) : Read Unit := do
       need (access == 2 || (console && (access == 0 || access == 3))) "unsupported byte view access"
     | 6 =>
       let u64 ← typeScalarIsU64 console true
-      if plain && u64 then
+      if decl == 0 && mult == 1 && u64 then
         if ← hasTypeName spans name "named(name(u64))" then elements := elements.push id
     | 7 =>
       need plain "unsupported structural reference"
@@ -557,6 +558,7 @@ private def typeRows (console : Bool) (spans : Identities) : Read Unit := do
     | 17 => tag 1; fields console; clauses console false
     | 18 => cases console; clauses console true
     | _ => throw "unsupported structural type"
+  return elements
 
 private def projectionString : Read Unit := do
   let n ← count
@@ -577,13 +579,17 @@ private def intervalProjection : Read Unit := do
     expect32 3; embedding; embedding
     tag 5; expect32 0; expect32 1 -- add
 
-private def domains (console : Bool) : Read Unit := orderedRows (pure ()) do
-  nonzero -- semantic domain
+private def domainFields (console : Bool) (expected : Option (Nat × Nat) := none) : Read Unit := do
+  let semantic ← word64
+  need (semantic != 0) "zero semantic domain"
   tag 1; emptyLists 1 -- explicit empty required memberships
   tag 1 -- complete predicate theory
   ident; nonzero; ident -- identity, carrier, subject identity
   tag 1; nonzero; expect32 1 -- predicate subject and one proposition row
-  match ← byte with
+  let predicate ← byte
+  if let some key := expected then
+    need (key == (semantic,predicate)) "unexpected platform domain"
+  match predicate with
   | 1 => need console "unsupported truth predicate"; tag 0; tag 0 -- Truth, no byte predicate or projection
   | 4 =>
     expect32 1; tag 39; tag 1; nonzero; emptyLists 1 -- ValidUtf8(root)
@@ -629,14 +635,7 @@ private def serviceIds (declared : Array Nat) : Read (List Nat) := do
     last := id
   return ids.toList
 
--- module_wire/module_wire.rs, structural_types through reborrow_restored_call_uses.
--- Leave boundary_machines (including its u32 count) to the next reader.
-def structuralWithServices (console : Bool) (referenceNames : Identities := #[]) :
-    Read (List (Nat × Nat × List Nat) × List Nat) := do
-  typeRows console referenceNames
-  emptyLists 1 -- structural referents
-  domains console
-  qualificationChanges console
+private def services : Read (List (Nat × Nat × List Nat) × List Nat) := do
   let mut declared := #[]
   let mut rows := #[]
   let mut last := 0
@@ -653,6 +652,16 @@ def structuralWithServices (console : Bool) (referenceNames : Identities := #[])
   emptyLists 1 -- no installation dependencies
   emptyLists 4 -- view and lifecycle plans, view inputs and restored call uses
   return (rows.toList, roots)
+
+-- module_wire/module_wire.rs, structural_types through reborrow_restored_call_uses.
+-- Leave boundary_machines (including its u32 count) to the next reader.
+def structuralWithServices (console : Bool) (referenceNames : Identities := #[]) :
+    Read (List (Nat × Nat × List Nat) × List Nat) := do
+  discard (typeRows console referenceNames)
+  emptyLists 1 -- structural referents
+  orderedRows (pure ()) (domainFields console)
+  qualificationChanges console
+  services
 
 def structural : Read Unit := discard (structuralWithServices false)
 
@@ -721,18 +730,88 @@ def Catalog.expected : Catalog → List Nat
   | .empty .. => []
   | .exits d => [d.publicId, d.primitive]
 
+-- Select exactly once at the domain count. The original catalog has
+-- eight empty scalar tables. The additional profile has one Wrapping u64
+-- domain with no authority, a singleton set and only vacuous completions.
+private def catalogScalars (names : Identities) : Read (Option Nat) := do
+  match ← count with
+  | 0 => emptyLists 7; return none
+  | 1 =>
+    need ((← word64) == 1 && (← word64) == 3) "wrong Wrapping domain IDs"
+    tag 1; emptyLists 1
+    let name ← scopeName
+    need (← hasTypeName names name (scalarName "Wrapping" "u64")) "wrong Wrapping identity"
+    tag 2; intKind 2 64
+    tag 0; tag 0; tag 0 -- no predicate, establishment routes or access policy
+    qualificationBody [1] true
+    return some name
+  | _ => throw "unsupported catalog domains"
+
+private def catalogScope (name : Option Nat) : Read (Option Nat × List Nat) := do
+  if name.isNone then return (none, ← proofScope)
+  let n ← count
+  need (n > 0) "missing Wrapping entry"
+  let mut headers := #[]
+  for _ in [0:n] do
+    let decl ← scopeDeclaration
+    need (!decl.mayBlock) "blocking Wrapping machine"
+    headers := headers.push decl.fields.callable
+  expect32 n
+  for (callable,i) in headers.toList.zipIdx do
+    discard (scopeHeader (some (i+1, callable, false)) true)
+  let plan ← scopePlan
+  let locals := (List.range' 1 n).map fun id => (id,1,id)
+  need (plan.callables == locals && plan.candidates.isEmpty) "expected only local machines"
+  return (name, plan.boundaries)
+
+private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
+  let words ← typeRows false spans -- original shapes only
+  emptyLists 1 -- no detached referents
+  expect32 3
+  for id in [1,2] do
+    need ((← word64) == id) "wrong structural domain"
+    domainFields false (some (id, if id == 1 then 4 else 16))
+  -- The third structural declaration must be the very same domain.
+  need ((← word64) == 3 && (← word64) == 3) "wrong structural Wrapping IDs"
+  tag 1; emptyLists 1; tag 1
+  expect32 name
+  need (words.contains (← word64)) "missing u64 carrier"
+  need (← hasTypeName spans (← scopeName) "named(name(u64))") "wrong Wrapping subject"
+  tag 1; need ((← word64) == 1) "wrong predicate subject"
+  expect32 1; tag 1 -- Truth
+  tag 0; tag 0; tag 0; tag 0 -- no byte predicate, projection, routes or policy
+  qualificationChanges false
+  let (rows, roots) ← services
+  let expected := ["ProgramStorageEntry", "targets::linux_x86_64::LinuxX86_64PhysicalEntry",
+    "targets::linux_x86_64::LinuxX86_64Application"]
+  need (rows.length == expected.length && roots.isEmpty) "expected no service roots"
+  for ((id,i,parents), (service,j)) in rows.zip expected.zipIdx do
+    let owner := scalarEscape s!"nominal(toolchain-owner,path({service}))"
+    let identity := s!"trait-application(declaration({owner}),arguments(),lifetimes())"
+    need (id == j+1 && parents == (if j == 2 then [1,2] else []) &&
+          (← hasTypeName spans i identity)) "wrong platform service"
+
 -- Read both lists from one cursor. Even if the physical count is
 -- cleared, earlier references to boundary callables must not disappear.
-def observe : Read (List Nat × Catalog) := do
-  let (entry, ids) ← envelope
-  structural
+private def classified : Read (Bool × List Nat × Catalog) := do
+  let (entry, (wrapping,ids), spans) ← envelopeWith catalogScalars catalogScope
+  match wrapping with
+  | none => structural
+  | some name =>
+    need (entry == 1) "wrong Wrapping entry"
+    wrappingServices spans name
   let pos := (← get).pos
   match ← word32 with
   | 0 =>
     emptyLists 1 -- the no-boundary subset also has no calling signatures
-    return (ids, .empty entry pos)
-  | 2 => return (ids, .exits (← boundaries entry))
+    return (wrapping.isSome,ids,.empty entry pos)
+  | 2 =>
+    need wrapping.isNone "Wrapping cannot admit a service"
+    return (false,ids,.exits (← boundaries entry))
   | _ => throw s!"unsupported boundary count at {pos}"
+
+def observe : Read (List Nat × Catalog) :=
+  Prod.snd <$> classified
 
 def reconcile (reading : List Nat × Catalog) : Option Catalog :=
   if reading.1 = reading.2.expected then some reading.2 else none
@@ -741,6 +820,25 @@ def catalog? (bytes : ByteArray) : Option Catalog :=
   match observe.run ⟨bytes,0,bytes.size,0⟩ with
   | .error _ => none
   | .ok (reading, _) => reconcile reading
+
+def wrappingCatalog? (bytes : ByteArray) : Option (Nat × Nat) :=
+  match classified.run ⟨bytes,0,bytes.size,0⟩ with
+  | .ok ((true,[],.empty entry pos),_) => some (entry,pos)
+  | _ => none
+
+theorem wrapping_sound {bytes : ByteArray} {entry pos : Nat}
+    (h : wrappingCatalog? bytes = some (entry,pos)) :
+    catalog? bytes = some (.empty entry pos) := by
+  unfold wrappingCatalog? at h
+  split at h
+  next e p next read =>
+    cases Option.some.inj h
+    unfold catalog? observe
+    rw [StateT.run_map, read]
+    rfl
+  · contradiction
+
+#print axioms wrapping_sound
 
 theorem agreement {bytes result} (h : catalog? bytes = some result) :
     ∃ next, observe.run ⟨bytes,0,bytes.size,0⟩ = .ok ((result.expected, result), next) := by
