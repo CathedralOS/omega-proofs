@@ -16,7 +16,7 @@ compiler configuration and checker policy are untouched.
 
 ## Stage the inputs
 
-Use [Omega d1b11d56](https://github.com/CathedralOS/Omega/commit/d1b11d5674b95a3d558f35716cedf68c7d2715d8).
+Use [Omega 063deff3](https://github.com/CathedralOS/Omega/commit/063deff33b65efd56d929146d1a15930f8c42a48).
 The bundled package identity includes the surrounding SDK inventory.
 Copying all of a newer core directory changed the package key even with
 identical provider files. The staging helper checks and copies the 135
@@ -75,8 +75,12 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
 Expect `service-translation profile=console boundaries=13` before the
 launches and `service-build=checked profile=console direct+saved` after
 both installations. A missing or different provider fails the check.
-The same installation can be tested with
-`samples/programs/basics/cli_mvp/main.omg` when authorized by the host.
+On an authorized host, reuse the reviewed library and lock to compare
+`samples/programs/basics/cli_mvp/main.omg` with
+`samples/programs/algorithms/topological_order/main.omg` in one workload
+invocation. Expect `profile=console` for the first and `profile=output` for
+the second. The latter must leave the read methods unbound even though
+the package offers the same console providers.
 
 The work budget measures admission. Lean checks every instruction
 position and the installed provider graph independently of execution

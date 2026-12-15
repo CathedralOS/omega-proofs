@@ -237,6 +237,7 @@ private structure Expected where
 -- authorize a control replay. Retain the inputs to the byte decision.
 private structure Compared where
   rows : Nat
+  live : Nat → Bool
   installed : Hosted.Installation
   offers : Hosted.Link.Offers
   table : Hosted.Link.Bindings
@@ -312,7 +313,7 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
-  return ⟨rows.length, selected, offers, table, declared, links⟩
+  return ⟨rows.length, live, selected, offers, table, declared, links⟩
 
 -- Unit tests can compare typed graphs with no executable. This pure
 -- relation accepts no image, performs no I/O and returns no installation.
@@ -334,7 +335,7 @@ private def validateDispatch (legacy : Bool) (report dispatch : String)
       let q : Hosted.Request := ⟨target.published, target.root⟩
       match target.serviceBuild with
       | some build =>
-        guard (ServiceAdmission.check build q graph.offers graph.table code graph.declared graph.links)
+        guard (ServiceAdmission.check build q graph.offers graph.table code graph.declared graph.links graph.live)
       | none =>
         guard (ExitOrigin.covers q graph.offers graph.table code graph.declared graph.links)
   return (graph.rows, graph.installed)
@@ -357,7 +358,19 @@ private def selection (p : ServiceBuild.Plan) : String :=
   if p.entry != "entry_start" then "entry"
   else match ServiceAdmission.profile p with
     | .exit => "exit"
+    | .output => "output"
     | .console => "console"
+
+-- Called only after rejection. No diagnostic can create evidence.
+private def serviceRefusal (build bytes : ByteArray) : String := Id.run do
+  let some plan := ServiceBuild.extract build | return "unsupported Build"
+  if (EntryNames.decode? bytes).isNone then return "invalid entry directory"
+  let p := ServiceAdmission.profile plan
+  match (ServiceWire.observe p).run ⟨bytes,0,bytes.size,0⟩ with
+  | .error why => return why
+  | .ok (r,_) =>
+    if decide (ServiceWire.Fits p r) then return "entry, provider or control disagreement"
+    return "unexpected services or boundary declarations"
 
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with
@@ -379,7 +392,7 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError "Unsupported control")
     let q : Hosted.Request := ⟨← IO.FS.readBinFile image, id⟩
     let some e := ServiceAdmission.translation build q code |
-      throw (IO.userError "Service selection and publication disagree")
+      throw (IO.userError s!"Service selection and publication disagree ({serviceRefusal build q.bytes})")
     IO.println s!"service-translation profile={selection e.plan} boundaries={e.wire.declarations.length} machines={code.length}"
     return
   if let ["--call-roots", list] := args then

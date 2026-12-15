@@ -141,6 +141,9 @@ TARGETS = {
             "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
         )},
     },
+    "PsiScalarOutput": {f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
+        "scan_exact", "selected", "incomplete", "bad_frame", "hidden_shift", "unsupported", "no_blocked",
+    )},
     "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
         "batch_exact", "same_catalog",
     )},
@@ -199,7 +202,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "candidates", "unique", "site", "all_runs",
+        "publishes", "coverage", "candidates", "unique", "site", "all_runs", "no_input",
     )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
@@ -245,7 +248,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiDirectTransfer", "PsiPortableProvider",
-    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
+    "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
 )}
@@ -1200,15 +1203,20 @@ def check_host_review(lean, check_theorems, args):
 
 
 def service_controls(omega, binary, entry, env, stage):
-    """Compile a real console sample without installing a receiving host lock."""
-    import subprocess
+    """Check two real Linux Builds without installing a receiving host lock."""
     import sys
 
     example = SOURCE / "examples/construction-host"
     library = stage / "console-library"
     verify.run([sys.executable, "-B", example / "stage_library.py", omega / "source/library", library],
                cwd=SOURCE, env=env)
-    work = stage / "console"
+    for profile, sample in (("console", "basics/cli_mvp"), ("output", "algorithms/topological_order")):
+        service_fixture(omega, binary, entry, env, stage / profile, library, profile, sample)
+
+
+def service_fixture(omega, binary, entry, env, work, library, profile, sample):
+    import subprocess
+
     work.mkdir()
     scratch = work / "direct"
     scratch.mkdir()
@@ -1216,7 +1224,7 @@ def service_controls(omega, binary, entry, env, stage):
              **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))}
     for key in ("OMEGA_HOST_PACKAGE_LOCK", "OMEGA_HOST_PACKAGE_LOCK_BLAKE3"):
         local.pop(key, None)
-    main = omega / "samples/programs/basics/cli_mvp/main.omg"
+    main = omega / "samples/programs" / sample / "main.omg"
     build = main.with_name("build.omg")
     before = source_snapshot(main.parent)
     # This test uses the temporary SDK only for this child. Keep the
@@ -1230,7 +1238,7 @@ def service_controls(omega, binary, entry, env, stage):
     rows.write_text(projection(scan))
     control.write_text(control_projection(scan.splitlines()))
     root = machine_entry(scan)
-    compare_services(entry, env, build, "console", issued, root, control)
+    compare_services(entry, env, build, profile, issued, root, control)
     direct = subprocess.run([binary, "run", "--keep", *target, "--psi-work-budget", "1",
                              build.relative_to(omega)], cwd=omega, env=local, timeout=240,
                             capture_output=True, stdin=subprocess.DEVNULL)
@@ -1254,6 +1262,23 @@ def service_controls(omega, binary, entry, env, stage):
     refuse([*entry, *args])
     other = omega / "samples/programs/algorithms/dijkstra_binary_heap/build.omg"
     refuse([other if a == build else a for a in checked])
+    if profile == "output":
+        # All graph inputs remain consistent. The two dispatch tables
+        # agree with one another even after granting the dormant host read.
+        original = dispatch.read_text()
+        if original.count("10:0:253:0") != 1 or original.count("26fd00007901") != 1:
+            raise RuntimeError("Review the unbound descriptor read")
+        grant = work / "granted"
+        grant.write_text(original.replace("10:0:253:0", "10:0:4:0").replace("26fd00007901", "260400007901"))
+        verify.run([entry[0], "-DwarningAsError=true", "PsiOutputExamples.lean"], cwd=SOURCE,
+                   env={**env, "PSISYNC_OUTPUT_TEST": str(work), "PSISYNC_OUTPUT_VM": str(dispatch.with_name("psi.vm"))})
+        refuse([*(grant if a == dispatch else a for a in checked), grant, retained])
+        console = omega / "samples/programs/basics/cli_mvp/build.omg"
+        refuse([console if a == build else a for a in checked])
+        print(f"Checked shared array references and refused a coordinated input grant. {result}", flush=True)
+        qualification_controls(omega, binary, entry, local, work)
+        return
+
     # Preserve equality of the publication and every installed byte, the
     # unchanged reports and the VM. Each changed field must matter by itself.
     image = issued.read_bytes()
@@ -1291,6 +1316,38 @@ def service_controls(omega, binary, entry, env, stage):
         rows.write_text(original)
     print(f"Refused missing and mismatched Builds, {mutations} coordinated image changes and a dormant offer. {result}",
           flush=True)
+
+
+def qualification_controls(omega, binary, entry, env, work):
+    """Hold both singleton domains and the emitted control to the LED fixture."""
+    build = omega / "samples/programs/arithmetic/led_mixer/build.omg"
+    issued, control = work / "led.psi", work / "led.control"
+    verify.run([binary, "build", "--target", "linux_x86_64", "--emit-psi", issued,
+                build.relative_to(omega)], cwd=omega, env=env)
+    scan = verify.run([binary, "psi", "inspect", "--artifact", issued], cwd=omega, env=env)
+    control.write_text(control_projection(scan.splitlines()))
+    root = machine_entry(scan)
+    compare_services(entry, env, build, "output", issued, root, control)
+    # Locate the two-domain catalog independently, without assuming its
+    # position or identity-table indices. Change one field per replay.
+    from struct import pack
+
+    image = issued.read_bytes()
+    marker = pack("<IQQBI", 2, 1, 4, 1, 0)
+    if image.count(marker) != 1:
+        raise RuntimeError("Review the LED scalar catalog")
+    start = image.index(marker)
+    changed = work / "led-changed.psi"
+    for offset, value in ((4, 0), (12, 5), (30, 1), (31, 32), (33, 1),
+                          (36, 1), (44, 4), (109, 3), (121, 0)):
+        if image[start+offset] == value:
+            raise RuntimeError(f"Ineffective scalar qualification control at {offset}")
+        changed.write_bytes(image[:start+offset] + bytes([value]) + image[start+offset+1:])
+        result = verify.run([*entry, "--service-translation", build, root, changed, control],
+                            cwd=SOURCE, env=env, expected=(1,))
+        if "Service selection and publication disagree" not in result:
+            raise RuntimeError(f"Unexpected scalar qualification rejection: {result}")
+    print("Refused altered scalar domains, carrier types and completion records.", flush=True)
 
 
 def mandatory_controls(omega, binary, entry, env, stage):
@@ -1579,7 +1636,7 @@ def service_profiles(entry, env, out, mains):
     manifest = out / "service-roots"
     manifest.write_text("".join(f"{p.parent}\n" for p in mains))
     results = verify.run([*entry, "--service-roots", manifest], cwd=SOURCE, env=env).splitlines()
-    known = {"missing-build", "build", "entry", "exit", "console"}
+    known = {"missing-build", "build", "entry", "exit", "console", "output"}
     if len(results) != len(mains) or not set(results) <= known:
         raise RuntimeError("Incomplete service selection inventory")
     return results
@@ -1588,7 +1645,7 @@ def service_profiles(entry, env, out, mains):
 def compare_services(entry, env, build, profile, published, root, control):
     args = ["--service-translation", build, root, published, control]
     result = verify.run([*entry, *args], cwd=SOURCE, env=env).strip()
-    count = {"exit": 2, "console": 13}[profile]
+    count = {"exit": 2, "console": 13, "output": 13}[profile]
     if not re.fullmatch(f"service-translation profile={profile} boundaries={count} machines=[1-9][0-9]*", result):
         raise RuntimeError(f"Missing service translation check for {build}")
     print(result, flush=True)
@@ -1617,17 +1674,17 @@ def compare_publication(entry, env, stage, root):
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
+    before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main])
-    selected = service in ("exit", "console")
+    selected = service in ("exit", "console", "output")
     build = main.with_name("build.omg")
-    before = source_snapshot(main.parent) if candidate or selected else None
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
     summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
     print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
-    if before is not None and source_snapshot(main.parent) != before:
+    if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during publication: {source}")
     if selected:
         compare_services(entry, env, build, service, published, (out / "published.entry").read_text(),
@@ -1639,7 +1696,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
-    if before is not None and source_snapshot(main.parent) != before:
+    if source_snapshot(main.parent) != before:
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
@@ -1652,22 +1709,48 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     return projection(report)
 
 
+def explicit_workloads(omega, binary, entry, env, out, paths):
+    """Share the reviewed checker, never a prior publication or installation."""
+    import tempfile
+
+    mains = [(omega / path).resolve(strict=True) for path in paths]
+    if not mains or any(p.name != "main.omg" or not p.is_file() or not p.is_relative_to(omega)
+                        for p in mains):
+        raise ValueError("Expected a main.omg under Omega for each workload")
+    if len(mains) != len(set(mains)):
+        raise ValueError("Duplicate workload")
+    failures = []
+    for main in mains:
+        with tempfile.TemporaryDirectory(dir=out) as folder:
+            stage = Path(folder)
+            [profile] = call_profiles(entry, env, stage, [main])
+            try:
+                result = paired_workload(omega, binary, entry, env, stage, main, profile)
+            except RuntimeError as err:
+                if len(mains) == 1:
+                    raise
+                failures.append(main.relative_to(omega))
+                print(f"{failures[-1]} refused {err}", flush=True)
+            else:
+                if len(mains) == 1:
+                    return result
+    print(f"Paired installations {len(mains)-len(failures)}/{len(mains)}", flush=True)
+    if failures:
+        raise RuntimeError(f"Workloads without paired verification: {', '.join(map(str, failures))}")
+
+
 def check_workload(lean, check_theorems, args):
-    """Check one workload or survey both corpora and require every candidate to pair."""
-    if len(args) not in (2, 3):
-        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN]")
+    """Check requested workloads or survey both corpora and require every candidate to pair."""
+    if len(args) < 2:
+        raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN ...]")
     omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
     check_boundary()
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         entry = replay_entry(lean, env, out)
         host_projection(lean, env, out, omega, mandatory=True)
-        if len(args) == 3:
-            main = (omega / args[2]).resolve(strict=True)
-            if main.name != "main.omg" or not main.is_relative_to(omega):
-                raise ValueError("Expected the workload's main.omg under Omega")
-            [profile] = call_profiles(entry, env, out, [main])
-            return paired_workload(omega, binary, entry, env, out, main, profile)
+        if args[2:]:
+            return explicit_workloads(omega, binary, entry, env, out, args[2:])
         for corpus in ("samples/programs", "source/application"):
             root = omega / corpus
             mains = sorted(p for p in root.rglob("main.omg")
@@ -1783,6 +1866,11 @@ def check_mandatory(lean, check_theorems, args):
             reverse = re.search(r" exits=([1-9][0-9]*):([1-9][0-9]*),\2:\2 ", report)
             if not reverse or reverse[1] == reverse[2]:
                 raise RuntimeError("Dijkstra lost the primitive-first exit control")
+
+
+def scalar_output(lean, env, compiler):
+    command = [lean, "-DwarningAsError=true", "--run", "PsiScalarOutputCheck.lean", compiler]
+    print(verify.run(command, cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def self_fetch(lean, env, out, engine, wire):
@@ -1966,7 +2054,10 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/compiler/psi-to-native/targets/wasm/saved_psi_to_wasm_test.omg",
             "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/psiart_multifunc_bridge_test.omg",
             "source/subsystems/compiler/psi/artifact/codec/scalar_inspection.omg",
+            "source/subsystems/compiler/psi/artifact/wire/build.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body.omg",
+            "source/subsystems/compiler/psi/artifact/wire/scalar_machine_body_test.omg",
+            "source/subsystems/compiler/psi/artifact/wire/structural_operation_encode.omg",
             "source/subsystems/compiler/psi/artifact/wire/scalar_module_declarations.omg",
             "source/subsystems/compiler/psi/verify/verify.omg",
             "source/foundation/wire/codec_bytes.omg",
@@ -1989,6 +2080,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if mandatory:
         self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
+        scalar_output(lean, env, omega / "source/subsystems/compiler")
     if split:
         check.append("--split")
     elif not mandatory:

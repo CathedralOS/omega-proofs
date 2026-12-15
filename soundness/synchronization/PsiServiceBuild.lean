@@ -23,6 +23,7 @@ structure Plan where
 
 def platforms := ["linux_x86_64","linux_arm64","windows_x86_64","windows_arm64",
   "macos_x86_64","macos_arm64","alpha_bootstrap"]
+def output := ["StandardOutput","ProcessExit"]
 def streams := ["StandardInput","StandardOutput","ProcessExit"]
 
 def Allowed (p : Plan) : Prop :=
@@ -34,7 +35,7 @@ def Allowed (p : Plan) : Prop :=
   p.services.Nodup ∧ p.imports.Nodup ∧
   ((p.services = ["ProcessExit"] ∧
     p.imports.Perm [.root,.dependency,.processExit]) ∨
-   (p.services.Perm streams ∧
+   ((p.services.Perm streams ∨ p.services.Perm output) ∧
     p.imports.Perm [.root,.dependency,.authority,.processExit]))
 
 instance (p : Plan) : Decidable (Allowed p) := by unfold Allowed; infer_instance
@@ -125,12 +126,14 @@ theorem services_exact {src p} (ok : extract src = some p) :
     "linux_x86_64" ∈ p.targets ∧ p.targets.Nodup ∧ p.services.Nodup ∧
     "ProcessExit" ∈ p.services ∧
       (p.services = ["ProcessExit"] ∨
+       (p.services.length = 2 ∧ ∀ s, s ∈ p.services ↔ s ∈ output) ∨
        (p.services.length = 3 ∧ ∀ s, s ∈ p.services ↔ s ∈ streams)) := by
   obtain ⟨_, _, _, _, _, _, linux, unique, _, once, _, kinds⟩ := (extract_exact ok).1
   refine ⟨linux, unique, once, ?_⟩
-  rcases kinds with ⟨single, _⟩ | ⟨triple, _⟩
+  rcases kinds with ⟨single, _⟩ | ⟨triple | pair, _⟩
   · exact ⟨by simp [single], .inl single⟩
-  · exact ⟨triple.mem_iff.mpr (by decide), .inr ⟨triple.length_eq, fun _ => triple.mem_iff⟩⟩
+  · exact ⟨triple.mem_iff.mpr (by decide), .inr (.inr ⟨triple.length_eq, fun _ => triple.mem_iff⟩)⟩
+  · exact ⟨pair.mem_iff.mpr (by decide), .inr (.inl ⟨pair.length_eq, fun _ => pair.mem_iff⟩)⟩
 
 -- The compiler still validates the product file and service installation.
 -- These controls exercise just the literal Build selection boundary.
@@ -150,6 +153,13 @@ machine build(builder: @mutable BuildPlan) {
   Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
 }"#
 
+private def outputBuild :=
+  (exampleBuild.replace "; 3]" "; 2]").replace
+    "Build::service::<|process_authority|::StandardInput>(builder)," ""
+
+#guard (extract outputBuild.toUTF8).map Plan.services = some output
+#guard (extract (outputBuild.replace "StandardOutput" "StandardInput").toUTF8).isNone
+#guard (extract (outputBuild.replace "StandardOutput" "ProcessExit").toUTF8).isNone
 #guard (extract exampleBuild.toUTF8).map Plan.services = some streams
 #guard (extract (exampleBuild ++ " machine other() {}").toUTF8).isNone
 #guard [("as app","as other"), ("as app","as program"), ("@allowed","@streams"),
