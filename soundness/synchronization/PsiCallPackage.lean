@@ -101,7 +101,8 @@ theorem resolves {names d c id} (ok : resolve names d c = some id) :
     | some a =>
       simp only [h, Option.map_eq_some_iff] at found
       obtain ⟨i, pos, path⟩ := found
-      exact ⟨i, List.mem_of_find?_eq_some pos, by have eq := List.find?_some pos; exact beq_iff_eq.mp eq, path⟩
+      have sameAlias := List.find?_some pos
+      exact ⟨i, List.mem_of_find?_eq_some pos, beq_iff_eq.mp sameAlias, path⟩
   · have mem : (owner, c.name) ∈ names := by simpa [guard, failure] using valid
     unfold number
     rw [Nat.add_sub_cancel]

@@ -305,6 +305,15 @@ def main (args : List String) : IO Unit := do
       | .error reason => IO.println reason
       | .ok _ => IO.println "candidate"
     return
+  if let ["--call-translation", path, root, publication] := args then
+    let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
+    let some id := ident root | throw (IO.userError "Invalid entry")
+    let some code := parseControl (← IO.FS.readFile publication).trimAscii.toString |
+      throw (IO.userError "Unsupported control")
+    let some graph := CallAdmission.translation src id code |
+      throw (IO.userError "Source and publication disagree")
+    IO.println s!"call-translation machines={graph.length} calls={(graph.flatMap Prod.snd).length}"
+    return
   let (source, args) ← match args with
     | "--call-source" :: path :: "--control" :: rest => do
       let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")

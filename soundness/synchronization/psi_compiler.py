@@ -182,7 +182,8 @@ TARGETS = {
                          for name in ("invariant", "reach_iff")},
     "PsiCallPackage": {f"Compiler.CallPackage.{name}": psi.CLASSICAL
                        for name in ("build_exact", "resolves", "complete")},
-    "PsiCallAdmission": {"Compiler.CallAdmission.all_runs": psi.CLASSICAL},
+    "PsiCallAdmission": {f"Compiler.CallAdmission.{name}": psi.CLASSICAL
+                         for name in ("publishes", "all_runs")},
     "PsiRebind": {
         "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
         "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
@@ -427,8 +428,9 @@ def publish_sample(omega, compiler, reader, main, directory, seconds, *, control
                     return f"{action}-error", reason
                 if action == "inspect":
                     lines = [line.decode().strip() for line in output
-                             if line.startswith((b"psisync-", b"psi control-v1 "))]
+                             if line.startswith((b"psisync-", b"psi control-v1 ", b"psi selected_machine="))]
                     if control:
+                        (directory / "published.entry").write_text(machine_entry("\n".join(lines)))
                         (directory / "published.control").write_text(control_projection(lines))
                     lines = [line for line in lines if line.startswith("psisync-")]
                     if len(lines) != 1:
@@ -806,9 +808,18 @@ def check_reports(lean, check_theorems, args):
             print(f"{name} {group}")
 
 
+def replay_entry(lean, env, out):
+    """Elaborate the replay checker once inside this verification's fresh Lean environment."""
+    verify.run([lean, "-DwarningAsError=true", "-o", out / "PsiCompatibilityCheck.olean",
+                "PsiCompatibilityCheck.lean"], cwd=SOURCE, env=env)
+    runner = out / "Replay.lean"
+    runner.write_text("import PsiCompatibilityCheck\n")
+    return [lean, "-DwarningAsError=true", "--run", runner]
+
+
 def compatibility(lean, env, out, omega):
     """Cross-check the independent summary and group source failures without granting authority."""
-    entry = [lean, "-DwarningAsError=true", "--run", "PsiCompatibilityCheck.lean"]
+    entry = replay_entry(lean, env, out)
     path = out / "compatibility.tsv"
     clean = "psisync-v6.1 report rows=2 obligations=0 first_row=0 first_tag=0 map=0000"
     mixed = "psisync-v6.1 report rows=3 obligations=2 first_row=2 first_tag=71 map=0047ff"
@@ -875,6 +886,7 @@ def compatibility(lean, env, out, omega):
                  "saved": {"gained": [], "lost": []}}:
         raise RuntimeError(f"Unexpected installation changes: {delta}")
     dispatch_controls(entry, env, out)
+    call_controls(entry, env, out)
     if omega is None:
         return
     entry = [*entry, "--v62"]
@@ -1281,6 +1293,15 @@ def source_snapshot(root):
     return files
 
 
+def compare_publication(entry, env, stage, root):
+    args = ["--call-translation", root, (stage / "published.entry").read_text(),
+            stage / "published.control"]
+    result = verify.run([*entry, *args], cwd=SOURCE, env=env).strip()
+    if not re.fullmatch(r"call-translation machines=[1-9][0-9]* calls=[0-9]+", result):
+        raise RuntimeError(f"Missing source translation check for {root}")
+    print(result, flush=True)
+
+
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
@@ -1291,6 +1312,10 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     published = (out / "images" / source).with_suffix(".psi")
     summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
     print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
+    if candidate:
+        if source_snapshot(main.parent) != before:
+            raise RuntimeError(f"Call package changed during publication: {source}")
+        compare_publication(entry, env, out, main.parent)
     direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
                                      3600, split=True, control=True, calls=candidate)
     print(f"{source} direct={direct} saved={saved}", flush=True)
@@ -1312,7 +1337,8 @@ def check_workload(lean, check_theorems, args):
     omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
     check_boundary()
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
-            out, env, entry):
+            out, env, _):
+        entry = replay_entry(lean, env, out)
         host_projection(lean, env, out, omega, mandatory=True)
         if len(args) == 3:
             main = (omega / args[2]).resolve(strict=True)
@@ -1334,6 +1360,73 @@ def check_workload(lean, check_theorems, args):
             print(f"{corpus} paired call-source {profiles.count('candidate')}/{len(mains)}", flush=True)
 
 
+def call_controls(entry, env, out):
+    """Mutate only the package behind a fixed, internally consistent pair of reports."""
+    root = out / "calls"
+    root.mkdir()
+    build, main, left, right = (root / f"{p}.omg" for p in ("build", "main", "a", "b"))
+    build.write_text('use main.omg as app; machine build(builder: @mutable BuildPlan) { '
+                     'builder.product = BuildProduct::Application { name: "calls" }; '
+                     'Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main); }\n')
+    main.write_text("use a.omg as p; use b.omg as q; "
+                    "machine main() { |p|::worker(); |q|::worker(); |p|::worker(); }\n")
+    left.write_text("use b.omg as p; machine worker() { |p|::worker(); }\n")
+    right.write_text("machine worker() {}\n")
+    report, dispatch, code, vm, image = (out / f"calls.{name}" for name in
+                                         ("rows", "dispatch", "sites", "vm", "image"))
+    image.write_bytes(b"call checker fixture")
+    layout = "1:0:2:3:2,2:4:3,3:6"
+    report.write_text("psisync-v6.1 report rows=7 obligations=0 first_row=0 first_tag=0 "
+                      f"layout={layout} map=" + "00" * 7)
+    dispatch.write_text(f"psisync-v6.4 dispatch entry=1 graph={layout} pairs=" + "0000" * 7)
+    code.write_text("psi control-v1 1:1:0/1,c:2,c:3,c:2,u;2:1:0/1,c:3,u;3:1:0/1,u")
+    vm.write_text("psi vm-v1 1:1/c:1,c:2,c:1,u;2:1/c:2,u;3:1/u")
+    before = [*entry, "--call-translation", root, "1", code]
+    pair = [*entry, "--call-source", root, "--control", code, vm, report, dispatch,
+            "1", image, image, dispatch, image]
+    if verify.run(before, cwd=SOURCE, env=env).strip() != "call-translation machines=3 calls=4":
+        raise RuntimeError("Missing exact source calls before installation")
+    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=7 source=checked control=checked":
+        raise RuntimeError("Missing paired source agreement")
+    verify.run([*before[:-2], "2", code], cwd=SOURCE, env=env, expected=(1,))
+    # Mark even a dormant machine may-block without changing any user call.
+    sites = code.read_text()
+    code.write_text(sites + ";4:1:1/1,u")
+    reason = verify.run(before, cwd=SOURCE, env=env, expected=(1,))
+    if "Source and publication disagree" not in reason:
+        raise RuntimeError(f"Unexpected declaration failure: {reason}")
+    code.write_text(sites)
+    verify.run([*entry, "--call-source", root, report, dispatch], cwd=SOURCE, env=env, expected=(1,))
+    text = main.read_text()
+    mutations = (
+        (main, text.replace("|p|", "|q|", 1)),           # another valid local worker
+        (main, text.replace(" |p|::worker();", "", 1)),  # multiplicity
+        (left, left.read_text().replace("b.omg", "a.omg")),  # changed local scope
+        (left, "machine worker() { |q|::worker(); }"),   # inherited alias
+        (main, text.replace("as q", "as p")),             # duplicate alias
+        (main, text.replace("b.omg", "missing.omg")),
+        (main, text.replace("a.omg", "{other}/a.omg")),
+        (right, right.read_text() + "machine worker() {}"),
+        (right, right.read_text() + "machine hidden() { cell.value.load(Receive); }"),
+        (build, build.read_text().replace("|app|::main", "|app|::other")),
+        (build, build.read_text().replace("linux_x86_64", "linux_arm64")),
+    )
+    for file, changed in mutations:
+        original = file.read_text()
+        file.write_text(changed)
+        try:
+            for args, expected in ((before, "Source and publication disagree"),
+                                   (pair, "Unsupported or mismatched dispatch")):
+                reason = verify.run(args, cwd=SOURCE, env=env, expected=(1,))
+                if expected not in reason and "Unsupported source package" not in reason:
+                    raise RuntimeError(f"Unexpected call rejection: {reason}")
+        finally:
+            file.write_text(original)
+    print(f"Rejected a different entry, dormant declaration, report-only replay and {len(mutations)} package changes.",
+          flush=True)
+    return main
+
+
 def check_mandatory(lean, check_theorems, args):
     """Review the mandatory host and replay independently of older split-mode pins."""
     if len(args) not in (1, 2):
@@ -1341,14 +1434,19 @@ def check_mandatory(lean, check_theorems, args):
     check_boundary()
     omega = Path(args[0]).resolve(strict=True)
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
-            out, env, entry):
+            out, env, _):
+        entry = replay_entry(lean, env, out)
         host_projection(lean, env, out, omega, mandatory=True)
         wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
         control_checks(entry, env, out)
+        calls = call_controls(entry, env, out)
         print("Reviewed mandatory source pins, serial invocation and installation replay.")
         if len(args) == 2:
-            mandatory_controls(omega, Path(args[1]).resolve(strict=True), entry, env, out)
+            binary = Path(args[1]).resolve(strict=True)
+            mandatory_controls(omega, binary, entry, env, out)
+            # Use a real compilation of the restored same-named worker package.
+            paired_workload(out, binary, entry, env, out, calls, "candidate")
 
 
 def self_fetch(lean, env, out, engine, wire):

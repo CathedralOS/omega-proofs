@@ -217,6 +217,63 @@ self-host runner nests its loop inside the admission check shared by
 source and saved execution. Both implementations retain separate
 synthetic instruction tests.
 
+### From file-local calls to the hosted VM
+
+A call to `|a|::worker()` and a call to `|b|::worker()` can have the same
+synchronization rows. The workload verifier now checks which declaration
+each call names. It checks the publication before starting either launch,
+then requires both installed machines to agree with that same source graph.
+The existing whole-image, binding and VM checks remain mandatory.
+
+[PsiCallSource](PsiCallSource.lean) reads a restricted ASCII grammar from
+the source bytes. It accepts local file imports followed by parameterless
+unit machines whose bodies consist of direct calls. It consumes the entire
+file. For every accepted file, rendering the imports, declarations and
+calls must reproduce the token stream. Comments end at LF or EOF. Raw CR,
+attributes, data, parameters, other operations and external package roots
+are outside this reader.
+
+[PsiCallPackage](PsiCallPackage.lean) checks the Build tokens. A supported
+Build imports `main.omg` as `app`, sets an application name and binds
+`|app|::main` for Linux x86-64 alone or for the exact seven-target list
+in the standalone sample. The Product reader uses the root package's
+`.omg` files, excluding the root Build. Every import needs its exact
+package-relative file, even when unused. Each file has its own aliases.
+The checker rejects duplicate aliases and duplicate declarations in one
+file. The same name in different files denotes different machines.
+
+The entry is machine 1. Numbering uses `main.omg` first, then remaining
+file paths in lexical order and declaration order within each file. A
+different numbering, inlining or elimination can cause a safe program to
+fail this check. `complete` relates every supplied file to its tokens and
+each declaration to every ordered target in the graph, including repeated
+calls. Each machine consists of block 1, the direct calls and a unit return.
+
+[PsiCallIsolation](PsiCallIsolation.lean) proves why runtime machines may
+remain in the image. The source graph must be closed under calls. Publication comparison rejects a blocking
+declaration anywhere in the image. The graph's installed machines must match at every position. By induction, every
+reachable current PC and saved return PC stays inside this graph. Fetch
+and the next step agree for every choice. The proof permits recursion,
+pauses and explicit errors. The entire installed roster still needs
+admission, including machines outside the graph.
+
+[PsiCallAdmission](PsiCallAdmission.lean) combines this check with the
+image-backed certificate. For any ticket and contracted environment,
+`all_runs` establishes a mandatory launch of the same bytes at the selected
+entry, an initial state, and equality of reachable configurations between
+the installed VM model and the source call graph under the same scheduler
+contract. Internal deadlock, reentry and invalid fetch are excluded for
+all those states. The publication comparison on its own issues no ticket.
+
+The independent workload verifier runs this translation validator.
+It does not run inside every compiler invocation. It assumes stable host
+file capture, agreement of the restricted source and Build syntax with
+Omega, faithful projection from executable bytes and the existing hosted
+contracts. The host compares source bytes around each qualifying run.
+It cannot rule out a concurrent change followed by restoration. This
+result gives no additional credit to the v6 atomic source inventory or
+to native execution.
+
 ### Self-host instruction identity
 
 The public runners pass one immutable semantic slice through the complete
@@ -319,9 +376,24 @@ With a compiler argument it additionally checks fence refusal before ordinary pu
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay,
 identical indexed manifests and successful control validation.
-Without that argument it checks the source and models only.
+It also compiles and pairs the local import control. The model tests
+change the selected entry, introduce a dormant blocking declaration,
+remove the image evidence and mutate the source package while preserving the original control. All eleven
+package mutations must fail at publication comparison and paired replay.
+Without the compiler argument it checks the source and models only.
+
+Omit the workload path to survey `samples/programs` and `source/application`
+with the local call reader. The application census excludes test roots.
+Every candidate must pass translation and both installation checks.
+
+```sh
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN"
+```
 
 To qualify one workload, supply its path relative to the Omega checkout.
+`call-source=checked` requires the stronger source and control result.
+`call-source=outside-...` identifies the first source refusal. In that
+case a successful control check applies only to the installed image.
 
 ```sh
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/basics/standalone/main.omg
@@ -380,6 +452,26 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Local call packages
+
+On Linux x86-64 with the pinned Omega `e2be2ab84d3`, the call package
+survey classified all program and application roots. A root outside the
+grammar has no call ticket. The table gives the first reason encountered
+in this profile. A different profile may still accept the same workload.
+
+| Corpus | Missing Build | Unsupported Build | Unsupported Product | Candidates | Paired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Program samples | 3 | 386 | 2 | 1 | 1 / 392 |
+| Applications | 0 | 2 | 0 | 0 | 0 / 2 |
+
+The standalone sample has one user machine and no user calls. Its full
+image has 31 machines and 52 calls. The mandatory integration control
+compiles a separate package with three user machines and four user calls.
+Both imported files define `worker` and one file reuses the root's alias
+for a different file. Its full image has 33 machines and 56 calls.
+Both images passed independent publication and direct and saved replay.
+The control is excluded from the corpus counts.
 
 ### Construction
 
