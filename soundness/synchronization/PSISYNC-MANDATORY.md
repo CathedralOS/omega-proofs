@@ -14,28 +14,31 @@ producer trust or a selected test cannot authorize another launch.
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
 | Self-host Psi | Both source and saved execution check the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
-| Self-host Wasm | The direct saved-Psi driver checks the image before emitting a closed Wasm32 freestanding module. | Stack lowering, module encoding and host correspondence |
+| Self-host Wasm | The freestanding, core module and component producers all use the same scalar admission check. | Production byte validation, general lowering and host correspondence |
 
 All six families have an input admission rule. Only the restricted source
 family has the complete v6 compiler theorem. An input check alone cannot
 certify emitted machine code or guarantee that a supplier is available.
 
-The scalar decoder constructs an executable input only after it checks
-the same artifact's complete catalog. An incomplete scan, obligation in
-any body or supplier slot returns an unsupported shape. A missing root returns its
-own refusal with the fingerprint and no executable program. The direct, canonical and full native drivers consume
-this shared result. No driver needs to remember to check a flag. This
-also tightens scalar verification for non-executable consumers. General
-artifact inspection remains separate.
+The scalar decoder constructs an executable input only after checking
+the complete catalog of the same artifact. An incomplete scan, obligation
+in any body or supplier slot returns an unsupported shape. A missing root
+returns its own refusal with the fingerprint and no executable program.
+The direct, canonical and full native drivers consume this shared result.
+The raw five-stage helpers are private to their packages. Compiler data
+structures passed to lower-level stages remain trusted.
 
 The hosted default application build calls the direct driver and checks
 the selected target, entry and program fingerprint before publishing.
-General hosted builds remain incomplete. The direct driver allows up to
-64 blocks per machine and 32 machines. The canonical bridge accepts up
-to 16 entry blocks. The full native pipeline shares a 16-block budget
-across machines. Lower-level stages that consume compiler data structures
-still rely on the integrity of those structures and the compiler.
-The Wasm path is a compiler library API.
+General hosted builds remain incomplete. The direct driver permits up to
+64 blocks per machine and 32 machines. The canonical and full pipelines
+each share 16 blocks across at most eight machines.
+
+The Wasm producers are compiler library APIs. The general core module
+producer accepts additional operations, parameters, branches and calls.
+The component producer first compiles that same core module. Both have
+the modeled decoder admission implication. Only the closed freestanding
+profile has the narrower instruction-kind theorem.
 
 For Wasm32 freestanding the driver additionally requires exactly one
 parameterless machine and one block. Stack-shaped unsigned 64-bit
@@ -72,6 +75,16 @@ theorem restricts the projected instruction kinds. Helpers are represented
 by their synchronization rows. Faithful decoding, actual instruction
 selection, call linking and binary encoding remain trust boundaries.
 
+[PsiWasmBytes](PsiWasmBytes.lean) checks a closed freestanding module
+against a typed scalar block and the admitted instruction sequence. It
+checks the complete envelope, canonical lengths, constants, operands,
+result and exit sequence. For every accepted input, each reachable
+state of the byte interpreter corresponds to the scalar machine and
+cannot be stuck. A nonzero return intentionally traps. This theorem is
+conditional on validation. The ordinary writer does not invoke Lean.
+The source projection, SSA well-formedness and correspondence of this
+byte interpreter to an external Wasm engine remain obligations.
+
 For the hosted model, a successful launch implies a nonempty executable,
 a captured installation and successful replay. The theorem establishes
 exact bytes, entry, descriptors and linked bodies. Replays of that same
@@ -89,10 +102,18 @@ comparisons still use the diagnostic replay path.
 The step relation reads the installed bodies and keeps one certificate
 through calls, transfers, returns, rows, pauses, resumes and polling.
 Induction over runs gives the hosted execution relation and preserves
-the identity and provider conclusions above. The proof covers a fixed
-installation. A change of providers during a readiness pause requires
-fresh admission in Rust. Transporting an existing stack across such a
-change is a separate refinement obligation.
+the identity and provider conclusions above for a fixed installation.
+
+[PsiRebind](PsiRebind.lean) extends the model to repeated admission
+during an outstanding external wait. Only a previously unbound dormant
+slot (fact 253) may acquire a provider. The image, entry, raw bodies,
+offers, descriptors and environment stay fixed. A deferred component
+(fact 250) still fails. The proof transports the entire execution to
+the newly admitted installation, including the suspended stack, and
+preserves safety through any number of such changes. This does not
+authorize replacing an active provider or changing bindings on an
+ordinary sponsor pause. Correspondence with Rust recapture and the
+external adapter contract remain trusted.
 
 The Rust raw runner owns a private frame. Each production dispatch takes
 a single-use borrow of the frame, handler and component table. The
@@ -121,7 +142,11 @@ python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN"
 ```
 
 The second command checks the pins, mutates admission and invocation rules,
-and exercises mismatched images and provider substitutions. With a compiler
+and exercises mismatched images and provider substitutions. It reads
+the driver test's 48-byte expected module and independently validates
+it against the expression `19 + 23`. Every single-bit change must fail.
+Run the driver test separately to compare the writer to that vector.
+With a compiler
 argument it additionally checks fence refusal before ordinary publication,
 run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay.
@@ -134,18 +159,16 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg --tests
+"$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/targets/wasm/build.omg --tests
 ```
 
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 71 source pins correspond to Omega `2574a18621a`. The Linux x86-64
-test compiler was built at `3ae790574a6` before integrating the next
-upstream native driver. All six interpreter tests passed at that revision,
-including exhaustion and resumption at an operation and a selected edge.
-With the same compiler, the full native pipeline and standalone verifier
-passed all eight tests on the pinned sources. The refusal checks include
-a missing root, invalid target, corrupt bytes and undersized destination.
+The 75 source pins correspond to Omega `3a221c80d17`. The general
+Wasm rejection test republishes a previously successful input with a
+blocking contract and checks that module, component and WIT outputs
+are untouched on refusal.
 
 The direct driver tests cover the six supported native target profiles,
 a byte-for-byte comparison of the 48-byte Wasm module, and refusal of
