@@ -1,4 +1,5 @@
 import PsiCallAdmission
+import PsiLoopAdmission
 import PsiServiceAdmission
 
 open Omega.Synchronization.Compiler
@@ -200,9 +201,13 @@ private def parseVm (line : String) : Option (List Vm.Lowered) := do
     let parsed ← blocks.mapM fun block => (block.splitOn ",").mapM parseInstr
     return ⟨← ident id, ← ident entry, parsed⟩
 
+private inductive LocalPackage where
+  | calls (src : CallPackage.Bundle)
+  | loops (src : CallPackage.Bundle)
+
 -- The host captures the whole package again for each invocation. Read every
 -- product source, including dormant definitions. Never follow a file link.
-private def packageAt (root : System.FilePath) : IO (Except String CallPackage.Bundle) := do
+private def packageAt (root : System.FilePath) : IO (Except String LocalPackage) := do
   let path := root / "build.omg"
   if !(← path.pathExists) then return .error "missing-build"
   if (← root.symlinkMetadata).type != .dir || (← path.symlinkMetadata).type != .file then
@@ -217,20 +222,22 @@ private def packageAt (root : System.FilePath) : IO (Except String CallPackage.B
     if p == path || p.extension != some "omg" then continue
     let name := String.intercalate "/" (p.components.drop root.components.length)
     let data ← IO.FS.readBinFile p
-    if (CallSource.parse data).isNone then return .error "product"
     files := files.push (name, data)
   let sorted := files.toList.mergeSort fun a b =>
     a.1 == "main.omg" || (b.1 != "main.omg" && decide (a.1 ≤ b.1))
   let src : CallPackage.Bundle := ⟨build, sorted⟩
+  if !sorted.all (fun file => (CallSource.parse file.2).isSome) then
+    if (LoopAdmission.extract src).isSome then return .ok (.loops src)
+    return .error "product"
   if (CallPackage.extract src).isNone then return .error "resolution"
-  return .ok src
+  return .ok (.calls src)
 
 private structure Expected where
   root : Nat
   published : ByteArray
   installed : ByteArray
   control : Option (List Control.Description × List Vm.Lowered)
-  source : Option CallPackage.Bundle
+  source : Option LocalPackage
   serviceBuild : Option ByteArray
 
 -- This intermediate comparison checks the typed model only. It cannot
@@ -309,8 +316,12 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
       | some (code, vm) => do
         let ticket ← Control.issue checked code vm
         guard (ExitLinks.check code table declared links)
-        if let some src := target.source then
+        match target.source with
+        | some (.calls src) =>
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
+        | some (.loops src) =>
+          guard (LoopAdmission.check src request offers table code declared links)
+        | none => pure ()
         pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
   return ⟨rows.length, live, selected, offers, table, declared, links⟩
@@ -400,10 +411,21 @@ def main (args : List String) : IO Unit := do
       if root.isEmpty then continue
       match ← packageAt root with
       | .error reason => IO.println reason
-      | .ok _ => IO.println "candidate"
+      | .ok (.calls _) => IO.println "candidate"
+      | .ok (.loops _) => IO.println "local-loop"
+    return
+  if let ["--loop-translation", path, root, image, publication] := args then
+    let .ok (.loops src) ← packageAt path | throw (IO.userError "Unsupported loop package")
+    let some id := ident root | throw (IO.userError "Invalid entry")
+    let some code := parseControl (← IO.FS.readFile publication).trimAscii.toString |
+      throw (IO.userError "Unsupported control")
+    let q : Hosted.Request := ⟨← IO.FS.readBinFile image, id⟩
+    let some e := LoopAdmission.translation src q code |
+      throw (IO.userError "Loop source and publication disagree")
+    IO.println s!"loop-translation states={e.states.length} points={e.relation.length}"
     return
   if let ["--call-translation", path, root, publication] := args then
-    let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
+    let .ok (.calls src) ← packageAt path | throw (IO.userError "Unsupported source package")
     let some id := ident root | throw (IO.userError "Invalid entry")
     let some code := parseControl (← IO.FS.readFile publication).trimAscii.toString |
       throw (IO.userError "Unsupported control")
@@ -419,9 +441,13 @@ def main (args : List String) : IO Unit := do
     | _ => pure (none, args)
   let (source, args) ← match args with
     | "--call-source" :: path :: "--control" :: rest => do
-      let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
-      pure (some src, "--control" :: rest)
-    | "--call-source" :: _ => throw (IO.userError "Source requires control and installation")
+      let .ok (.calls src) ← packageAt path | throw (IO.userError "Unsupported source package")
+      pure (some (LocalPackage.calls src), "--control" :: rest)
+    | "--loop-source" :: path :: "--control" :: rest => do
+      let .ok (.loops src) ← packageAt path | throw (IO.userError "Unsupported loop package")
+      pure (some (LocalPackage.loops src), "--control" :: rest)
+    | "--call-source" :: _ | "--loop-source" :: _ =>
+      throw (IO.userError "Source requires control and installation")
     | _ => pure (none, args)
   let legacy := args.head? == some "--v62"
   let args := if legacy then args.drop 1 else args
@@ -437,8 +463,11 @@ def main (args : List String) : IO Unit := do
   let origin := match control with
     | some (code, _) => if (ExitLinks.ids code).isEmpty then " boundary-table=empty" else " exit-bytes=checked"
     | none => ""
-  let suffix := (if serviceBuild.isSome then " service-build=checked" else "") ++ origin ++ (if source.isSome then " source=checked control=checked"
-    else if control.isSome then " control=checked" else "")
+  let suffix := (if serviceBuild.isSome then " service-build=checked" else "") ++ origin ++
+    (match source with
+     | some (.calls _) => " source=checked control=checked"
+     | some (.loops _) => " loop-source=checked control=checked"
+     | none => if control.isSome then " control=checked" else "")
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
     match extra with

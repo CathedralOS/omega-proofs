@@ -452,6 +452,69 @@ It cannot rule out a concurrent change followed by restoration. This
 result gives no additional credit to the v6 atomic source inventory or
 to native execution.
 
+### Local transitions and optimized loops
+
+An optimizer can turn a tail call into a jump, inline several local
+machines and keep a separate copy of each original body. Counting calls
+would reject that transformation. An empty effect report alone would also
+accept a reversed branch or a lost call to an arithmetic helper. The
+local-loop checker follows the source control through the actual blocks.
+
+[PsiLoopSource](PsiLoopSource.lean) uses the existing local Build rule.
+The only product file must be `main.omg`. It imports the numeric policy
+and declares a unit main with sibling local machines. Parameters are
+Wrapping u64 values. The grammar admits direct transfers, comparisons,
+two-test short circuiting, selected arithmetic and bitwise expressions,
+and an empty body. The full source must tokenize to the rendering of a
+well-formed program. Targets must resolve uniquely with the right arity,
+including in unused declarations. There is no generic expression or
+indirect-call case.
+
+[PsiLoopControl](PsiLoopControl.lean) pairs an instruction position with
+the source operations still to execute. The finite search starts from
+every declared state. The verifier checks the roots and every successor
+independently of how that relation was found. In particular, it checks
+
+- the true and false successors in order, including the skipped second
+  comparison on a short circuit,
+- a tail call and its saved unit return, or a finite expansion of the
+  target's source body at the current instruction,
+- the unique named operator for each scalar call, a local computation
+  ending in a scalar return and the correct caller continuation, and
+- a finite path past local operations and unconditional jumps. Replacing a
+  required event with an endless jump fails the check.
+
+If the finite search misses a successor, qualification fails. The
+induction in `invariant` has no bound on execution steps or loop trips.
+
+[PsiExitBytes](PsiExitBytes.lean) reads the single Wrapping u64 domain
+from the same image as the structural carrier, proof scope and empty
+boundary and calling tables. It checks the platform services with no
+granted roots. The local-loop check matches the scope's machine count
+to the publication directory and control. The entry and every state
+name must agree at the same ID. A decode failure cannot establish absence.
+
+[PsiNeutralExecution](PsiNeutralExecution.lean) screens every control site,
+including dormant blocks. It excludes declarations that may block, slots
+and access operations. [PsiLoopAdmission](PsiLoopAdmission.lean) combines
+these facts with the installed VM checks. For every permitted execution,
+`all_runs` relates each active and saved instruction to a source operation
+or an allowed intermediate step. The indexed VM and canonical fetch agree.
+The only reachable modes are running and paused. `paired` gives the same
+reachable configurations and source relation after two independently
+admitted, matching installations.
+
+This is a synchronization and control result. It retains operator order
+and both branch outcomes but forgets data values. It proves neither
+arithmetic equivalence nor termination. The verifier pins the package
+map and both numeric modules in the selected library before publication
+and checks those files again before and after installation. It uses the
+[reviewed support inventory](examples/construction-host/support.sha256).
+Correct library resolution, stable files between checks, faithful control
+projection, execution by the actual interpreter and the existing host
+contracts remain assumptions. The ordinary compiler does not invoke this
+additional Lean check. No new execution family receives the v6 theorem.
+
 ### Self-host instruction identity
 
 The public runners pass one immutable semantic slice through the complete
@@ -581,7 +644,7 @@ images. Without the compiler argument the verifier checks the sources,
 models and synthetic refusals only.
 
 Omit the workload path to survey `samples/programs` and `source/application`
-with the local call reader. The application census excludes test roots.
+with the local call and loop readers. The application census excludes test roots.
 Every candidate must pass translation and both installation checks.
 
 ```sh
@@ -595,12 +658,15 @@ publication and both installations. A comparison failure leaves the
 batch unsuccessful even when later roots pass. A missing input or a
 broken verification tool can stop the run. Count each result at the
 level printed for that root.
-`call-source=checked` requires the stronger source and control result.
+`call-source=checked` certifies the restricted direct-call graph.
+`loop-source=checked` certifies optimized local control under the
+numeric library contract. Both require the source and the two installations.
 `call-source=outside-...` identifies the first source refusal. In that
 case a successful control check applies only to the installed image.
 
 ```sh
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/basics/standalone/main.omg
+python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/arithmetic/wrapping_collatz_max/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg
 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/application/construction/main.omg
 ```
@@ -747,7 +813,33 @@ publication and installation. The separate exit fixture checks 83
 publication mutations and substitutions of the selected entry in the
 Build and in all three images.
 
-### Local call packages
+### Local source coverage
+
+At Omega `063deff33b65` on Linux x86-64, the two disjoint local source
+readers together qualified two samples in 392 and zero applications in
+two. The plain call reader qualified Standalone. The loop reader qualified
+`samples/programs/arithmetic/wrapping_collatz_max/main.omg` with its
+unchanged Build. Of the other samples, three lacked a Build, 386 were
+outside the local Build rule and Round Robin Jobs used unsupported product
+syntax. These counts remain separate from service installation evidence
+and the restricted v6 source inventory.
+
+The loop publication had 51 machines, 212 blocks, 668 control sites and
+94 direct calls. The verifier related 165 instruction and continuation
+pairs to 12 source states. The 260,901-byte publication and the installed
+images had SHA-256
+`7841440649ad51dd5f24e3b7fce10152332e8a29f61f350683912324abb31f17`.
+The VM manifests and dispatch records also matched across the two paths.
+Each installation probe used one work unit. No completion trace is needed.
+
+[The source controls](PsiLoopSourceCheck.lean) include an independent
+second program and 60 negative inputs. The integration controls reverse
+a branch, redirect a helper, change operation order, erase a transfer,
+substitute an unconditional cycle and alter dormant sites. They also check
+that two well-formed loops cannot exchange the tested control when their
+operators differ. Changes to the library inputs fail before publication.
+
+### Earlier local call packages
 
 On Linux x86-64 with Omega `e2be2ab84d3`, the call package
 survey classified all program and application roots. A root outside the

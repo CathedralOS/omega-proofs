@@ -187,7 +187,8 @@ TARGETS = {
         "Compiler.ExitLinks.all_runs": psi.CLASSICAL,
         "Compiler.ExitLinks.paired_ids": psi.CLASSICAL,
     },
-    "PsiExitBytes": {"Compiler.ExitWire.agreement": psi.CLASSICAL},
+    "PsiExitBytes": {f"Compiler.ExitWire.{name}": psi.CLASSICAL
+                     for name in ("agreement", "wrapping_sound")},
     "PsiExitOrigin": {
         **{f"Compiler.ExitOrigin.{name}": psi.CLASSICAL for name in (
             "origin", "unique", "all_runs", "coverage", "unsupported", "nonempty", "covered_runs",
@@ -210,6 +211,26 @@ TARGETS = {
                        for name in ("build_exact", "resolves", "complete")},
     "PsiCallAdmission": {f"Compiler.CallAdmission.{name}": psi.CLASSICAL
                          for name in ("publishes", "all_runs")},
+    "PsiLoopSource": {
+        **{f"Compiler.LoopSource.{name}": psi.CLASSICAL for name in (
+            "exact", "reject", "closed", "unique_names",
+        )},
+        "Compiler.LoopSource.Resolved.unique": ("propext", "Quot.sound"),
+    },
+    "PsiLoopControl": {
+        **{f"Compiler.LoopControl.{name}": psi.CLASSICAL for name in (
+            "advance_sound", "verified", "preserved", "invariant",
+        )},
+        "Compiler.LoopControl.exposes_sound": ("propext",),
+    },
+    "PsiNeutralExecution": {
+        "Compiler.NeutralExecution.check_iff": ("propext", "Quot.sound"),
+        "Compiler.NeutralExecution.covered": ("propext", "Quot.sound"),
+        "Compiler.NeutralExecution.invariant": psi.CLASSICAL,
+    },
+    "PsiLoopAdmission": {f"Compiler.LoopAdmission.{name}": psi.CLASSICAL for name in (
+        "source", "publishes", "coverage", "unsupported", "all_runs", "paired",
+    )},
     "PsiRebind": {
         "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
         "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
@@ -251,6 +272,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiServiceBuild", "PsiServiceAdmission", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
 
 
@@ -430,7 +452,8 @@ def check_dispatch(lean, check_theorems, args):
         print(verify.run([*entry, rows, Path(args[1]).resolve(), *images], cwd=SOURCE, env=env).strip())
 
 
-def publish_sample(omega, compiler, reader, main, directory, seconds, *, control=False):
+def publish_sample(omega, compiler, reader, main, directory, seconds, *, control=False,
+                   compiler_env=None):
     """Build in a private directory and inspect only this invocation's output."""
     import subprocess
     import tempfile
@@ -445,7 +468,7 @@ def publish_sample(omega, compiler, reader, main, directory, seconds, *, control
                                                            "--artifact", artifact])):
             with tempfile.TemporaryFile(dir=stage) as output:
                 try:
-                    result = subprocess.run(args, cwd=omega, timeout=seconds, stdin=subprocess.DEVNULL,
+                    result = subprocess.run(args, cwd=omega, env=compiler_env, timeout=seconds, stdin=subprocess.DEVNULL,
                                             stdout=output, stderr=subprocess.STDOUT)
                 except subprocess.TimeoutExpired:
                     return action + "-timeout", ""
@@ -608,16 +631,16 @@ def launch_failure(status, diagnostic):
 
 
 def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *,
-                     split=False, control=False, calls=False, services=False):
+                     split=False, control=False, calls=False, services=False, loops=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
     import tempfile
 
-    if (calls or services) and not (split and control):
+    if (calls or services or loops) and not (split and control):
         raise ValueError("Source checking requires paired control replay")
-    if calls and services:
-        raise ValueError("Local-only and service-bearing Builds are disjoint")
+    if sum((calls, services, loops)) > 1:
+        raise ValueError("Source profiles are disjoint")
     if not published.is_file() or not published.stat().st_size:
         raise ValueError(f"Missing independent publication for {source}. Refresh the census.")
 
@@ -680,12 +703,16 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             options = ["--control", issued, manifest]
             if calls:
                 options = ["--call-source", (omega / source).parent, *options]
+            if loops:
+                options = ["--loop-source", (omega / source).parent, *options]
             if services:
                 options = ["--service-build", omega / build, *options]
         result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
                              published, retained, *extra], cwd=SOURCE, env=env)
         if services and not result.strip().endswith(" service-build=checked exit-bytes=checked control=checked"):
             raise RuntimeError(f"Missing Build service agreement: {source}")
+        if loops and not result.strip().endswith(" boundary-table=empty loop-source=checked control=checked"):
+            raise RuntimeError(f"Missing local-loop agreement: {source}")
         if calls and not result.strip().endswith(" source=checked control=checked"):
             raise RuntimeError(f"Missing source-to-control agreement: {source}")
         evidence = " exit-bytes=checked " if " exits=" in actual else " boundary-table=empty "
@@ -1625,7 +1652,7 @@ def call_profiles(entry, env, out, mains):
     manifest = out / "call-roots"
     manifest.write_text("".join(f"{p.parent}\n" for p in mains))
     results = verify.run([*entry, "--call-roots", manifest], cwd=SOURCE, env=env).splitlines()
-    known = {"missing-build", "build", "source-kind", "product", "resolution", "candidate"}
+    known = {"missing-build", "build", "source-kind", "product", "resolution", "candidate", "local-loop"}
     if len(results) != len(mains) or not set(results) <= known:
         raise RuntimeError("Incomplete call-source inventory")
     return results
@@ -1671,14 +1698,49 @@ def compare_publication(entry, env, stage, root):
     print(result, flush=True)
 
 
+def loop_library(omega, env):
+    """Pin the one permitted import, its dependency and package map on the actual compiler path."""
+    library = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
+    if not library.is_absolute():
+        raise RuntimeError("Local loop qualification needs an absolute library root")
+    library = library.resolve(strict=True)
+    pending = {"core/numeric/integer.omg", "core/numeric/numeric_policy.omg", "packages.tsv"}
+    manifest = SOURCE / "examples/construction-host/support.sha256"
+    for line in manifest.read_text().splitlines():
+        digest, name = line.split()
+        if name not in pending:
+            continue
+        path = library / name
+        if (path.resolve() != path or not path.is_file()
+                or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+            raise RuntimeError(f"Unreviewed loop library input: {name}")
+        pending.remove(name)
+    if pending:
+        raise RuntimeError(f"Incomplete loop library review: {sorted(pending)}")
+    return {**env, "OMEGA_LIBRARY_ROOT": str(library)}
+
+
+def compare_loop(entry, env, stage, root, published):
+    args = ["--loop-translation", root, (stage / "published.entry").read_text(),
+            published, stage / "published.control"]
+    result = verify.run([*entry, *args], cwd=SOURCE, env=env).strip()
+    if not re.fullmatch(r"loop-translation states=[1-9][0-9]* points=[1-9][0-9]*", result):
+        raise RuntimeError(f"Missing loop translation check for {root}")
+    print(result, flush=True)
+
+
 def paired_workload(omega, binary, entry, env, out, main, profile):
     source = main.relative_to(omega)
     candidate = profile == "candidate"
+    loops = profile == "local-loop"
+    if loops:
+        env = loop_library(omega, env)
     before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main])
     selected = service in ("exit", "console", "output")
     build = main.with_name("build.omg")
-    status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
+    status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True,
+                                    compiler_env=env if loops else None)
     if status != "report":
         raise RuntimeError(f"{source}: {status} {report}")
     published = (out / "images" / source).with_suffix(".psi")
@@ -1691,8 +1753,12 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
                          out / "published.control")
     if candidate:
         compare_publication(entry, env, out, main.parent)
+    if loops:
+        loop_library(omega, env)
+        compare_loop(entry, env, out, main.parent, published)
     direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
-                                     3600, split=True, control=True, calls=candidate, services=selected)
+                                     3600, split=True, control=True, calls=candidate, services=selected,
+                                     loops=loops)
     print(f"{source} direct={direct} saved={saved}", flush=True)
     if (direct, saved) != ("checked", "checked"):
         raise RuntimeError(f"Missing paired installation for {source}")
@@ -1700,10 +1766,14 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
+    if loops:
+        loop_library(omega, env)
     control = (out / "published.control").read_text()
-    result = "checked" if candidate else f"outside-{profile}"
+    result = "call-source=checked" if candidate else f"call-source=outside-{profile}"
+    if loops:
+        result = "loop-source=checked"
     origin = " exit-bytes=checked" if " exits=" in report else " boundary-table=empty"
-    print(f"call-source={result}{origin} control=checked machines={control.count(';') + 1} "
+    print(f"{result}{origin} control=checked machines={control.count(';') + 1} "
           f"blocks={control.count('/')} sites={control.count(',')} direct_calls={control.count(',c:')}",
           flush=True)
     return projection(report)
@@ -1762,9 +1832,12 @@ def check_workload(lean, check_theorems, args):
             print(f"{corpus} Build selections only {dict(sorted(Counter(services).items()))}", flush=True)
             print(f"{corpus} source classifications {dict(sorted(Counter(profiles).items()))}", flush=True)
             for main, profile in zip(mains, profiles):
-                if profile == "candidate":
+                if profile in ("candidate", "local-loop"):
                     paired_workload(omega, binary, entry, env, out, main, profile)
             print(f"{corpus} paired call-source {profiles.count('candidate')}/{len(mains)}", flush=True)
+            print(f"{corpus} paired loop-source {profiles.count('local-loop')}/{len(mains)}", flush=True)
+            total = profiles.count("candidate") + profiles.count("local-loop")
+            print(f"{corpus} paired local sources {total}/{len(mains)}", flush=True)
 
 
 def call_controls(entry, env, out):
@@ -1837,6 +1910,98 @@ def call_mutations(root, args, expected, env):
             file.write_text(original)
 
 
+def loop_controls(omega, binary, entry, env, out):
+    """Check the real optimized loop and distinguish source, image and installation failures."""
+    import shutil
+
+    main = omega / "samples/programs/arithmetic/wrapping_collatz_max/main.omg"
+    source_result = verify.run([entry[0], "-DwarningAsError=true", "--run",
+                                "PsiLoopSourceCheck.lean", main], cwd=SOURCE, env=env)
+    print(source_result.strip(), flush=True)
+    if not binary:
+        return
+    stage = out / "loops"
+    stage.mkdir()
+    if call_profiles(entry, env, stage, [main]) != ["local-loop"]:
+        raise RuntimeError("Loop lost its independent source classification")
+    paired_workload(omega, binary, entry, env, stage, main, "local-loop")
+    image = (stage / "images" / main.relative_to(omega)).with_suffix(".psi")
+    empty = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
+                        "--empty", image], cwd=SOURCE, env=env).strip()
+    if not re.fullmatch(r"empty-entry=1 count-offset=[1-9][0-9]* rejected=32", empty):
+        raise RuntimeError(f"Missing loop catalog evidence: {empty}")
+    print(empty, flush=True)
+    code = stage / "published.control"
+    issued = code.read_text()
+    package = stage / "package"
+    package.mkdir()
+    for name in ("build.omg", "main.omg"):
+        shutil.copyfile(main.with_name(name), package / name)
+    command = [*entry, "--loop-translation", package, "1", image, code]
+    verify.run(command, cwd=SOURCE, env=env)
+
+    def reject(reason):
+        output = verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+        if reason not in output:
+            raise RuntimeError(f"Unexpected loop refusal: {output}")
+
+    changed = stage / "changed.control"
+    command[-1] = changed
+    # Keep all names, IDs and the image. Change a dormant operation,
+    # reverse one arm, misroute a scalar call or erase a source event.
+    edits = [
+        (r"q:(\d+):(\d+):(\d+):(\d+)", r"q:\1:\4:\3:\2"),
+        (r"c:13,", "c:14,"),
+        (r"c:20,l,c:19,", "c:19,l,c:20,"),
+        (r"1:1:0/1,l,j:1:2", "1:1:0/1,l,j:1:1"),
+        (r"2:1:0/1,j:1:2", "2:1:0/1,u"),
+        (r"c:2,u;", "c:2,r;"),
+    ]
+    trials = [re.sub(pattern, replacement, issued, count=1) for pattern, replacement in edits]
+    prefix, last = issued.rsplit(";", 1)
+    trials.extend(prefix + ";" + last.replace(":0/1,", token, 1)
+                  for token in (":1/1,", ":0/1,e:71,", ":0/1,b:1,"))
+    if len(set(trials)) != len(trials) or issued in trials:
+        raise RuntimeError("Review loop control mutations against the new layout")
+    for trial in trials:
+        changed.write_text(trial)
+        reject("Loop source and publication disagree")
+    command[-1] = code
+    # Both sources are in the grammar. They must not justify the same code.
+    body = (package / "main.omg").read_text()
+    (package / "main.omg").write_text(body.replace("n >> 1", "n + 1"))
+    reject("Loop source and publication disagree")
+    (package / "main.omg").write_text(body)
+    (package / "hidden.omg").write_text("machine hidden() {}")
+    reject("Unsupported loop package")
+    verify.run([*entry, "--loop-source", main.parent, code, image],
+               cwd=SOURCE, env=env, expected=(1,))
+    # Change each possible library input in an isolated copy. The same
+    # valid application must never authorize a replacement import.
+    library = stage / "library"
+    actual = Path(loop_library(omega, env)["OMEGA_LIBRARY_ROOT"])
+    files = ("core/numeric/integer.omg", "core/numeric/numeric_policy.omg", "packages.tsv")
+    for name in files:
+        (library / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(actual / name, library / name)
+    isolated = {**env, "OMEGA_LIBRARY_ROOT": str(library)}
+    loop_library(omega, isolated)
+    for name in files:
+        path = library / name
+        original = path.read_bytes()
+        path.write_bytes(original + b"\n")
+        try:
+            loop_library(omega, isolated)
+        except RuntimeError as error:
+            if str(error) != f"Unreviewed loop library input: {name}":
+                raise
+        else:
+            raise RuntimeError(f"Accepted changed numeric library: {name}")
+        path.write_bytes(original)
+    print(f"Rejected {len(trials)} control changes, a different loop, an extra product, "
+          "missing installation evidence and three library substitutions.", flush=True)
+
+
 def check_mandatory(lean, check_theorems, args):
     """Review the mandatory host and replay independently of older split-mode pins."""
     if len(args) not in (1, 2):
@@ -1851,6 +2016,8 @@ def check_mandatory(lean, check_theorems, args):
         dispatch_controls(entry, env, out)
         control_checks(entry, env, out)
         calls = call_controls(entry, env, out)
+        loop_controls(omega, Path(args[1]).resolve(strict=True) if len(args) == 2 else None,
+                      entry, env, out)
         print("Reviewed mandatory source pins, serial invocation and installation replay.")
         if len(args) == 2:
             binary = Path(args[1]).resolve(strict=True)
