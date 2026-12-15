@@ -1136,7 +1136,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/interpreter/interpreter.rs",
             "source/application/commands/run.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
+            "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_contracts.omg",
             "source/subsystems/interpreter/build.omg",
+            "source/subsystems/interpreter/engine_test.omg",
             "source/subsystems/interpreter/engine.omg",
         ))
     for line in (SOURCE / manifest).read_text().splitlines():

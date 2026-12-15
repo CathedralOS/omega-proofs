@@ -22,6 +22,13 @@ Two absent backends receive no credit. The Rust native input check does
 not certify the emitted machine code. A successful bare publication does
 not guarantee the presence of the suppliers needed at launch.
 
+The target-aware saved runner resolves the unique checked entry for the
+requested target from the decoded contracts. Both the synchronization
+scan and the initial frame use that entry. The package's instruction
+tests build synthetic frames internally. Their ability to index individual
+operations does not authorize those operations at the public entry.
+Boundary calls and atomic operations still create nonzero obligations.
+
 ## Proof and implementation boundary
 
 [PsiMandatory](PsiMandatory.lean) proves that the whole-module screen
