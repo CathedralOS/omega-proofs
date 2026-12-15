@@ -437,7 +437,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega d111c21c](https://github.com/CathedralOS/Omega/commit/d111c21c9915ea281ffece7003b9c0b267751e85).
+The mandatory manifest matches [Omega d1b11d56](https://github.com/CathedralOS/Omega/commit/d1b11d5674b95a3d558f35716cedf68c7d2715d8).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
