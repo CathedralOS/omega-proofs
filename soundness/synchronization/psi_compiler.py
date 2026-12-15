@@ -124,6 +124,27 @@ TARGETS = {
     "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
         "run_refines", "run_safe",
     )},
+    "PsiCursor": {
+        **{f"Compiler.Cursor.{name}": psi.CLASSICAL for name in (
+            "checked_fetch", "opaque_refused", "entry_ready", "dispatch_refines",
+            "step_refines", "run_refines", "run_safe", "progress",
+        )},
+        "Compiler.Cursor.pause_resume": ("propext",),
+    },
+    "PsiVm": {
+        "Compiler.Vm.manifest_at": ("propext", "Quot.sound"),
+        **{f"Compiler.Vm.{name}": psi.CLASSICAL for name in (
+            "fetch_exact", "available", "step_exact", "run_refines", "run_safe", "run_iff",
+            "manifest_fetch", "manifest_available", "manifest_iff", "manifest_safe",
+        )},
+    },
+    "PsiControl": {
+        "Compiler.Control.provider_exact": ("propext",),
+        "Compiler.Control.call_outcome": ("propext", "Quot.sound"),
+        **{f"Compiler.Control.{name}": psi.CLASSICAL for name in (
+            "inventory_ok", "start", "replay_safe", "all_runs",
+        )},
+    },
     "PsiRebind": {
         "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
         "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
@@ -161,7 +182,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
-    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiRebind",
+    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
 )}
 
 
@@ -314,6 +335,13 @@ def projection(text):
     return lines[0].partition(" scope=")[0]
 
 
+def control_projection(lines):
+    controls = [line for line in lines if line.startswith("psi control-v1 ")]
+    if len(controls) != 1:
+        raise ValueError("Expected one closed Psi control projection")
+    return controls[0]
+
+
 def machine_entry(inspection):
     roots = re.findall(r"^psi selected_machine=artifact entry=Some\(Machine\(MachineId\(([0-9]+)\)\)\)$",
                        inspection, re.MULTILINE)
@@ -334,7 +362,7 @@ def check_dispatch(lean, check_theorems, args):
         print(verify.run([*entry, rows, Path(args[1]).resolve(), *images], cwd=SOURCE, env=env).strip())
 
 
-def publish_sample(omega, compiler, reader, main, directory, seconds):
+def publish_sample(omega, compiler, reader, main, directory, seconds, *, control=False):
     """Build in a private directory and inspect only this invocation's output."""
     import subprocess
     import tempfile
@@ -358,7 +386,11 @@ def publish_sample(omega, compiler, reader, main, directory, seconds):
                     reason = output.read(1024).decode(errors="replace").strip().split("\n", 1)[0]
                     return f"{action}-error", reason
                 if action == "inspect":
-                    lines = [line.decode().strip() for line in output if line.startswith(b"psisync-")]
+                    lines = [line.decode().strip() for line in output
+                             if line.startswith((b"psisync-", b"psi control-v1 "))]
+                    if control:
+                        (directory / "published.control").write_text(control_projection(lines))
+                    lines = [line for line in lines if line.startswith("psisync-")]
                     if len(lines) != 1:
                         raise RuntimeError(f"Expected one report from {main}, got {len(lines)}")
                     # Keep the independent publication. An equal tag map
@@ -506,7 +538,7 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
-def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False):
+def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *, split=False, control=False):
     """Compare both launches to the independent publication, without guest traces."""
     import shutil
     import subprocess
@@ -561,8 +593,21 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
         first = root / "direct.dispatch"
         pair = split and mode == "saved" and first.is_file()
         extra = [first, image] if pair else []
-        result = verify.run([*entry, report, dispatch, machine_entry(scan.stdout), published, retained, *extra],
-                            cwd=SOURCE, env=env)
+        options = []
+        if control:
+            issued = stage / "published.control"
+            if control_projection(scan.stdout.splitlines()) != issued.read_text():
+                raise RuntimeError(f"{mode} changed executable control for {source}")
+            manifest = dispatch.with_name("psi.vm")
+            if mode == "direct":
+                shutil.copyfile(manifest, root / "direct.vm")
+            elif manifest.read_bytes() != (root / "direct.vm").read_bytes():
+                raise RuntimeError(f"Changed indexed translation on reload: {source}")
+            options = ["--control", issued, manifest]
+        result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
+                             published, retained, *extra], cwd=SOURCE, env=env)
+        if control and not result.strip().endswith(" control=checked"):
+            raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
         if split and mode == "direct":
@@ -1088,7 +1133,10 @@ def mandatory_controls(omega, binary, entry, env, stage):
     report = inspect.stdout.decode()
     rows = stage / "issued.rows"
     rows.write_text(projection(report) + "\n")
-    replay = [*entry, rows]
+    control = stage / "issued.control"
+    control.write_text(control_projection(report.splitlines()))
+    manifest = stage / "issued.vm"
+    replay = [*entry, "--control", control, manifest, rows]
     for name, path in (("direct", source), ("reload", published)):
         folder, result = run(name, "run", "--keep", *target, path)
         result.check_returncode()
@@ -1097,13 +1145,33 @@ def mandatory_controls(omega, binary, entry, env, stage):
         if image.parent != dispatch.parent:
             raise RuntimeError(f"Unpaired {name} installation")
         replay.append(dispatch)
+        lowered = dispatch.with_name("psi.vm").read_bytes()
         if name == "direct":
+            manifest.write_bytes(lowered)
             replay.extend([machine_entry(report), published])
+        elif manifest.read_bytes() != lowered:
+            raise RuntimeError("Saved image changed the VM translation")
         replay.append(image)
     outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
-    if not outcome.startswith("serial-pair rows="):
-        raise RuntimeError(f"Missing paired installation: {outcome}")
-    print(f"Refused unsupported source before publication and execution. {outcome}")
+    if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
+        raise RuntimeError(f"Missing paired installation or control check: {outcome}")
+    # Preserve all bytes and provider rows. Only the independent code
+    # evidence changes, so success cannot come from the old tag check.
+    original = manifest.read_text()
+    code = control.read_text()
+    for path, changed in (
+        (manifest, ""),
+        (manifest, original + ";1:1/g"),
+        (manifest, original.replace("/", "/c:18446744073709551615,", 1)),
+        (control, code.replace(",", ",?,", 1)),
+        (control, code.replace(",", ",l,", 1)),
+    ):
+        path.write_text(changed)
+        try:
+            verify.run(replay, cwd=SOURCE, env=env, expected=(1,))
+        finally:
+            path.write_text(original if path == manifest else code)
+    print(f"Refused unsupported source and five control substitutions. {outcome}")
 
 
 def wasm_image_controls(lean, env, out, omega):
@@ -1149,17 +1217,20 @@ def check_workload(lean, check_theorems, args):
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, entry):
         host_projection(lean, env, out, omega, mandatory=True)
-        status, report = publish_sample(omega, binary, binary, main, out, 3600)
+        status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True)
         if status != "report":
             raise RuntimeError(f"{source}: {status} {report}")
         published = (out / "images" / source).with_suffix(".psi")
         summary = projection(report).partition(" layout=")[0].partition(" map=")[0]
         print(f"{source} bytes={published.stat().st_size} {summary}", flush=True)
         direct, saved = installed_sample(omega, binary, entry, env, out, source, report, published,
-                                         3600, split=True)
+                                         3600, split=True, control=True)
         print(f"{source} direct={direct} saved={saved}", flush=True)
         if (direct, saved) != ("checked", "checked"):
             raise RuntimeError(f"Missing paired installation for {source}")
+        control = (out / "published.control").read_text()
+        print(f"control=checked machines={control.count(';') + 1} blocks={control.count('/')} "
+              f"sites={control.count(',')} direct_calls={control.count(',c:')}")
 
 
 def check_mandatory(lean, check_theorems, args):
@@ -1173,6 +1244,7 @@ def check_mandatory(lean, check_theorems, args):
         host_projection(lean, env, out, omega, mandatory=True)
         wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
+        control_checks(entry, env, out)
         print("Reviewed mandatory source pins, serial invocation and installation replay.")
         if len(args) == 2:
             mandatory_controls(omega, Path(args[1]).resolve(strict=True), entry, env, out)
@@ -1213,6 +1285,21 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if mandatory:
         manifest = "PSISYNC-MANDATORY.sha256"
         expected.update(omega / path for path in (
+            "source-rust/application/src/commands/inspect.rs",
+            "source-rust/subsystems/interpreter/embedding/program/program.rs",
+            "source-rust/subsystems/interpreter/instructions/vm.rs",
+            "source-rust/subsystems/interpreter/instructions/vm/control.rs",
+            "source-rust/subsystems/interpreter/instructions/terminators/completion.rs",
+            "source-rust/subsystems/compiler/psi/machines/calls/invocations.rs",
+            "source-rust/subsystems/compiler/psi/machines/terminator.rs",
+            "source-rust/subsystems/compiler/psi/machines/operation.rs",
+            "source/application/commands/compile.omg",
+            "source/application/commands/saved_psi.omg",
+            "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_policy.omg",
+            "source-rust/application/src/execution/retained_artifacts.rs",
+            "source-rust/subsystems/compiler/psi/proofs/evidence/contracts.rs",
+            "source-rust/subsystems/interpreter/instructions/terminators/terminators.rs",
+            "source-rust/subsystems/compiler/psi/access/cleanup.rs",
             "source-rust/subsystems/compiler/psi/execution/serial_protocol.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs",
@@ -1446,6 +1533,40 @@ def self_projection(lean, env, out, omega):
         if "Unexpected Psi publication gate" not in message:
             raise RuntimeError(f"Unexpected Psi publication control failure: {message}")
     print("Rejected 36 changes to self-host publication and decoding.", flush=True)
+
+
+def control_checks(entry, env, out):
+    # Parser controls only. The synthetic identity here is never counted
+    # as a workload. A different direct target can also be a valid installed
+    # provider, so set membership would be insufficient.
+    report, dispatch, code, vm, image = (out / f"control.{suffix}" for suffix in
+                                        ("rows", "dispatch", "sites", "vm", "image"))
+    image.write_bytes(b"control parser fixture")
+    report.write_text("psisync-v6.1 report rows=10 obligations=2 first_row=4 first_tag=38 "
+                      "layout=1:0:2,2:6,3:8 slots=7:0,8:1 offers=7:3 map=00000026002600000000")
+    dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2:3,2:6,3:8 "
+                        "bindings=7:0:2:3,8:1:5:0 pairs=0000000000002602000026050000000000000000")
+    source = "psi control-v1 1:5:0/5,c:2,l,q:2:6:3:7/6,b:7,u/7,x:8;2:1:0/1,l,r;3:1:0/1,l,u"
+    lowered = "psi vm-v1 1:5/c:1,l,q:2:6:1:3:7:2/g,u/g;2:1/l,r;3:1/l,u"
+    code.write_text(source)
+    vm.write_text(lowered)
+    command = [*entry, "--control", code, vm, report, dispatch, "1", image, image]
+    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=10 control=checked":
+        raise RuntimeError("Missing checked VM control")
+    verify.run(command[:-3], cwd=SOURCE, env=env, expected=(1,))
+    for published, translated in (
+        (source.replace("c:2", "c:3"), lowered.replace("c:1", "c:2")),
+        (source.replace("b:7", "b:8"), lowered),
+        (source, lowered.replace("c:1", "l")),
+        (source, lowered.replace("c:1", "c:2")),
+        (source, lowered.replace("q:2:6:1:3:7:2", "q:3:7:2:2:6:1")),
+        (source, lowered.replace("3:7:2", "3:7:1")),
+        (source, lowered.replace("g,u", "l,u")),
+        (source, lowered.replace("l,r", "l,u")),
+    ):
+        code.write_text(published)
+        vm.write_text(translated)
+        verify.run(command, cwd=SOURCE, env=env, expected=(1,))
 
 
 def dispatch_controls(entry, env, out):
