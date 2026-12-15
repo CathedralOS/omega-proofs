@@ -12,23 +12,30 @@ producer trust or a selected test cannot authorize another launch.
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
 | Rust interpreter | Check the whole module on publication and raw entry. Hosted launches also check the exact installation before the first quantum. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
-| Self-host Psi | The current saved-image interpreter checks the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
-| Self-host native | The saved-Psi driver checks the whole decoded scalar image before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
-| Self-host Wasm | The same saved-Psi driver checks the image before emitting a closed Wasm32 freestanding module. | Stack lowering, module encoding and host correspondence |
+| Self-host Psi | Both source and saved execution check the decoded image, zero obligations, local calls and supported instructions before entering private execution. | Decoder completeness and interpreter refinement |
+| Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
+| Self-host Wasm | The direct saved-Psi driver checks the image before emitting a closed Wasm32 freestanding module. | Stack lowering, module encoding and host correspondence |
 
-All six families have an input admission rule in the source tree. The two
-self-host output entries are compiler library APIs. The hosted command
-line still lacks general source-to-image builds. Count these dimensions
-separately. Only the restricted source family has the complete v6 compiler
-theorem. An input check alone cannot certify emitted machine code or
-guarantee the availability of suppliers needed at launch.
+All six families have an input admission rule. Only the restricted source
+family has the complete v6 compiler theorem. An input check alone cannot
+certify emitted machine code or guarantee that a supplier is available.
 
-The public saved-Psi compiler accepts bytes, limits, a target, scratch
-space and a destination. It derives the scan and the scalar operations
-from one artifact. A missing entry, an incomplete scan, an obligation
-in any body or a supplier slot prevents lowering. Successful inspection
-alone gives no authority to emit. The native image writer and Wasm
-module assembly are local to the checked entry.
+The scalar decoder constructs an executable input only after it checks
+the same artifact's complete catalog. An incomplete scan, obligation in
+any body or supplier slot returns an unsupported shape. Missing entries
+prevent lowering. The direct, canonical and full native drivers consume
+this shared result. No driver needs to remember to check a flag. This
+also tightens scalar verification for non-executable consumers. General
+artifact inspection remains separate.
+
+The hosted default application build calls the direct driver and checks
+the selected target, entry and program fingerprint before publishing.
+General hosted builds remain incomplete. The direct driver allows up to
+64 blocks per machine and 32 machines. The canonical bridge accepts up
+to 16 entry blocks. The full native pipeline shares a 16-block budget
+across machines. Lower-level stages that consume compiler data structures
+still rely on the integrity of those structures and the compiler.
+The Wasm path is a compiler library API.
 
 For Wasm32 freestanding the driver additionally requires exactly one
 parameterless machine and one block. Stack-shaped unsigned 64-bit
@@ -38,6 +45,7 @@ is <code>_start</code>. A nonzero process result traps. There are no
 imports, memories, tables, indirect calls or shared state. The driver
 stages the entire module and publishes only when it fits.
 
+The source runner matches the published fingerprint and bound entry.
 The target-aware saved runner resolves the unique checked entry for the
 requested target from the decoded contracts. Both the synchronization
 scan and the initial frame use that entry. The package's instruction
@@ -54,12 +62,14 @@ The self-host rule requires a complete nonempty projection without slots
 or obligations. Its conclusion excludes a blocked group in that projection.
 The screen depends on faithful extraction of rows and declarations.
 
-[PsiSavedOutput](PsiSavedOutput.lean) proves that selection for either
-saved-output target preserves the checked input and requires the shared
-rule. A nonzero row in any body prevents selection. The Wasm theorem
-also restricts the projected instruction kinds. Faithful decoding, the
-correspondence of actual lowering to this projection, and the encoding
-of those kinds as bytes remain trust boundaries.
+[PsiSavedOutput](PsiSavedOutput.lean) proves that any driver composed
+with the modeled decoder can succeed only after the shared rule accepts
+the exact input passed to that driver. A nonzero row in any body prevents
+selection. The modeled native and Wasm selection rules also check every
+operation in every entry block, including unreachable blocks. The Wasm
+theorem restricts the projected instruction kinds. Helpers are represented
+by their synchronization rows. Faithful decoding, actual instruction
+selection, call linking and binary encoding remain trust boundaries.
 
 For the hosted model, a successful launch implies a nonempty executable,
 a captured installation and successful replay. The theorem establishes
@@ -85,7 +95,8 @@ change is a separate refinement obligation.
 
 The Rust raw runner owns a private frame. Each production dispatch takes
 a single-use borrow of the frame, handler and component table. The
-self-host runner nests its loop inside the checked artifact entry. Both
+self-host runner nests its loop inside the admission check shared by
+source and saved execution. Both
 implementations retain separate synthetic instruction tests.
 
 The Rust implementation recomputes the decision in process. Lean
@@ -115,17 +126,24 @@ run and retained run. It compares independent publication to direct and
 saved execution of the launch-grant fixture and requires paired replay.
 Without that argument it checks the source and models only.
 
-Run the saved-Psi compiler package controls from the Omega checkout.
+Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
 
 ```sh
+"$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests
+"$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg --tests
+"$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg --tests
 ```
 
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-All seven package tests passed on the Psi interpreter with Omega
-`00445808306`. They cover the six supported native target profiles,
+The 70 source pins correspond to Omega `f6d42f3c702`. The Linux x86-64
+test compiler was built at `3ae790574a6` before integrating the next
+upstream native driver. All six interpreter tests passed at that revision,
+including exhaustion and resumption at an operation and a selected edge.
+
+The direct driver tests cover the six supported native target profiles,
 a byte-for-byte comparison of the 48-byte Wasm module, and refusal of
 a blocking declaration in an uncalled machine. The Wasm test also
 requires an unchanged destination on short output and unsupported
@@ -134,7 +152,7 @@ prove refinement of the physical targets.
 
 ## Measured installations
 
-The Linux x86-64 compiler built from Omega `d494ae8659b` refused the
+The Linux x86-64 compiler built from Omega `3ae790574a6` refused the
 atomic Boolean store before publication, direct execution and retained
 execution. The launch-grant fixture passed direct and saved installation
 replay with 512 rows.
