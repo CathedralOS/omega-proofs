@@ -601,9 +601,13 @@ It makes no claim about arithmetic results or completion.
 
 [The source check](PsiSelfPublicationCheck.lean) also checks the surrounding
 call sites, scan arguments, rejection route and local metadata. Its
-27 substitutions cover both producers. They include a different byte
+34 publication substitutions cover both producers. They include a different byte
 extent, a false identity comparison, omitted slot or provider checks,
 unconditional publication and dropping the Rust component check.
+Another 40 substitutions check command routing, captured project
+inputs and the lifetime of the checked verdict. A prepared explicit
+Build can still fail before publication. A further 17 substitutions
+cover provider identity, roster and record checks.
 These source checks and pins detect changes to trusted code. The Lean
 checker runs at verification time. The ordinary compiler executes the
 reviewed rules directly without a special mode.
@@ -678,6 +682,115 @@ separate caller-owned activation path. Ordinary control replay continues
 to reject unrepresented crossings. Extraction, frontier and loan evidence
 and correspondence with actual frame transfers remain open.
 
+### Binding a provider plan to a publication
+
+A compiler can produce the same semantic module in two distinct
+publications. The Rust cohort constructor can also receive a root and
+provider plan separately. An admitted module and a valid plan therefore
+need one further check before authorization or spill. The plan must match
+both the program identity and the complete manifest. Reload checks the
+expected identities for the root and every component, then sends the
+reconstructed roster through the same gate as an in-memory program.
+The interpreter repeats its own check before dispatch.
+The Rust plan uses the two digests and therefore relies on their
+collision resistance. The Lean installation comparison checks bytes
+as well.
+
+The focused Rust regression compiles a real host provider. It rebuilds
+a valid publication with identical semantic bytes and a different debug
+section. The original plan loads and survives a round trip. The changed
+publication fails both loading and spill with that plan. This regression
+identifies a gap before dispatch. It establishes no past execution of
+a mismatched program.
+
+For `run --keep`, the compiler now retains `psi.identity` beside
+`program.oterm`. The 66 bytes contain the little-endian vocabulary marker
+(2 bytes), semantic fingerprint (32) and publication manifest identity
+(32). The record confers no authority. Missing evidence prevents a
+control result. An earlier run needs a fresh capture to qualify.
+
+[PsiManifest](PsiManifest.lean) reads PSIART v4 with PSITERM 325,
+vocabulary 143 and canonical empty optimization selections. It checks
+section lengths, framing and the embedded identities, and recomputes
+the semantic and manifest digests from the bytes. The latter includes
+the optimization execution, optional debug section and publication
+metadata and evidence. `exact` proves reconstruction of the entire
+envelope and the two digest equations. The projection requires the
+existing semantic decoder, evidence seal and section payload checks.
+It cannot authorize a payload or establish digest injectivity.
+
+[PsiCohort](PsiCohort.lean) requires at least one capture. Each installed
+image must equal the publication byte for byte. Each identity record
+must have the exact length and both recomputed fields. The control checker
+uses the image returned by the installation check, with no second read
+of its path. For two independently admitted installations, `paired`
+also requires the same installation graph and a valid control decision.
+It proves equal slot lookups and linked code, a start state for each
+launch, and equal sets of reachable indexed VM states under the same
+environment. Every such state excludes bad code, internal blocking and
+reentry. This quantifies over the model's permitted executions. It does
+not derive the production compiler or runtime from Lean.
+
+A matching identity alone cannot prevent coordinated omissions from
+the reports. In one real neutral fixture, a description of the entry
+alone could replace all 31 machines in the VM, control, published report
+and both dispatch reports together. The images and their valid identity
+records stayed fixed. The earlier comparison then accepted one row in
+place of 512. This is a verifier experiment with altered reports.
+
+The control checker now independently decodes the publication's machine
+directory and semantic entry. `roster` characterizes the exact match on
+every installed program. `missing` excludes any different entry or
+ordered list of IDs. `complete` proves that the checked control contains
+exactly the directory's IDs in order and has the same length. The pair
+theorem requires this check on both installations. The regression keeps
+the original images and rejects both the single-machine reduction and
+a coordinated addition of a fictitious 32nd machine. Full reconstruction
+of the instructions inside each machine remains an independent obligation.
+
+The mandatory controls first accept a pair. They then change each field
+in one record and in both records together, try empty, short and extended
+records, and remove one record. The restored pair must pass again.
+
+### Calls in the semantic proof scope
+
+The directory can agree even when a caller names a different machine.
+With all 31 machines and 512 rows intact, changing machine 2's call from
+3 to 4 in the control, row layout and both dispatch graphs passed the
+directory and identity checks. Both targets exist and the indexed VM
+uses generic dispatch at that site. Only reports changed in this test.
+
+[PsiExitBytes](PsiExitBytes.lean) now retains the callee declarations
+from the PSITERM proof scope. The reader starts at byte zero and bounds
+its reads by the semantic section. It rejects call binders, state and
+operator references, static arguments and cleanup lists in this profile.
+[PsiCallGraph](PsiCallGraph.lean) checks that each caller appears once
+in order, that the complete callable map uses the supported machine and
+boundary numbering, and that every target resolves. It selects the same
+scope grammar as the ordinary catalog or the checked service Build.
+
+For each caller, compare the ordered list of direct targets and the
+ordered list of boundary IDs separately. Preserve duplicates and empty
+lists. Seven machines in Construction interleave the two kinds differently
+in their blocks and in the scope. A boundary ID identifies the requested
+operation. The installed provider and its permission require the separate
+link and service checks.
+
+`exact` recovers the plan read from the publication. `changed` excludes a
+different pair of target lists under the same profile and publication.
+`preserved` proves that linking preserves direct calls, including calls
+in dormant blocks. `paired` combines this result with the existing
+publication, provider, reachability and safety guarantees for both
+installations. A replay with checked control requires `targets=checked`.
+The mandatory tests reject a changed target, a swap, and a change in
+which target repeats while keeping the set of targets fixed.
+
+This check binds the graph to the call summary in the executable. It
+does not recover the individual call positions or the interleaving of
+the two kinds from the machine bodies. Correspondence between the
+summary, the actual instructions and the production decoder is still
+an implementation obligation.
+
 ### Remaining implementation assumptions
 
 The Rust implementation recomputes the decision in process. Lean
@@ -692,7 +805,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega c202da87](https://github.com/CathedralOS/Omega/commit/c202da87c712398d14bb7b8487d525759b7eb4a0).
+The mandatory manifest matches [Omega 05c825f6](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -777,7 +890,10 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
 The workload check uses a sibling `build.omg` when present. It requires
 independent publication, direct capture and saved capture of the exact
 same bytes. Lean must accept both installations and their provider graphs
-must agree. The checker compares both indexed manifests and requires
+must agree. `directory=checked` binds both machine rosters to the
+published directory. `identity=checked` requires both retained identity records
+to agree with the same independently decoded publication.
+The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
 while failing paired qualification. For Construction first
@@ -848,8 +964,18 @@ nor the Trap bit establishes that a native instruction was emitted.
 The shift tests in this revision expect refusal at instruction selection
 or earlier, with zero output bytes.
 
+The native reader can also admit one or two crash predicates justified
+by the unique incoming branch through a chain of jumps. `branch_ok`
+establishes the arriving fact. `site_ok` and `claim_ok` require visibility
+and agreement with the normalized predicate at the site. An ambiguous
+predecessor or insufficient search fuel supplies no evidence.
+`guarded_safe` keeps both absence checks from `inspected_safe`.
+This requires faithful SSA, producer equations, incoming edges and guard
+lists. The guard result concerns inspection only. It does not establish
+the behavior of a generated crash instruction or extend linking.
+
 [PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
-points and rejects 52 changes, including a missing frame check, wrong
+points and rejects 75 changes, including a missing frame check, wrong
 target, skipped call or narrowed synchronization scan. The public
 saved-program compiler now uses the same canonical bridge. The check
 follows the original bytes, load limits and requested profile into the
@@ -869,6 +995,59 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Complete publication records and machine directories
+
+The ordinary invocation checks below used the Linux x86-64 development
+compiler built at [Omega 5ea85386](https://github.com/CathedralOS/Omega/commit/5ea85386057bb45f21fba89bdd610491ed82dbc1)
+in [Omega #18028](https://github.com/CathedralOS/Omega/pull/18028).
+The next commit on the branch changed only skill documentation.
+The final source pins follow the merge. Two pinned self-host publishers
+changed on main to support structural parameters in declaration order.
+They still submit the resulting bytes to the same whole-module check.
+The publication and parameter encoders themselves remain trusted.
+
+After the merge, a fresh build at `05c825f6d0cf` passed the mandatory
+checks and all nine tests in `PublishCanonicalPsiartTests::run`. Its
+direct and saved Construction launches passed against the fixed
+pre-merge publication with the same directory, identity, service, exit
+and control checks. The call summary check below then used the retained
+pair and the same independent publication. A broader
+`ResolvePipelineTests::run` on an earlier baseline reached its
+1,450-second limit without a verdict.
+
+The restricted source theorem admitted 0 of 392 program roots, 0 of 2
+application roots and 2 of 1,592 specification roots. Separately, paired
+local-source checking admitted Standalone and Wrapping Collatz Max
+(2 of 392 programs and 0 of 2 applications). Of the other program roots,
+386 first failed the local Build grammar, three lacked a Build and one
+had an unsupported product. These classifications do not establish
+that any rejected program deadlocks.
+
+Construction used the [reviewed Linux console installation](examples/construction-host/README.md).
+The current application changed two Alpha implementation files since
+the preceding paired run. The Build, application entry, staged library,
+package key and authorized receiver lock were unchanged. The fresh
+64,418,594-byte publication matched both installed images byte for byte.
+Its SHA-256 in this checkout was
+`751d60374fa659429cf179384429257887e11ae5e78a71bfad89b325546ae8b2`.
+The installed pair had 665 machines, 25,316 blocks, 137,363 control
+sites and 14,097 direct calls. Independent rechecking of the retained
+pair returned the following result.
+
+```text
+serial-pair rows=137402 directory=checked identity=checked targets=checked service-build=checked exit-bytes=checked control=checked
+```
+
+All 14,097 direct calls and 23 boundary calls matched the per-caller
+lists. Replacing a single boundary 4 with boundary 2 in the control
+failed at the target check even though the same service policy permits
+both. The original service translation passed with 13 declarations.
+
+This is a Build and installation result. The complete application still
+reports `call-source=outside-build`. The one-unit budget obtains the
+installation. It does not supply a trace hypothesis, prove completion
+or establish instruction-by-instruction preservation from source.
 
 ### Exit declarations
 
