@@ -231,6 +231,10 @@ TARGETS = {
     "PsiSiteWire": {},
     "PsiSiteExecution": {f"Compiler.SiteWire.{name}": psi.CLASSICAL
                          for name in ("exact", "unique", "refused", "moved", "fetch", "frames", "lazy_runs", "paired")},
+    "PsiRustCursor": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
+                      for name in ("accepted", "exact", "operation", "terminator", "invalid", "rejected")},
+    "PsiRustDispatch": {f"Compiler.RustCursor.{name}": psi.CLASSICAL
+                        for name in ("split_fetch", "next_position", "fetch_exact", "step_exact", "reach_iff", "all_runs")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -305,6 +309,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild", "PsiServiceAdmission",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
+    "PsiRustCursor", "PsiRustDispatch",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -2392,11 +2397,20 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source-rust/subsystems/interpreter/instructions/calls/boundary_calls.rs",
             "source-rust/subsystems/interpreter/embedding/instance/exit_admission_tests.rs",
             "source-rust/subsystems/interpreter/embedding/program/program.rs",
+            "source-rust/subsystems/interpreter/instructions/activation/driver.rs",
+            "source-rust/subsystems/interpreter/instructions/calls/frames.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/cursor.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/dispatch.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/projected.rs",
+            "source-rust/subsystems/interpreter/instructions/execution/state.rs",
+            "source-rust/subsystems/interpreter/instructions/frame_store.rs",
+            "source-rust/subsystems/interpreter/memory/primitives/runtime_indexes.rs",
             "source-rust/subsystems/interpreter/instructions/vm.rs",
             "source-rust/subsystems/interpreter/instructions/vm/control.rs",
             "source-rust/subsystems/interpreter/instructions/terminators/completion.rs",
             "source-rust/subsystems/compiler/psi/machines/calls/invocations.rs",
             "source-rust/subsystems/compiler/psi/machines/terminator.rs",
+            "source-rust/subsystems/compiler/psi/types/values.rs",
             "source-rust/subsystems/compiler/psi/machines/operation.rs",
             "source/application/commands/compile.omg",
             "source/application/commands/saved_psi.omg",
@@ -2435,11 +2449,14 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
             "source/subsystems/compiler/facade/compiler.omg",
             "source/subsystems/compiler/psi/artifact/codec/canonical_publish.omg",
             "source/subsystems/compiler/psi/artifact/codec/closed_module.omg",
+            "source/subsystems/compiler/psi/artifact/codec/division_evidence.omg",
             "source/subsystems/compiler/psi/artifact/codec/envelope.omg",
             "source/subsystems/compiler/psi/artifact/codec/inspection_records.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_inspection.omg",
             "source/subsystems/compiler/psi/artifact/wire/module_catalog.omg",
             "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/field_projection.omg",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/storage_types.omg",
             "source/subsystems/compiler/source-to-psi/source_to_psi_envelope.omg",
             "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
             "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_contracts.omg",
@@ -2495,6 +2512,9 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
         print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
         scalar_output(lean, env, omega / "source/subsystems/compiler")
+        cursor = root / "interpreter/instructions/execution/cursor.rs"
+        select = [lean, "-DwarningAsError=true", "--run", "PsiRustCursorCheck.lean", cursor]
+        print(verify.run(select, cwd=SOURCE, env=env).strip(), flush=True)
     if split:
         check.append("--split")
     elif not mandatory:

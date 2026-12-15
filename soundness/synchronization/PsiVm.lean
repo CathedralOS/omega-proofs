@@ -87,7 +87,7 @@ def fetch (code : Code) (pc : PC) (site : Site) : Option Action := do
   let op ← ops[pc.index]?
   project code m a op
 
-private theorem aligned_at {α β : Type} {test : α → β → Bool} {xs : List α}
+theorem aligned_at {α β : Type} {test : α → β → Bool} {xs : List α}
     {ys : List β} {x : α} {i : Nat} (ok : aligned test xs ys = true)
     (atIndex : xs[i]? = some x) : ∃ y, ys[i]? = some y ∧ test x y = true := by
   have bound := (List.getElem?_eq_some_iff.mp atIndex).choose
