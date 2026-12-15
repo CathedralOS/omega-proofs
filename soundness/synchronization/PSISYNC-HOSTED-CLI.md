@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/7ca73edf0bfde12f56cfb3b892c3b6c3d2cab27b/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/5eb1155e0b1fa76afdf97e251acf93db6d5c38b4/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -31,10 +31,12 @@ does not read the transitive dependency bodies, resolve the constants,
 verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
-[Omega #18442](https://github.com/CathedralOS/Omega/pull/18442) moved
-two package dependencies under `project` and `source-acquisition`. The
-[controls](PsiCliBuildCheck.lean) reject either former path and the
-previous product with both old paths, even though the services agree.
+The reviewed product includes the [package manager moves](https://github.com/CathedralOS/Omega/pull/18442),
+the [CLI moves](https://github.com/CathedralOS/Omega/pull/18454)
+and the [compiler directory rename](https://github.com/CathedralOS/Omega/pull/18450).
+The [controls](PsiCliBuildCheck.lean) reject each of the 14 former
+paths individually and both earlier product layouts, even though
+the requested services agree.
 
 The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
 leaf-lock proof and production source review. The explicit workload
@@ -72,10 +74,10 @@ The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
 revision. The Linux argument review passes, then the host review stops at
 `source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs`.
-Of the 210 files in [the host review](PSISYNC-MANDATORY.sha256), 36
-changed and one is missing on this revision. This refusal is before
-compilation and execution. No reviewed
-hash has been replaced. Even with a matching host, the workload checker
+Of the 210 files in [the host review](PSISYNC-MANDATORY.sha256), 26
+changed and 34 are absent at their reviewed paths on this revision.
+This refusal is before compilation and execution. No reviewed hash
+has been replaced. Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 
