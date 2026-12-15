@@ -1,4 +1,4 @@
-import PsiControl
+import PsiCallAdmission
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -192,11 +192,37 @@ private def parseVm (line : String) : Option (List Vm.Lowered) := do
     let parsed ← blocks.mapM fun block => (block.splitOn ",").mapM parseInstr
     return ⟨← ident id, ← ident entry, parsed⟩
 
+-- The host captures the whole package again for each invocation. Read every
+-- product source, including dormant definitions. Never follow a file link.
+private def packageAt (root : System.FilePath) : IO (Except String CallPackage.Bundle) := do
+  let path := root / "build.omg"
+  if !(← path.pathExists) then return .error "missing-build"
+  if (← root.symlinkMetadata).type != .dir || (← path.symlinkMetadata).type != .file then
+    return .error "source-kind"
+  let build ← IO.FS.readBinFile path
+  if !CallPackage.checkBuild build then return .error "build"
+  let mut files := #[]
+  for p in (← root.walkDir fun d => do return (← d.symlinkMetadata).type == .dir) do
+    let kind := (← p.symlinkMetadata).type
+    if kind == .dir then continue
+    if kind != .file then return .error "source-kind"
+    if p == path || p.extension != some "omg" then continue
+    let name := String.intercalate "/" (p.components.drop root.components.length)
+    let data ← IO.FS.readBinFile p
+    if (CallSource.parse data).isNone then return .error "product"
+    files := files.push (name, data)
+  let sorted := files.toList.mergeSort fun a b =>
+    a.1 == "main.omg" || (b.1 != "main.omg" && decide (a.1 ≤ b.1))
+  let src : CallPackage.Bundle := ⟨build, sorted⟩
+  if (CallPackage.extract src).isNone then return .error "resolution"
+  return .ok src
+
 private structure Expected where
   root : Nat
   published : ByteArray
   installed : ByteArray
   control : Option (List Control.Description × List Vm.Lowered)
+  source : Option CallPackage.Bundle
 
 private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
   let (_, xs, published, some layout, slots, offers) ← parseReport report | none
@@ -240,7 +266,7 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
   let indirect := bs.any fun b => reached.contains b.id && Serial.computed b
   let active := if indirect then closure (entry :: catalog) bs else reached
   let live := active.contains
-  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty, none⟩
+  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty, none, none⟩
   let installed : Hosted.Installation := ⟨target.installed, entry, bs, catalog⟩
   let request : Hosted.Request := ⟨target.published, target.root⟩
   let selected ← match image with
@@ -254,6 +280,8 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       | none => pure checked.val
       | some (code, vm) => do
         let ticket ← Control.issue checked code vm
+        if let some src := target.source then
+          guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
         pure ticket.val.val
   guard (Serial.validate xs entry selected.bodies live)
   return (rows.length, selected)
@@ -268,6 +296,30 @@ private def replayFile (legacy : Bool) (report path : String) (expected : Option
   return result
 
 def main (args : List String) : IO Unit := do
+  -- Survey results never create tickets. Only image-backed replay with
+  -- checked control can return source=checked.
+  if let ["--call-roots", list] := args then
+    for root in (← IO.FS.readFile list).splitOn "\n" do
+      if root.isEmpty then continue
+      match ← packageAt root with
+      | .error reason => IO.println reason
+      | .ok _ => IO.println "candidate"
+    return
+  if let ["--call-translation", path, root, publication] := args then
+    let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
+    let some id := ident root | throw (IO.userError "Invalid entry")
+    let some code := parseControl (← IO.FS.readFile publication).trimAscii.toString |
+      throw (IO.userError "Unsupported control")
+    let some graph := CallAdmission.translation src id code |
+      throw (IO.userError "Source and publication disagree")
+    IO.println s!"call-translation machines={graph.length} calls={(graph.flatMap Prod.snd).length}"
+    return
+  let (source, args) ← match args with
+    | "--call-source" :: path :: "--control" :: rest => do
+      let .ok src ← packageAt path | throw (IO.userError "Unsupported source package")
+      pure (some src, "--control" :: rest)
+    | "--call-source" :: _ => throw (IO.userError "Source requires control and installation")
+    | _ => pure (none, args)
   let legacy := args.head? == some "--v62"
   let args := if legacy then args.drop 1 else args
   let (control, args) ← match args with
@@ -279,7 +331,8 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "Malformed Psi VM translation")
       pure (some (code, vm), rest)
     | _ => pure (none, args)
-  let suffix := if control.isSome then " control=checked" else ""
+  let suffix := if source.isSome then " source=checked control=checked"
+    else if control.isSome then " control=checked" else ""
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
     match extra with
@@ -290,11 +343,11 @@ def main (args : List String) : IO Unit := do
       let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
       let before ← IO.FS.readBinFile published
       if before.isEmpty then throw (IO.userError "Missing executable")
-      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control⟩)
+      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control, source⟩)
       match rest with
       | [] => IO.println s!"serial-installation rows={n}{suffix}"
       | [second, image] =>
-        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control⟩)
+        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control, source⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
         IO.println s!"serial-pair rows={n}{suffix}"
