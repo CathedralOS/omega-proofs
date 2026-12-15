@@ -124,6 +124,16 @@ TARGETS = {
     "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
         "run_refines", "run_safe",
     )},
+    "PsiCursor": {
+        **{f"Compiler.Cursor.{name}": psi.CLASSICAL for name in (
+            "checked_fetch", "opaque_refused", "entry_ready", "dispatch_refines",
+            "step_refines", "run_refines", "run_safe", "progress",
+        )},
+        "Compiler.Cursor.pause_resume": ("propext",),
+    },
+    "PsiVm": {f"Compiler.Vm.{name}": psi.CLASSICAL for name in (
+        "fetch_exact", "available", "step_exact", "run_refines", "run_safe", "run_iff",
+    )},
     "PsiRebind": {
         "Compiler.Rebind.refresh_exact": ("propext", "Quot.sound"),
         "Compiler.Rebind.changed_bound": ("propext", "Quot.sound"),
@@ -161,7 +171,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
-    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiRebind",
+    "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiRebind",
 )}
 
 
@@ -1213,6 +1223,17 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if mandatory:
         manifest = "PSISYNC-MANDATORY.sha256"
         expected.update(omega / path for path in (
+            "source-rust/application/src/commands/inspect.rs",
+            "source-rust/subsystems/interpreter/embedding/program/program.rs",
+            "source-rust/subsystems/interpreter/instructions/vm.rs",
+            "source-rust/subsystems/interpreter/instructions/vm/control.rs",
+            "source-rust/subsystems/interpreter/instructions/terminators/completion.rs",
+            "source-rust/subsystems/compiler/psi/machines/calls/invocations.rs",
+            "source-rust/subsystems/compiler/psi/machines/terminator.rs",
+            "source-rust/subsystems/compiler/psi/machines/operation.rs",
+            "source/application/commands/compile.omg",
+            "source/application/commands/saved_psi.omg",
+            "source/subsystems/compiler/psi/artifact/wire/declaration_foundations/entry_policy.omg",
             "source-rust/subsystems/compiler/psi/execution/serial_protocol.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs",
             "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs",
