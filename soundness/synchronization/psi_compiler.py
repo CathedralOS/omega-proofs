@@ -11,6 +11,7 @@ import verify
 from . import psi, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
+CONSTRUCTION = Path("source/application/construction/main.omg")
 PUBLICATION_CHECKS = "directory=checked identity=checked targets=checked control-bytes=checked"
 MODULES = {
     "PsiCompilerSource": {"source_exact": psi.CLASSICAL},
@@ -241,6 +242,27 @@ TARGETS = {
         "publishes", "coverage", "same_owner", "mismatch", "candidates", "unique", "site", "all_runs", "no_input",
     )},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
+    "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "project_exact", "extract_ordered", "extract_exact",
+    )},
+    "PsiConstructionProject": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "reviewed", "covered_file", "changed",
+    )},
+    "PsiConstructionNames": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "names_exact", "marked_exact", "name_site", "name_unique", "swapped_id",
+    )},
+    "PsiConstructionLoops": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "loops_exact", "loops_cover",
+    )},
+    "PsiConstructionRuntime": {f"Compiler.RustCursor.{name}": psi.CLASSICAL for name in (
+        "wait_step_iff", "wait_origin", "waits_iff", "first_wait_iff",
+    )},
+    "PsiConstructionGraph": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "graph_exact", "aligned", "all_calls", "machines",
+    )},
+    "PsiConstructionAdmission": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "console", "accounted", "starts", "deadlock_free",
+    )},
     "PsiCallIsolation": {f"Compiler.CallIsolation.{name}": psi.CLASSICAL
                          for name in ("invariant", "reach_iff")},
     "PsiCallPackage": {f"Compiler.CallPackage.{name}": psi.CLASSICAL
@@ -311,6 +333,8 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
+    "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
+    "PsiConstructionRuntime", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -848,6 +872,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
                 options = ["--service-build", omega / build, *options]
         result = verify.run([*entry, *options, report, dispatch, machine_entry(scan.stdout),
                              published, retained, *extra], cwd=SOURCE, env=env)
+        if source == CONSTRUCTION and services and " construction-waits=checked " not in result:
+            raise RuntimeError(f"Missing Construction blocking graph agreement: {source}")
         if services and not result.strip().endswith(" service-build=checked exit-bytes=checked control=checked"):
             raise RuntimeError(f"Missing Build service agreement: {source}")
         if loops and not result.strip().endswith(" boundary-table=empty loop-source=checked control=checked"):
@@ -1954,6 +1980,8 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main])
     selected = service in ("exit", "console", "output")
+    if source == CONSTRUCTION and service != "console":
+        raise RuntimeError("Construction requires the full console service Build")
     build = main.with_name("build.omg")
     status, report = publish_sample(omega, binary, binary, main, out, 3600, control=True,
                                     compiler_env=env if loops else None)
@@ -1967,6 +1995,9 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     if selected:
         compare_services(entry, env, build, service, published, (out / "published.entry").read_text(),
                          out / "published.control")
+    if source == CONSTRUCTION:
+        print(verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiConstructionCheck.lean",
+                          main.parent, published], cwd=SOURCE, env=env).strip(), flush=True)
     if candidate:
         compare_publication(entry, env, out, main.parent)
     if loops:
@@ -1982,6 +2013,8 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
         raise RuntimeError(f"Package changed during qualification: {source}")
     if selected:
         print(f"service-build=checked profile={service} direct+saved", flush=True)
+        if source == CONSTRUCTION:
+            print("construction-waits=checked direct+saved", flush=True)
     if loops:
         loop_library(omega, env)
     control = (out / "published.control").read_text()
@@ -2231,6 +2264,8 @@ def check_mandatory(lean, check_theorems, args):
         wasm_image_controls(lean, env, out, omega)
         dispatch_controls(entry, env, out)
         control_checks(entry, env, out)
+        print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiConstructionCheck.lean",
+                          (omega / CONSTRUCTION).parent], cwd=SOURCE, env=env).strip(), flush=True)
         calls = call_controls(entry, env, out)
         loop_controls(omega, Path(args[1]).resolve(strict=True) if len(args) == 2 else None,
                       entry, env, out)
