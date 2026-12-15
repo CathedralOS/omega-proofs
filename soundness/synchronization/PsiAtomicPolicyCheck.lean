@@ -117,10 +117,57 @@ fn reviewed_for_publication(row: SynchronizationRow) -> bool {
     reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
 }
 
+/// An uninstalled artifact can carry a provider choice whose declared
+/// synchronous entries resolve to local leaf providers. The full scan
+/// inspects every candidate body. This evidence never selects a provider
+/// or authorizes an installed call.
+fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+    let Some(boundary) = module.boundary_machine(id) else {
+        return false;
+    };
+    let local = |requirement: &terminal_psi::BoundaryMachineDeclaration| {
+        let mut found = false;
+        for candidate in &module.interfaces.provider_candidates {
+            if candidate.boundary == requirement.id {
+                if module.machine(candidate.candidate).is_none() {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+            && matches!(
+                requirement
+                    .declaration
+                    .as_ref()
+                    .map(|callable| &callable.execution),
+                Some(terminal_psi::CheckedBoundaryExecution::Provider)
+            )
+    };
+    !boundary.published_synchronous_entries.is_empty()
+        && local(boundary)
+        && boundary
+            .published_synchronous_entries
+            .iter()
+            .all(|&service| {
+                let mut requirements = module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .filter(|requirement| requirement.owning_service == Some(service))
+                    .peekable();
+                module.service(service).is_some()
+                    && requirements.peek().is_some()
+                    && requirements
+                        .all(|leaf| leaf.published_synchronous_entries.is_empty() && local(leaf))
+            })
+}
+
 fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
     admit_row: impl Fn(SynchronizationRow) -> bool,
+    pending_provider: impl Fn(BoundaryMachineId) -> bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
@@ -134,8 +181,8 @@ fn first_unreviewed_with(
             SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
                 reviewed_boundary(module, id)
                     || (matches!(row, SynchronizationRow::BoundaryCall(_))
-                        && module.activation_operation(id).is_some()
-                        && *caller)
+                        && (pending_provider(id)
+                            || (module.activation_operation(id).is_some() && *caller)))
             }
             _ => admit_row(row),
         };
@@ -153,7 +200,7 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed)
+    first_unreviewed_with(module, root, reviewed, |_| false)
 }
 
 /// Check every body before Psi publication or native lowering. Checked hardware
@@ -164,7 +211,7 @@ pub fn first_unreviewed_publication_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed_for_publication)
+    first_unreviewed_with(module, root, reviewed_for_publication, |_| false)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -178,12 +225,184 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) = first_unreviewed_publication_row(module, root) {
+    if let Some((machine, tag)) =
+        first_unreviewed_with(module, root, reviewed_for_publication, |id| {
+            local_provider_choice(module, id)
+        })
+    {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
     }
     Ok(())
+}"# | none
+    -- Direct-call transfer coverage is separate from the caller-owned
+    -- activation path. Guard the classifier and every use of its result.
+    let [_, _] := walker.splitOn r#"fn direct_caller_transfers(module: &TerminalModule) -> bool {
+    use terminal_psi::TerminalSuspensionCallTarget;
+    let execution = &module.execution;
+    let plans = &execution.suspension_call_plans;
+    let sites = &execution.suspension_call_sites;
+    if plans.is_empty()
+        || plans.len() != execution.suspension_call_plan_count as usize
+        || plans.len() != sites.len()
+        || !execution.task_activation_demands.is_empty()
+        || !execution.callables.descriptors.is_empty()
+        || !module.interfaces.provider_candidates.is_empty()
+        || !module.interfaces.callback_applications.is_empty()
+        || !module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+    {
+        return false;
+    }
+    let mut covered = vec![false; plans.len()];
+    for machine in &module.machines {
+        if machine.declared_must_suspend
+            || machine.declared_must_block
+            || machine
+                .blocks
+                .iter()
+                .any(|block| matches!(block.terminator, Terminator::ExternalCompletion { .. }))
+        {
+            return false;
+        }
+        for instruction in machine.operations() {
+            if !matches!(
+                operation(&instruction.kind),
+                SynchronizationRow::Other(0) | SynchronizationRow::Atomic(_)
+            ) {
+                return false;
+            }
+            let Some(callee) = instruction.kind.direct_callee() else {
+                if instruction.suspension_crossing.is_some() {
+                    return false;
+                }
+                continue;
+            };
+            let Some(target) = module.machine(callee) else {
+                return false;
+            };
+            let Some(crossing) = instruction.suspension_crossing else {
+                if target.published_may_suspend {
+                    return false;
+                }
+                continue;
+            };
+            let key = (instruction.id, crossing);
+            let Ok(index) =
+                plans.binary_search_by_key(&key, |plan| (plan.operation, plan.crossing))
+            else {
+                return false;
+            };
+            let site = &sites[index];
+            if !machine.published_may_suspend
+                || !target.published_may_suspend
+                || covered[index]
+                || (site.operation, site.crossing) != key
+                || site.target != TerminalSuspensionCallTarget::Machine(callee)
+                || plans[index].target != site.target
+            {
+                return false;
+            }
+            covered[index] = true;
+        }
+    }
+    covered.into_iter().all(|present| present)
+}
+
+/// A shared test image may have no default entry. Re-evaluate the entry
+/// obligation at the installed root, preserving every other global and
+/// body observation. This does not authorize the choice of entry.
+pub fn visit_at(
+    module: &TerminalModule,
+    entry: Option<TargetMachineCallable>,
+    mut record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
+) {
+    let mut emit = |row| record(None, row);
+    use SynchronizationRow::*;
+    let execution = &module.execution;
+    let interfaces = &module.interfaces;
+    match entry {
+        Some(TargetMachineCallable::Boundary(_)) => emit(Other(38)),
+        Some(TargetMachineCallable::Machine(id)) if module.machines.iter().any(|m| m.id == id) => {}
+        _ => emit(Other(255)),
+    }
+    let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
+    let transfer = caller || direct_caller_transfers(module);
+    if !caller && !execution.task_activation_demands.is_empty() {
+        emit(Other(122));
+    }
+    if !transfer
+        && (execution.suspension_call_plan_count != 0
+            || !execution.suspension_call_sites.is_empty()
+            || !execution.suspension_call_plans.is_empty())
+    {
+        emit(Other(121));
+    }
+    if !interfaces.callback_applications.is_empty() {
+        emit(Other(152));
+    }
+    if !interfaces.installed_interrupt_registrations.is_empty() {
+        emit(Other(153));
+    }
+    // Compute the catalog obligation once, and only for modules with
+    // indirect calls. Every possible descriptor must select a local body.
+    let local = std::cell::LazyCell::new(|| {
+        let ids: std::collections::BTreeSet<_> = module.machines.iter().map(|m| m.id).collect();
+        let descriptors = &execution.callables.descriptors;
+        !descriptors.is_empty() && descriptors.iter().all(|d| ids.contains(&d.machine))
+    });
+    for machine in &module.machines {
+        let mut emit = |row| record(Some(machine), row);
+        if machine.blocks.is_empty() {
+            emit(Other(255));
+        }
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let row = operation(&op.kind);
+                emit(if caller && matches!(row, Other(125 | 126)) {
+                    CallerTransfer
+                } else if row == CatalogCall && !*local {
+                    Other(111)
+                } else {
+                    row
+                });
+                if op.suspension_crossing.is_some() {
+                    emit(if transfer { CallerTransfer } else { Other(121) });
+                }
+            }
+            emit(match block.terminator {
+                Terminator::ExternalCompletion {
+                    boundary,
+                    kind: ExternalCompletionKind::ProcessExit,
+                    ..
+                } => ProcessExit(boundary),
+                Terminator::PrivilegeExit { .. } => Other(142),
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. } => Other(0),
+            });
+            if block.assembly_exit.is_some() {
+                emit(Other(142));
+            }
+        }
+        if machine.published_may_suspend
+            || machine.declared_must_block
+            || machine.declared_must_suspend
+        {
+            emit(if transfer { CallerTransfer } else { Other(121) });
+        } else if machine.published_may_block {
+            emit(MayBlock);
+        }
+    }
 }"# | none
   else
     let [_, _] := walker.splitOn r#"pub fn first_disallowed_ordinary_row(

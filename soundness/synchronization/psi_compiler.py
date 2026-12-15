@@ -104,6 +104,28 @@ TARGETS = {
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
+    "PsiSelfFetch": {
+        "Compiler.SelfFetch.suffix_checked": (),
+        "Compiler.SelfFetch.exact_fetch": ("propext", "Quot.sound"),
+        "Compiler.SelfFetch.invariant": ("propext", "Quot.sound"),
+        **{f"Compiler.SelfFetch.{name}": psi.CLASSICAL for name in (
+            "policy", "no_escape", "no_blocked_group",
+        )},
+    },
+    "PsiDirectTransfer": {
+        "Compiler.DirectTransfer.closed_graph": ("propext",),
+        **{f"Compiler.DirectTransfer.{name}": ("propext", "Quot.sound") for name in (
+            "coverage", "bijection", "body_policy", "matched_call", "plan_used",
+            "unmarked_call", "nonwaiting_atomic",
+        )},
+        **{f"Compiler.DirectTransfer.{name}": psi.CLASSICAL for name in (
+            "synchronous", "immediate_or_call", "invariant", "no_wait", "serial_transfer",
+        )},
+    },
+    "PsiPortableProvider": {f"Compiler.PortableProvider.{name}": psi.CLASSICAL for name in (
+        "choice_iff", "serialize_iff", "all_bodies", "choice_refused",
+        "exception_iff", "checkedLaunch_iff", "pending_no_install",
+    )},
     "PsiSavedOutput": {
         "Compiler.SavedOutput.missing_entry": ("propext",),
         "Compiler.SavedOutput.any_driver": ("propext",),
@@ -184,6 +206,7 @@ TARGETS = {
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
+    "PsiSelfFetch", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
 )}
 
@@ -1021,9 +1044,18 @@ def atomic_policy(lean, env, out, paths, *, mandatory=False):
         (3, "&& *caller)", "|| *caller)"),
         (3, "if !decl.published_synchronous_entries.is_empty() {", "if false {"),
         (3, "StaticInterruptArrivalFrame => false", "StaticInterruptArrivalFrame => true"),
-        (3, "first_unreviewed_publication_row(module, root) {", "None {"),
+        (3, "local_provider_choice(module, id)", "true"),
+        (3, "reviewed, |_| false)", "reviewed, |_| true)"),
+        (3, "reviewed_for_publication, |_| false)", "reviewed_for_publication, |_| true)"),
+        (3, "requirements.peek().is_some()", "true"),
+        (3, "plans.len() != sites.len()", "false"),
+        (3, "|| covered[index]", "|| false"),
+        (3, "|| plans[index].target != site.target", "|| false"),
+        (3, "covered.into_iter().all(|present| present)", "true"),
+        (3, "caller || direct_caller_transfers(module)", "true"),
         (3, "Other(141 | 142)", "Other(141 | 142 | 255)"),
-        (3, "first_unreviewed_with(module, root, reviewed)", "first_unreviewed_with(module, root, reviewed_for_publication)"),
+        (3, "first_unreviewed_with(module, root, reviewed,",
+         "first_unreviewed_with(module, root, reviewed_for_publication,"),
     ) if mandatory else ((3, "170..=176 | 255", "170..=175 | 255"),)
     print(verify.run([*check, *paths], cwd=SOURCE, env=env).strip(), flush=True)
     for index, old, new in (
@@ -1252,6 +1284,38 @@ def check_mandatory(lean, check_theorems, args):
             mandatory_controls(omega, Path(args[1]).resolve(strict=True), entry, env, out)
 
 
+def self_fetch(lean, env, out, engine, wire):
+    command = [lean, "-DwarningAsError=true", "--run", "PsiSelfFetchCheck.lean"]
+    print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
+    changes = (
+        (0, "tag == 33u8 || tag == 34u8", "tag == 35u8 || tag == 34u8"),
+        (0, "tag <= 118u8 -> true", "tag <= 119u8 -> true"),
+        (0, "tag == 16u8 || tag == 18u8", "tag == 16u8 || tag == 17u8"),
+        (0, "site.crossing = trailer.present;", "site.crossing = false;"),
+        (0, "expected.value != ocnt.value", "false"),
+        (0, "!admitted_operation(site, semantic, machines) -> yield_op(", "false -> yield_op("),
+        (0, "&& !assembly.value", "&& true"),
+        (0, "frame.ops_remaining - 1u64;", "frame.ops_remaining;"),
+        (0, "r.offset = site.payload;", "r.offset = frame.op_offset;"),
+        (0, "ttag.status != |codec|::CODEC_OK -> yield_op(", "false -> yield_op("),
+        (0, "push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value,",
+         "push_call_frame(semantic, @tables.machines[..mcount], vm, 1u64,"),
+        (1, "op_tag == 145u8 || op_tag == 158u8 -> {", "op_tag == 1u8 || op_tag == 158u8 -> {"),
+    )
+    for index, old, new in changes:
+        paths = [engine, wire]
+        source = paths[index].read_text()
+        if source.count(old) != 1:
+            raise ValueError(f"Expected one fetch control: {old}")
+        altered = out / "changed-fetch.omg"
+        altered.write_text(source.replace(old, new))
+        paths[index] = altered
+        message = verify.run([*command, *paths], cwd=SOURCE, env=env, expected=(1,))
+        if "Changed self-host fetch policy" not in message:
+            raise RuntimeError(f"Unexpected fetch rejection: {message}")
+    print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
+
+
 def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     # Review tripwire for changes to the unproved implementation. This
     # neither verifies rustc nor establishes that a supplied binary is fresh.
@@ -1371,6 +1435,8 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
     if split or mandatory:
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
+    if mandatory:
+        self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
     if split:
         check.append("--split")
     elif not mandatory:
