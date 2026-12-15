@@ -1,4 +1,5 @@
 import PsiCallAdmission
+import PsiCohort
 import PsiLoopAdmission
 import PsiServiceAdmission
 
@@ -389,6 +390,20 @@ private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : 
     if decide (ServiceWire.Fits p r) then return "entry, provider or control disagreement"
     return "unexpected services or boundary declarations"
 
+-- Use exactly the installation returned by validateDispatch. Reopening
+-- the image here would check a second snapshot of a possibly changed file.
+private def verifyIdentities (required : Bool) (pub : ByteArray)
+    (copies : List (String × Hosted.Installation)) : IO String := do
+  if !required then return ""
+  let retained ← copies.mapM fun (path, installed) => do
+    let parent := (System.FilePath.mk path).parent.getD "."
+    let record ← try IO.FS.readBinFile (parent / "psi.identity")
+                 catch _ => throw (IO.userError "Missing Psi publication identity")
+    pure (⟨installed.bytes, record⟩ : Cohort.Retained)
+  unless (Cohort.check pub retained).isSome do
+    throw (IO.userError "Unsupported or mismatched Psi publication identity")
+  return " identity=checked"
+
 def main (args : List String) : IO Unit := do
   -- Survey results never create tickets. Only image-backed replay with
   -- checked control can return source=checked.
@@ -486,12 +501,15 @@ def main (args : List String) : IO Unit := do
       if before.isEmpty then throw (IO.userError "Missing executable")
       let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control, source, serviceBuild⟩)
       match rest with
-      | [] => IO.println s!"serial-installation rows={n}{suffix}"
+      | [] =>
+        let mark ← verifyIdentities control.isSome before [(installed, first)]
+        IO.println s!"serial-installation rows={n}{mark}{suffix}"
       | [second, image] =>
         let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control, source, serviceBuild⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
-        IO.println s!"serial-pair rows={n}{suffix}"
+        let mark ← verifyIdentities control.isSome before [(installed, first), (image, after)]
+        IO.println s!"serial-pair rows={n}{mark}{suffix}"
       | _ => throw (IO.userError "Expected another dispatch and installed image")
     | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")
     return

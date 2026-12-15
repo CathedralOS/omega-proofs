@@ -1,5 +1,5 @@
 import PsiManifest
-import PsiCertified
+import PsiControl
 
 namespace Omega.Synchronization.Compiler.Cohort
 
@@ -85,10 +85,40 @@ theorem all_runs {q : Request} {bs : List Body} {offers : Offers} {catalog : Lis
   exact ⟨held, bytes ▸ read, fun r mem =>
     ⟨(all r mem).1.trans bytes,(all r mem).2.2.symm⟩, unique,safe⟩
 
+-- Paired control replay checks the images returned by the two installations.
+-- The direct and saved live-set witnesses may differ. No ordering of the
+-- provider bindings or injectivity of a digest is required.
+theorem paired {q : Request} {bs : List Body} {offers : Offers} {catalog : List Nat}
+    {left right : Bindings} {first second : Option Installation} {active other : Nat → Bool}
+    {direct : CertifiedPsi q bs offers catalog left first active}
+    {saved : CertifiedPsi q bs offers catalog right second other}
+    {ms : List Control.Description} {vm : List Vm.Lowered} {a b : ByteArray}
+    (env : Environment) (ok : Control.check direct ms vm = true)
+    (same : matchesInstallation direct.val saved.val = true)
+    (records : check q.bytes [⟨direct.val.bytes,a⟩, ⟨saved.val.bytes,b⟩] = some id) :
+    let x := Control.link left ms
+    let y := Control.link right ms
+    Manifest.read? q.bytes = some id ∧
+    direct.val.bytes = q.bytes ∧ saved.val.bytes = q.bytes ∧
+    (⟨direct.val.bytes,a⟩ : Retained).identity = id ∧ (⟨saved.val.bytes,b⟩ : Retained).identity = id ∧
+    (∀ k, left.lookup k = right.lookup k) ∧ x = y ∧
+    Vm.ManifestReach direct env x vm (Cursor.initial x direct.val.entry) ∧
+    Vm.ManifestReach saved env y vm (Cursor.initial y saved.val.entry) ∧
+    (∀ s, Vm.ManifestReach direct env x vm s ↔ Vm.ManifestReach saved env y vm s) ∧
+    ∀ s, Vm.ManifestReach direct env x vm s ∨ Vm.ManifestReach saved env y vm s →
+      s.stop ≠ some .badCode ∧ s.mode ≠ .internal ∧ s.mode ≠ .reentered := by
+  obtain ⟨read,_,all⟩ := checked.mp records
+  obtain ⟨eqA,_,idA⟩ := all ⟨direct.val.bytes,a⟩ (by simp)
+  obtain ⟨eqB,_,idB⟩ := all ⟨saved.val.bytes,b⟩ (by simp)
+  obtain ⟨_,slots,code,start,equiv,safe⟩ := Control.paired_runs env ok same
+  exact ⟨read,eqA,eqB,idA.symm,idB.symm,slots,code,Control.start ok,start,equiv,
+    fun s path => safe s (path.elim (equiv s).mp (fun h => h))⟩
+
 #print axioms both
 #print axioms checked
 #print axioms stale
 #print axioms sections
 #print axioms all_runs
+#print axioms paired
 
 end Omega.Synchronization.Compiler.Cohort

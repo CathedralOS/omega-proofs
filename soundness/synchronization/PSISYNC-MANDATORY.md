@@ -601,9 +601,13 @@ It makes no claim about arithmetic results or completion.
 
 [The source check](PsiSelfPublicationCheck.lean) also checks the surrounding
 call sites, scan arguments, rejection route and local metadata. Its
-27 substitutions cover both producers. They include a different byte
+34 publication substitutions cover both producers. They include a different byte
 extent, a false identity comparison, omitted slot or provider checks,
 unconditional publication and dropping the Rust component check.
+Another 40 substitutions check command routing, captured project
+inputs and the lifetime of the checked verdict. A prepared explicit
+Build can still fail before publication. A further 17 substitutions
+cover provider identity, roster and record checks.
 These source checks and pins detect changes to trusted code. The Lean
 checker runs at verification time. The ordinary compiler executes the
 reviewed rules directly without a special mode.
@@ -677,6 +681,56 @@ check, including cleanup and exit targets. It does not justify the
 separate caller-owned activation path. Ordinary control replay continues
 to reject unrepresented crossings. Extraction, frontier and loan evidence
 and correspondence with actual frame transfers remain open.
+
+### Binding a provider plan to a publication
+
+A compiler can produce the same semantic module in two distinct
+publications. The Rust cohort constructor can also receive a root and
+provider plan separately. An admitted module and a valid plan therefore
+need one further check before authorization or spill. The plan must match
+both the program identity and the complete manifest. Reload checks the
+expected identities for the root and every component, then sends the
+reconstructed roster through the same gate as an in-memory program.
+The interpreter repeats its own check before dispatch.
+
+The focused Rust regression compiles a real host provider. It rebuilds
+a valid publication with identical semantic bytes and a different debug
+section. The original plan loads and survives a round trip. The changed
+publication fails both loading and spill with that plan. This regression
+identifies a gap before dispatch. It establishes no past execution of
+a mismatched program.
+
+For `run --keep`, the compiler now retains `psi.identity` beside
+`program.oterm`. The 66 bytes contain the little-endian vocabulary marker
+(2 bytes), semantic fingerprint (32) and publication manifest identity
+(32). The record confers no authority. Missing evidence prevents a
+control result. An earlier run needs a fresh capture to qualify.
+
+[PsiManifest](PsiManifest.lean) reads PSIART v4 with PSITERM 325,
+vocabulary 143 and canonical empty optimization selections. It checks
+section lengths, framing and the embedded identities, and recomputes
+the semantic and manifest digests from the bytes. The latter includes
+the optimization execution, optional debug section and publication
+metadata and evidence. `exact` proves reconstruction of the entire
+envelope and the two digest equations. The projection requires the
+existing semantic decoder, evidence seal and section payload checks.
+It cannot authorize a payload or establish digest injectivity.
+
+[PsiCohort](PsiCohort.lean) requires at least one capture. Each installed
+image must equal the publication byte for byte. Each identity record
+must have the exact length and both recomputed fields. The control checker
+uses the image returned by the installation check, with no second read
+of its path. For two independently admitted installations, `paired`
+also requires the same installation graph and a valid control decision.
+It proves equal slot lookups and linked code, a start state for each
+launch, and equal sets of reachable indexed VM states under the same
+environment. Every such state excludes bad code, internal blocking and
+reentry. This quantifies over the model's permitted executions. It does
+not derive the production compiler or runtime from Lean.
+
+The mandatory controls first accept a pair. They then change each field
+in one record and in both records together, try empty, short and extended
+records, and remove one record. The restored pair must pass again.
 
 ### Remaining implementation assumptions
 
@@ -777,7 +831,9 @@ python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
 The workload check uses a sibling `build.omg` when present. It requires
 independent publication, direct capture and saved capture of the exact
 same bytes. Lean must accept both installations and their provider graphs
-must agree. The checker compares both indexed manifests and requires
+must agree. `identity=checked` requires both retained identity records
+to agree with the same independently decoded publication.
+The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
 while failing paired qualification. For Construction first
@@ -848,8 +904,18 @@ nor the Trap bit establishes that a native instruction was emitted.
 The shift tests in this revision expect refusal at instruction selection
 or earlier, with zero output bytes.
 
+The native reader can also admit one or two crash predicates justified
+by the unique incoming branch through a chain of jumps. `branch_ok`
+establishes the arriving fact. `site_ok` and `claim_ok` require visibility
+and agreement with the normalized predicate at the site. An ambiguous
+predecessor or insufficient search fuel supplies no evidence.
+`guarded_safe` keeps both absence checks from `inspected_safe`.
+This requires faithful SSA, producer equations, incoming edges and guard
+lists. The guard result concerns inspection only. It does not establish
+the behavior of a generated crash instruction or extend linking.
+
 [PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
-points and rejects 52 changes, including a missing frame check, wrong
+points and rejects 75 changes, including a missing frame check, wrong
 target, skipped call or narrowed synchronization scan. The public
 saved-program compiler now uses the same canonical bridge. The check
 follows the original bytes, load limits and requested profile into the
