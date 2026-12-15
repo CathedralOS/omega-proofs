@@ -148,6 +148,7 @@ TARGETS = {
     "PsiScalarOutput": {f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
         "scan_exact", "selected", "incomplete", "bad_frame", "hidden_shift", "unsupported", "no_blocked",
         "compact_ok", "ranked", "kept_entry", "retained", "dormant", "both_safe",
+        "strict_body", "native_shift", "inspection", "inspected_safe",
     )},
     "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
         "batch_exact", "same_catalog",

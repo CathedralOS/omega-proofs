@@ -651,7 +651,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega ab69a507](https://github.com/CathedralOS/Omega/commit/ab69a507b25ed116b4c8659123dbb516c3c734b1).
+The mandatory manifest matches [Omega c202da87](https://github.com/CathedralOS/Omega/commit/c202da87c712398d14bb7b8487d525759b7eb4a0).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -749,6 +749,7 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 
 ```sh
 OMEGA_TEST_TIMINGS=1 "$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests
+"$OMEGA_BIN" run --tests --group TrappingShiftTests::run --target linux_x86_64 source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/full_native_pipeline/build.omg --tests
 "$OMEGA_BIN" run source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native/build.omg --tests
@@ -767,8 +768,8 @@ terminal crashes in the scalar native bridge. The latter still requires
 a host exception contract. The bridge discards the specific crash cause.
 Array layout, final native code and deployment remain outside the proof.
 
-[PsiScalarOutput](PsiScalarOutput.lean) connects a decoded scalar roster
-to `SavedOutput.select`. Its model checks the declaration IDs in order
+[PsiScalarOutput](PsiScalarOutput.lean) connects the ordinary `read_program`
+roster to `SavedOutput.select`. This route checks the declaration IDs in order
 and requires an explicit empty write frame on every checked body. A
 missing frame can decode successfully. It cannot justify emission. The
 operation scan accumulates trapping shifts across every block. A later
@@ -780,7 +781,7 @@ of that roster are explicit assumptions.
 
 The scalar reader may narrow the call graph for a target contract.
 It still screens the entire module catalog for synchronization before
-returning a program. For the canonical target route, `ranked` proves
+returning a program. For the original scalar subset, `ranked` proves
 that filtering preserves original machine IDs and order. The entry
 must survive, every retained call must have a retained target and every
 retained machine must satisfy the scalar checks with no pending seal.
@@ -791,8 +792,23 @@ This assumes accurate extraction of calls, seal owners and the selected
 bodies from the same artifact. The selection algorithm and final machine
 code remain unverified.
 
+The canonical bridge now calls `read_for_native_admission`. It can
+preserve a trapping shift for instruction selection. `strict_body`
+proves that the ordinary reader still requires the original checks.
+`native_shift` proves that a retained operation tagged 91 requires the
+native route, a valid body, no explicit empty write frame, a declared
+Trap bit on that machine and primitive 6 or 7. A different machine's
+Trap bit cannot authorize it. `inspection` checks the original entry,
+declaration order, closure of retained calls and the same full scan.
+`inspected_safe` excludes a blocked-group witness in both the full and
+retained effect lists. The correspondence of those lists to bytes and
+the crash metadata still needs a faithful decoder. Neither this result
+nor the Trap bit establishes that a native instruction was emitted.
+The shift tests in this revision expect refusal at instruction selection
+or earlier, with zero output bytes.
+
 [PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
-points and rejects 40 changes, including a missing frame check, wrong
+points and rejects 52 changes, including a missing frame check, wrong
 target, skipped call or narrowed synchronization scan. The public
 saved-program compiler now uses the same canonical bridge. The check
 follows the original bytes, load limits and requested profile into the
