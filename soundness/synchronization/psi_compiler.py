@@ -127,22 +127,24 @@ TARGETS = {
     "PsiCursor": {
         **{f"Compiler.Cursor.{name}": psi.CLASSICAL for name in (
             "checked_fetch", "opaque_refused", "entry_ready", "dispatch_refines",
-            "step_refines", "run_refines", "run_safe", "progress",
+            "step_refines", "run_refines", "unbound_unreachable", "run_safe", "progress",
         )},
         "Compiler.Cursor.pause_resume": ("propext",),
     },
     "PsiVm": {
         "Compiler.Vm.manifest_at": ("propext", "Quot.sound"),
         **{f"Compiler.Vm.{name}": psi.CLASSICAL for name in (
-            "fetch_exact", "available", "step_exact", "run_refines", "run_safe", "run_iff",
-            "manifest_fetch", "manifest_available", "manifest_iff", "manifest_safe",
+            "fetch_exact", "available", "step_exact", "run_refines", "lazy_bound", "run_safe", "run_iff",
+            "manifest_fetch", "manifest_available", "manifest_iff", "manifest_bound", "manifest_safe",
         )},
     },
     "PsiControl": {
+        "Compiler.Control.unbound_iff": ("propext",),
         "Compiler.Control.provider_exact": ("propext",),
         "Compiler.Control.call_outcome": ("propext", "Quot.sound"),
         **{f"Compiler.Control.{name}": psi.CLASSICAL for name in (
             "inventory_ok", "start", "replay_safe", "all_runs",
+            "changed_slot_refused", "paired_runs",
         )},
     },
     "PsiRebind": {
@@ -1543,17 +1545,31 @@ def control_checks(entry, env, out):
                                         ("rows", "dispatch", "sites", "vm", "image"))
     image.write_bytes(b"control parser fixture")
     report.write_text("psisync-v6.1 report rows=10 obligations=2 first_row=4 first_tag=38 "
-                      "layout=1:0:2,2:6,3:8 slots=7:0,8:1 offers=7:3 map=00000026002600000000")
+                      "layout=1:0:2,2:6,3:8 slots=7:0,8:1 offers=7:3,7:2 map=00000026002600000000")
     dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2:3,2:6,3:8 "
                         "bindings=7:0:2:3,8:1:5:0 pairs=0000000000002602000026050000000000000000")
     source = "psi control-v1 1:5:0/5,c:2,l,q:2:6:3:7/6,b:7,u/7,x:8;2:1:0/1,l,r;3:1:0/1,l,u"
     lowered = "psi vm-v1 1:5/c:1,l,q:2:6:1:3:7:2/g,u/g;2:1/l,r;3:1/l,u"
     code.write_text(source)
     vm.write_text(lowered)
-    command = [*entry, "--control", code, vm, report, dispatch, "1", image, image]
+    check = [*entry, "--control", code, vm, report]
+    command = [*check, dispatch, "1", image, image]
     if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=10 control=checked":
         raise RuntimeError("Missing checked VM control")
     verify.run(command[:-3], cwd=SOURCE, env=env, expected=(1,))
+    # An order change preserves each lookup. A different authorized
+    # provider must pass on its own and fail when paired with the first.
+    other = out / "control.reload"
+    original = dispatch.read_text()
+    pair = [*command, other, image]
+    other.write_text(original.replace("7:0:2:3,8:1:5:0", "8:1:5:0,7:0:2:3"))
+    if verify.run(pair, cwd=SOURCE, env=env).strip() != "serial-pair rows=10 control=checked":
+        raise RuntimeError("Reordered bindings changed the installed VM")
+    other.write_text(original.replace("1:0:2:3", "1:0:2:2").replace("7:0:2:3", "7:0:2:2"))
+    verify.run([*check, other, "1", image, image], cwd=SOURCE, env=env)
+    reason = verify.run(pair, cwd=SOURCE, env=env, expected=(1,))
+    if "Different installed provider graph" not in reason:
+        raise RuntimeError(f"Unexpected VM pairing refusal: {reason}")
     for published, translated in (
         (source.replace("c:2", "c:3"), lowered.replace("c:1", "c:2")),
         (source.replace("b:7", "b:8"), lowered),
@@ -1567,6 +1583,36 @@ def control_checks(entry, env, out):
         code.write_text(published)
         vm.write_text(translated)
         verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+
+    # Keep the unbound instruction in the manifest. Selecting its machine
+    # as the entry or calling it transitively makes the installation fail.
+    report.write_text("psisync-v6.1 report rows=3 obligations=1 first_row=2 first_tag=38 "
+                      "layout=1:0,2:1 slots=7:0 map=002600")
+    dormant = "psisync-v6.4 dispatch entry=1 graph=1:0,2:1 bindings=7:0:253:0 pairs=000026fd0000"
+    dispatch.write_text(dormant)
+    code.write_text("psi control-v1 1:1:0/1,u;2:1:0/1,b:7,u")
+    vm.write_text("psi vm-v1 1:1/u;2:1/g,u")
+    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=3 control=checked":
+        raise RuntimeError("Missing checked dormant slot")
+    dispatch.write_text(dormant.replace("entry=1", "entry=2"))
+    verify.run([*check, dispatch, "2", image, image], cwd=SOURCE, env=env, expected=(1,))
+    dispatch.write_text(dormant.replace(":253:", ":250:").replace("26fd", "26fa"))
+    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+    dispatch.write_text(dormant)
+    vm.write_text("psi vm-v1 1:1/u;2:1/l,u")
+    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+    report.write_text("psisync-v6.1 report rows=6 obligations=1 first_row=5 first_tag=38 "
+                      "layout=1:0:2,2:2:3,3:4 slots=7:0 map=000000002600")
+    dispatch.write_text("psisync-v6.4 dispatch entry=1 graph=1:0:2,2:2:3,3:4 "
+                        "bindings=7:0:253:0 pairs=000000000000000026fd0000")
+    code.write_text("psi control-v1 1:1:0/1,c:2,u;2:1:0/1,c:3,u;3:1:0/1,b:7,u")
+    vm.write_text("psi vm-v1 1:1/c:1,u;2:1/c:2,u;3:1/g,u")
+    verify.run(command, cwd=SOURCE, env=env, expected=(1,))
+    # Providing the descriptor must repair the identical two-call graph.
+    bound = dispatch.read_text().replace(":253:", ":4:").replace("26fd", "2604")
+    dispatch.write_text(bound)
+    if verify.run(command, cwd=SOURCE, env=env).strip() != "serial-installation rows=6 control=checked":
+        raise RuntimeError("Bound descriptor did not restore the two-call graph")
 
 
 def dispatch_controls(entry, env, out):

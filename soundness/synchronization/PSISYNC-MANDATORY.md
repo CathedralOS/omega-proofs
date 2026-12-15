@@ -159,6 +159,29 @@ of internal deadlock, reentry and invalid instruction fetch.
 `Cursor.progress` allows explicit errors, external waiting and budget
 pauses. It makes no termination or fairness claim.
 
+An unbound call is an explicit instruction. `unbound_iff` requires
+the precise slot to have a valid fact 253 and target zero. A missing
+record, an unbound exit or a deferred component cannot use this rule.
+The checker retains the call position and requires its continuation.
+Only the generic VM instruction can represent it. The mandatory
+certificate checks all machine bodies and rejects this fact in a
+callable body. `unbound_unreachable` combines that exclusion with the
+call stack invariant to prove that neither the current PC nor any
+return PC can point to the unbound instruction. `lazy_bound` and
+`manifest_bound` transport the exclusion through the VM fetch.
+The defensive error for forcing such an instruction is unreachable.
+
+The two launches must use the same published bytes, source control
+and indexed translation. Each launch must pass mandatory admission
+independently. For matching installations, `paired_runs` proves that
+the control decision transfers, every provider lookup agrees and
+both VMs reach exactly the same states in the same environment. This
+allows separate live-set witnesses. `changed_slot_refused` rules out
+a match if even one lookup differs, including a change to a different
+valid provider. The checker still checks both launches. The comparison
+covers the modeled provider facts and destinations. The host must
+implement those facts faithfully.
+
 The production VM validates a machine before caching it. A mismatch
 is a cached error. Validation reads callee IDs without recursively
 initializing another machine. A direct or saved `run --keep` writes
@@ -241,7 +264,8 @@ same bytes. Lean must accept both installations and their provider graphs
 must agree. The checker compares both indexed manifests and requires
 all code positions to pass control validation. A launch missing its
 provider fails this check. An application can pass direct admission
-while failing paired qualification. The one-unit work budget measures
+while failing paired qualification. For Construction, first
+[stage and review the console package](examples/construction-host/README.md). The one-unit work budget measures
 admission only.
 
 Run the interpreter and saved-Psi compiler package controls from the Omega checkout.
@@ -280,6 +304,38 @@ saturating arithmetic. The tests exercise the producers. They do not
 prove refinement of the physical targets.
 
 ## Measured installations
+
+### Construction
+
+At Omega `94c1481e6fb4` on Linux x86-64, the unchanged Construction
+application passed paired control validation with the
+[reviewed console package](examples/construction-host/README.md).
+This package has a different identity from the standard SDK. The
+application was published anew with that package and launched from
+the same seven source files. The receiver selected its own reviewed
+lock by path and BLAKE3 digest.
+
+| Installation | Bytes | Machines | Blocks | Direct calls | Sites | Rows | Obligations | Direct | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Standard SDK | 68,063,699 | 809 | 22,539 | 13,618 | 136,103 | 136,205 | 166 | Checked | Missing provider |
+| Reviewed console package | 66,036,818 | 555 | 21,479 | 13,335 | 132,683 | 132,722 | 62 | Checked | Checked |
+
+With the standard SDK, the checker retained 44 unbound call sites
+across 39 unreachable helpers. Neither an absent lock nor the other
+package's lock could supply its required console providers. With
+the reviewed package, the independent publication and both retained
+images had SHA-256 `c0747816f161f24cd8d46e6fa77f4dc7ba086c00e0d0b8a156da57951a8edc82`.
+The provider tables and VM manifests matched byte for byte. Changing
+the lock pin prevented dispatch. The host still has to implement the
+declared service contracts.
+
+Both launches used a budget of one work unit. The checked result
+concerns every permitted state of the modeled installed VM. The
+measurement covers one application and does not establish that it
+completes or that its source lowering is correct. The restricted v6
+source count remains separate.
+
+### Samples
 
 On Linux x86-64 at Omega `a70629a4eb94`, independent publication,
 ordinary source launch and saved launch agreed for both samples. Lean
