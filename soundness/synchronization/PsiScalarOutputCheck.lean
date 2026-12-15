@@ -31,16 +31,63 @@ private def bodyPolicy (body : String) : Bool :=
     "read_operations(bytes, pos, rows, sites, block_id, body, arguments, count, op_index + 1)",
     "transition primitive.ok && is_trapping_shift(op)", "machine read_blocks(",
     "read_operations(bytes, pos, ops, sites, row.id, body, arguments, end, start);",
+    "transition ok && read_exit(bytes, pos, arguments, body, @mutable row, @mutable guards)",
+    "table.guards[index] = guards;",
+    "machine read_boolean_guard(",
+    "!count_is(bytes, pos, 1) || !byte_is(bytes, pos, 4) -> missing,",
+    "!count_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> missing,",
+    "!id.ok || id.value == 0 || !byte_is(bytes, pos, |places|::SCALAR_BOOLEAN) -> missing,",
+    "!count_is(bytes, pos, 1) || !byte_is(bytes, pos, 2) -> missing,",
+    "literal.ok && literal.value <= 1", "BooleanGuard { value: id.value, expected: literal.value == 1 }",
+    "machine read_crash_exit(",
+    "!tag.ok || tag.value != |terminator|::TAG_CRASH || !edge.ok || edge.value == 0 -> false,",
+    "!cause.ok || (cause.value != 1 && cause.value != 2) || !count.ok || count.value > 2 -> false,",
+    "match count.value > 0", "guards.first = read_boolean_guard(bytes, pos);",
+    "match count.value == 2", "guards.second = read_boolean_guard(bytes, pos);",
+    "body.has_crash_exit = true;", "row.exit = ScalarExit::Crash { edge: edge.value, cause: cause.value };",
+    "(count.value == 0 || guards.first.value != 0) && (count.value < 2 || guards.second.value != 0) && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)",
+    "transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH",
+    "true -> read_crash_exit(bytes, pos, body, row, guards),",
+    "false -> read_ordinary_exit(bytes, pos, arguments, body, row)",
     "machine published_writes(",
     "body.has_empty_write_frame = tag.ok && tag.value == 1 && count_is(bytes, pos, 0);",
     "!published_writes(bytes, pos, body) -> false,",
+    "machine branch_fact(",
+    "let source: u64 = predecessor(table, body, target, body.block_count, MAX_BLOCKS);",
+    "remaining == 0 || target == body.entry_block || source >= MAX_BLOCKS -> unknown,",
+    "ScalarExit::Jump { .. } -> branch_fact(table, body, row.id, remaining - 1),",
+    "match when_true.target != when_false.target",
+    "true -> BooleanGuard { value: condition, expected: when_true.target == target },",
+    "false -> unknown", "machine predecessor(",
+    "when_true.target == target || when_false.target == target,",
+    "incoming && found != MAX_BLOCKS -> MAX_BLOCKS,",
+    "machine normalize_guard(", "ops[index].kind != BOOLEAN_EQUAL -> fact,",
+    "right < ops.length && ops[right].kind == BOOLEAN_CONSTANT ->", "value: op.left,",
+    "expected: fact.expected == (ops[right].constant == 1)",
+    "left < ops.length && ops[left].kind == BOOLEAN_CONSTANT ->", "value: op.right,",
+    "expected: fact.expected == (ops[left].constant == 1)",
+    "machine valid_guards(", "branch_fact(table, body, row.id, body.block_count);",
+    "let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);",
+    "branch.value != 0 && fact.value != 0 && is_boolean(visible_type(table, row, params, body, ops, at, guards.first.value)) && follows(",
+    "normalize_guard(ops, body.operation_count, guards.first)",
+    "guards.second.value == 0 || (is_boolean(visible_type(table, row, params, body, ops, at, guards.second.value)) && follows(",
+    "normalize_guard(ops, body.operation_count, guards.second)",
+    "fact.value == claim.value && fact.expected == claim.expected",
+    "machine check_values(", "let guards: CrashGuards = table.guards[body.first_block + index];",
+    "((cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8))",
+    "&& (guards.first.value == 0 || (native_admission && valid_guards(table, row, params, body, ops, at, guards)))",
+    "transition unique && valid_rows && valid && index < body.block_count",
+    "true -> check_values(table, body, params, ops, arguments, native_admission, index + 1),",
     "public machine is_trapping_shift(",
     "operation.kind == |structural|::OP_TRAPPING_INTEGER && (operation.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64) || operation.constant == (|structural|::TRAPPING_SHIFT_RIGHT as u64))",
     "public machine supports_scalar_output(",
     ") -> bool {\n    body.ok && body.has_empty_write_frame && !body.has_trapping_shift\n}",
-    "public machine read_for_linking(", "has_trapping_shift: false,", "has_empty_write_frame: false,",
+    "public machine read_for_linking(", "    read_for_target(",
+    "table,\n        heads,\n        false\n    )", "public machine read_for_target(", "has_trapping_shift: false,", "has_empty_write_frame: false,",
     "!read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,",
-    "!signature(bytes, @mutable pos,", "body.ok = true;"]
+    "!signature(bytes, @mutable pos,",
+    "!prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, native_admission, 0) -> body,",
+    "!validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,", "body.ok = true;"]
 
 private def readerPolicy (reader : String) : Bool :=
   ordered reader ["public machine read_with_arguments(",
@@ -64,14 +111,22 @@ private def readerPolicy (reader : String) : Bool :=
     "_ -> Inspection::Program { summary: move summary }",
     "program.machines[machine_index].body.has_trapping_shift -> 513,", "machine bodies(",
     "machine_index == graph.count -> true,\n        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc", "let body: |scalar|::ScalarBodyResult = checked_body(",
-    "!body.ok || body.next_offset != machine_row.decl.machine_end",
+    "bytes,\n                        native_admission,\n                        machine_row.decl,",
+    "@graph.sites[first..first + count],", "!body.ok || body.next_offset != machine_row.decl.machine_end",
     "!|scalar|::supports_scalar_output(@body) && !(native_admission && body.has_trapping_shift && !body.has_empty_write_frame && (body.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0) ->",
     "body.tail_count != 0 && !machine_row.owns_obligations -> false,",
     "machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_shift -> false,",
     "summary.machines[machine_index] = MachineSummary {", "bodies(\n", "native_admission,", "machine_index + 1,",
-    "machine checked_body(", "|scalar|::read_for_linking(", "machine check_calls(",
+    "machine checked_body(", "|scalar|::read_for_target(",
+    "bytes,\n        start,\n        decl.machine,", "blocks,\n        heads,\n        native_admission\n    );",
+    "body.ok = body.ok && valid_termination(@body, decl)", "machine check_calls(",
     "(caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || (caller.body.has_trapping_shift && |scalar|::is_trapping_shift(@caller_ops[operation_index])) ->",
-    "!|scalar|::direct_call(caller_ops[operation_index].kind) -> false,"]
+    "!|scalar|::direct_call(caller_ops[operation_index].kind) -> false,",
+    "let target: u64 = |scope|::machine_index(graph, op.callee);",
+    "source >= graph.rows.length || target >= graph.count || target >= summary.machines.length -> false,",
+    "let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;",
+    "transition crashes_covered && (!recursive || !graph.rows[source].decl.envelope_terminates)",
+    "&& |scalar|::call_at("]
 
 private def graphPolicy (graph : String) : Bool :=
   ordered graph ["public machine bind_graph(", "let count: u64 = counts.machine_count;",
@@ -106,14 +161,17 @@ private def reportPolicy (report : String) : Bool := Id.run do
     "stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots"]
 
 private def bridgePolicy (bridge : String) : Bool :=
-  ordered bridge ["|scalar_body|::is_trapping_shift(@op) -> {",
+  ordered bridge ["machine failed_bridge(", "admitted: false,", "failed_stage: BRIDGE_STAGE_DECODE,",
+    "|scalar_body|::is_trapping_shift(@op) -> {",
     "left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type)",
     "let primitive: u8 = match op.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64)",
     "true -> |abstract_ir|::TRAPPING_SHIFT_LEFT,", "false -> |abstract_ir|::TRAPPING_SHIFT_RIGHT",
     "operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,",
     "psi_operation: op.id,", "primitive: primitive,", "value_bits: left_raw.scalar_type.width,",
     "count_bits: right_raw.scalar_type.width,", "count_signed: right_raw.scalar_type.signed",
+    "|scalar_body|::ScalarExit::Crash { .. } ->", "term_kind: |abstract_ir|::ADMIT_TERM_CRASH,",
     "public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(",
+    "true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),",
     "match |scalar_inspection|::read_for_native_admission(\n                    artifact_bytes,\n                    load_limits,",
     "|target_profile_mod|::profile_target_name(selected_profile),",
     "|scalar_inspection|::Inspection::Program { summary } ->",
@@ -145,6 +203,20 @@ private def facadePolicy (source : String) : Bool :=
     "selected_target_profile: compiled.target_profile,", "entry_machine_id: compiled.entry_machine_id,",
     "program_fingerprint: compiled.program_fingerprint,"]
 
+-- This public wrapper is an additional caller of the canonical bridge.
+-- Check the entire definition to exclude fallbacks or substituted buffers.
+private def driverPolicy (driver : String) : Bool := Id.run do
+  let [_, tail] := driver.splitOn "public machine compile_saved_psi(" | return false
+  return tail.trimAscii.toString == String.intercalate " " [
+    "artifact_bytes: @[u8], load_limits: |closed_module|::PsiLoadLimits, selected_profile: u8,",
+    "workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace, image_output: @mutable [u8]",
+    ") -> |canonical_native|::CanonicalNativeResult {",
+    "|psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(",
+    "artifact_bytes, load_limits, selected_profile, workspace, image_output ) }"]
+
+private def joined (s : String) : String :=
+  String.intercalate " " (((s.splitOn "\n").map fun l => l.trimAscii.toString).filter (· != ""))
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "Expected the self-host compiler directory")
   let root := System.FilePath.mk path
@@ -155,9 +227,11 @@ def main (args : List String) : IO Unit := do
   let graph ← IO.FS.readFile (root / "psi/artifact/wire/scalar_module_declarations.omg")
   let report ← IO.FS.readFile (root / "psi/artifact/codec/module_psi_report.omg")
   let raw ← IO.FS.readFile (root / "facade/compiler.omg")
-  let facade := String.intercalate " " (((raw.splitOn "\n").map fun l => l.trimAscii.toString).filter (· != ""))
+  let facade := joined raw
+  let direct ← IO.FS.readFile (root / "psi-to-native/driver/psi_to_native.omg")
+  let driver := joined direct
   let checks := [(wire, wirePolicy), (body, bodyPolicy), (reader, readerPolicy),
-    (bridge, bridgePolicy), (graph, graphPolicy), (report, reportPolicy), (facade, facadePolicy)]
+    (bridge, bridgePolicy), (graph, graphPolicy), (report, reportPolicy), (facade, facadePolicy), (driver, driverPolicy)]
   for (source, check) in checks do
     unless check source do throw (IO.userError "Changed saved scalar admission policy")
   let changes := [
@@ -166,10 +240,33 @@ def main (args : List String) : IO Unit := do
     (1,"tag.ok && tag.value == 1 && count_is(bytes, pos, 0)","tag.ok"),
     (1,"!published_writes(bytes, pos, body)","false"),
     (1,"body.ok && body.has_empty_write_frame && !body.has_trapping_shift","body.ok"),
+    (1,"table.guards[index] = guards;",""),
+    (1,"match literal.ok && literal.value <= 1","match literal.ok"),
+    (1,"!count.ok || count.value > 2 -> false,","!count.ok -> false,"),
+    (1,"guards.second.value != 0) && count_is(bytes, pos, 0)","guards.second.value != 0)"),
+    (1,"target == body.entry_block || source","source"),
+    (1,"when_true.target != when_false.target","true"),
+    (1,"expected: when_true.target == target","expected: true"),
+    (1,"incoming && found != MAX_BLOCKS","false"),
+    (1,"expected: fact.expected == (ops[left].constant == 1)","expected: fact.expected"),
+    (1,"fact.value == claim.value && fact.expected == claim.expected","fact.value == claim.value"),
+    (1,"guards.second.value == 0 || (is_boolean","true || (is_boolean"),
+    (1,"native_admission && valid_guards(","valid_guards("),
+    (1,"table,\n        heads,\n        false","table,\n        heads,\n        true"),
+    (1,"arguments, native_admission, index + 1)","arguments, true, index + 1)"),
+    (2,"native_admission,\n                        machine_row.decl,","true,\n                        machine_row.decl,"),
+    (2,"heads,\n        native_admission\n    );","heads,\n        true\n    );"),
+    (2,"transition crashes_covered &&","transition"),
+    (7,"artifact_bytes, load_limits, selected_profile, workspace, image_output","replacement, load_limits, selected_profile, workspace, image_output"),
+    (7,"load_limits, selected_profile, workspace, image_output","default_limits, selected_profile, workspace, image_output"),
+    (7,"selected_profile, workspace, image_output","alternate, workspace, image_output"),
+    (7,"workspace, image_output ) }","workspace, image_output ) fallback() }"),
     (2,"!|report|::synchronization_free(bytes, @decoded, @tables)","false"),
     (2,"!|scalar|::supports_scalar_output(@body)","!body.ok"),
     (2,"machine_index == graph.count -> true,\n        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc","machine_index == 1 -> true,"),
     (2,"!|scalar|::direct_call(caller_ops[operation_index].kind)","false"),
+    (3,"admitted: false,","admitted: true,"),
+    (3,"term_kind: |abstract_ir|::ADMIT_TERM_CRASH,","term_kind: |abstract_ir|::ADMIT_TERM_RETURN,"),
     (3,"load_limits,","|closed_module|::default_load_limits(),"),
     (3,"match |scalar_inspection|::read_for_native_admission(","match unchecked("),
     (2,"operations, arguments, false)","operations, arguments, true)"),

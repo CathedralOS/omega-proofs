@@ -416,4 +416,188 @@ private def shifted (n : UInt64) : Module :=
 #print axioms inspection
 #print axioms inspected_safe
 
+-- The native reader now preserves predicates on Crash exits. Keep this
+-- evidence separate from the synchronization rows and from shift sites.
+-- Decoding must supply all sites, visible Boolean types, producer records
+-- and the incoming edges of the same body. A merge, a same-target branch
+-- or a missing predecessor supplies no usable fact.
+abbrev Fact := Nat × Bool
+abbrev Producer := Nat → Option (Nat × Bool)
+
+def normalize (producer : Producer) (f : Fact) : Fact :=
+  match producer f.1 with
+  | none => f
+  | some (x, literal) => (x, f.2 == literal)
+
+-- A producer records exactly one equality against a Boolean literal,
+-- with the operands already oriented by the reader.
+def Consistent (p : Producer) (v : Nat → Bool) : Prop :=
+  ∀ id x lit, p id = some (x, lit) → v id = (v x == lit)
+
+def Holds (v : Nat → Bool) (f : Fact) := v f.1 = f.2
+
+private theorem normalized {p : Producer} {v : Nat → Bool}
+    (ok : Consistent p v) (f : Fact) : Holds v (normalize p f) ↔ Holds v f := by
+  obtain ⟨i,b⟩ := f
+  simp only [normalize, Holds]
+  split
+  · rfl
+  · rename_i x l eq
+    rw [ok i x l eq]
+    cases l <;> cases b <;> cases v x <;> simp
+
+inductive Incoming
+  | jump (source : Nat)
+  | branch (fact : Fact)
+  | unknown
+
+structure Flow where
+  entry : Nat
+  incoming : Nat → Incoming
+  producer : Producer
+
+-- Valuation on the final jump segment. Only the last distinct branch
+-- establishes a fact. The entry and ambiguous arrivals give no evidence.
+inductive Arrival (g : Flow) (v : Nat → Bool) : Nat → Prop
+  | entry : Arrival g v g.entry
+  | unknown {i} : g.incoming i = .unknown → Arrival g v i
+  | jump {i j} : g.incoming i = .jump j → Arrival g v j → Arrival g v i
+  | branch {i f} : g.incoming i = .branch f → Holds v f → Arrival g v i
+
+def branchFact (g : Flow) (i : Nat) : Nat → Option Fact
+  | 0 => none
+  | n+1 =>
+    if i = g.entry then none else
+    match g.incoming i with
+    | .jump j => branchFact g j n
+    | .branch f => some f
+    | .unknown => none
+
+variable {g : Flow} {i n : Nat} {v : Nat → Bool} {f : Fact}
+
+theorem branch_ok (arr : Arrival g v i) (found : branchFact g i n = some f) :
+    Holds v f := by
+  induction arr generalizing n with
+  | entry => cases n <;> simp [branchFact] at found
+  | unknown eq => cases n <;> simp [branchFact, eq] at found
+  | jump eq _ ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      simp [branchFact, eq] at found
+      exact ih found.2
+  | branch eq h =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      simp [branchFact, eq] at found
+      exact found.2 ▸ h
+
+structure CrashSite where
+  block : Nat
+  edge : Nat
+  cause : Nat
+  frontierCount : Nat
+  assembly : Bool
+  guards : List Fact
+
+structure Evidence where
+  flow : Flow
+  fuel : Nat
+  visible : Nat → Nat → Bool
+  abort : Bool
+  sites : List CrashSite
+
+def verifySite (native trap : Bool) (e : Evidence) (s : CrashSite) : Bool :=
+  s.edge != 0 && ((s.cause == 1 && trap) || (s.cause == 2 && e.abort)) &&
+    s.frontierCount == 0 && !s.assembly && decide (s.guards.length ≤ 2) &&
+    (s.guards.isEmpty || (native &&
+      match branchFact e.flow s.block e.fuel with
+      | none => false
+      | some b =>
+        b.1 != 0 && (normalize e.flow.producer b).1 != 0 &&
+          s.guards.all fun claim => claim.1 != 0 && e.visible s.block claim.1 &&
+            decide (normalize e.flow.producer b = normalize e.flow.producer claim)))
+
+variable {e : Evidence} {s : CrashSite} {hasTrap : Bool}
+
+theorem site_ok (ok : verifySite native hasTrap e s = true) (mem : f ∈ s.guards) :
+    native = true ∧ s.guards.length ≤ 2 ∧ e.visible s.block f.1 = true ∧
+    ∀ valuation, Consistent e.flow.producer valuation →
+      Arrival e.flow valuation s.block → Holds valuation f := by
+  have nonempty : s.guards ≠ [] := by intro h; simp [h] at mem
+  simp [verifySite, nonempty] at ok
+  obtain ⟨⟨_,bound⟩,mode,valid⟩ := ok
+  split at valid
+  · contradiction
+  · rename_i b found
+    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at valid
+    obtain ⟨⟨_,visible⟩,same⟩ := valid.2 f mem
+    refine ⟨mode,bound,visible,?_⟩
+    intro valuation consistent arrival
+    apply (normalized consistent f).mp
+    rw [← same]
+    exact (normalized consistent b).mpr (branch_ok arrival found)
+
+-- Guard evidence can only restrict inspection. Even native guarded
+-- sites cannot exempt a dormant row, remove a callee or replace a root.
+def guarded (native : Bool) (trap : Nat → Bool) (evidence : Nat → Evidence)
+    (c : Catalog) (m : Module) : Bool :=
+  inspected native trap c m && m.bodies.all fun body =>
+    let ev := evidence body.id
+    ev.sites.all (verifySite native (trap body.id) ev)
+
+variable {evidence : Nat → Evidence}
+
+theorem guarded_safe (ok : guarded native trap evidence c m = true) (blocked : Nat → Prop) :
+    inspected native trap c m = true ∧
+    ¬ Compatibility.BlockWitness (c.rows m) blocked ∧
+    ¬ Compatibility.BlockWitness (retainedRows c m) blocked := by
+  have base := (Bool.and_eq_true _ _).mp ok |>.1
+  exact ⟨base, inspected_safe base blocked⟩
+
+theorem claim_ok (ok : guarded native trap evidence c m = true) (body : b ∈ m.bodies)
+    (site : s ∈ (evidence b.id).sites) (mem : f ∈ s.guards) :
+    native = true ∧ s.guards.length ≤ 2 ∧ (evidence b.id).visible s.block f.1 = true ∧
+    ∀ valuation, Consistent (evidence b.id).flow.producer valuation →
+      Arrival (evidence b.id).flow valuation s.block → Holds valuation f := by
+  simp only [guarded, Bool.and_eq_true, List.all_eq_true] at ok
+  exact site_ok (ok.2 b body s site) mem
+
+private def route : Flow :=
+  ⟨1, fun j => if j == 3 then .jump 2 else if j == 2 then .branch (5,false) else .unknown,
+   fun id => if id == 7 then some (5,false) else none⟩
+
+private def site : CrashSite := ⟨3,5,1,0,false,[(5,false),(7,true)]⟩
+private def ev : Evidence := ⟨route,4,fun _ id => id == 5 || id == 7,false,[site]⟩
+
+#guard verifySite true true ev site
+#guard !verifySite false true ev site
+#guard verifySite false true ev {site with guards := []}
+#guard !verifySite true true ev {site with cause := 2}
+#guard !verifySite true false ev site
+#guard !verifySite true true ev {site with guards := [(5,false),(7,false)]}
+#guard !verifySite true true ev {site with guards := [(5,false),(7,true),(7,true)]}
+#guard !verifySite true true ev {site with frontierCount := 1}
+#guard !verifySite true true ev {site with assembly := true}
+#guard !verifySite true true {ev with flow := {route with entry := 2}} site
+#guard !verifySite true true {ev with flow := {route with incoming := fun _ => .unknown}} site
+#guard !verifySite true true {ev with fuel := 1} site
+#guard !verifySite true true {ev with visible := fun _ id => id == 5} site
+
+private def evidenceAt (id : Nat) : Evidence :=
+  if id == 1 then ev else {ev with sites := []}
+
+#guard guarded true (· == 1) evidenceAt whole (shifted 6)
+#guard !guarded true (· == 1) evidenceAt
+  {whole with machines := whole.machines.set 1 ⟨2,[76],[],true⟩} (shifted 6)
+#guard !guarded true (· == 1) evidenceAt whole {(shifted 6) with entry := some 2}
+#guard !guarded true (· == 1) evidenceAt
+  {whole with machines := whole.machines.set 0 ⟨1,[],[2],false⟩} (shifted 6)
+
+#print axioms claim_ok
+#print axioms branch_ok
+#print axioms site_ok
+#print axioms guarded_safe
+
 end Omega.Synchronization.Compiler.ScalarOutput

@@ -145,11 +145,11 @@ TARGETS = {
             "admitted", "every_block", "no_escape", "no_blocked_group", "wasm_closed",
         )},
     },
-    "PsiScalarOutput": {f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
+    "PsiScalarOutput": {"Compiler.ScalarOutput.branch_ok": ("propext",), **{f"Compiler.ScalarOutput.{name}": psi.CLASSICAL for name in (
         "scan_exact", "selected", "incomplete", "bad_frame", "hidden_shift", "unsupported", "no_blocked",
         "compact_ok", "ranked", "kept_entry", "retained", "dormant", "both_safe",
-        "strict_body", "native_shift", "inspection", "inspected_safe",
-    )},
+        "strict_body", "native_shift", "inspection", "inspected_safe", "claim_ok", "site_ok", "guarded_safe",
+    )}},
     "PsiPortableBatch": {f"Compiler.PortableBatch.{name}": psi.CLASSICAL for name in (
         "batch_exact", "same_catalog",
     )},
@@ -208,6 +208,10 @@ TARGETS = {
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
     "PsiSourceDigest": {f"Compiler.SourceDigest.{name}": ("propext", "Quot.sound")
                         for name in ("digest", "digest_size")},
+    "PsiManifest": {f"Compiler.Manifest.{name}": psi.CLASSICAL
+                    for name in ("exact", "lengths", "malformed")},
+    "PsiCohort": {f"Compiler.Cohort.{name}": psi.CLASSICAL
+                  for name in ("both", "checked", "stale", "sections", "all_runs")},
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
@@ -279,7 +283,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiSourceDigest", "PsiServiceBuild", "PsiServiceAdmission",
+    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiServiceBuild", "PsiServiceAdmission",
     "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
@@ -639,6 +643,48 @@ def launch_failure(status, diagnostic):
     return "unavailable"
 
 
+def check_identities(entry, env, published, *dispatches, refuse=False):
+    """Recompute the same two identities the runtime binds, once per publication."""
+    command = [entry[0], "-DwarningAsError=true", "--run", "PsiCohortCheck.lean", published]
+    for dispatch in dispatches:
+        command.extend((dispatch.with_name("program.oterm"), dispatch.with_name("psi.identity")))
+    result = verify.run(command, cwd=SOURCE, env=env, expected=(1,) if refuse else (0,)).strip()
+    if refuse:
+        if "Unsupported or mismatched Psi publication identity" not in result:
+            raise RuntimeError(f"Unexpected identity refusal: {result}")
+    elif result != f"publication-identities={len(dispatches)}":
+        raise RuntimeError(f"Missing retained publication agreement: {result}")
+
+
+def identity_controls(entry, env, published, captures):
+    first, second = (path.with_name("psi.identity") for path in captures)
+    direct, saved = first.read_bytes(), second.read_bytes()
+    image = captures[1].with_name("program.oterm")
+    original = image.read_bytes()
+    try:
+        # Agreement between launches cannot substitute for the published bytes.
+        for offset in (0, 2, 34, 65):
+            changed = bytearray(direct)
+            changed[offset] ^= 1
+            first.write_bytes(changed)
+            check_identities(entry, env, published, *captures, refuse=True)
+            second.write_bytes(changed)
+            check_identities(entry, env, published, *captures, refuse=True)
+            second.write_bytes(saved)
+        first.write_bytes(direct)
+        for damaged in (b"", saved[:-1], saved + b"\0"):
+            second.write_bytes(damaged)
+            check_identities(entry, env, published, *captures, refuse=True)
+        second.write_bytes(saved)
+        image.write_bytes(original[:-1])
+        check_identities(entry, env, published, *captures, refuse=True)
+    finally:
+        first.write_bytes(direct)
+        second.write_bytes(saved)
+        image.write_bytes(original)
+    check_identities(entry, env, published, *captures)
+
+
 def installed_sample(omega, binary, entry, env, stage, source, prior, published, seconds, *,
                      split=False, control=False, calls=False, services=False, loops=False):
     """Compare both launches to the independent publication, without guest traces."""
@@ -652,6 +698,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
         raise ValueError("Source profiles are disjoint")
     if not published.is_file() or not published.stat().st_size:
         raise ValueError(f"Missing independent publication for {source}. Refresh the census.")
+
+    identities = []
 
     def measure(program, root, mode):
         scratch = root / mode
@@ -731,6 +779,8 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
             raise RuntimeError(f"Missing independent control result: {source}")
         if not result.startswith("serial-pair rows=" if pair else "serial-installation rows="):
             raise RuntimeError(f"Missing independent dispatch result: {source}")
+        if control:
+            identities.append(dispatch)
         if split and mode == "direct":
             shutil.copyfile(dispatch, first)
         return "checked"
@@ -745,9 +795,12 @@ def installed_sample(omega, binary, entry, env, stage, source, prior, published,
         if not (root / "image.psi").is_file():
             return direct, "no-image"
         try:
-            return direct, measure(root / "image.psi", root, "saved")
+            saved = measure(root / "image.psi", root, "saved")
         except subprocess.TimeoutExpired:
-            return direct, "timeout"
+            saved = "timeout"
+        if identities:
+            check_identities(entry, env, published, *identities)
+        return direct, saved
 
 
 def installation_summary(rows):
@@ -1284,6 +1337,7 @@ def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     retained = dispatch.with_name("program.oterm")
     if source_snapshot(main.parent) != before or retained.read_bytes() != issued.read_bytes():
         raise RuntimeError("The console source or publication changed")
+    check_identities(entry, env, issued, dispatch)
     args = ["--control", control, dispatch.with_name("psi.vm"), rows, dispatch, root, issued, retained]
     checked = [*entry, "--service-build", build, *args]
     result = verify.run(checked, cwd=SOURCE, env=env).strip()
@@ -1473,10 +1527,12 @@ def mandatory_controls(omega, binary, entry, env, stage):
         outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
         if not outcome.startswith("serial-pair rows=") or not outcome.endswith(" control=checked"):
             raise RuntimeError(f"Missing paired installation or control check: {outcome}")
+        check_identities(entry, env, published, *captures)
         return replay, rows, control, manifest, captures, published, outcome
 
     source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
     replay, _, control, manifest, retained, issued, outcome = paired(source, "issued", 0)
+    identity_controls(entry, env, issued, retained)
     if not outcome.endswith(" boundary-table=empty control=checked"):
         raise RuntimeError(f"Missing explicit zero table: {outcome}")
     proof = verify.run([entry[0], "-DwarningAsError=true", "--run", "PsiExitBytesCheck.lean",
