@@ -34,6 +34,9 @@ TARGETS = {
                         ("propext", "Quot.sound")),
         "Compiler.Serial.access_refines": ("propext",),
         "Compiler.Serial.numeric_refines": ("propext",),
+        "Compiler.Serial.installed_local": ("propext",),
+        "Compiler.Serial.immediate": psi.CLASSICAL,
+        "Compiler.Serial.handoff": ("propext",),
         "Compiler.Serial.duration_exact": psi.CLASSICAL,
         "Compiler.Serial.timer_refines": ("propext", "Quot.sound"),
         "Compiler.Serial.automatic": psi.CLASSICAL,
@@ -97,6 +100,7 @@ TARGETS = {
             "screen_iff", "refines", "no_escape", "no_reentry",
         )},
         **{f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
+            "publish_safe", "no_hardware",
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
@@ -782,6 +786,7 @@ def compatibility(lean, env, out, omega):
     dispatch_controls(entry, env, out)
     if omega is None:
         return
+    entry = [*entry, "--v62"]
     host_projection(lean, env, out, omega)
     self_projection(lean, env, out, omega)
     native_input(lean, env, out, omega)
@@ -966,9 +971,12 @@ def atomic_policy(lean, env, out, paths, *, mandatory=False):
         check.append("--mandatory")
     screen = (
         (3, "if !accepted {", "if false {"),
+        (3, "&& *caller)", "|| *caller)"),
         (3, "if !decl.published_synchronous_entries.is_empty() {", "if false {"),
         (3, "StaticInterruptArrivalFrame => false", "StaticInterruptArrivalFrame => true"),
-        (3, "first_unreviewed_row(module, root) {", "None {"),
+        (3, "first_unreviewed_publication_row(module, root) {", "None {"),
+        (3, "Other(141 | 142)", "Other(141 | 142 | 255)"),
+        (3, "first_unreviewed_with(module, root, reviewed)", "first_unreviewed_with(module, root, reviewed_for_publication)"),
     ) if mandatory else ((3, "170..=176 | 255", "170..=175 | 255"),)
     print(verify.run([*check, *paths], cwd=SOURCE, env=env).strip(), flush=True)
     for index, old, new in (
@@ -1042,7 +1050,7 @@ def check_host_review(lean, check_theorems, args):
         dispatch_controls(entry, env, out)
         print("Reviewed split-mode host and exact replay. Ordinary fallback remains uncertified.")
         if len(args) == 2:
-            split_workloads(omega, entry, env, out, Path(args[1]).resolve())
+            split_workloads(omega, [*entry, "--v62"], env, out, Path(args[1]).resolve())
 
 
 def mandatory_controls(omega, binary, entry, env, stage):
@@ -1179,6 +1187,10 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if mandatory:
         manifest = "PSISYNC-MANDATORY.sha256"
         expected.update(omega / path for path in (
+            "source-rust/subsystems/compiler/psi/execution/serial_protocol.rs",
+            "source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs",
+            "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs",
+            "source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/mod.rs",
             "source-rust/application/src/execution/cases.rs",
             "source-rust/subsystems/compiler/build/publication/output.rs",
             "source-rust/subsystems/compiler/build/publication/publication.rs",
@@ -1246,6 +1258,8 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if split:
         check.append("--split")
+    elif not mandatory:
+        check.append("--v62")
     caller = execution / "execution.rs"
     print(verify.run([*check, path, caller], cwd=SOURCE, env=env).strip(), flush=True)
     source = path.read_text()
@@ -1258,6 +1272,12 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         ("first_disallowed_ordinary_row(module, root).is_some()", "first_disallowed_ordinary_row(module, root).is_none()"),
         ("report: String::new(),", "report: projection.report(),"),
     ) if split else ()
+    if mandatory:
+        extra += (("(38, 11) => true", "(38, 15) => true"),
+                  ("(38, 12) => true", "(38, 252) => true"),
+                  ("if fact == 12", "if false"),
+                  ("(127, 14) => true", "(122, 14) => true"),
+                  ("if (fact == 13) !=", "if (fact == 13) =="))
     for old, new in (*extra, ("(38, 253) => !live", "(38, 253) => true"),
                      ("(38, 4) => true", "(38, 252) => true"),
                      ("(38, 6) => true", "(38, 7) => true"),
@@ -1407,13 +1427,40 @@ def dispatch_controls(entry, env, out):
     pairs = out / "dispatch-pairs"
     report.write_text("psisync-v6.1 report rows=6 obligations=5 first_row=2 first_tag=121 "
                       "layout=1:0,2:3 slots=7:0,8:1,9:0,10:1 offers=7:2,8:1 map=007926262626")
-    good = ("psisync-v6.2 dispatch entry=1 graph=1:0:2,2:3:1 "
+    good = ("psisync-v6.4 dispatch entry=1 graph=1:0:2,2:3:1 "
             "bindings=7:0:2:2,8:1:3:1,9:0:4:0,10:1:5:0 pairs=000079012602260326042605")
     pairs.write_bytes(b"")
     verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
     pairs.write_text(good)
     if verify.run([*entry, report, pairs], cwd=SOURCE, env=env).strip() != "serial-projection rows=6":
         raise RuntimeError("Serial dispatch rejected supported rows")
+    legacy = [*entry, "--v62", report, pairs]
+    verify.run(legacy, cwd=SOURCE, env=env, expected=(1,))
+    pairs.write_text(good.replace("v6.4", "v6.2"))
+    verify.run(legacy, cwd=SOURCE, env=env)
+    # Local facts require a v6.4 installation, the exact binding and no provider target.
+    for fact in (11, 12, 13):
+        binding = f"9:0:{fact}:0"
+        local = good.replace("9:0:4:0", binding).replace("2604", f"26{fact:02x}")
+        pairs.write_text(local)
+        verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
+        pairs.write_text(local.replace("v6.4", "v6.2"))
+        verify.run(legacy, cwd=SOURCE, env=env, expected=(1,))
+        for invalid in (local.replace("v6.4", "v6.2"), local.replace(binding, f"9:0:{fact}:1"),
+                        local.replace(binding, "9:0:4:0")):
+            pairs.write_text(invalid)
+            verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
+    pairs.write_text(good)
+    ordinary_report = report.read_text()
+    report.write_text(ordinary_report.replace("first_tag=121", "first_tag=127").replace("map=0079", "map=007f"))
+    transfer = good.replace("00007901", "00007f0e")
+    pairs.write_text(transfer)
+    verify.run([*entry, report, pairs], cwd=SOURCE, env=env)
+    for invalid in (transfer.replace("7f0e", "7f01"), transfer.replace("v6.4", "v6.3")):
+        pairs.write_text(invalid)
+        verify.run([*entry, report, pairs], cwd=SOURCE, env=env, expected=(1,))
+    report.write_text(ordinary_report)
+    pairs.write_text(good)
     # The graph and tags still validate if we swap roots or images.
     # Exact invocation replay must additionally reject each substitution.
     requested, retained = out / "requested", out / "installed"

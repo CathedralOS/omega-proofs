@@ -15,12 +15,12 @@ inductive Effect where
 def decode : Row → Effect
   | (0, 0) => .localStep
   | (121, 1) => .declaration
-  | (111, 10) => .localStep
+  | (111, 10) | (127, 14) | (38, 13) => .localStep
   | (71, 9) | (72, 9) | (73, 9) | (74, 9) | (75, 9) => .localStep
   | (38, 2) | (38, 3) => .provider
   | (38, 4) => .descriptor
   | (38, 5) => .exit
-  | (38, 6) => .localStep
+  | (38, 6) | (38, 11) | (38, 12) => .localStep
   | (38, 8) => .timer
   | _ => .unknown
 
@@ -125,6 +125,68 @@ theorem access_refines (env : Environment) (slot : Slot) (valid : Bool) (a : Acc
 
 #print axioms access_exact
 #print axioms access_refines
+
+-- The installed local adapters and checked access operations can finish
+-- or continue locally. I/O instead requires the external descriptor premise.
+inductive LocalReply where
+  | completed | trapped | rejected
+
+def localState : LocalReply → State
+  | .completed => .running
+  | .trapped | .rejected => .finished
+
+theorem installed_local (env : Environment) (reply : LocalReply) :
+    let s := localState reply
+    targets env (decode (38, 11)) s ∧ targets env (decode (38, 12)) s ∧
+    s ≠ .internal ∧ s ≠ .outside ∧ s ≠ .reentered := by
+  cases reply <;> simp [localState, decode, targets]
+
+#print axioms installed_local
+
+-- A closed provider forwards both values without an intervening write.
+-- All incoming calls must establish mismatch, even in dormant bodies.
+def waitState (word expected : Nat) : State :=
+  if word = expected then .internal else .running
+
+theorem immediate (env : Environment) {calls : List (Nat × Nat)}
+    (checked : calls.all (fun pair => pair.1 != pair.2) = true)
+    {word expected : Nat} (site : (word, expected) ∈ calls) :
+    targets env (decode (38, 11)) (waitState word expected) ∧
+    waitState word expected ≠ .internal := by
+  have diff : word ≠ expected := by simpa using List.all_eq_true.mp checked _ site
+  simp [waitState, diff, targets, decode]
+
+-- A park returns the unique runnable token to the stepping caller.
+-- Holding a suspended frame or a lease never waits for another worker.
+structure ActivationState where
+  callerRuns : Bool
+  childRuns : Bool
+  parked : Bool
+  leased : Bool
+
+def ActivationState.valid (s : ActivationState) : Prop :=
+  s.callerRuns ≠ s.childRuns ∧ (s.parked → s.callerRuns) ∧ (s.leased → s.parked)
+
+inductive OwnerTransfer : ActivationState → ActivationState → Prop where
+  | step : OwnerTransfer ⟨true,false,false,false⟩ ⟨false,true,false,false⟩
+  | park : OwnerTransfer ⟨false,true,false,false⟩ ⟨true,false,true,false⟩
+  | lease : OwnerTransfer ⟨true,false,true,false⟩ ⟨true,false,true,true⟩
+  | resume (leased : Bool) : OwnerTransfer ⟨true,false,true,leased⟩ ⟨true,false,false,false⟩
+  | finish : OwnerTransfer ⟨false,true,false,false⟩ ⟨true,false,false,false⟩
+
+def transferState (s : ActivationState) : State :=
+  if s.callerRuns || s.childRuns then .running else .internal
+
+theorem handoff (env : Environment) {before after : ActivationState}
+    (transitionProof : OwnerTransfer before after) :
+    after.valid ∧
+    targets env (decode (38, 13)) (transferState after) ∧
+    targets env (decode (127, 14)) (transferState after) ∧
+    transferState after ≠ .internal := by
+  cases transitionProof <;> simp [ActivationState.valid, transferState, targets, decode]
+
+#print axioms immediate
+#print axioms handoff
 
 -- A closed numeric adapter can return a scalar or a classification
 -- aggregate, trap, or reject an invalid request. There is no pending

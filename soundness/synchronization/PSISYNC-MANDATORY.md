@@ -173,7 +173,7 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 75 source pins correspond to Omega `75b169b5757`. The general
+The 79 source pins correspond to Omega `17ed8c04b8a`. The general
 Wasm rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
 are untouched on refusal.

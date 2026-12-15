@@ -128,14 +128,17 @@ private structure Expected where
   published : ByteArray
   installed : ByteArray
 
-private def validateDispatch (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
+private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
   let (_, xs, published, some layout, slots, offers) ← parseReport report | none
-  let "psisync-v6.2" :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
+  let version :: "dispatch" :: start :: graph :: rest := dispatch.splitOn " " | none
+  guard (version == if legacy then "psisync-v6.2" else "psisync-v6.4")
   let (bindings, rest) ← splitField "bindings=" rest
   let table ← (← records bindings).mapM fun row => do
     let [id, kind, fact, target] := row | none
+    guard (!legacy || (fact != 11 && fact != 12 && fact != 13))
     return (← key id kind, fact, target)
   let (catalog, data) ← trailing rest
+  guard (!legacy || !xs.contains 127)
   guard (xs.contains 111 == !catalog.isEmpty)
   let entry ← field "entry=" start
   guard (data.startsWith "pairs=")
@@ -181,31 +184,33 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
   guard (Serial.validate xs entry selected.bodies live)
   return (rows.length, selected)
 
-private def replayFile (report path : String) (expected : Option Expected) :
+private def replayFile (legacy : Bool) (report path : String) (expected : Option Expected) :
     IO (Nat × Hosted.Installation) := do
   let facts := (← IO.FS.readFile path).trimAscii.toString
   if report.contains '\n' || facts.contains '\n' then
     throw (IO.userError "Expected one projection and dispatch")
-  let some result := validateDispatch report facts expected |
+  let some result := validateDispatch legacy report facts expected |
     throw (IO.userError "Unsupported or mismatched dispatch")
   return result
 
 def main (args : List String) : IO Unit := do
+  let legacy := args.head? == some "--v62"
+  let args := if legacy then args.drop 1 else args
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
     match extra with
     | [] =>
-      let (n, _) ← replayFile report bindings none
+      let (n, _) ← replayFile legacy report bindings none
       IO.println s!"serial-projection rows={n}"
     | root :: published :: installed :: rest =>
       let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
       let before ← IO.FS.readBinFile published
       if before.isEmpty then throw (IO.userError "Missing executable")
-      let (n, first) ← replayFile report bindings (some ⟨id, before, ← IO.FS.readBinFile installed⟩)
+      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed⟩)
       match rest with
       | [] => IO.println s!"serial-installation rows={n}"
       | [second, image] =>
-        let (_, after) ← replayFile report second (some ⟨id, before, ← IO.FS.readBinFile image⟩)
+        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
         IO.println s!"serial-pair rows={n}"
