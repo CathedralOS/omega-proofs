@@ -241,7 +241,7 @@ TARGETS = {
     "PsiServiceBuild": {f"Compiler.ServiceBuild.{name}": psi.CLASSICAL
                         for name in ("owner_exact", "extract_exact", "services_exact")},
     "PsiServiceAdmission": {f"Compiler.ServiceAdmission.{name}": psi.CLASSICAL for name in (
-        "publishes", "coverage", "same_owner", "mismatch", "candidates", "roster", "unique", "site", "all_runs", "no_input",
+        "publishes", "coverage", "same_owner", "mismatch", "candidates", "roster", "bad_roster", "unique", "site", "all_runs", "no_input",
     )},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
@@ -1421,6 +1421,27 @@ def service_controls(omega, binary, entry, env, stage):
         service_fixture(omega, binary, entry, env, stage / profile, library, profile, sample)
 
 
+def inactive_targets(entry, env, out, main, published):
+    # The two labels have equal wire lengths. Swap them without changing
+    # any other byte. Local uniqueness, Linux and its candidate all survive.
+    image = published.read_bytes()
+    first, second = b"linux_arm64", b"macos_arm64"
+    if image.count(first) != 1 or image.count(second) != 1:
+        raise RuntimeError("Review the inactive exit target locations")
+    left, right = image.index(first), image.index(second)
+    if left >= right:
+        raise RuntimeError("Review the inactive exit target order")
+    wrong = out / "reordered.psi"
+    wrong.write_bytes(image[:left] + second + image[left+len(first):right] +
+                      first + image[right+len(second):])
+    reason = verify.run([*entry, "--service-translation", main.with_name("build.omg"),
+                         (out / "published.entry").read_text().strip(), wrong, out / "published.control"],
+                        cwd=SOURCE, env=env, expected=(1,))
+    if "wrong executable provider roster" not in reason:
+        raise RuntimeError(f"Unexpected inactive target refusal: {reason}")
+    print("Refused reordered inactive exit targets with unchanged Linux provider.", flush=True)
+
+
 def service_fixture(omega, binary, entry, env, work, library, profile, sample):
     import subprocess
 
@@ -2350,6 +2371,8 @@ def check_mandatory(lean, check_theorems, args):
             sample = omega / "samples/programs/algorithms/dijkstra_binary_heap/main.omg"
             [profile] = call_profiles(entry, env, out, [sample])
             report = paired_workload(omega, binary, entry, env, out, sample, profile)
+            inactive_targets(entry, env, out, sample,
+                             (out / "images" / sample.relative_to(omega)).with_suffix(".psi"))
             reverse = re.search(r" exits=([1-9][0-9]*):([1-9][0-9]*),\2:\2 ", report)
             if not reverse or reverse[1] == reverse[2]:
                 raise RuntimeError("Dijkstra lost the primitive-first exit control")

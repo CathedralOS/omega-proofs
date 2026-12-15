@@ -435,6 +435,16 @@ change one or more fields of the executable roster. The mandatory test
 also redirects the exit provider to another local machine in every copy
 of a console image. Both preflight and installation must refuse it.
 
+The ordinary exit-only SDK publishes Linux x86-64 first and the remaining
+reviewed Build targets in binding order. Each inactive row must have the
+same exit identity and custody. The checker requires distinct known targets.
+The console adapter publishes only the two reviewed Linux selections.
+A Build-free exit image must have just the single Linux selection.
+`provider_pairs` shows that target metadata adds no executable offers.
+`bad_roster` rules out installation for a Build mismatch even when
+the active provider still matches. The mandatory test exchanges the
+inactive Linux and macOS ARM64 rows of Dijkstra and requires refusal.
+
 `site` starts at any
 typed slot, including one in a dormant block. It establishes a declared
 ID, the correct completion bit and the reviewed action. `unique` fixes the

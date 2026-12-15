@@ -75,7 +75,7 @@ private def providerCases (file : String) : IO Unit := do
     throw (IO.userError "Expected fused console selections")
   let .ok ((actual,_),after) := (SiteWire.providerSection kind).run start |
     throw (IO.userError "Expected a complete candidate roster")
-  unless actual = ServiceWire.expectedProviders .console do
+  unless actual = ServiceWire.expectedProviders .console [] do
     throw (IO.userError "Unexpected console provider roster")
   let some declarations := ServiceWire.decode? .console b |
     throw (IO.userError "Missing service declarations")

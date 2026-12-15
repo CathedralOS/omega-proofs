@@ -16,10 +16,10 @@ theorem exact : check kind pub ms = true ↔
 -- same machine bodies but a different selection, owner, target or
 -- refinement cannot inherit a successful comparison.
 theorem providers (ok : check kind pub ms = true) :
-    ∃ exits rows next,
+    ∃ r exits rows next,
       (providerSection kind).run ⟨pub,0,pub.size,0⟩ =
-        .ok ((providerPolicy kind exits,exits,rows),next) ∧
-      providers? kind pub = some (providerPolicy kind exits) := by
+        .ok ((r,exits,rows),next) ∧
+      providers? kind pub = some r ∧ providerPolicy kind exits r := by
   obtain ⟨stop,success⟩ := exact.mp ok
   unfold providers?
   unfold read machineSection at success
@@ -27,19 +27,20 @@ theorem providers (ok : check kind pub ms = true) :
   | error e => simp only [StateT.run_bind, h] at success; contradiction
   | ok pair =>
     obtain ⟨⟨inventory,exits,expected⟩,next⟩ := pair
-    by_cases yes : inventory = providerPolicy kind exits
-    · subst inventory; exact ⟨exits,expected,next,rfl,rfl⟩
+    by_cases yes : providerPolicy kind exits inventory
+    · exact ⟨inventory,exits,expected,next,rfl,rfl,yes⟩
     · simp only [StateT.run_bind, h] at success
       simp [Bind.bind, Except.bind, ExitWire.need, yes] at success
       contradiction
 
 theorem changed_provider {p : ServiceWire.Profile}
-    (mismatch : providers? (some p) pub ≠ some (ServiceWire.expectedProviders p)) :
+    (mismatch : ∀ r, providers? (some p) pub = some r → ¬providerPolicy (some p) false r) :
     check (some p) pub ms = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
-  obtain ⟨_,_,_,_,agree⟩ := providers ok
-  exact mismatch agree
+  obtain ⟨r,exits,_,_,_,agree,valid⟩ := providers ok
+  apply mismatch r agree
+  cases p <;> exact valid
 
 theorem unique (ok : check kind pub ms = true) (next : check kind pub other = true) :
     ms = other :=

@@ -55,15 +55,26 @@ def providers? (kind : CallGraph.Profile) (pub : ByteArray) : Option ServiceWire
 
 -- Without a Build, only the independent, reconciled boundary reader
 -- can distinguish the two-exit catalog from an empty one. The provider
--- rows themselves never select the policy.
-def providerPolicy : CallGraph.Profile → Bool → ServiceWire.Providers
-  | none, false => ⟨[],[]⟩
-  | none, true => ServiceWire.expectedProviders .exit
-  | some p, _ => ServiceWire.expectedProviders p
+-- rows themselves never select the policy. For a multi-target exit
+-- package, check each inactive row and require unique known targets.
+-- ServiceAdmission separately requires the exact ordered Build roster.
+def providerPolicy (kind : CallGraph.Profile) (exits : Bool) (r : ServiceWire.Providers) : Prop :=
+  match kind with
+  | none => r = (if exits then ServiceWire.expectedProviders .exit [] else ⟨[],[]⟩)
+  | some .exit =>
+    let ts := r.selections.map (·.target)
+    ts.Nodup ∧ (∀ t ∈ ts, t ∈ ["linux_x86_64","windows_x86_64","windows_arm64",
+      "linux_arm64","macos_arm64","macos_x86_64"]) ∧ r = ServiceWire.expectedProviders .exit ts
+  | some p => r = ServiceWire.expectedProviders p []
+
+instance (kind exits r) : Decidable (providerPolicy kind exits r) := by
+  cases kind with
+  | none => unfold providerPolicy; infer_instance
+  | some p => cases p <;> unfold providerPolicy <;> infer_instance
 
 def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) := do
   let (providers,exitCatalog,expected) ← providerSection kind
-  need (decide (providers = providerPolicy kind exitCatalog)) "unexpected provider selections or candidates"
+  need (decide (providerPolicy kind exitCatalog providers)) "unexpected provider selections or candidates"
   machineTables
   need ((← count) == expected.size) "different number of executable machines"
   return expected

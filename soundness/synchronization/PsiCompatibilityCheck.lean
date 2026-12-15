@@ -389,7 +389,7 @@ private def serviceRefusal (build : ServiceBuild.Project) (bytes : ByteArray) : 
   | .ok (r,_) =>
     if !decide (build.Bound plan r.entryOwner) then return "wrong project owner"
     if !decide (ServiceWire.Fits p r) then return "unexpected services or boundary declarations"
-    if SiteWire.providers? (some p) bytes ≠ some (ServiceWire.expectedProviders p) then
+    if SiteWire.providers? (some p) bytes ≠ some (ServiceWire.expectedProviders p plan.targets) then
       return "wrong executable provider roster"
     return "entry, provider or control disagreement"
 

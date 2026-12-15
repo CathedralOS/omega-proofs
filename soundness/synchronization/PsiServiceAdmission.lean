@@ -64,7 +64,7 @@ def Agrees (q : Request) (ms : List Control.Description) (e : Evidence) : Prop :
   (e.directory.names.drop 1).take e.kind.publicExit = names e.kind ∧
   e.wire.flags = ms.map Control.Description.declaration ∧
   e.wire.candidates = (providers e.kind).map (fun (k,t) => (ms.length+k,t)) ∧
-  SiteWire.providers? (some e.kind) q.bytes = some (expectedProviders e.kind) ∧
+  SiteWire.providers? (some e.kind) q.bytes = some (expectedProviders e.kind e.plan.targets) ∧
   (∀ k ∈ keys ms, ((policy e.kind).lookup k).isSome = true)
 
 instance (q ms e) : Decidable (Agrees q ms e) := by unfold Agrees; infer_instance
@@ -216,14 +216,28 @@ theorem candidates (ok : check build q offers table ms published installed live 
 theorem roster (ok : check build q offers table ms published installed live = true) :
     ∃ e r, Published build q ms e ∧ Installed q offers table ms published installed live e ∧
       SiteWire.providers? (some e.kind) q.bytes = some r ∧
-      r = expectedProviders e.kind ∧ r.offers = offers ∧
+      r = expectedProviders e.kind e.plan.targets ∧ r.offers = offers ∧
       e.wire.candidates = r.offers.map (fun (k,t) => (ms.length+k,t)) := by
   obtain ⟨e,issued,bound,_,_⟩ := coverage ok
   have ⟨_,_,_,_,_,_,_,_,agree⟩ := issued
   have ⟨_,_,_,_,_,_,_,_,_,physical,decoded,_⟩ := agree
-  refine ⟨e,expectedProviders e.kind,issued,bound,decoded,rfl,?_,?_⟩
+  refine ⟨e,expectedProviders e.kind e.plan.targets,issued,bound,decoded,rfl,?_,?_⟩
   · rw [provider_pairs, bound.1]; rfl
   · rw [provider_pairs]; exact physical
+
+-- Even a locally well-formed roster for the wrong set or order of Build
+-- targets cannot be repaired by any pair of installation reports.
+theorem bad_roster {plan : ServiceBuild.Plan}
+    (read : ServiceBuild.extract build.source = some plan)
+    (wrong : SiteWire.providers? (some (profile plan)) q.bytes ≠
+      some (expectedProviders (profile plan) plan.targets)) :
+    check build q offers table ms published installed live = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨e,_,issued,_,decoded,rfl,_⟩ := roster ok
+  have same := Option.some.inj (read.symm.trans issued.1)
+  subst plan
+  exact wrong decoded
 
 -- Check the finite policy inside Lean, separately from checking an image.
 -- In particular no ordinary site can refer to an exit or vice versa.
@@ -343,6 +357,7 @@ theorem no_input {plan : ServiceBuild.Plan} {env : Environment} {s : Config}
 #print axioms mismatch
 #print axioms candidates
 #print axioms roster
+#print axioms bad_roster
 #print axioms unique
 #print axioms site
 #print axioms all_runs

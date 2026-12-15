@@ -267,11 +267,18 @@ private def candidate (p : Profile) (entry : Nat × Nat) : Candidate :=
     selected.provider,selected.declaration,fn,fn,some p.packageKey,entry.2,
     if slice then [(0,ref,1,ref)] else [],if slice then [(0,0)] else [],[demand p k]⟩
 
-def expectedProviders (p : Profile) : Providers :=
-  ⟨selection p true :: (if p == .exit then [] else [selection p false]),
-    p.offers.map (candidate p)⟩
+-- The ordinary exit SDK publishes the active target first, followed
+-- by the remaining Build bindings. The reviewed console adapter selects
+-- only Linux. Inactive bindings must never add an executable candidate.
+def expectedProviders (p : Profile) (targets : List String) : Providers :=
+  let active := selection p true
+  let rest := if p == .exit then
+      (targets.filter (· != active.target)).map fun t => { active with target := t }
+    else [selection p false]
+  ⟨active :: rest, p.offers.map (candidate p)⟩
 
-theorem provider_pairs (p : Profile) : (expectedProviders p).offers = p.offers := by
+theorem provider_pairs (p : Profile) (targets : List String) :
+    (expectedProviders p targets).offers = p.offers := by
   simp [expectedProviders, Providers.offers, candidate, Function.comp_def]
 
 #print axioms provider_pairs
