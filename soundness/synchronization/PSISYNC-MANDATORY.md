@@ -191,8 +191,12 @@ Run the interpreter and saved-Psi compiler package controls from the Omega check
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-The 79 source pins correspond to Omega `17ed8c04b8a`. The general
-Wasm rejection test republishes a previously successful input with a
+The 79 source pins correspond to merged Omega `4dc3f43da599`.
+The scalar reader may narrow the call graph for a target contract.
+It still screens the entire module catalog before returning a program.
+Both standalone publication and the saved-output drivers consume this
+checked result. The shared output proof is independent of the size
+of the artifact buffer. The general Wasm rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
 are untouched on refusal.
 
