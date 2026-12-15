@@ -225,6 +225,50 @@ theorem admission (ok : publish r q output written = some p) :
     done.1.1.1,empty,checked⟩
   simp [Local.semantic, Nat.min_eq_left h.bounds.2.2]
 
+-- Compare independently projected Rust rows, not compiler verdicts.
+-- Agreement means row-by-row tags, including all dormant bodies and
+-- globals. No projection agreement is assumed across arbitrary lowerings.
+theorem typed_neutral (ok : publish r q output written = some p)
+    {xs : List NativeInput.Input} (same : xs.map NativeInput.tag = p.catalog.rows) :
+    xs ≠ [] ∧ ∀ x ∈ xs, x = .other 0 := by
+  have neutral := (admission ok).2.2.2.2.2.2
+  rw [← same] at neutral
+  have ⟨_,nonempty,all⟩ := Compatibility.absence_iff.mp neutral
+  refine ⟨by simpa using nonempty,?_⟩
+  intro x mem
+  have h := all _ (List.mem_map_of_mem mem)
+  cases x with
+  | other t => exact congrArg _ (UInt8.toNat_inj.mp h)
+  | atomic a => cases a <;> contradiction
+  | _ => contradiction
+
+theorem shared (ok : publish r q output written = some p)
+    {xs : List NativeInput.Input} (same : xs.map NativeInput.tag = p.catalog.rows)
+    (decls : Mandatory.Declarations) (env : Serial.Environment) :
+    Mandatory.publish decls xs = true ∧ Mandatory.screen decls xs = true ∧
+    Serial.accepts (xs.map NativeInput.tag) (xs.map NativeInput.localRow) = true ∧
+    ∀ s, Serial.Reachable env (xs.map NativeInput.localRow) s →
+      s ≠ .internal ∧ s ≠ .reentered := by
+  have ⟨nonempty,all⟩ := typed_neutral ok same
+  have allowed : Mandatory.screen decls xs = true := by
+    apply Mandatory.screen_iff.mpr
+    intro x mem
+    rw [all x mem]
+    rfl
+  have prepared : Mandatory.publish decls xs = true := by
+    apply List.all_eq_true.mpr
+    intro x mem
+    rw [all x mem]
+    rfl
+  have localOnly : xs.all NativeInput.independent = true := by
+    apply List.all_eq_true.mpr
+    intro x mem
+    rw [all x mem]
+    rfl
+  have first := Mandatory.refines allowed
+  exact ⟨prepared,allowed,NativeInput.local_check nonempty first localOnly,
+    fun _ path => NativeInput.local_safe nonempty first localOnly env path⟩
+
 theorem dormant {id rows tag} (ok : publish r q output written = some p)
     (body : (id, rows) ∈ p.catalog.bodies) (mem : tag ∈ rows) : tag = 0 := by
   have h := (Compatibility.absence_iff.mp (admission ok).2.2.2.2.2.2).2.2
@@ -304,6 +348,8 @@ example : scanOK 2 true false [] = false := rfl
 #print axioms interpreted
 #print axioms publication_iff
 #print axioms admission
+#print axioms typed_neutral
+#print axioms shared
 #print axioms dormant
 #print axioms no_blocked_group
 #print axioms launch

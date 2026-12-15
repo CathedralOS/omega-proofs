@@ -122,7 +122,7 @@ TARGETS = {
     },
     "PsiSelfPublication": {f"Compiler.LocalPsi.{name}": psi.CLASSICAL for name in (
         "tally_zero", "scan_iff", "parsed", "interpreted", "publication_iff", "admission",
-        "dormant", "no_blocked_group", "launch", "all_dispatches", "saved_frames",
+        "typed_neutral", "shared", "dormant", "no_blocked_group", "launch", "all_dispatches", "saved_frames",
     )},
     "PsiDirectTransfer": {
         "Compiler.Direct.closed_graph": ("propext",),
@@ -2260,8 +2260,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if mandatory:
         self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
-        publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean",
-                       omega / "source/subsystems/compiler"]
+        publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
         print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
         scalar_output(lean, env, omega / "source/subsystems/compiler")
     if split:

@@ -12,7 +12,7 @@ producer trust or a selected test cannot authorize another launch.
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
 | Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM checks each indexed translation before use. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
-| Self-host Psi | Both runners screen the image and recheck each fetched operation and exit against the active machine table before charging work. | Complete payload decoding, frame and handler correspondence |
+| Self-host Psi | The local publisher checks the emitted image. Both runners screen the image and recheck each fetched operation and exit against the active machine table before charging work. | Complete payload decoding, frame and handler correspondence |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
 | Self-host Wasm | The freestanding, core module and component producers all use the same scalar admission check. | Production byte validation, general lowering and host correspondence |
 
@@ -542,6 +542,13 @@ clause list is equivalent to the publication contract. The contract
 includes successful decoding of the exact output prefix. No argument
 assumes that equal digests imply equal bytes.
 
+The `shared` theorem covers a typed Rust input whose ordered tags equal
+the accepted self-host rows. Every input then has the neutral constructor.
+The Rust publication and invocation rules accept it, and all reachable
+serial states exclude internal blocking and reentry. This does require
+the equality of the two projections. Establishing that equality for
+arbitrary compiler outputs remains open.
+
 For an indexable entry, `launch` supplies an initial reachable state.
 `all_dispatches` ties the actual tag and local callee to the published
 semantic slice. `saved_frames` ties the block header and remaining count
@@ -553,8 +560,9 @@ It makes no claim about arithmetic results or completion.
 
 [The source check](PsiSelfPublicationCheck.lean) also checks the surrounding
 call sites, scan arguments, rejection route and local metadata. Its
-17 substitutions include a different byte extent, a false identity
-comparison, omitted slot or provider checks and unconditional publication.
+27 substitutions cover both producers. They include a different byte
+extent, a false identity comparison, omitted slot or provider checks,
+unconditional publication and dropping the Rust component check.
 These source checks and pins detect changes to trusted code. The Lean
 checker runs at verification time. The ordinary compiler executes the
 reviewed rules directly without a special mode.
@@ -643,7 +651,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega 7ef19ed4](https://github.com/CathedralOS/Omega/commit/7ef19ed49b34ba7e2c30bb7888ab40c3497dcfdf).
+The mandatory manifest matches [Omega 587ab2a6](https://github.com/CathedralOS/Omega/commit/587ab2a616f936deb518732985e2f37f34431943).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 

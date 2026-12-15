@@ -112,9 +112,32 @@ private def envelope (s : String) : Bool :=
   once s "entry_machine_id: published.result.entry_machine_id," &&
   once s "fingerprint: published.fingerprint"
 
+-- Both compiler routes have to attach the decision before returning the
+-- output. Check the independent Rust preparations, component rosters, direct
+-- and reloaded cohorts, and exact agreement before sharing a portable file.
+private def rust (checked output : String) : Bool :=
+  once checked "terminal_codec::admit_psi_publication(module.module()).map_err(PublicationError::Semantic)?;" &&
+  once output "terminal_codec::admit_psi_publication(self.artifact.semantic_module())?;" &&
+  once output "for component in execution.components()? {\n                terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;" &&
+  once output "pub fn into_loaded(self) -> Result<LoadedPsiProgram, String> {\n        self.admit_publication()?;" &&
+  once output "pub fn spill(self) -> Result<SpilledPsiProgram, String> {\n        self.admit_publication()?;" &&
+  once output "decoded.manifest().identity() != expected_identity" &&
+  once output "semantic| decoded.view().identity() != semantic" &&
+  once output "terminal_codec::admit_psi_publication(decoded.semantic_module())?;" &&
+  once output "let (first, rest) = products" &&
+  once output "terminal_codec::admit_psi_publication(artifact.semantic_module())?;\n        if !path" &&
+  once output "other.manifest() != expected_manifest || other.to_bytes() != bytes" &&
+  once output "terminal_codec::admit_psi_publication(root.psi_artifact().semantic_module())?;" &&
+  once output "for component in components {\n            terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;"
+
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "Expected the self-host compiler directory")
-  let root := System.FilePath.mk path
+  let [path] := args | throw (IO.userError "Expected an Omega checkout")
+  let omega := System.FilePath.mk path
+  let root := omega / "source/subsystems/compiler"
+  let compiler := omega / "source-rust/subsystems/compiler"
+  let checked ← IO.FS.readFile (compiler / "source-to-psi/representations/checked-program/checked_program.rs")
+  let output ← IO.FS.readFile (compiler / "build/publication/output.rs")
+  unless rust checked output do throw (IO.userError "Changed Rust publication gate")
   let codec ← IO.FS.readFile (root / "psi/artifact/codec/module_psi_report.omg")
   let stage ← IO.FS.readFile (root / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg")
   let front ← IO.FS.readFile (root / "source-to-psi/source_to_psi_envelope.omg")
@@ -136,11 +159,23 @@ def main (args : List String) : IO Unit := do
     (1, "written: published.written,", "written: output.length,"),
     (1, "closed_module: module", "closed_module: empty_closed_module_meta()"),
     (2, "ok: published.result.ok,", "ok: true,"),
-    (2, "|stage07_canonical|::publish_for_entry(", "unchecked(")]
+    (2, "|stage07_canonical|::publish_for_entry(", "unchecked("),
+    (3, "admit_psi_publication(module.module())", "unchecked(module.module())"),
+    (4, "admit_psi_publication(self.artifact.semantic_module())", "unchecked()"),
+    (4, "component.artifact().semantic_module()", "root.psi_artifact().semantic_module()"),
+    (4, "self.admit_publication()?;", ""),
+    (4, "decoded.manifest().identity() != expected_identity", "false"),
+    (4, "decoded.view().identity() != semantic", "false"),
+    (4, "admit_psi_publication(decoded.semantic_module())", "unchecked()"),
+    (4, "other.to_bytes() != bytes", "false"),
+    (4, "admit_psi_publication(artifact.semantic_module())", "unchecked()"),
+    (4, "admit_psi_publication(root.psi_artifact().semantic_module())", "unchecked()")]
   for (i,x,y) in changes do
     let passed := match i with
       | 0 => policy (codec.replace x y) == some tests
       | 1 => caller (stage.replace x y)
-      | _ => envelope (front.replace x y)
+      | 2 => envelope (front.replace x y)
+      | 3 => rust (checked.replace x y) output
+      | _ => rust checked (output.replace x y)
     if passed then throw (IO.userError s!"Accepted publication change at {x}")
   IO.println s!"Parsed local publication policy and refused {changes.length} publication changes."
