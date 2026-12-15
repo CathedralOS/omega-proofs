@@ -10,7 +10,7 @@ producer trust or a selected test cannot authorize another launch.
 | Execution family | Admission boundary | Remaining obligation |
 | --- | --- | --- |
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
-| Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM checks each indexed translation before use. | Rust correspondence, external adapter contracts and source extraction |
+| Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM validates each translation and checks the active machine, block and instruction before use. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
 | Self-host Psi | The local publisher checks the emitted image. Both runners screen the image and recheck each fetched operation and exit against the active machine table before charging work. | Complete payload decoding, frame and handler correspondence |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
@@ -194,7 +194,9 @@ control validation in ordinary runs without loading a Lean process.
 
 For retained hosted installations, Lean [reads synchronization control
 from the machine bodies](#synchronization-control-in-machine-bodies)
-and requires the Rust projection to match. The model still assumes that
+and requires the Rust projection to match. Lean also checks the
+[selector used on each Rust fetch](#rust-instruction-selection-and-saved-returns).
+The model still assumes that
 the live Rust decoder and generic dispatch implement these actions,
 including the classification of local work and cleanup, and update the
 PC and stack faithfully. Host contracts, operand values, memory safety
@@ -850,6 +852,80 @@ correspondence of the live interpreter to the model and the behavior of
 external providers still need independent justification. Neither the
 receipt nor this theorem changes the admission paths in ordinary builds.
 
+### Rust instruction selection and saved returns
+
+A block with `n` operations has one terminator at position `n`. An
+out-of-range lookup used to reach that terminator too. In a regression
+test, a paused call with a deliberately corrupted offset returned success.
+This test injects invalid private state. It does not show a program or
+public input that can create that state.
+
+The Rust interpreter now resolves a machine, a block and its checked
+translation together. Missing translations cannot fall back to a second
+lookup. The uncompiled representation is confined to test fixtures.
+On both paths, instruction selection requires the active machine and
+block to match. Positions below `n` select both operations at one index.
+Exactly `n` selects the two terminators. A larger position fails before
+work is charged. A pending effect or owned stop must identify the same
+program, machine, block, operation and boundary. It cannot select the
+terminator. The fast edge check resolves the destination by index and
+compares its ID before transfer. Generic operand projection checks the
+operation kind, identity, call targets, contract, suspension and atomic
+event before dispatch. The projection may still change operand paths.
+
+Ordinary unit, scalar and structural calls save the next position once
+when pushing the caller. External completion, cleanup and nonreturning
+calls use separate continuations. Parking a worker preserves its position.
+The regression publishes the input before starting an instance. That
+step matters because a test fixture alone disables compiled dispatch.
+The test stops inside a callee with an empty block, then at the restored
+caller. Both valid returns complete. Injecting an offset past either
+terminator causes a persistent refusal with no additional work charged.
+
+[PsiRustCursor](PsiRustCursor.lean) decodes the entire pure selector in
+`source-rust/subsystems/interpreter/instructions/execution/cursor.rs`.
+Its grammar fixes the signature and separates unsigned identifiers
+from indices. Acceptance requires an exact byte round trip and a specific
+typed expression. `exact` proves its result for all inputs under the
+fragment's unsigned comparison semantics. `rejected` characterizes
+invalid positions, including stale machine or block identities.
+
+[PsiRustDispatch](PsiRustDispatch.lean) connects that selector to the
+existing machine-body proof.
+
+* `split_fetch` recovers the flattened instruction by indexing the
+  operation vector and its separate terminator. `next_position` shows
+  that a successful operation fetch permits an increment bounded by
+  the vector length, selecting the next operation or the terminator.
+* `fetch_exact` selects the source operation and checked translation at
+  the same position. `step_exact` equates a step to the VM step for
+  every reachable state, cache choice and execution input.
+* `reach_iff` proves equality of reachable states in both directions.
+  `all_runs` starts from a certified installation, checked control and
+  machine bodies, and accepted selector source. It establishes a start,
+  checks the current and all saved positions against the installed bytes
+  and excludes unbound actions, bad code, internal blocking and reentry
+  under the existing hosted contracts. No execution trace is required.
+
+[PsiRustService](PsiRustService.lean) connects the same fetch to the
+literal service Build. The action alone can lose information when two
+host methods have the same synchronization classification. For each
+slot read from the installed bytes at any current or saved position,
+`provider_at` proves that the exact slot key has the same fact and
+target in the installed table and the Build policy. It checks the exit
+bit, excludes opaque and unbound actions, and shows that at least one
+valid translation exists and every accepted one fetches the authorized
+action. This still requires a checked service installation and machine
+bodies. It does not derive the source program's calls from the Build.
+
+The source semantics cover the pure selector. The surrounding Rust
+must supply the correct IDs and lengths, maintain the stack, implement
+translation validation, apply operand and alias rules, and propagate
+errors faithfully. The Rust toolchain and the mapping from actual
+dispatch to the modeled steps remain trusted. The source pins detect
+changes to those implementations. This result does not extend the
+restricted v6 source grammar or certify another execution family.
+
 ### Remaining implementation assumptions
 
 The Rust implementation recomputes the decision in process. Lean
@@ -884,7 +960,7 @@ profile from the Build and checks the installations independently.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega 05c825f6](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084).
+The mandatory manifest matches [Omega 4829b146](https://github.com/CathedralOS/Omega/commit/4829b146a754f5d2c6e4407f8e30bce0464fe842).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -893,7 +969,16 @@ python3 verify_soundness.py --synchronization
 python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN"
 ```
 
-The second command checks the pins, mutates admission and invocation rules,
+The second command checks the 207 source pins and runs
+[PsiRustCursorCheck](PsiRustCursorCheck.lean) on the pinned selector.
+With current Lean imports, the focused check from the synchronization
+directory is
+
+```sh
+lean -DwarningAsError=true --run PsiRustCursorCheck.lean "$OMEGA/source-rust/subsystems/interpreter/instructions/execution/cursor.rs"
+```
+
+The mandatory command also mutates admission and invocation rules
 and exercises mismatched images and provider substitutions. It reads
 the driver test's 48-byte expected module and independently validates
 it against the expression `19 + 23`. Every single-bit change must fail.
@@ -919,7 +1004,13 @@ the second machine while keeping later bytes in the buffer. Only
 the checker reads these inputs.
 The unchanged pair must still pass.
 
-The process exit control uses the bundled system provider. Direct and
+The process exit control uses the bundled system provider.
+The verifier checks the service selection against the publication before
+replaying both installations. It replaces the package key throughout the
+publication and both retained images, substitutes the method contract,
+and substitutes both together. The first two cases must fail specifically
+at the provider package and contract checks. The combined change must
+fail at the package check. The unmodified pair must still pass. Direct and
 saved runs must both return 42. Removing the links, dropping a site,
 reordering sites or changing the primitive's requirement must fail on
 each of the three records. Stripping all three together and consistently
@@ -1065,8 +1156,9 @@ lists. The guard result concerns inspection only. It does not establish
 the behavior of a generated crash instruction or extend linking.
 
 [PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
-points and rejects 75 changes, including a missing frame check, wrong
-target, skipped call or narrowed synchronization scan. The public
+points and rejects 85 changes, including a missing frame check, wrong
+target, skipped call, wrong block for argument visibility, out-of-scope
+guard operand or narrowed synchronization scan. The public
 saved-program compiler now uses the same canonical bridge. The check
 follows the original bytes, load limits and requested profile into the
 bridge and checks that failures and mismatched fingerprints prevent
@@ -1086,10 +1178,65 @@ prove refinement of the physical targets.
 
 ## Measured installations
 
+### Checked selector and hosted installations
+
+At the [tested Omega revision](#reproduce) the Lean selector check read
+667 bytes, exercised nine branches and refused 245 changed expressions,
+13 malformed sources and all 667 proper prefixes. The regular interpreter
+suite passed 403 tests, including valid returns, corrupted caller and
+callee positions, stale block and machine identities, projected calls
+and atomic events. Its separate private entry RAM qualification needs
+a direct placed input on the entry. The hosted sample now passes a
+borrowed view to a helper after entry. When run separately, the qualification
+failed to find a direct placed row in that sample’s CLI publication.
+
+The bundled exit-only Build initially failed with `wrong provider package`.
+With the same compiler, source and project directory, the earlier
+[Omega SDK](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084)
+reproduced the previous package key and method contract. The new SDK
+retained the 413 original source files byte for byte, including all 275
+system files. It added `math/real_addition.omg`, `math/real_multiplication.omg`
+and `proof/affine.omg` under `core`. The provider package identity and
+method contract changed together. The exit-only checker now requires
+the new pair. It refused the previous full publication and all three
+coordinated substitutions. The unmodified current pair passed before
+and after the substitutions. The console and output profiles still use
+their separate reviewed package.
+
+[Omega #18165](https://github.com/CathedralOS/Omega/pull/18165)
+landed in [c10f4827](https://github.com/CathedralOS/Omega/commit/c10f4827e36713ca458785ec42f57318be6c7c29)
+with the same Rust interpreter. Six self-host files and the reviewed
+SDK file `core/math/real.omg` changed independently between the tested
+revision and that merge. The focused Rust selector, self-host fetch,
+publication and scalar output checks passed on the merge. The complete
+manifest and provider qualification below apply to the tested revision
+only. The manifest check refuses the changed sources.
+
+A fresh Linux x86-64 Construction publication matched the prior
+64,418,594-byte image and both new installations. Its SHA-256 was
+`751d60374fa659429cf179384429257887e11ae5e78a71bfad89b325546ae8b2`.
+With the [reviewed console package](examples/construction-host/README.md)
+and receiving lock, the checker verified the service Build, 13 boundaries,
+665 machines, 25,316 blocks, 137,363 instruction positions and 14,097
+direct calls. The launch budget was one unit. The receipt included
+`call-source=outside-build`. This measures installation agreement and
+does not certify the application's source or completion.
+
+Standalone and Wrapping Collatz Max passed paired local source checking
+(2 of 392 program roots and 0 of 2 application roots). The first program
+refusals were 386 unsupported Builds, three missing Builds and one
+unsupported product. Both application Builds fell outside the local
+grammar. In Construction, checking the separate service selection
+does not account for the blocking call from `entry_start` into
+`input_reader.omg`. A source proof must follow that call through the
+recursive reader and its authorized console input operation, and
+account for all other waits in the admitted package.
+
 ### Machine body and control comparison
 
-The new check used the Linux x86-64 compiler at the
-[pinned revision](#reproduce) and all 195 reviewed source pins.
+The earlier comparison used the Linux x86-64 compiler at
+[Omega 05c825f6](https://github.com/CathedralOS/Omega/commit/05c825f6d0cf648ef552a4f30f050f96a62c4084)
+and the 195 source pins reviewed at that revision.
 On the issued 31-machine image both original installations passed before
 and after the four coordinated control changes were refused. The reader
 refused 11 changes in the body and all 723 shorter section limits for
