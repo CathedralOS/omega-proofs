@@ -52,7 +52,8 @@ def resolvedAction (table : Bindings) (id : Nat) (exit : Bool) : Action :=
   | none => .opaque
   | some (fact, target) =>
     if !valid key fact target then .opaque
-    else if target = 0 then .row (38,fact)
+    else if target = 0 then
+      if fact = 253 then .unbound id else .row (38,fact)
     else .bound target exit
 
 def action (table : Bindings) : Site → Action
@@ -80,6 +81,28 @@ def check (c : Mandatory.CertifiedPsi q bs offers catalog table capture live)
   decide (ms.map inventory = bs) && Cursor.admit c.val.bodies (link table ms) &&
     Vm.checkAll (link table ms) vm
 
+theorem unbound_iff {id : Nat} {exit : Bool} :
+    action table (.slot id exit) = .unbound id ↔
+      table.lookup (slotKey id exit) = some (253,0) ∧ valid (slotKey id exit) 253 0 = true := by
+  constructor
+  · intro h
+    simp only [action, resolvedAction] at h
+    split at h
+    · contradiction
+    next fact target lookup =>
+      split at h
+      · contradiction
+      next ok =>
+        split at h
+        · subst target
+          split at h
+          · subst fact
+            exact ⟨lookup, by simpa using ok⟩
+          · contradiction
+        · contradiction
+  · rintro ⟨lookup, ok⟩
+    simp [action, resolvedAction, lookup, ok]
+
 theorem provider_exact {id target : Nat} {exit tail : Bool}
     (h : action table (.slot id exit) = .bound target tail) :
     tail = exit ∧ ∃ fact, table.lookup (slotKey id exit) = some (fact,target) ∧
@@ -92,7 +115,7 @@ theorem provider_exact {id target : Nat} {exit tail : Bool}
     · contradiction
     next ok =>
       split at h
-      · contradiction
+      · split at h <;> contradiction
       next nz =>
         cases h
         exact ⟨rfl, fact, lookup, by simpa using ok, nz⟩
@@ -220,6 +243,7 @@ theorem paired_runs (env : Environment)
   · exact (all_runs env ⟨saved, verified⟩).2.2.2
 
 #print axioms all_runs
+#print axioms unbound_iff
 #print axioms provider_exact
 #print axioms inventory_ok
 #print axioms start

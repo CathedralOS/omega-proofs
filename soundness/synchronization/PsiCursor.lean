@@ -9,6 +9,7 @@ inductive Action where
   | localOp
   | call (id : Nat)
   | bound (target : Nat) (tailCall : Bool)
+  | unbound (slot : Nat)
   | jump (edge block : Nat)
   | branch (yesEdge yesBlock noEdge noBlock : Nat)
   | casesOnValue (arms : List (Nat × Nat))
@@ -61,6 +62,7 @@ def ends : Action → Bool
 
 def allowed (code : Code) (b : Body) (pc : PC) : Action → Bool
   | .localOp => decide ((0,0) ∈ b.rows) && ready code pc.next
+  | .unbound _ => decide ((38,253) ∈ b.rows) && ready code pc.next
   | .call id => decide (id ∈ b.calls) && ready code (enter code id) && ready code pc.next
   | .bound target tailCall =>
     decide ((38, if tailCall then 3 else 2) ∈ b.rows) && decide (target ∈ b.calls) &&
@@ -210,7 +212,9 @@ def dispatch (code : Code) (u : Choice) (s : Config) : Action → Config
   | .branch _ yes _ no => { s with pc := s.pc.atBlock (if u.takeYes then yes else no) }
   | .ret | .retUnit => leave s
   | .row r => effect code u s r
-  | .abort => { s with stop := some .executionError }
+  -- A forced dispatch fails closed. The execution proof below rules
+  -- out fetching an unbound slot, even before such a failure.
+  | .unbound _ | .abort => { s with stop := some .executionError }
   | .opaque => { s with stop := some .badCode }
 
 def step (code : Code) (u : Choice) (s : Config) : Config :=
@@ -341,7 +345,7 @@ theorem dispatch_refines (ok : admit c.val.bodies code = true)
   obtain ⟨b, member, owner, targetsReady, legal⟩ := checked_fetch ok atPC
   cases a with
   | «opaque» => contradiction
-  | abort => exact fail valid
+  | unbound _ | abort => exact fail valid
   | localOp =>
     exact ⟨⟨((Bool.and_eq_true _ _).mp legal).2, valid.2.1, valid.2.2⟩, .inl ⟨rfl, rfl⟩⟩
   | jump =>
@@ -438,6 +442,23 @@ theorem run_refines (path : Reach c env code s) :
     · rw [← same, ← idle]
       exact run
     · exact .next run moved
+
+-- The mandatory certificate proves that every machine on the current
+-- stack is callable. A body containing fact 253 cannot be callable.
+-- Check saved continuations too, without assuming which one resumes.
+theorem unbound_unreachable (path : Reach c env code s)
+    {atFrame : PC} (frame : atFrame ∈ s.pc :: s.saved) (slot : Nat) :
+    fetch code atFrame ≠ some (.unbound slot) := by
+  intro found
+  obtain ⟨ok, _, run⟩ := run_refines path
+  obtain ⟨b, member, owner, _, legal⟩ := checked_fetch ok found
+  have row : (38,253) ∈ b.rows := of_decide_eq_true ((Bool.and_eq_true _ _).mp legal).1
+  have exec := Mandatory.run_refines run
+  have graph := Hosted.refines policy_reviewed (execution_admitted exec).2.2
+  have absent := (Serial.exclusion graph member row rfl).2
+  apply absent
+  rw [owner]
+  exact (stack_refines policy_reviewed exec).1 _ (List.mem_map_of_mem (f := PC.machine) frame)
 
 theorem run_safe (path : Reach c env code s) :
     capture = some c.val ∧ q.bytes = c.val.bytes ∧ q.entry = c.val.entry ∧
@@ -561,6 +582,7 @@ end Controls
 #print axioms dispatch_refines
 #print axioms step_refines
 #print axioms run_refines
+#print axioms unbound_unreachable
 #print axioms run_safe
 #print axioms progress
 #print axioms pause_resume

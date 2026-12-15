@@ -228,6 +228,13 @@ theorem run_refines (path : Reach c env code s) : Cursor.Reach c env code s := b
     obtain ⟨_, rfl⟩ := (step_exact (Cursor.run_refines ih).1).mp advanced
     exact .next ih permitted
 
+theorem lazy_bound (path : Reach c env code s)
+    (checked : accepted code s.pc site = true) (slot : Nat) :
+    fetch code s.pc site ≠ some (.unbound slot) := by
+  have cursor := run_refines path
+  rw [fetch_exact (Cursor.run_refines cursor).1 checked]
+  exact Cursor.unbound_unreachable cursor (.head _) slot
+
 theorem run_safe (path : Reach c env code s) :
     capture = some c.val ∧ q.bytes = c.val.bytes ∧ q.entry = c.val.entry ∧
       c.val.bodies = bs.map (bind table) ∧
@@ -346,6 +353,16 @@ theorem manifest_iff : ManifestReach c env code manifest s ↔
       obtain ⟨site, selected, _, approved, _⟩ := manifest_available ok checked valid.1
       exact .next ih permitted selected ((step_exact ok).mpr ⟨approved, rfl⟩)
 
+theorem manifest_bound (path : ManifestReach c env code manifest s)
+    (selected : selectSite code manifest s.pc = some site) (slot : Nat) :
+    fetch code s.pc site ≠ some (.unbound slot) := by
+  obtain ⟨checked, cursor⟩ := manifest_iff.mp path
+  obtain ⟨ok, valid, _⟩ := Cursor.run_refines cursor
+  obtain ⟨actual, picked, _, _, same⟩ := manifest_available ok checked valid.1
+  obtain rfl := Option.some.inj (picked.symm.trans selected)
+  rw [same]
+  exact Cursor.unbound_unreachable cursor (.head _) slot
+
 theorem manifest_safe (path : ManifestReach c env code manifest s) :
     capture = some c.val ∧ q.bytes = c.val.bytes ∧ q.entry = c.val.entry ∧
       c.val.bodies = bs.map (bind table) ∧
@@ -389,12 +406,14 @@ example : checkAll sample [fast, ⟨8, 2, [[.retUnit]]⟩] = false := by decide
 #print axioms available
 #print axioms step_exact
 #print axioms run_refines
+#print axioms lazy_bound
 #print axioms run_safe
 #print axioms run_iff
 #print axioms manifest_at
 #print axioms manifest_fetch
 #print axioms manifest_available
 #print axioms manifest_iff
+#print axioms manifest_bound
 #print axioms manifest_safe
 
 end Omega.Synchronization.Compiler.Vm

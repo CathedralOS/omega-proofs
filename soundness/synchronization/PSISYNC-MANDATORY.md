@@ -159,6 +159,18 @@ of internal deadlock, reentry and invalid instruction fetch.
 `Cursor.progress` allows explicit errors, external waiting and budget
 pauses. It makes no termination or fairness claim.
 
+An unbound call is an explicit instruction. `unbound_iff` requires
+the precise slot to have a valid fact 253 and target zero. A missing
+record, an unbound exit or a deferred component cannot use this rule.
+The checker retains the call position and requires its continuation.
+Only the generic VM instruction can represent it. The mandatory
+certificate checks all machine bodies and rejects this fact in a
+callable body. `unbound_unreachable` combines that exclusion with the
+call stack invariant to prove that neither the current PC nor any
+return PC can point to the unbound instruction. `lazy_bound` and
+`manifest_bound` transport the exclusion through the VM fetch.
+The defensive error for forcing such an instruction is unreachable.
+
 The two launches must use the same published bytes, source control
 and indexed translation. Each launch must pass mandatory admission
 independently. For matching installations, `paired_runs` proves that
