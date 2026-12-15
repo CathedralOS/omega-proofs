@@ -74,7 +74,8 @@ def input (m : Module) (b : Body) : Input :=
    others.map (fun x => x.blocks.flatten.map (tag ∘ project) ++ [0]),
    b.parameters, b.blocks.map (List.map project), b.returnsWord⟩
 
--- No live-set or entry filter precedes the body checks.
+-- Unfiltered route. The target-specific caller below first verifies the
+-- complete synchronization catalog and then supplies the compact module.
 def select (target : Target) (m : Module) : Option Input := do
   guard (m.bodies.map Body.id = m.declared ∧ m.declared.Nodup ∧ 0 ∉ m.declared)
   guard (m.bodies.all Body.checked)
@@ -184,5 +185,144 @@ private def op (kind : Nat) : Op := {kind}
 #print axioms hidden_shift
 #print axioms unsupported
 #print axioms no_blocked
+
+
+-- The target route filters a declaration graph, never the input to the
+-- synchronization scan. Model a visited set, without depending on the
+-- traversal order or minimality of the closure. The decoder must still
+-- supply the complete effects, calls, evidence ownership and scalar bodies
+-- of the same artifact. Omitted machines need no scalar representation.
+structure Machine where
+  id : Nat
+  effects : List Nat
+  calls : List Nat := []
+  sealed : Bool := false
+
+structure Catalog where
+  count : Nat
+  machines : List Machine
+  seen : Nat → Bool
+
+def Catalog.roster (c : Catalog) := c.machines.map Machine.id
+
+def Catalog.kept (c : Catalog) := c.roster.filter c.seen
+
+def Catalog.rows (c : Catalog) (m : Module) :=
+  m.globals ++ c.machines.flatMap Machine.effects
+
+-- The packed scalar module carries the original wire IDs. Its entry is
+-- checked by select. Every retained callee must be in that same module.
+def Catalog.valid (c : Catalog) (m : Module) : Bool :=
+  decide (c.roster = List.range' 1 c.count ∧ m.declared = c.kept) &&
+    (c.machines.all fun r => !c.seen r.id ||
+      (!r.sealed && r.calls.all (fun id => m.declared.contains id))) &&
+    Mandatory.selfHost m.complete m.slots (c.rows m)
+
+def admit (c : Catalog) (m : Module) : Option Input :=
+  if c.valid m then select .canonical m else none
+
+variable {c : Catalog} {r : Machine}
+
+theorem compact_ok (ok : admit c m = some q) :
+    c.roster = List.range' 1 c.count ∧ m.declared = c.kept ∧
+    (∀ x ∈ c.machines, c.seen x.id = true →
+      x.sealed = false ∧ ∀ id ∈ x.calls, id ∈ m.declared) ∧
+    Mandatory.selfHost m.complete m.slots (c.rows m) = true ∧
+    select .canonical m = some q := by
+  unfold admit at ok
+  split at ok
+  next checked =>
+    simp only [Catalog.valid, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at checked
+    refine ⟨checked.1.1.1, checked.1.1.2, ?_, checked.2, ok⟩
+    intro x member kept
+    simpa [kept] using checked.1.2 x member
+  · contradiction
+
+-- In particular, an entry originally numbered 3 cannot become 2 after
+-- removing the body at slot 2. Ranks are relative to the full catalog.
+theorem ranked (ok : admit c m = some q) :
+    m.bodies.map Body.id = c.roster.filter c.seen ∧
+    (m.bodies.map Body.id).Sublist c.roster ∧
+    m.bodies.Pairwise (fun x y => x.id < y.id) ∧
+    ∀ b ∈ m.bodies, b.id ∈ c.roster ∧ c.seen b.id = true := by
+  obtain ⟨full, kept, _, _, chosen⟩ := compact_ok ok
+  have ids : m.bodies.map Body.id = c.roster.filter c.seen := (selected chosen).1.trans kept
+  refine ⟨ids, by rw [ids]; exact List.filter_sublist, ?_, ?_⟩
+  · apply (List.pairwise_map (f := Body.id) (R := fun a b => a < b)).mp
+    rw [ids, full]
+    exact List.Pairwise.filter _ (List.pairwise_lt_range' 1)
+  · intro x mem
+    have h := List.mem_map_of_mem (f := Body.id) mem
+    rw [ids] at h
+    exact List.mem_filter.mp h
+
+theorem kept_entry (ok : admit c m = some q) :
+    ∃ root ∈ m.bodies, m.entry = some root.id ∧ q.entry = some root.id ∧
+      root.id ∈ c.roster ∧ c.seen root.id = true := by
+  obtain ⟨root, member, entry, same, _⟩ := (selected (compact_ok ok).2.2.2.2).2.2
+  refine ⟨root, member, entry, ?_, (ranked ok).2.2.2 _ member⟩
+  rw [same]
+  exact entry
+
+theorem retained (ok : admit c m = some q) (member : r ∈ c.machines)
+    (kept : c.seen r.id = true) :
+    r.sealed = false ∧ (∀ id ∈ r.calls, id ∈ m.bodies.map Body.id) ∧
+    ∃ b ∈ m.bodies, b.id = r.id ∧ b.ok = true ∧
+      b.writeTag = some 1 ∧ b.writeCount = some 0 ∧
+      ∀ op ∈ b.blocks.flatten, op.kind ≠ 91 ∧ allowed op.kind := by
+  obtain ⟨_, _, closure, _, chosen⟩ := compact_ok ok
+  obtain ⟨unsealed, edges⟩ := closure r member kept
+  refine ⟨unsealed, by rw [(selected chosen).1]; exact edges, ?_⟩
+  have present : r.id ∈ m.bodies.map Body.id := by
+    rw [(ranked ok).1]
+    exact List.mem_filter.mpr ⟨List.mem_map_of_mem member, kept⟩
+  obtain ⟨body, mem, eq⟩ := List.mem_map.mp present
+  exact ⟨body, mem, eq, (selected chosen).2.1 body mem⟩
+
+-- No membership in the compacted set is required for this rejection.
+theorem dormant {t : Nat} (member : r ∈ c.machines)
+    (occurs : t ∈ r.effects) (effect : t ≠ 0) : admit c m = none := by
+  cases h : admit c m with
+  | none => rfl
+  | some _ =>
+    have all := (Mandatory.neutral_iff.mp (compact_ok h).2.2.2.1).2.2
+    have mem : t ∈ c.rows m :=
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, member, occurs⟩)
+    exact (effect ((Compatibility.absence_iff.mp all).2.2 t mem)).elim
+
+theorem both_safe (ok : admit c m = some q) (blocked : Nat → Prop) :
+    ¬ Compatibility.BlockWitness (c.rows m) blocked ∧
+    ¬ Compatibility.BlockWitness (SavedOutput.rows q) blocked :=
+  ⟨Mandatory.no_blocked_group (compact_ok ok).2.2.2.1 blocked,
+   no_blocked (compact_ok ok).2.2.2.2 blocked⟩
+
+private def whole : Catalog :=
+  ⟨3, [⟨1,[0],[],false⟩, ⟨2,[0],[],true⟩, ⟨3,[0],[1],false⟩], (· != 2)⟩
+private def packed : Module :=
+  {one with declared := [1,3], bodies := [unit, {unit with id := 3, blocks := [[op 34]]}], entry := some 3}
+
+#guard (admit whole packed).isSome
+#guard (admit {whole with count := 2} packed).isNone
+#guard (admit {whole with machines := whole.machines.eraseIdx 1} packed).isNone
+#guard (admit {whole with machines := whole.machines.set 1 ⟨1,[0],[],true⟩} packed).isNone
+#guard (admit {whole with machines := whole.machines.reverse} packed).isNone
+#guard (admit {whole with machines := whole.machines.set 1 ⟨2,[0,76],[],false⟩} packed).isNone
+#guard (admit {whole with machines := whole.machines.set 2 ⟨3,[0],[2],false⟩} packed).isNone
+#guard (admit {whole with machines := whole.machines.set 2 ⟨3,[0],[],true⟩} packed).isNone
+#guard (admit whole {packed with bodies := packed.bodies.reverse}).isNone
+#guard (admit whole {packed with entry := some 2}).isNone
+#guard (admit whole {packed with declared := [1,2]}).isNone
+#guard (admit whole {packed with globals := [76]}).isNone
+#guard (admit whole {packed with slots := true}).isNone
+#guard (admit whole {packed with complete := false}).isNone
+#guard (admit whole {packed with bodies := [{unit with writeTag := none}, {unit with id := 3}]}).isNone
+#guard (admit whole {packed with bodies := [{unit with blocks := [[op 91]]}, {unit with id := 3}]}).isNone
+
+#print axioms compact_ok
+#print axioms ranked
+#print axioms kept_entry
+#print axioms retained
+#print axioms dormant
+#print axioms both_safe
 
 end Omega.Synchronization.Compiler.ScalarOutput

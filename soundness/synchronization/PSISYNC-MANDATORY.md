@@ -28,7 +28,7 @@ The direct, canonical and full native drivers consume this shared result.
 The raw five-stage helpers are private to their packages. Compiler data
 structures passed to lower-level stages remain trusted.
 
-The hosted default application build calls the direct driver and checks
+The hosted default application build calls the canonical driver and checks
 the selected target, entry and program fingerprint before publishing.
 General hosted builds remain incomplete. The direct driver permits up to
 64 blocks per machine and 32 machines. The canonical and full pipelines
@@ -515,6 +515,50 @@ projection, execution by the actual interpreter and the existing host
 contracts remain assumptions. The ordinary compiler does not invoke this
 additional Lean check. No new execution family receives the v6 theorem.
 
+### Mandatory local source publication
+
+The self-host Stage 07 publisher reopens the exact bytes it just wrote.
+Both the application Build binding and the single-file compiler reach
+`publish_for_entry`. A failed encoder, a zero or oversized result, an
+unreadable module, or an unexpected entry, machine count or identity
+returns failure with zero published bytes. The output buffer remains
+scratch until success. The codec compares the decoded vocabulary and all
+32 fingerprint bytes and uses the decoded section bounds for local custody.
+It requires a published v4 image with no services, provider records,
+boundary machines or indirect call descriptors in this profile.
+
+The full catalog must pass the interpreter's `synchronization_free` before
+the publisher returns success. The interpreter repeats its own decision on
+the input it receives. A low-level encoder that can represent other kinds
+of modules cannot authorize execution. The Rust front end still checks its
+own closed module and defers actual provider binding to installation.
+
+[PsiSelfPublication](PsiSelfPublication.lean) proves that a successful
+counter scan is exactly the existing self-host rule with an additional
+counter bound. A nonzero observation in any machine, including a dormant
+one, precludes admission. The checker parses the five refusal clauses
+from the implementation. For every input, interpreting an accepted
+clause list is equivalent to the publication contract. The contract
+includes successful decoding of the exact output prefix. No argument
+assumes that equal digests imply equal bytes.
+
+For an indexable entry, `launch` supplies an initial reachable state.
+`all_dispatches` ties the actual tag and local callee to the published
+semantic slice. `saved_frames` ties the block header and remaining count
+to that same slice even when restoring a caller. The proof uses no
+execution trace. An accepted publication excludes a blocked-group
+witness in its projection. This statement requires faithful catalog
+decoding, row coverage, payload skipping and interpreter correspondence.
+It makes no claim about arithmetic results or completion.
+
+[The source check](PsiSelfPublicationCheck.lean) also checks the surrounding
+call sites, scan arguments, rejection route and local metadata. Its
+17 substitutions include a different byte extent, a false identity
+comparison, omitted slot or provider checks and unconditional publication.
+These source checks and pins detect changes to trusted code. The Lean
+checker runs at verification time. The ordinary compiler executes the
+reviewed rules directly without a special mode.
+
 ### Self-host instruction identity
 
 The public runners pass one immutable semantic slice through the complete
@@ -599,7 +643,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega 063deff3](https://github.com/CathedralOS/Omega/commit/063deff33b65efd56d929146d1a15930f8c42a48).
+The mandatory manifest matches [Omega 7ef19ed4](https://github.com/CathedralOS/Omega/commit/7ef19ed49b34ba7e2c30bb7888ab40c3497dcfdf).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -728,14 +772,22 @@ of that roster are explicit assumptions.
 
 The scalar reader may narrow the call graph for a target contract.
 It still screens the entire module catalog for synchronization before
-returning a program. The full-roster scalar theorem requires separate
-justification for a compacted graph. [PsiScalarOutputCheck](PsiScalarOutputCheck.lean)
-compares pinned decision points and rejects 13 changes, including a
-lost shift, a missing frame check, a relaxed linked operation or
-ignored load limits. This source review cannot prove compiler
-correspondence. Both standalone publication and the saved-output
-drivers consume the checked result. The shared output proof is independent of the size
-of the artifact buffer. The general Wasm rejection test republishes a previously successful input with a
+returning a program. For the canonical target route, `ranked` proves
+that filtering preserves original machine IDs and order. The entry
+must survive, every retained call must have a retained target and every
+retained machine must satisfy the scalar checks with no pending seal.
+An omitted machine needs no scalar representation. Its synchronization
+effects still prevent admission. `both_safe` transfers the absence of a
+blocked-group witness to both the full and selected projections.
+This assumes accurate extraction of calls, seal owners and the selected
+bodies from the same artifact. The selection algorithm and final machine
+code remain unverified.
+
+[PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
+points and rejects 30 changes, including a missing frame check, wrong
+target, skipped call or narrowed synchronization scan. The shared output
+proof is independent of the artifact buffer size. The general Wasm
+rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
 are untouched on refusal.
 

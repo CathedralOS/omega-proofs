@@ -19,10 +19,12 @@ private def tags (body : String) : Option (List Nat) := do
     guard (name.startsWith "public const " && rhs.endsWith ";")
     (rhs.dropEnd 1).toString.toNat?
 
-private def reviewed (wire body reader bridge : String) : Bool :=
-  tags body == some ((List.range 256).filter fun k => decide (allowed k)) &&
+private def wirePolicy (wire : String) : Bool :=
   ordered wire ["public const OP_TRAPPING_INTEGER: u8 = 91u8;",
-    "public const TRAPPING_SHIFT_LEFT: u8 = 6u8;", "public const TRAPPING_SHIFT_RIGHT: u8 = 7u8;"] &&
+    "public const TRAPPING_SHIFT_LEFT: u8 = 6u8;", "public const TRAPPING_SHIFT_RIGHT: u8 = 7u8;"]
+
+private def bodyPolicy (body : String) : Bool :=
+  tags body == some ((List.range 256).filter fun k => decide (allowed k)) &&
   ordered body ["public machine direct_call(", "kind == SCALAR_CALL || kind == UNIT_CALL",
     "machine read_operations(",
     "body.has_trapping_shift = body.has_trapping_shift || op.kind == |structural|::OP_TRAPPING_INTEGER;",
@@ -36,10 +38,20 @@ private def reviewed (wire body reader bridge : String) : Bool :=
     ") -> bool {\n    body.ok && body.has_empty_write_frame && !body.has_trapping_shift\n}",
     "public machine read_for_linking(", "has_trapping_shift: false,", "has_empty_write_frame: false,",
     "!read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,",
-    "!signature(bytes, @mutable pos,", "body.ok = true;"] &&
+    "!signature(bytes, @mutable pos,", "body.ok = true;"]
+
+private def readerPolicy (reader : String) : Bool :=
   ordered reader ["public machine read_with_arguments(",
     "read_program(bytes, limits, \"\", parameters, operations, arguments)",
-    "public machine read_program(", "!|scope|::bind_graph(",
+    "public machine read_program(",
+    "let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;",
+    "true -> |contracts|::entry_for_target(bytes, @tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),",
+    "selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,",
+    "!selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,",
+    "!|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, @module.counts, root, @ids[count..count + size], @mutable graph)",
+    "let decoded: |mod_insp|::ModuleSummary", "counts: module.counts,",
+    "summary.identity = layout.semantic_identity;", "summary.entry = layout.entry;",
+    "summary.count = graph.count;",
     "!|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,",
     "!bodies(bytes, @graph,", "!call_rows(@graph,", "|| !linked(@graph,",
     "_ -> Inspection::Program { summary: move summary }", "machine bodies(",
@@ -48,10 +60,49 @@ private def reviewed (wire body reader bridge : String) : Bool :=
     "summary.machines[machine_index] = MachineSummary {", "bodies(\n", "machine_index + 1,",
     "machine checked_body(", "|scalar|::read_for_linking(", "machine check_calls(",
     "caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN ->",
-    "!|scalar|::direct_call(caller_ops[operation_index].kind) -> false,"] &&
+    "!|scalar|::direct_call(caller_ops[operation_index].kind) -> false,"]
+
+private def graphPolicy (graph : String) : Bool :=
+  ordered graph ["public machine bind_graph(", "let count: u64 = counts.machine_count;",
+    "graph.count != count || p.offset != tables.proof_scope_end -> false,",
+    "root != 0 && !select_closure(graph, root, evidence) -> false,",
+    "_ -> bind_machines(bytes, tables, graph, 0)", "machine enqueue(",
+    "id == 0 || id > count || id > selection.seen.length -> false,",
+    "selection.seen[id - 1] = true;", "machine visit(",
+    "row.entry_requires || row.decl.machine != slot + 1",
+    "!enqueue(selection, graph.sites[site].callee, graph.count) -> false,",
+    "public machine select_closure(", "!enqueue(@mutable selection, root, graph.count) -> false,",
+    "!visit(@mutable selection, graph, 0) || !seals_outside(@selection, evidence, 0) -> false,",
+    "compact(graph, @selection, 0, 0, 0);", "graph.count == selection.count",
+    "owner > 0 && selection.seen[owner - 1] -> false,", "machine compact(",
+    "!selection.seen[index] -> compact(graph, selection, index + 1, used, owners),",
+    "let row: GraphMachine = graph.rows[index];\n                graph.rows[used] = row;",
+    "machine associations(", "transition id.ok && id.value == row_index + 1",
+    "machine bind_machines(", "row.decl.machine != tables.machines[slot].body.machine_id"]
+
+private def reportPolicy (report : String) : Bool := Id.run do
+  let [_, tail] := report.splitOn "machine scan_machines_sync(" | return false
+  let [sectionBody, _] := tail.splitOn "machine write_sync_layout_machines(" | return false
+  return ordered sectionBody ["transition idx == machines.length || !state.out_ok",
+    "|machine_body|::scan_machine_body_sync(semantic, row.body.start, row.body.blocks_end, local_catalog, mode, state, out);",
+    "match sync_machine_has_trailing_row(@row.contract) {\n                        true -> |machine_body|::sync_observe_row(state, out, mode, 121u8),",
+    "scan_machines_sync(semantic, machines, local_catalog, mode, state, out, idx + 1u64)",
+    "public machine synchronization_free(", "let count: u64 = summary.counts.machine_count;",
+    "count == 0u64 || count > tables.machines.length -> false,",
+    "let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];",
+    "observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);",
+    "scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);",
+    "stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots"]
+
+private def bridgePolicy (bridge : String) : Bool :=
   ordered bridge ["public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(",
-    "match |scalar_inspection|::read_with_arguments(\n                    artifact_bytes,\n                    load_limits,",
-    "|scalar_inspection|::Inspection::Program { summary } ->", "translate_machines(",
+    "match |scalar_inspection|::read_program(\n                    artifact_bytes,\n                    load_limits,",
+    "|target_profile_mod|::profile_target_name(selected_profile),",
+    "|scalar_inspection|::Inspection::Program { summary } ->",
+    "let m_idx: u64 = find_machine_index(@summary, id);", "let machine_count: u64 = summary.count;",
+    "let translated: BlockTranslationStatus = translate_machines(",
+    "transition !translated.ok", "workspace.input_program.entry_machine_id = id;",
+    "workspace.input_program.function_count = machine_count;",
     "|driver|::run_canonical_native_pipeline(", "res.program_fingerprint = summary.identity.program_fingerprint;",
     "_ -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, selected_profile)",
     "public machine compile_psiart_v4_via_canonical_native_pipeline(",
@@ -65,11 +116,12 @@ def main (args : List String) : IO Unit := do
   let body ← IO.FS.readFile (root / "psi/artifact/wire/scalar_machine_body.omg")
   let reader ← IO.FS.readFile (root / "psi/artifact/codec/scalar_inspection.omg")
   let bridge ← IO.FS.readFile (root / "psi-to-native/driver/canonical_native_pipeline/psiart_to_canonical_native.omg")
-  let check (rows : List String) := match rows with
-    | [w,b,r,c] => reviewed w b r c
-    | _ => false
-  let sources := [wire,body,reader,bridge]
-  unless check sources do throw (IO.userError "Changed saved scalar admission policy")
+  let graph ← IO.FS.readFile (root / "psi/artifact/wire/scalar_module_declarations.omg")
+  let report ← IO.FS.readFile (root / "psi/artifact/codec/module_psi_report.omg")
+  let checks := [(wire, wirePolicy), (body, bodyPolicy), (reader, readerPolicy),
+    (bridge, bridgePolicy), (graph, graphPolicy), (report, reportPolicy)]
+  for (source, check) in checks do
+    unless check source do throw (IO.userError "Changed saved scalar admission policy")
   let changes := [
     (0,"= 91u8;","= 90u8;"), (1,"INTEGER_WIDEN: u8 = 20;","INTEGER_WIDEN: u8 = 21;"),
     (1,"body.has_trapping_shift || op.kind","op.kind"),
@@ -81,10 +133,27 @@ def main (args : List String) : IO Unit := do
     (2,"machine_index == graph.count -> true,\n        machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc","machine_index == 1 -> true,"),
     (2,"!|scalar|::direct_call(caller_ops[operation_index].kind)","false"),
     (3,"load_limits,","|closed_module|::default_load_limits(),"),
-    (3,"match |scalar_inspection|::read_with_arguments(","match unchecked("),
-    (3,"res.program_fingerprint = summary.identity.program_fingerprint;","res.program_fingerprint = 0;")]
+    (3,"match |scalar_inspection|::read_program(","match unchecked("),
+    (3,"res.program_fingerprint = summary.identity.program_fingerprint;","res.program_fingerprint = 0;"),
+    (2,"selected && (root == 0 || !matches_entry(layout.entry, root))","false"),
+    (2,"counts: module.counts,","counts: selected.counts,"),
+    (3,"|target_profile_mod|::profile_target_name(selected_profile),","empty_name,"),
+    (2,"summary.entry = layout.entry;","summary.entry = selected.entry;"),
+    (3,"workspace.input_program.entry_machine_id = id;","workspace.input_program.entry_machine_id = 1;"),
+    (3,"let machine_count: u64 = summary.count;","let machine_count: u64 = 1;"),
+    (4,"graph.count != count || p.offset != tables.proof_scope_end","false"),
+    (4,"root != 0 && !select_closure(graph, root, evidence)","false"),
+    (4,"!enqueue(selection, graph.sites[site].callee, graph.count)","false"),
+    (4,"!seals_outside(@selection, evidence, 0)","false"),
+    (4,"graph.rows[used] = row;","graph.rows[used] = graph.rows[used];"),
+    (4,"transition id.ok && id.value == row_index + 1","transition id.ok"),
+    (5,"transition idx == machines.length || !state.out_ok","transition idx == 1"),
+    (5,"@tables.machines[..count];","@tables.machines[..1];"),
+    (5,"scan_machines_sync(semantic, machines, false,","scan_machines_sync(semantic, machines, true,"),
+    (5,"observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64],","skip_globals("),
+    (5,"stats.obligations == 0u64 && !stats.has_slots","true")]
   for (i,old,new) in changes do
-    let src := sources[i]!
-    if (src.splitOn old).length != 2 || check (sources.set i (src.replace old new)) then
+    let some (src, check) := checks[i]? | throw (IO.userError "Unknown scalar control")
+    if (src.splitOn old).length != 2 || check (src.replace old new) then
       throw (IO.userError s!"Review scalar control {old}")
   IO.println s!"Checked saved scalar output guards and refused {changes.length} substitutions."
