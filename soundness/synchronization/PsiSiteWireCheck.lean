@@ -2,6 +2,47 @@ import PsiSiteWire
 
 open Omega.Synchronization.Compiler ExitWire
 
+-- Diagnose the first unsupported field in each retained publication
+-- before paying for a rebuild. A caller-chosen profile and a partial
+-- read cannot grant a launch or a control receipt.
+private def probe (profile : String) (files : List String) : IO Unit := do
+  let kind : CallGraph.Profile ← match profile with
+    | "plain" => pure none
+    | "exit" => pure (some .exit)
+    | "output" => pure (some .output)
+    | "console" => pure (some .console)
+    | _ => throw (IO.userError "Expected plain, exit, output or console")
+  if files.isEmpty then throw (IO.userError "Expected at least one publication")
+  let mut failed := 0
+  for file in files do
+    try
+      let b ← IO.FS.readBinFile file
+      match (SiteWire.read kind).run ⟨b,0,b.size,0⟩ with
+      | .error msg => throw (IO.userError msg)
+      | .ok (ms,stop) =>
+        let n := (ms.map fun m => (m.blocks.map (·.sites.length)).sum).sum
+        IO.println s!"{file} read {ms.length} machines and {n} sites through offset {stop.pos}"
+    catch e =>
+      failed := failed + 1
+      IO.eprintln s!"{file} refused ({e})"
+  if failed > 0 then throw (IO.userError s!"Refused {failed} of {files.length} publications")
+
+-- A scalar invariant precedes the machine table in LED Mixer. Its
+-- operator must consume exactly the two roots in postorder, including
+-- when wrapping and saturating operators have the same operand types.
+private def scalarRows : IO Unit := do
+  let input := fun (i : UInt8) => #[1,i,0,0,0,0,0,0,0,2,2,8,0]
+  let inputs : Array UInt8 := #[3,0,0,0] ++ input 1 ++ input 2
+  for op in [4,5,6,7,8,9] do
+    let b := ByteArray.mk (inputs ++ #[op,2,8,0,0,0,0,0,1,0,0,0])
+    let .ok (_,stop) := SiteWire.siteScalarTerm.run ⟨b,0,b.size,0⟩ |
+      throw (IO.userError s!"Expected binary scalar term {op}")
+    unless stop.pos == b.size do throw (IO.userError "Misaligned scalar term")
+    for bad in [b.set! inputs.size 255, b.set! (inputs.size+2) 0,
+                b.set! (inputs.size+4) 1, b.set! (inputs.size+8) 0] do
+      if (SiteWire.siteScalarTerm.run ⟨bad,0,bad.size,0⟩).isOk then
+        throw (IO.userError s!"Malformed binary scalar term {op}")
+
 -- Locate the two kinds in the first dormant caller by consuming complete
 -- records. These positions are only used for negative tests. Never give
 -- the verifier an offset or an alternative bound.
@@ -26,7 +67,9 @@ private def locate : Read (ExitWire.Cursor × Nat × Nat × Nat) := do
 -- Test the independent reader before publication integrity checks could
 -- mask the result. None of these changed snapshots is eligible to run.
 def main (args : List String) : IO Unit := do
+  if let "--probe" :: profile :: files := args then return ← probe profile files
   let [file] := args | throw (IO.userError "Expected the issued publication")
+  scalarRows
   let b ← IO.FS.readBinFile file
   let some code := SiteWire.decode? none b | throw (IO.userError "Expected valid machine bodies")
   let .ok ((start,localKind,callKind,crossing),_) := locate.run ⟨b,0,b.size,0⟩ |

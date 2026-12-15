@@ -29,7 +29,9 @@ def siteScalarTerm : Read Unit := postorder do
     let sign ← byte
     need (sign == 1 || sign == 2) "unknown integer literal"
     skip 16
-  | 4 | 6 | 8 => integerType; return 2 -- wrapping add, subtract and multiply
+  -- Wrapping and saturating add, subtract and multiply all carry one
+  -- integer type and exactly two children in the scalar term table.
+  | 4 | 5 | 6 | 7 | 8 | 9 => integerType; return 2
   | 10 => return 1 -- Boolean negation
   | 11 => return 2 -- Boolean equality
   | 12 | 13 | 14 => integerType; return 2 -- integer comparisons
