@@ -124,7 +124,31 @@ Run the saved-Psi compiler package controls from the Omega checkout.
 The [older split review](PSISYNC-HOST-SPLIT.md) remains reproducible at
 its pinned revision. Its ordinary fallback and workload counts are historical.
 
-## Integration controls
+All seven package tests passed on the Psi interpreter with Omega
+`00445808306`. They cover the six supported native target profiles,
+a byte-for-byte comparison of the 48-byte Wasm module, and refusal of
+a blocking declaration in an uncalled machine. The Wasm test also
+requires an unchanged destination on short output and unsupported
+saturating arithmetic. The tests exercise the producers. They do not
+prove refinement of the physical targets.
+
+## Measured installations
+
+The Linux x86-64 compiler built from Omega `d494ae8659b` refused the
+atomic Boolean store before publication, direct execution and retained
+execution. The launch-grant fixture passed direct and saved installation
+replay with 512 rows.
+
+The same build published 67,681,859 bytes for
+`source/application/construction/main.omg`. Its report contained
+133,907 rows and 166 obligations. Independent replay matched the direct
+installation to that publication. The bare saved image was refused for
+a missing provider. This gives one checked direct installation and zero
+paired installations out of one application tested. The one-unit execution
+budget tests admission only. No execution to completion or corpus-wide
+acceptance rate is implied.
+
+## Earlier integration controls
 
 On the Linux x86-64 build based on Omega `e2211d315f2`, the launch-grant
 fixture passed paired replay with 512 rows. The atomic Boolean store
@@ -135,12 +159,5 @@ An older saved copy remained inspectable and was refused for ordinary,
 retained and batch execution. The saved copy was produced by the previous
 compiler before the mandatory publication check was added.
 
-Construction (`source/application/construction/main.omg`) published
-67,631,497 bytes with 133,660 rows and 166 obligations. Its ordinary
-direct invocation passed independent installation replay against that
-publication. The bare saved image lacked a provider and failed closed.
-This is one checked direct installation and zero paired installations
-out of one application measured here. The one-unit sponsor budget checks
-admission without requiring the application to finish. A separate native
-positive control (`loop_branch_relaxation_ranking`) built and exited 0.
-No corpus-wide acceptance rate is inferred from these controls.
+A separate native positive control (`loop_branch_relaxation_ranking`)
+built and exited 0 on that earlier revision.
