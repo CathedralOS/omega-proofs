@@ -8,7 +8,20 @@ private def controls : IO Unit := do
     product := (renderProduct ds rs ps ts).toUTF8 } : Inputs)
   -- Reverting a single move or the entire old layout must fail, even
   -- when the service requests and the entry remain identical.
-  let moved : List (String × String) := [
+  let inputs : List (String × String) := [
+    ("../subsystems/compiler/build/inputs/declarations/build-declarations-and-library",
+     "../subsystems/compiler/build/inputs/build-declarations-and-library"),
+    ("../subsystems/compiler/build/inputs/build_execution/build-execution-inputs",
+     "../subsystems/compiler/build/inputs/build-execution-inputs"),
+    ("../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations",
+     "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations"),
+    ("../subsystems/compiler/build/inputs/source/anonymous-owner",
+     "../subsystems/compiler/build/inputs/anonymous-owner"),
+    ("../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire",
+     "../subsystems/compiler/psi/artifact/wire/structural_field_wire"),
+    ("../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire",
+     "../subsystems/compiler/psi/artifact/wire/structural_type_wire")]
+  let application : List (String × String) := [
     ("commands/cli_command_policies", "cli_command_policies"),
     ("commands/compile_reporting_and_metrics", "compile_reporting_and_metrics"),
     ("inspection/inspection_and_diagnostics", "inspection_and_diagnostics"),
@@ -20,15 +33,24 @@ private def controls : IO Unit := do
     ("execution/execution_policy", "execution_policy"),
     ("arguments/cli_argument_policies", "cli_argument_policies"),
     ("arguments/cli_subcommand_arguments", "cli_subcommand_arguments"),
-    ("build/build_entry", "build_entry"),
+    ("build/build_entry", "build_entry")]
+  let packages : List (String × String) := [
     ("../subsystems/package-manager/project/bundled-build-store", "../subsystems/package-manager/bundled-build-store"),
     ("../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity", "../subsystems/package-manager/local-capture-policy-and-identity")]
+  let moved := inputs ++ application ++ packages
   let revert := fun (ds : List Dependency) (paths : String × String) =>
-    ds.map fun d => if d.path == paths.1 then { d with path := paths.2, layout := .one } else d
+    ds.map fun d =>
+      if d.path != paths.1 then d
+      else
+        let layout := match d.layout with
+          | .nested => Layout.nested
+          | _ => Layout.one
+        { d with path := paths.2, layout }
   let old := fun ds => product ds requests providers targets
   let edits : List Inputs := (moved.map fun pair => old (revert dependencies pair)) ++ [
     old (moved.foldl revert dependencies),
-    old ((moved.take 12).foldl revert dependencies),
+    old ((inputs ++ application).foldl revert dependencies),
+    old (inputs.foldl revert dependencies),
     { expected with root := (renderRoot "otherx.omg").toUTF8 },
     product dependencies.tail requests providers targets,
     product dependencies.reverse requests providers targets,

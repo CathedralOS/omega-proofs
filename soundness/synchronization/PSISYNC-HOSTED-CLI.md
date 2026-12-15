@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/5eb1155e0b1fa76afdf97e251acf93db6d5c38b4/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/d508a8d1b3004b3bb06f94577ac4ce3a8d672e26/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -32,10 +32,13 @@ verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
 The reviewed product includes the [package manager moves](https://github.com/CathedralOS/Omega/pull/18442),
-the [CLI moves](https://github.com/CathedralOS/Omega/pull/18454)
-and the [compiler directory rename](https://github.com/CathedralOS/Omega/pull/18450).
-The [controls](PsiCliBuildCheck.lean) reject each of the 14 former
-paths individually and both earlier product layouts, even though
+the [CLI moves](https://github.com/CathedralOS/Omega/pull/18454),
+the [compiler directory rename](https://github.com/CathedralOS/Omega/pull/18450)
+and the relocated [declarations](https://github.com/CathedralOS/Omega/pull/18472),
+[wire codecs](https://github.com/CathedralOS/Omega/pull/18475) and
+[Build inputs](https://github.com/CathedralOS/Omega/pull/18479).
+The [controls](PsiCliBuildCheck.lean) reject each of the 20 former
+paths individually and three earlier product layouts, even though
 the requested services agree.
 
 The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
@@ -73,7 +76,7 @@ give either production compiler credit for the CLI.
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
 revision. The Linux argument review passes. The [host review](PSISYNC-MANDATORY.sha256)
-reports `changed=26 unavailable=34` across 210 files. The first
+reports `changed=28 unavailable=36` across 210 files. The first
 change is in `host_imports.rs`. The old `psi-to-native/driver/driver.rs`
 is the first unavailable path. A renamed file cannot replace a reviewed
 input, even if its contents have stayed the same. The check refuses
