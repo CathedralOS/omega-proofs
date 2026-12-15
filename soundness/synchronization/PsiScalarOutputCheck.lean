@@ -109,6 +109,24 @@ private def bridgePolicy (bridge : String) : Bool :=
     "compile_psiart_v4_via_canonical_native_pipeline_with_limits(\n        artifact_bytes,",
     "|closed_module|::default_load_limits(),"]
 
+-- The public saved-program route must send the inspected slice through the
+-- same target-aware bridge. Inspection alone yields no executable.
+private def facadePolicy (source : String) : Bool :=
+  ordered source [
+    "public machine compile_saved_psi_program(",
+    "let admission: SavedPsiAdmissionSummary = inspect_and_admit_saved_psi( artifact_bytes, request.load_limits, request.contained_only, !require_native_executable, @mutable workspace.inspection );",
+    "transition !admission.ok { true -> failed_canonical_compile(",
+    "false -> match request.request_kind == COMPILE_REQUEST_NATIVE {",
+    "image_byte_length: 0u64, program_fingerprint: admission.closed_module.identity.program_fingerprint,",
+    "true -> { let compiled: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits( artifact_bytes, request.load_limits, request.selected_target_profile, @mutable workspace.native_workspace, image_output );",
+    "transition !compiled.admitted || compiled.failed_stage != |canonical_native|::STAGE_NONE { true -> failed_canonical_compile(",
+    "false -> { let fingerprint_matches: bool = |psi_closed|::digest32_eq( @compiled.program_fingerprint, @admission.closed_module.identity.program_fingerprint );",
+    "transition !fingerprint_matches { true -> failed_canonical_compile(",
+    "orchestration_error(COMPILER_ERROR_FINGERPRINT_MISMATCH)",
+    "false -> { let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete(); CanonicalCompileResult { ok: true,",
+    "selected_target_profile: compiled.target_profile,", "entry_machine_id: compiled.entry_machine_id,",
+    "program_fingerprint: compiled.program_fingerprint,"]
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "Expected the self-host compiler directory")
   let root := System.FilePath.mk path
@@ -118,8 +136,10 @@ def main (args : List String) : IO Unit := do
   let bridge ← IO.FS.readFile (root / "psi-to-native/driver/canonical_native_pipeline/psiart_to_canonical_native.omg")
   let graph ← IO.FS.readFile (root / "psi/artifact/wire/scalar_module_declarations.omg")
   let report ← IO.FS.readFile (root / "psi/artifact/codec/module_psi_report.omg")
+  let raw ← IO.FS.readFile (root / "facade/compiler.omg")
+  let facade := String.intercalate " " (((raw.splitOn "\n").map fun l => l.trimAscii.toString).filter (· != ""))
   let checks := [(wire, wirePolicy), (body, bodyPolicy), (reader, readerPolicy),
-    (bridge, bridgePolicy), (graph, graphPolicy), (report, reportPolicy)]
+    (bridge, bridgePolicy), (graph, graphPolicy), (report, reportPolicy), (facade, facadePolicy)]
   for (source, check) in checks do
     unless check source do throw (IO.userError "Changed saved scalar admission policy")
   let changes := [
@@ -151,7 +171,17 @@ def main (args : List String) : IO Unit := do
     (5,"@tables.machines[..count];","@tables.machines[..1];"),
     (5,"scan_machines_sync(semantic, machines, false,","scan_machines_sync(semantic, machines, true,"),
     (5,"observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64],","skip_globals("),
-    (5,"stats.obligations == 0u64 && !stats.has_slots","true")]
+    (5,"stats.obligations == 0u64 && !stats.has_slots","true"),
+    (6,"transition !admission.ok {","transition false {"),
+    (6,"compile_psiart_v4_via_canonical_native_pipeline_with_limits( artifact_bytes,","compile_psiart_v4_via_canonical_native_pipeline_with_limits( replacement,"),
+    (6,"request.load_limits, request.selected_target_profile, @mutable workspace.native_workspace,","defaults, request.selected_target_profile, @mutable workspace.native_workspace,"),
+    (6,"request.selected_target_profile, @mutable workspace.native_workspace,","other, @mutable workspace.native_workspace,"),
+    (6,"!compiled.admitted || compiled.failed_stage","compiled.failed_stage"),
+    (6,"compiled.failed_stage != |canonical_native|::STAGE_NONE","false"),
+    (6,"@compiled.program_fingerprint,","@admission.closed_module.identity.program_fingerprint,"),
+    (6,"transition !fingerprint_matches {","transition false {"),
+    (6,"entry_machine_id: compiled.entry_machine_id,","entry_machine_id: 1,"),
+    (6,"program_fingerprint: compiled.program_fingerprint,","program_fingerprint: stale,")]
   for (i,old,new) in changes do
     let some (src, check) := checks[i]? | throw (IO.userError "Unknown scalar control")
     if (src.splitOn old).length != 2 || check (src.replace old new) then

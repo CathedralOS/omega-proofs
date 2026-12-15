@@ -651,7 +651,7 @@ with an arbitrary handler at each quantum.
 
 ## Reproduce
 
-The mandatory manifest matches [Omega 587ab2a6](https://github.com/CathedralOS/Omega/commit/587ab2a616f936deb518732985e2f37f34431943).
+The mandatory manifest matches [Omega ab69a507](https://github.com/CathedralOS/Omega/commit/ab69a507b25ed116b4c8659123dbb516c3c734b1).
 From the proofs repository, set OMEGA to that checkout, OMEGA_BIN to its
 freshly built compiler and OMEGA_LIBRARY_ROOT to its source/library directory.
 
@@ -792,8 +792,13 @@ bodies from the same artifact. The selection algorithm and final machine
 code remain unverified.
 
 [PsiScalarOutputCheck](PsiScalarOutputCheck.lean) compares pinned decision
-points and rejects 30 changes, including a missing frame check, wrong
-target, skipped call or narrowed synchronization scan. The shared output
+points and rejects 40 changes, including a missing frame check, wrong
+target, skipped call or narrowed synchronization scan. The public
+saved-program compiler now uses the same canonical bridge. The check
+follows the original bytes, load limits and requested profile into the
+bridge and checks that failures and mismatched fingerprints prevent
+success. This source comparison cannot establish that the emitted machine
+code preserves the program. The shared output
 proof is independent of the artifact buffer size. The general Wasm
 rejection test republishes a previously successful input with a
 blocking contract and checks that module, component and WIT outputs
