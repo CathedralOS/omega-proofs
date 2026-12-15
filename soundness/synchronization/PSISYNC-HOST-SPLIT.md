@@ -1,5 +1,7 @@
 # Hosted Psi with ordinary and strict entry points
 
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
+
 Omega `e2211d315f2` admits some programs outside the serial profile on
 ordinary hosted paths. Such a run can succeed with an empty `psi.dispatch`.
 A deployment that needs mandatory serial admission must use a strict host

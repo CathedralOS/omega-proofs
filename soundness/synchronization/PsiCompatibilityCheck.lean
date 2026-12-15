@@ -1,4 +1,4 @@
-import PsiProviderIdentity
+import PsiMandatory
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -169,7 +169,13 @@ private def validateDispatch (report dispatch : String) (image : Option Expected
   let live := active.contains
   let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty⟩
   let installed : Hosted.Installation := ⟨target.installed, entry, bs, catalog⟩
-  guard (Hosted.Gate.replay ⟨target.published, target.root⟩ source offers published table installed live)
+  let request : Hosted.Request := ⟨target.published, target.root⟩
+  match image with
+  | none =>
+    -- A report-only comparison never constructs a mandatory launch.
+    guard (Hosted.Gate.replay request source offers published table installed live)
+  | some _ =>
+    guard (Mandatory.launch request source offers published table (some installed) live).isSome
   guard (Serial.validate xs entry bs live)
   return (rows.length, installed)
 

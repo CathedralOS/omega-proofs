@@ -1,8 +1,6 @@
 # Ordinary compiler compatibility
 
-> This document describes the earlier host. For Omega `e2211d315f2`
-> see [ordinary and strict entry points](PSISYNC-HOST-SPLIT.md).
-> Ordinary execution can now return an empty, uncertified dispatch.
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
 
 V6.1 measures what an ordinary publication would need to prove. It keeps
 [v6](PSISYNC-V6.md) strict. Ordinary launches still obey their existing

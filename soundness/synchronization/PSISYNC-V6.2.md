@@ -1,8 +1,6 @@
 # Ordinary Psi dispatch and workload coverage
 
-> This document describes the earlier host. For Omega `e2211d315f2`
-> see [ordinary and strict entry points](PSISYNC-HOST-SPLIT.md).
-> Ordinary execution can now return an empty, uncertified dispatch.
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
 
 An ordinary Psi artifact describes boundary calls. Only installation decides
 whether they invoke a local provider, a component or the host. A declaration

@@ -1,8 +1,6 @@
 # Ordinary hosted Psi admission
 
-> This document describes the earlier host. For Omega `e2211d315f2`
-> see [ordinary and strict entry points](PSISYNC-HOST-SPLIT.md).
-> Ordinary execution can now return an empty, uncertified dispatch.
+> Historical baseline. See [mandatory admission](PSISYNC-MANDATORY.md) for the current checks.
 
 A source build can select providers that a saved image lacks. A successful
 publication or an earlier launch cannot authorize a new installation.

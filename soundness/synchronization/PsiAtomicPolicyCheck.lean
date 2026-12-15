@@ -62,8 +62,101 @@ private def omega (s : String) : Option Matrix := do
 
 -- These narrow source checks detect changes to the connection between
 -- illegal orderings, ordinary refusal and private guest loan construction.
-private def guards (walker access loans : String) : Option Unit := do
-  let [_, _] := walker.splitOn r#"pub fn first_disallowed_ordinary_row(
+private def guards (mandatory : Bool) (walker access loans : String) : Option Unit := do
+  if mandatory then
+    let [_, _] := walker.splitOn r#"fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+    use terminal_psi::CheckedBoundaryExecution::*;
+    let Some(decl) = module.boundary_machine(id) else {
+        return false;
+    };
+    if !decl.published_synchronous_entries.is_empty() {
+        return false;
+    }
+    // A requirement without a checked callable cannot select a sealed operation.
+    // Its actual supply still needs independent installation admission.
+    let Some(callable) = &decl.declaration else {
+        return true;
+    };
+    match callable.execution {
+        OwnedActivation(_)
+        | StaticInterruptInstall
+        | StaticInterruptContext
+        | StaticInterruptBeginCompletion
+        | StaticInterruptFinishCompletion
+        | StaticInterruptArrivalFrame => false,
+        Provider
+        | NumericPrimitive
+        | LayoutTargetFacts
+        | HostedPrimitive { .. }
+        | AccessInitialize
+        | AccessMoveOut
+        | AccessRelocate
+        | AccessView
+        | EmptyRunRelease
+        | RunPartition(_)
+        | RunSlice(_)
+        | ByteRun(_)
+        | ZeroedRun { .. } => true,
+    }
+}
+
+fn reviewed(row: SynchronizationRow) -> bool {
+    match row {
+        SynchronizationRow::Other(0) => true,
+        SynchronizationRow::MayBlock => true,
+        SynchronizationRow::Atomic(_) => true,
+        SynchronizationRow::CatalogCall => true,
+        SynchronizationRow::BoundaryCall(_) => true,
+        SynchronizationRow::ProcessExit(_) => true,
+        SynchronizationRow::Other(_) => false,
+    }
+}
+
+/// Check every body before publication, execution or lowering. The caller selects
+/// the actual root. Typed boundary calls and completion sites still require
+/// separate installation and provider checks.
+pub fn first_unreviewed_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> Option<(u64, u8)> {
+    let mut rejected = None;
+    visit_at(module, root, |machine, row| {
+        if rejected.is_some() {
+            return;
+        }
+        let accepted = match row {
+            SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
+                reviewed_boundary(module, id)
+            }
+            _ => reviewed(row),
+        };
+        if !accepted {
+            rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
+        }
+    });
+    rejected
+}
+
+/// Reject unsupported executable content before writing any Psi bytes.
+/// Cohorts and components may have no default entry. A representative
+/// machine checks membership only. All bodies are scanned, and the host
+/// must independently admit the actual root and its provider installation.
+pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
+    let root = module.entry.or_else(|| {
+        module
+            .machines
+            .first()
+            .map(|body| TargetMachineCallable::Machine(body.id))
+    });
+    if let Some((machine, tag)) = first_unreviewed_row(module, root) {
+        return Err(format!(
+            "Psi synchronization admission refused machine {machine}, tag {tag}"
+        ));
+    }
+    Ok(())
+}"# | none
+  else
+    let [_, _] := walker.splitOn r#"pub fn first_disallowed_ordinary_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
@@ -131,9 +224,11 @@ pub(crate) fn is_guest_atomic_backing(
   return ()
 
 def main (args : List String) : IO Unit := do
+  let mandatory := args.head? == some "--mandatory"
+  let args := if mandatory then args.drop 1 else args
   let [core, wire, machine, walker, access, loans] := args
     | throw (IO.userError "Expected ordering, wire, projection, walker, access and loan sources")
-  let some () := guards (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
+  let some () := guards mandatory (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
     | throw (IO.userError "Unexpected atomic order or guest backing guard")
   let some r := rust (← IO.FS.readFile core) (← IO.FS.readFile wire)
     | throw (IO.userError "Unexpected Rust atomic order syntax")

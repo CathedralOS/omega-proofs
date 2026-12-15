@@ -92,6 +92,14 @@ TARGETS = {
         "Compiler.AtomicPolicy.producers_agree": ("propext",),
         "Compiler.AtomicPolicy.illegal_refused": psi.CLASSICAL,
     },
+    "PsiMandatory": {
+        **{f"Compiler.Mandatory.{name}": ("propext", "Quot.sound") for name in (
+            "screen_iff", "refines", "no_escape", "no_reentry",
+        )},
+        **{f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
+            "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
+        )},
+    },
     "PsiSelfProjection": {f"Compiler.SelfProjection.{name}": psi.CLASSICAL for name in (
         "agrees", "no_omission", "detects", "neutral_safe", "project_call", "handoff_row", "leaf_safe",
     )},
@@ -120,7 +128,7 @@ TARGETS = {
 
 HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
-    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy",
+    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
 )}
 
 
@@ -923,8 +931,16 @@ def native_launch(binary, out, omega):
     print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
-def atomic_policy(lean, env, out, paths):
+def atomic_policy(lean, env, out, paths, *, mandatory=False):
     check = [lean, "-DwarningAsError=true", "--run", "PsiAtomicPolicyCheck.lean"]
+    if mandatory:
+        check.append("--mandatory")
+    screen = (
+        (3, "if !accepted {", "if false {"),
+        (3, "if !decl.published_synchronous_entries.is_empty() {", "if false {"),
+        (3, "StaticInterruptArrivalFrame => false", "StaticInterruptArrivalFrame => true"),
+        (3, "first_unreviewed_row(module, root) {", "None {"),
+    ) if mandatory else ((3, "170..=176 | 255", "170..=175 | 255"),)
     print(verify.run([*check, *paths], cwd=SOURCE, env=env).strip(), flush=True)
     for index, old, new in (
         (0, "Self::Publish => matches!(self, Self::NoOrdering),",
@@ -933,7 +949,7 @@ def atomic_policy(lean, env, out, paths):
         (2, "3u8 -> failure == 1u8,", "3u8 -> failure == 1u8 || failure == 2u8,"),
         (2, "ord.value == 3u8 || ord.value == 5u8", "ord.value == 2u8 || ord.value == 5u8"),
         (2, "sync_cmpxchg_orderings_legal(succ.value, fail.value)", "true"),
-        (3, "170..=176 | 255", "170..=175 | 255"),
+        *screen,
         (3, "AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
         (4, "if !guest_atomic {", "if false {"),
         (5, "parent.access.atomic == Some(atom)", "parent.access.atomic.is_some()"),
@@ -1000,7 +1016,75 @@ def check_host_review(lean, check_theorems, args):
             split_workloads(omega, entry, env, out, Path(args[1]).resolve())
 
 
-def host_projection(lean, env, out, omega, *, split=False):
+def mandatory_controls(omega, binary, entry, env, stage):
+    """Exercise product entry paths. Only the bytes from this build may earn paired credit."""
+    import subprocess
+
+    def run(name, *args):
+        folder = stage / name
+        folder.mkdir()
+        output = subprocess.run([binary, *args], cwd=omega, stdin=subprocess.DEVNULL, timeout=240,
+                                env={**env, **dict.fromkeys(("TMP", "TEMP", "TMPDIR"), str(folder))},
+                                capture_output=True)
+        return folder, output
+
+    target = ["--target", "linux_x86_64"]
+    fence = Path("samples/spec/language/atomic_boolean_store/main.omg")
+    refused = stage / "refused.psi"
+    for mode, args, expected in (
+        ("publication", ["--emit-psi", refused], 1),
+        ("source", ["run"], 200),
+        ("retained", ["run", "--keep"], 200),
+    ):
+        folder, output = run(mode, *args, *target, fence)
+        if (output.returncode != expected or refused.exists() or
+                not re.search(rb"Psi synchronization admission refused machine [0-9]+, tag 76\b", output.stderr)
+                or any(folder.glob("*/program.oterm")) or any(folder.glob("*/psi.dispatch"))):
+            raise RuntimeError(f"Expected fence refusal before {mode}: {output.stderr[:512]!r}")
+
+    source = Path("samples/spec/build/program_launch_grant/valid/main.omg")
+    published = stage / "issued.psi"
+    _, build = run("emit", "--emit-psi", published, *target, source)
+    build.check_returncode()
+    _, inspect = run("inspect", "psi", "inspect", "--artifact", published)
+    inspect.check_returncode()
+    report = inspect.stdout.decode()
+    rows = stage / "issued.rows"
+    rows.write_text(projection(report) + "\n")
+    replay = [*entry, rows]
+    for name, path in (("direct", source), ("reload", published)):
+        folder, result = run(name, "run", "--keep", *target, path)
+        result.check_returncode()
+        [dispatch] = folder.glob("*/psi.dispatch")
+        [image] = folder.glob("*/program.oterm")
+        if image.parent != dispatch.parent:
+            raise RuntimeError(f"Unpaired {name} installation")
+        replay.append(dispatch)
+        if name == "direct":
+            replay.extend([machine_entry(report), published])
+        replay.append(image)
+    outcome = verify.run(replay, cwd=SOURCE, env=env).strip()
+    if not outcome.startswith("serial-pair rows="):
+        raise RuntimeError(f"Missing paired installation: {outcome}")
+    print(f"Refused unsupported source before publication and execution. {outcome}")
+
+
+def check_mandatory(lean, check_theorems, args):
+    """Review the mandatory host and replay independently of older split-mode pins."""
+    if len(args) not in (1, 2):
+        raise ValueError("Usage: --psi-mandatory OMEGA [OMEGA_BINARY]")
+    check_boundary()
+    omega = Path(args[0]).resolve(strict=True)
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, entry):
+        host_projection(lean, env, out, omega, mandatory=True)
+        dispatch_controls(entry, env, out)
+        print("Reviewed mandatory source pins, serial invocation and installation replay.")
+        if len(args) == 2:
+            mandatory_controls(omega, Path(args[1]).resolve(strict=True), entry, env, out)
+
+
+def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     # Review tripwire for changes to the unproved implementation. This
     # neither verifies rustc nor establishes that a supplied binary is fresh.
     root = omega / "source-rust/subsystems"
@@ -1021,7 +1105,7 @@ def host_projection(lean, env, out, omega, *, split=False):
                 execution / "host_imports/clock/clock.rs", execution / "execution.rs",
                 execution / "host_imports/host_imports.rs", path}
     manifest = "PSISYNC-HOST.sha256"
-    if split:
+    if split or mandatory:
         manifest = "PSISYNC-HOST-SPLIT.sha256"
         policies = (root / "compiler/foundation/language-core/src/atomic/atomic.rs",
                     root / "compiler/psi/artifact/wire/src/codecs/block_wire/atomic_operations.rs",
@@ -1032,6 +1116,29 @@ def host_projection(lean, env, out, omega, *, split=False):
         expected.update(policies)
         expected.update({root / "interpreter/host/host.rs",
                          omega / "source-rust/application/src/execution/execution.rs"})
+    if mandatory:
+        manifest = "PSISYNC-MANDATORY.sha256"
+        expected.update(omega / path for path in (
+            "source-rust/application/src/execution/cases.rs",
+            "source-rust/subsystems/compiler/build/publication/output.rs",
+            "source-rust/subsystems/compiler/build/publication/publication.rs",
+            "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs",
+            "source-rust/subsystems/compiler/psi-to-native/driver/image/components/components.rs",
+            "source-rust/subsystems/compiler/psi-to-native/driver/synchronization.rs",
+            "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/admit_providers.rs",
+            "source-rust/subsystems/compiler/psi-to-native/wasm/src/emit.rs",
+            "source-rust/subsystems/compiler/psi-to-native/wasm/src/lib.rs",
+            "source-rust/subsystems/compiler/psi/artifact/codec/lib.rs",
+            "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs",
+            "source-rust/subsystems/interpreter/embedding/instance/component_binding.rs",
+            "source-rust/subsystems/interpreter/embedding/program/execution.rs",
+            "source-rust/subsystems/interpreter/host/retained-image/retained_image.rs",
+            "source-rust/subsystems/interpreter/interpreter.rs",
+            "source/application/commands/run.omg",
+            "source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg",
+            "source/subsystems/interpreter/build.omg",
+            "source/subsystems/interpreter/engine.omg",
+        ))
     for line in (SOURCE / manifest).read_text().splitlines():
         digest, name = line.split()
         file = omega / name
@@ -1041,8 +1148,9 @@ def host_projection(lean, env, out, omega, *, split=False):
     if expected:
         raise RuntimeError(f"Unreviewed hosted admission sources: {sorted(expected)}")
     check = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean"]
+    if split or mandatory:
+        atomic_policy(lean, env, out, policies, mandatory=mandatory)
     if split:
-        atomic_policy(lean, env, out, policies)
         check.append("--split")
     caller = execution / "execution.rs"
     print(verify.run([*check, path, caller], cwd=SOURCE, env=env).strip(), flush=True)
@@ -1215,9 +1323,13 @@ def dispatch_controls(entry, env, out):
     # The graph and tags still validate if we swap roots or images.
     # Exact invocation replay must additionally reject each substitution.
     requested, retained = out / "requested", out / "installed"
+    replay = [*entry, report, pairs, "1", requested, retained]
+    requested.write_bytes(b"")
+    retained.write_bytes(b"")
+    if "Missing executable" not in verify.run(replay, cwd=SOURCE, env=env, expected=(1,)):
+        raise RuntimeError("Matching empty files must not establish executable identity")
     requested.write_bytes(b"first")
     retained.write_bytes(b"first")
-    replay = [*entry, report, pairs, "1", requested, retained]
     if verify.run(replay, cwd=SOURCE, env=env).strip() != "serial-installation rows=6":
         raise RuntimeError("Failed exact replay")
     for root, image in (("2", b"first"), ("1", b"other")):
