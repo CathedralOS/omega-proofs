@@ -747,7 +747,7 @@ private def catalogScalars (names : Identities) : Read (Option Nat) := do
     return some name
   | _ => throw "unsupported catalog domains"
 
-private def catalogScope (name : Option Nat) : Read (Option Nat × List Nat) := do
+private def catalogScope (name : Option Nat) : Read (Option (Nat × Nat) × List Nat) := do
   if name.isNone then return (none, ← proofScope)
   let n ← count
   need (n > 0) "missing Wrapping entry"
@@ -762,7 +762,7 @@ private def catalogScope (name : Option Nat) : Read (Option Nat × List Nat) := 
   let plan ← scopePlan
   let locals := (List.range' 1 n).map fun id => (id,1,id)
   need (plan.callables == locals && plan.candidates.isEmpty) "expected only local machines"
-  return (name, plan.boundaries)
+  return (name.map (fun id => (id,n)), plan.boundaries)
 
 private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
   let words ← typeRows false spans -- original shapes only
@@ -793,21 +793,21 @@ private def wrappingServices (spans : Identities) (name : Nat) : Read Unit := do
 
 -- Read both lists from one cursor. Even if the physical count is
 -- cleared, earlier references to boundary callables must not disappear.
-private def classified : Read (Bool × List Nat × Catalog) := do
+private def classified : Read (Option Nat × List Nat × Catalog) := do
   let (entry, (wrapping,ids), spans) ← envelopeWith catalogScalars catalogScope
   match wrapping with
   | none => structural
-  | some name =>
+  | some (name,_) =>
     need (entry == 1) "wrong Wrapping entry"
     wrappingServices spans name
   let pos := (← get).pos
   match ← word32 with
   | 0 =>
     emptyLists 1 -- the no-boundary subset also has no calling signatures
-    return (wrapping.isSome,ids,.empty entry pos)
+    return (wrapping.map Prod.snd,ids,.empty entry pos)
   | 2 =>
     need wrapping.isNone "Wrapping cannot admit a service"
-    return (false,ids,.exits (← boundaries entry))
+    return (none,ids,.exits (← boundaries entry))
   | _ => throw s!"unsupported boundary count at {pos}"
 
 def observe : Read (List Nat × Catalog) :=
@@ -821,17 +821,19 @@ def catalog? (bytes : ByteArray) : Option Catalog :=
   | .error _ => none
   | .ok (reading, _) => reconcile reading
 
-def wrappingCatalog? (bytes : ByteArray) : Option (Nat × Nat) :=
+-- Carry the separately decoded proof-scope machine count to the
+-- cross-check with the published directory and installed control.
+def wrappingCatalog? (bytes : ByteArray) : Option (Nat × Nat × Nat) :=
   match classified.run ⟨bytes,0,bytes.size,0⟩ with
-  | .ok ((true,[],.empty entry pos),_) => some (entry,pos)
+  | .ok ((some n,[],.empty entry pos),_) => some (entry,pos,n)
   | _ => none
 
-theorem wrapping_sound {bytes : ByteArray} {entry pos : Nat}
-    (h : wrappingCatalog? bytes = some (entry,pos)) :
+theorem wrapping_sound {bytes : ByteArray} {entry pos n : Nat}
+    (h : wrappingCatalog? bytes = some (entry,pos,n)) :
     catalog? bytes = some (.empty entry pos) := by
   unfold wrappingCatalog? at h
   split at h
-  next e p next read =>
+  next _ _ _ _ read =>
     cases Option.some.inj h
     unfold catalog? observe
     rw [StateT.run_map, read]
