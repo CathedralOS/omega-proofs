@@ -1,4 +1,5 @@
 import PsiConstructionAdmission
+import PsiConstructionSeparation
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Construction
@@ -28,6 +29,18 @@ private def graphCases (ds : List WaitDecl) (pub : ByteArray) : IO Unit := do
   let some (frame,ws) := audit? pub | throw (IO.userError "Missing names")
   let some gs := cycles ws | throw (IO.userError "Missing groups")
   unless graph ds ws ms && slotOwners pub frame ms do throw (IO.userError "Expected Construction graph")
+  -- Give the neutral receiver its most favourable flags and sufficient
+  -- row capacity. Neither flag changes the actual effects in the image.
+  let rows := tags ms
+  let report := Compatibility.summarize rows
+  unless rows.contains 38 && rows.contains 121 do
+    throw (IO.userError "Missing boundary operation or may-block declaration")
+  if Mandatory.selfHost true false rows || LocalPsi.scanOK rows.length true false rows then
+    throw (IO.userError "Construction accepted by a neutral receiver")
+  let plain := List.replicate rows.length 0
+  unless Mandatory.selfHost true false plain && LocalPsi.scanOK rows.length true false plain do
+    throw (IO.userError "Unexpected refusal of a neutral projection")
+  IO.println s!"Construction self-host neutral refusal rows={rows.length} obligations={report.obligations}"
   let some word := appId ws "input_reader.omg::read_word" | throw (IO.userError "Missing word")
   let some raw := providerId ws "LinuxX86ConsoleRaw::read" | throw (IO.userError "Missing read")
   let some dormant := providerId ws "linux_x86_console_read_stdin_bytes::read_once" |

@@ -266,6 +266,9 @@ TARGETS = {
     "PsiConstructionAdmission": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "console", "accounted", "starts", "deadlock_free",
     )},
+    "PsiConstructionSeparation": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
+        "required_tags", "needs_service", "no_neutral_copy",
+    )},
     "PsiConstructionAdapter": {f"Compiler.Construction.Adapter.{name}": psi.CLASSICAL for name in (
         "exact", "selects", "pending",
     )},
@@ -341,7 +344,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
-    "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
+    "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
     "PsiLoopSource", "PsiLoopControl", "PsiNeutralExecution", "PsiLoopAdmission",
 )}
 

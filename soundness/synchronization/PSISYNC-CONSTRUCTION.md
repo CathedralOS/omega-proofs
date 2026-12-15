@@ -54,6 +54,31 @@ and coordinated substitutions. The selector comparison covers a fixed
 Rust fragment inside an independently pinned file. The binding accessor,
 descriptor adapter and ABI implementation are all pinned for review.
 
+## What the self-host runner still needs
+
+[Construction.required_tags](PsiConstructionSeparation.lean) recovers an
+actual boundary call (tag 38) from the installed owner inventory and
+a may-block declaration (tag 121) from the marked entry. For any row
+limit and either value of the slot flag, `needs_service` proves that the
+current self-host scan and neutral admission rule reject a projection
+retaining these tags. `no_neutral_copy` shows that a successful neutral
+publication cannot preserve this projection. This prevents counting a
+different, effect-erased image as self-host coverage.
+
+The real image had 62 nonzero obligations in 137,402 rows. Both neutral
+checks refused those rows even with full capacity and the slot flag
+cleared. They accepted an equal-length all-zero control. These are tests
+of the two Lean decisions. The published tags come from the decoded
+image, independently of a running self-host process.
+
+The [Build command](https://github.com/CathedralOS/Omega/blob/4829b146a754f5d2c6e4407f8e30bce0464fe842/source/application/commands/build_command.omg#L737-L741)
+and [source run command](https://github.com/CathedralOS/Omega/blob/4829b146a754f5d2c6e4407f8e30bce0464fe842/source/application/commands/run.omg#L508-L529)
+both stop after preparing an explicit Build. The
+[saved interpreter](https://github.com/CathedralOS/Omega/blob/4829b146a754f5d2c6e4407f8e30bce0464fe842/source/subsystems/interpreter/engine.omg#L5798)
+also requires a synchronization-free module. A service-capable runner
+will need positive installation evidence and a proof of each handler
+transition while retaining the existing checks for neutral programs.
+
 ## Limits and remaining obligations
 
 * The accepted source is the reviewed snapshot. The extractor recognizes
@@ -76,11 +101,9 @@ descriptor adapter and ABI implementation are all pinned for review.
   The default provider package and native backends are outside this result.
   No provider fallback or policy relaxation is part of qualification.
 * The [Omega-written CLI](https://github.com/CathedralOS/Omega/blob/4829b146a754f5d2c6e4407f8e30bce0464fe842/source/application/README.md)
-  lacks explicit Build execution and the saved runner requires a
-  synchronization-free image. Its saved input cap is 8 MiB. This image also
-  exceeds its machine and block tables. Refusal provides no positive
-  self-host result. A self-host proof needs a real publication and
-  installation with checked providers, frame transitions and effect handling.
+  also limits saved input to 8 MiB, 512 machines and 8,192 blocks. The
+  tested publication has 64,418,594 bytes, 665 machines and 25,316 blocks.
+  Widening storage alone leaves the admission obligation above open.
 
 ## Reproduce
 
