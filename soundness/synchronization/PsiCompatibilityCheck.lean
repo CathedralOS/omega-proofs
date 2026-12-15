@@ -1,4 +1,4 @@
-import PsiCertified
+import PsiControl
 
 open Omega.Synchronization.Compiler
 open Omega.Synchronization.Compiler.Compatibility
@@ -123,10 +123,80 @@ private def closure (roots : List Nat) (bs : List Serial.Body) : Std.HashSet Nat
       todo := edges.getD id [] ++ todo
   return live
 
+-- The inspector prints a closed, numeric alphabet. Unknown sites are
+-- refused before attempting certification, including in dormant blocks.
+private def ident (s : String) : Option Nat := do
+  let n ← s.toNat?
+  guard (0 < n && n < 2^64 && s == toString n)
+  return n
+
+private def parseSite (s : String) : Option Control.Site := do
+  let tag :: xs := s.splitOn ":" | none
+  let ids ← xs.mapM ident
+  match tag, ids with
+  | "l", [] => return .localOp
+  | "c", [id] => return .call id
+  | "b", [id] => return .slot id false
+  | "x", [id] => return .slot id true
+  | "e", [t] => return .access t
+  | "j", [e,t] => return .jump e t
+  | "q", [e,t,f,u] => return .branch e t f u
+  | "s", arms =>
+    let mut last := none
+    let mut rev := []
+    for n in arms do
+      match last with
+      | none => last := some n
+      | some edge =>
+        rev := (edge,n) :: rev
+        last := none
+    guard (last.isNone && !rev.isEmpty)
+    return .cases rev.reverse
+  | "r", [] => return .ret
+  | "u", [] => return .retUnit
+  | "a", [] => return .abort
+  | _, _ => none
+
+private def parseControl (line : String) : Option (List Control.Description) := do
+  let ["psi", "control-v1", records] := line.splitOn " " | none
+  (records.splitOn ";").mapM fun item => do
+    let header :: blocks := item.splitOn "/" | none
+    let [id, entry, decl] := header.splitOn ":" | none
+    guard (decl == "0" || decl == "1")
+    let parsed ← blocks.mapM fun block => do
+      let label :: sites := block.splitOn "," | none
+      return Control.BlockData.mk (← ident label) (← sites.mapM parseSite)
+    return ⟨← ident id, ← ident entry, decl == "1", parsed⟩
+
+private def parseInstr (s : String) : Option Vm.Instr := do
+  let tag :: xs := s.splitOn ":" | none
+  let ns ← xs.mapM fun x => do
+    let n ← x.toNat?
+    guard (n < 2^64 && x == toString n)
+    return n
+  match tag, ns with
+  | "g", [] => return .generic
+  | "l", [] => return .localOp
+  | "c", [idx] => return .call idx
+  | "j", [e,t,i] => return .jump ⟨e,t,i⟩
+  | "q", [e,t,i,f,u,j] => return .branch ⟨e,t,i⟩ ⟨f,u,j⟩
+  | "r", [] => return .ret
+  | "u", [] => return .retUnit
+  | _, _ => none
+
+private def parseVm (line : String) : Option (List Vm.Lowered) := do
+  let ["psi", "vm-v1", records] := line.splitOn " " | none
+  (records.splitOn ";").mapM fun item => do
+    let header :: blocks := item.splitOn "/" | none
+    let [id, entry] := header.splitOn ":" | none
+    let parsed ← blocks.mapM fun block => (block.splitOn ",").mapM parseInstr
+    return ⟨← ident id, ← ident entry, parsed⟩
+
 private structure Expected where
   root : Nat
   published : ByteArray
   installed : ByteArray
+  control : Option (List Control.Description × List Vm.Lowered)
 
 private def validateDispatch (legacy : Bool) (report dispatch : String) (image : Option Expected) : Option (Nat × Hosted.Installation) := do
   let (_, xs, published, some layout, slots, offers) ← parseReport report | none
@@ -170,7 +240,7 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
   let indirect := bs.any fun b => reached.contains b.id && Serial.computed b
   let active := if indirect then closure (entry :: catalog) bs else reached
   let live := active.contains
-  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty⟩
+  let target := image.getD ⟨entry, ByteArray.empty, ByteArray.empty, none⟩
   let installed : Hosted.Installation := ⟨target.installed, entry, bs, catalog⟩
   let request : Hosted.Request := ⟨target.published, target.root⟩
   let selected ← match image with
@@ -180,6 +250,8 @@ private def validateDispatch (legacy : Bool) (report dispatch : String) (image :
       pure installed
     | some _ => do
       let checked ← Mandatory.certify request source offers published table (some installed) live
+      if let some (code, vm) := target.control then
+        guard (Control.check checked code vm)
       pure checked.val
   guard (Serial.validate xs entry selected.bodies live)
   return (rows.length, selected)
@@ -196,6 +268,16 @@ private def replayFile (legacy : Bool) (report path : String) (expected : Option
 def main (args : List String) : IO Unit := do
   let legacy := args.head? == some "--v62"
   let args := if legacy then args.drop 1 else args
+  let (control, args) ← match args with
+    | "--control" :: path :: manifest :: rest => do
+      if legacy || rest.length < 5 then throw (IO.userError "Control requires an installed image")
+      let some code := parseControl (← IO.FS.readFile path).trimAscii.toString |
+        throw (IO.userError "Unsupported Psi control instruction")
+      let some vm := parseVm (← IO.FS.readFile manifest).trimAscii.toString |
+        throw (IO.userError "Malformed Psi VM translation")
+      pure (some (code, vm), rest)
+    | _ => pure (none, args)
+  let suffix := if control.isSome then " control=checked" else ""
   if let file :: bindings :: extra := args then
     let report := (← IO.FS.readFile file).trimAscii.toString
     match extra with
@@ -206,14 +288,14 @@ def main (args : List String) : IO Unit := do
       let some id := root.toNat? | throw (IO.userError "Invalid selected entry")
       let before ← IO.FS.readBinFile published
       if before.isEmpty then throw (IO.userError "Missing executable")
-      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed⟩)
+      let (n, first) ← replayFile legacy report bindings (some ⟨id, before, ← IO.FS.readBinFile installed, control⟩)
       match rest with
-      | [] => IO.println s!"serial-installation rows={n}"
+      | [] => IO.println s!"serial-installation rows={n}{suffix}"
       | [second, image] =>
-        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image⟩)
+        let (_, after) ← replayFile legacy report second (some ⟨id, before, ← IO.FS.readBinFile image, control⟩)
         unless Hosted.Link.matchesInstallation first after do
           throw (IO.userError "Different installed provider graph")
-        IO.println s!"serial-pair rows={n}"
+        IO.println s!"serial-pair rows={n}{suffix}"
       | _ => throw (IO.userError "Expected another dispatch and installed image")
     | _ => throw (IO.userError "Expected projection, dispatch and optional entry and images")
     return

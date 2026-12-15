@@ -247,6 +247,111 @@ theorem run_iff : Reach c env code s ↔ Cursor.Reach c env code s := by
     obtain ⟨site, checked⟩ := available ok valid.1
     exact .next (site := site) ih permitted ((step_exact ok).mpr ⟨checked, rfl⟩)
 
+-- A static retranslation includes every machine in source order, even
+-- those never requested from the lazy cache. Check the entire roster once.
+def checkAll (code : Code) (manifest : List Lowered) : Bool :=
+  decide (manifest.length = code.length) && (List.range code.length).all fun i =>
+    match manifest[i]? with
+    | none => false
+    | some fast => check code i fast
+
+variable {manifest : List Lowered}
+
+theorem manifest_at (ok : checkAll code manifest = true) :
+    manifest.length = code.length ∧ ∀ i, i < code.length →
+      ∃ fast, manifest[i]? = some fast ∧ check code i fast = true := by
+  obtain ⟨size, rows⟩ := (Bool.and_eq_true _ _).mp ok
+  refine ⟨of_decide_eq_true size, fun i bound => ?_⟩
+  have row := List.all_eq_true.mp rows i (List.mem_range.mpr bound)
+  cases got : manifest[i]? with
+  | none => simp [got] at row
+  | some fast => exact ⟨fast, rfl, by simpa [got] using row⟩
+
+-- Any physical location matching the frame suffices. In particular a
+-- correct opcode in a different machine or a different block is insufficient.
+theorem manifest_fetch {m : Machine} {b : Block}
+    (ok : Cursor.admit bodies code = true) (checked : checkAll code manifest = true)
+    (row : manifest[site.owner]? = some site.fast)
+    (mo : code[site.owner]? = some m) (bo : m.blocks[site.block]? = some b)
+    (owner : m.id = pc.machine) (block : b.id = pc.block) :
+    accepted code pc site = true ∧ fetch code pc site = Cursor.fetch code pc := by
+  obtain ⟨fast, got, valid⟩ :=
+    (manifest_at checked).2 site.owner (List.getElem?_eq_some_iff.mp mo).choose
+  have same := Option.some.inj (got.symm.trans row)
+  rw [same] at valid
+  have identity : m.id = site.fast.id := by
+    simp only [check, mo, Bool.and_eq_true, decide_eq_true_eq] at valid
+    exact valid.1.1.1
+  have exactSite : accepted code pc site = true := by
+    simp [accepted, valid, mo, bo, identity.symm.trans owner, block]
+  exact ⟨exactSite, fetch_exact ok exactSite⟩
+
+-- Select deterministically from the manifest. Neither a new vector nor
+-- a fresh choice of indices is available to the caller on resume.
+def selectSite (code : Code) (manifest : List Lowered) (pc : PC) : Option Site := do
+  let i := code.findIdx (·.id == pc.machine)
+  let m ← code[i]?
+  let j := m.blocks.findIdx (·.id == pc.block)
+  let fast ← manifest[i]?
+  let _ ← m.blocks[j]?
+  pure ⟨i, j, fast⟩
+
+theorem manifest_available (ok : Cursor.admit bodies code = true)
+    (checked : checkAll code manifest = true) (live : ready code pc = true) :
+    ∃ site, selectSite code manifest pc = some site ∧
+      manifest[site.owner]? = some site.fast ∧ accepted code pc site = true ∧
+      fetch code pc site = Cursor.fetch code pc := by
+  obtain ⟨a, found⟩ := Option.isSome_iff_exists.mp live
+  unfold Cursor.fetch at found
+  cases mo : code.find? (·.id == pc.machine) with
+  | none => simp [mo] at found
+  | some m =>
+    cases bo : m.blocks.find? (·.id == pc.block) with
+    | none => simp [mo, bo] at found
+    | some b =>
+      have owner : m.id = pc.machine := by simpa using List.find?_some mo
+      have block : b.id = pc.block := by simpa using List.find?_some bo
+      rw [List.find?_eq_getElem?_findIdx] at mo bo
+      obtain ⟨fast, row, _⟩ := (manifest_at checked).2 _ (List.getElem?_eq_some_iff.mp mo).choose
+      let selected : Site :=
+        ⟨code.findIdx (·.id == pc.machine), m.blocks.findIdx (·.id == pc.block), fast⟩
+      refine ⟨selected, ?_, row, manifest_fetch (site := selected) ok checked row mo bo owner block⟩
+      simp [selectSite, mo, row, bo, selected]
+
+inductive ManifestReach (c : Mandatory.CertifiedPsi q bs offers catalog table capture live)
+    (env : Environment) (code : Code) (manifest : List Lowered) : Config → Prop where
+  | start : Cursor.admit c.val.bodies code = true → checkAll code manifest = true →
+      ManifestReach c env code manifest (initial code c.val.entry)
+  | next {s t : Config} {site : Site} {u : Choice} :
+      ManifestReach c env code manifest s → Permitted env c.val.bodies s u →
+      selectSite code manifest s.pc = some site → step code site u s = some t →
+      ManifestReach c env code manifest t
+
+-- Fixed translations preserve every permitted run, in both directions.
+-- The reverse implication uses this same manifest, never the generic witness.
+theorem manifest_iff : ManifestReach c env code manifest s ↔
+    checkAll code manifest = true ∧ Cursor.Reach c env code s := by
+  constructor
+  · intro path
+    induction path with
+    | start ok checked => exact ⟨checked, .start ok⟩
+    | next _ permitted _ advanced ih =>
+      obtain ⟨_, rfl⟩ := (step_exact (Cursor.run_refines ih.2).1).mp advanced
+      exact ⟨ih.1, .next ih.2 permitted⟩
+  · rintro ⟨checked, path⟩
+    induction path with
+    | start ok => exact .start ok checked
+    | next path permitted ih =>
+      obtain ⟨ok, valid, _⟩ := Cursor.run_refines path
+      obtain ⟨site, selected, _, approved, _⟩ := manifest_available ok checked valid.1
+      exact .next ih permitted selected ((step_exact ok).mpr ⟨approved, rfl⟩)
+
+theorem manifest_safe (path : ManifestReach c env code manifest s) :
+    capture = some c.val ∧ q.bytes = c.val.bytes ∧ q.entry = c.val.entry ∧
+      c.val.bodies = bs.map (bind table) ∧
+      s.stop ≠ some .badCode ∧ s.mode ≠ .internal ∧ s.mode ≠ .reentered :=
+  Cursor.run_safe (manifest_iff.mp path).2
+
 -- A direct indexed call followed by a backward edge and distinct ordered
 -- successors. A second machine exists, so a wrong callee can still be in range.
 private def sample : Code :=
@@ -272,11 +377,24 @@ example : check sample 0 ⟨7, 9, [[.generic, .branch ⟨4,9,0⟩ ⟨5,10,0⟩],
 example : check sample 0 ⟨7, 9, [[.generic, .branch ⟨4,9,0⟩ ⟨6,10,1⟩], [.generic]]⟩ = false := by decide
 example : accepted sample ⟨7, 9, 0⟩ ⟨0, 1, fast⟩ = false := by decide
 
+private def loop : Lowered := ⟨8, 2, [[.jump ⟨6,2,0⟩]]⟩
+example : checkAll sample [fast, loop] = true := by decide
+example : checkAll sample [fast] = false := by decide
+example : checkAll sample [fast, loop, loop] = false := by decide
+example : checkAll sample [loop, fast] = false := by decide
+example : checkAll sample [fast, fast] = false := by decide
+example : checkAll sample [fast, ⟨8, 2, [[.retUnit]]⟩] = false := by decide
+
 #print axioms fetch_exact
 #print axioms available
 #print axioms step_exact
 #print axioms run_refines
 #print axioms run_safe
 #print axioms run_iff
+#print axioms manifest_at
+#print axioms manifest_fetch
+#print axioms manifest_available
+#print axioms manifest_iff
+#print axioms manifest_safe
 
 end Omega.Synchronization.Compiler.Vm
