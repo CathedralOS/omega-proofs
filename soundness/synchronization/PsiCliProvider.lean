@@ -1,5 +1,5 @@
 import PsiCliWire
-import PsiSiteExecution
+import PsiProviderSafety
 import PsiArgumentSerial
 
 namespace Omega.Synchronization.Compiler.CliProvider
@@ -98,36 +98,8 @@ theorem host_call (env : Environment) {id fact : Nat}
     exact .inr ⟨rfl,rfl,rfl,env.contract⟩
 
 private theorem known (kind : Kind) :
-    ∀ r ∈ policy kind, r.2.1 = 253 ∨
-      (r.1 % 2 = 0 ∧ (r.1 / 2, Control.action (policy kind) (.slot (r.1 / 2) false)) ∈ actions kind) := by
+    ProviderSafety.Classified (policy kind) (actions kind) := by
   cases kind <;> decide
-
-private theorem classify {id : Nat} {exit : Bool}
-    (supported : Control.action (policy k) (.slot id exit) ≠ .opaque)
-    (active : Control.action (policy k) (.slot id exit) ≠ .unbound id) :
-    exit = false ∧ (id, Control.action (policy k) (.slot id exit)) ∈ actions k := by
-  generalize found : (policy k).lookup (Control.slotKey id exit) = row
-  cases row with
-  | none => simp [Control.action,Control.resolvedAction,found] at supported
-  | some pair =>
-    obtain ⟨before,after,eq,_⟩ := List.lookup_eq_some_iff.mp found
-    have mem : (Control.slotKey id exit,pair) ∈ policy k := by rw [eq]; simp
-    rcases known k _ mem with dormant | ⟨even,action⟩
-    · obtain ⟨fact,machine⟩ := pair
-      change fact = 253 at dormant
-      subst fact
-      simp only [Control.action,Control.resolvedAction,found] at supported active
-      split at supported
-      · contradiction
-      next validRow =>
-        have yes : valid (Control.slotKey id exit) 253 machine = true := by simpa using validRow
-        have zero : machine = 0 := by
-          unfold valid at yes
-          split at yes <;> simp_all
-        subst machine
-        simp [yes] at active
-    · cases exit <;> simp [Control.slotKey] at even action ⊢
-      exact action
 
 def instruction (k : Kind) (bytes : ByteArray) (pc : Cursor.PC) : Option Control.Site := do
   let raw ← CliWire.decode? k bytes
@@ -155,37 +127,7 @@ theorem all_runs (env : Environment) (control : Control.check c ms vm = true)
             Vm.fetch code pc site = some (Control.action (policy k) op)) ∧
           (∀ id exit, op = .slot id exit →
             exit = false ∧ (id,Control.action (policy k) op) ∈ actions k) := by
-  let code := Control.link table ms
-  refine ⟨Vm.run_iff.mpr (Vm.manifest_iff.mp (Control.start control)).2, ?_⟩
-  intro s path
-  obtain ⟨_,_,_,_,proper,safe,noReentry⟩ := Vm.run_safe path
-  refine ⟨proper,safe,noReentry,?_⟩
-  intro pc member
-  have cursor := Vm.run_refines path
-  obtain ⟨admit,valid,run⟩ := Cursor.run_refines cursor
-  have exec := Mandatory.run_refines run
-  have graph := Hosted.refines policy_reviewed (execution_admitted exec).2.2
-  have callable := (stack_refines policy_reviewed exec).1 _ (List.mem_map_of_mem (f := Cursor.PC.machine) member)
-  have active := Serial.included graph callable
-  have ready : Cursor.ready code pc = true := by
-    rcases List.mem_cons.mp member with rfl | saved
-    · exact valid.1
-    · exact valid.2.1 _ saved
-  obtain ⟨site,_,_,accepted,_⟩ := Vm.manifest_available admit ((Bool.and_eq_true _ _).mp control).2 ready
-  obtain ⟨actual,found⟩ := Option.isSome_iff_exists.mp ready
-  obtain ⟨op,read,eq⟩ := Option.map_eq_some_iff.mp ((fetch ok pc).symm.trans found)
-  subst actual
-  refine ⟨?_,op,read,⟨site,accepted⟩,fun _ validSite => (Vm.fetch_exact admit validSite).trans found,?_⟩
-  · intro bad
-    rw [(exact ok).1.2.2.2.2 pc.machine bad] at active
-    contradiction
-  · rintro id exit rfl
-    apply classify
-    · intro bad
-      rw [bad] at found
-      exact Bool.noConfusion (admit.symm.trans (Cursor.opaque_refused found))
-    · intro bad
-      exact Cursor.unbound_unreachable cursor member id (found.trans (congrArg some bad))
+  exact ProviderSafety.all_runs env control (known k) (exact ok).1.2.2.2.2 (fetch ok)
 
 #print axioms exact
 #print axioms refused

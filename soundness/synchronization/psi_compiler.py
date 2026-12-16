@@ -266,6 +266,12 @@ TARGETS = {
                             for name in ("exact", "changed", "dispatch")},
     "PsiCliInstallation": {f"Compiler.CliInstallation.{name}": psi.CLASSICAL
                            for name in ("exact", "changed")},
+    "PsiProviderSafety": {"Compiler.ProviderSafety.all_runs": psi.CLASSICAL},
+    "PsiStorageWire": {f"Compiler.StorageWire.{name}": psi.CLASSICAL for name in ("exact", "unique")},
+    "PsiStorageProvider": {f"Compiler.StorageProvider.{name}": psi.CLASSICAL
+                           for name in ("exact", "refused", "host_call", "all_runs")},
+    "PsiStorageInstallation": {f"Compiler.StorageInstallation.{name}": psi.CLASSICAL
+                               for name in ("exact", "changed")},
     "PsiCliProvider": {f"Compiler.CliProvider.{name}": psi.CLASSICAL
                        for name in ("exact", "refused", "host_call", "all_runs")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
@@ -369,7 +375,8 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
-    "PsiCliWire", "PsiCliInstallation", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
+    "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
+    "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",

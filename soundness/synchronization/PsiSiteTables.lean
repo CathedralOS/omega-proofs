@@ -8,7 +8,7 @@ open ExitWire
 -- Keep the candidate row in wire order. Its slot is a boundary ID, not
 -- the larger declaration ID stored in the proof scope. An offered method
 -- remains subject to the separate installation and live-service checks.
-private def candidate (spans : Identities) : Read ServiceWire.Candidate := do
+private def candidate (storage : Bool) (spans : Identities) : Read ServiceWire.Candidate := do
   let boundary ← word64
   need (boundary > 0) "missing candidate boundary"
   let requirement ← providerName spans
@@ -34,11 +34,15 @@ private def candidate (spans : Identities) : Read ServiceWire.Candidate := do
     let kind ← byte
     let mode ← byte
     need (typeId > 0 && 1 ≤ kind && kind ≤ 3 && 1 ≤ mode && mode ≤ 4) "invalid candidate parameter"
-    emptyLists 2 -- qualifications and projected qualifications
+    if storage then
+      ids; table pathQualification
+    else emptyLists 2
     parameters := (index,typeId,kind,mode) :: parameters
   let mut refinement := []
   for _ in [0:(← count)] do refinement := (← word32, ← word32) :: refinement
-  emptyLists 1 -- required domains
+  if storage then
+    table do discard word32; qualificationPath; nonzero
+  else emptyLists 1
   let mut ceiling := []
   for _ in [0:(← count)] do
     let id ← word64
@@ -47,11 +51,15 @@ private def candidate (spans : Identities) : Read ServiceWire.Candidate := do
   return ⟨boundary,requirement,sourceRequirement,application,receiving,provider,declaration,
     callable,sourceCallable,owner,machine,parameters.reverse,refinement.reverse,ceiling.reverse⟩
 
-def candidates (spans : Identities) : Read (List ServiceWire.Candidate) := do
+-- In the storage profile the caller must also authenticate the full
+-- encoded catalog. The returned view omits qualification payloads.
+def candidatesFor (storage : Bool) (spans : Identities) : Read (List ServiceWire.Candidate) := do
   emptyLists 1 -- external providers
   let mut rows := []
-  for _ in [0:(← count)] do rows := (← candidate spans) :: rows
+  for _ in [0:(← count)] do rows := (← candidate storage spans) :: rows
   return rows.reverse
+
+def candidates := candidatesFor false
 
 -- callable-encoding/src/catalogs.rs. No dynamic callable descriptors,
 -- invocation parameters, suspension or termination premises.
@@ -107,7 +115,7 @@ private def scalarPredicate : Read Unit := do
 
 -- module_wire/module_wire.rs, provider instance requirements through
 -- declaration_contracts. Stop immediately before the machine count.
-def machineTables : Read Unit := do
+def machineTablesFor (storage : Bool) : Read Unit := do
   emptyLists 3 -- instance requirements, callable contracts and descriptors
   table do tag 1; callableEnvelope -- named machines
   table do tag 1; callableEnvelope -- boundaries
@@ -122,6 +130,8 @@ def machineTables : Read Unit := do
     siteProposition
     table do nonzero; nonzero -- incoming edge and obligation
   emptyLists 1 -- operation crash contracts
-  table (discard machineContract)
+  table (discard (contractFor storage))
+
+def machineTables := machineTablesFor false
 
 end Omega.Synchronization.Compiler.SiteWire

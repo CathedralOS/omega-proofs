@@ -62,12 +62,14 @@ private def contractText : Read String := do
     throw "invalid contract text"
   return s
 
--- terms/content.rs. Accept claims on whole input places only.
-private def contentClaim : Read Unit := do
+-- Field paths in the storage profile have no effect on control.
+private def contentClaim (storage : Bool) : Read Unit := do
   nonzero
   tag 1 -- entry version
   nonzero
-  emptyLists 1 -- no segments
+  if storage then
+    table do tag 1; discard contractText -- field segment
+  else emptyLists 1
   table do
     nonzero; discard word64 -- projection domain and report fingerprint
     let algebra ← byte
@@ -135,7 +137,7 @@ private def closedReach : Read Unit := do
 
 -- callable-encoding/src/contracts.rs. The result is the published flag,
 -- independently checked against the inner declaration when present.
-def machineContract : Read Bool := do
+def contractFor (storage : Bool) : Read Bool := do
   nonzero
   tag 1
   let declared ← checkedDeclaration
@@ -159,14 +161,19 @@ def machineContract : Read Bool := do
   ids; ids -- published service ceiling and synchronous entries
   if ← flag then writes
   discard flag -- termination
-  table contentClaim
+  table (contentClaim storage)
   crashRoutes
   emptyLists 2 -- erased scalar and proof formals
-  emptyLists 3 -- membership, post and termination conditions
-  table siteProposition
-  table siteProposition
-  table do nonzero; siteProposition
+  if storage then
+    -- contracts.rs, structural membership on the current version only.
+    for _ in [0:3] do table do tag 2; nonzero; fieldPath; tag 2; nonzero
+  else emptyLists 3
+  table (propositionFor storage)
+  table (propositionFor storage)
+  table do nonzero; propositionFor storage
   emptyLists 1 -- outcome specific ensures
   return mayBlock
+
+def machineContract := contractFor false
 
 end Omega.Synchronization.Compiler.SiteWire

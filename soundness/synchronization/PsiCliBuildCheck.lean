@@ -17,26 +17,24 @@ private def controls : IO Unit := do
      "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations"),
     ("../subsystems/compiler/build/inputs/source/anonymous-owner",
      "../subsystems/compiler/build/inputs/anonymous-owner"),
-    ("../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire",
+    ("../subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire",
      "../subsystems/compiler/psi/artifact/wire/structural_field_wire"),
-    ("../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire",
+    ("../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire",
      "../subsystems/compiler/psi/artifact/wire/structural_type_wire")]
   let application : List (String × String) := [
-    ("commands/cli_command_policies", "cli_command_policies"),
-    ("commands/compile_reporting_and_metrics", "compile_reporting_and_metrics"),
-    ("inspection/inspection_and_diagnostics", "inspection_and_diagnostics"),
-    ("build/project_build_and_compile_flags", "project_build_and_compile_flags"),
-    ("saved_program/run_and_saved_program", "run_and_saved_program"),
+    ("commands/policy", "commands/cli_command_policies"),
+    ("inspection", "inspection/inspection_and_diagnostics"),
+    ("arguments/options", "arguments/cli_argument_policies"),
+    ("execution", "execution/execution_policy"),
+    ("project_build/source_to_native", "build/source_to_native"),
+    ("project_build/entry", "build/build_entry"),
+    ("../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices",
+     "../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices"),
     ("../subsystems/compiler/psi-to-code", "../subsystems/compiler/psi-to-native"),
-    ("build/source_to_native", "source_to_native"),
-    ("../subsystems/compiler/psi-to-code/targets/target", "../subsystems/compiler/psi-to-native/targets/target"),
-    ("execution/execution_policy", "execution_policy"),
-    ("arguments/cli_argument_policies", "cli_argument_policies"),
-    ("arguments/cli_subcommand_arguments", "cli_subcommand_arguments"),
-    ("build/build_entry", "build_entry")]
+    ("../subsystems/compiler/psi-to-code/targets/target", "../subsystems/compiler/psi-to-native/targets/target")]
   let packages : List (String × String) := [
     ("../subsystems/package-manager/project/bundled-build-store", "../subsystems/package-manager/bundled-build-store"),
-    ("../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity", "../subsystems/package-manager/local-capture-policy-and-identity")]
+    ("../subsystems/package-manager/source-acquisition/local/capture-policy-and-identity", "../subsystems/package-manager/local-capture-policy-and-identity")]
   let moved := inputs ++ application ++ packages
   let revert := fun (ds : List Dependency) (paths : String × String) =>
     ds.map fun d =>
@@ -48,6 +46,8 @@ private def controls : IO Unit := do
         { d with path := paths.2, layout }
   let old := fun ds => product ds requests providers targets
   let edits : List Inputs := (moved.map fun pair => old (revert dependencies pair)) ++ [
+    { expected with product := ((renderProduct dependencies requests providers targets).replace
+        "project_build/host_target.omg" "host_target.omg").toUTF8 },
     old (moved.foldl revert dependencies),
     old ((inputs ++ application).foldl revert dependencies),
     old (inputs.foldl revert dependencies),
@@ -75,7 +75,7 @@ def main (args : List String) : IO Unit := do
     | _ => throw (IO.userError "Expected the hosted application directory")
   let path := System.FilePath.mk dir
   if survey then
-    for file in ["build.omg", "product.omg", "main.omg", "host_target.omg"] do
+    for file in ["build.omg", "product.omg", "main.omg", "project_build/host_target.omg"] do
       unless ← (path / file).pathExists do
         return ← IO.println "hosted-cli declarations=outside-profile execution=unverified"
   let src ← readProject path

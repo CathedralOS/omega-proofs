@@ -155,7 +155,7 @@ private def localRequest (package : Option ByteArray) : Read Unit := do
   tag 1
   need ((← scopeDigest) == key) "authority owner differs from package"
 
-private def scopeHeader (expected : Option (Nat × Nat × Bool)) (localOnly := false) :
+private def scopeHeader (expected : Option (Nat × Nat × Bool)) (localOnly := false) (storage := false) :
     Read ScopeHeader := do
   let id ← word32
   tag 1 -- resolved callable
@@ -179,7 +179,9 @@ private def scopeHeader (expected : Option (Nat × Nat × Bool)) (localOnly := f
   | none => need (!mayBlock) "blocking evaluation outside console profile"
   | some row => need (row == (id, name, mayBlock)) "proof header disagrees with declaration"
   discard flag; discard flag -- local termination and entry requirements
-  tag 0 -- no linear carrier
+  if storage then
+    if ← flag then scopeText -- optional linear carrier
+  else tag 0
   if ← flag then scopeText -- invocation refusal
   tag 1 -- resolved selections
   match ← count with
@@ -242,16 +244,18 @@ def proofScope : Read (List Nat) := ScopePlan.boundaries <$> localScope
 
 -- Retain the declaration-to-callable map and provider candidate pairs.
 -- These are checked independently of the extracted report and dispatch.
-def consoleProofScope : Read ServiceScope := do
+private def serviceProofScope (storage : Bool) : Read ServiceScope := do
   let n ← count
   let mut decls := #[]
   for _ in [0:n] do decls := decls.push (← scopeDeclaration)
   need ((← count) == n) "incomplete proof headers"
   let mut rows := #[]
   for decl in decls do
-    let header ← scopeHeader (some (rows.size + 1, decl.fields.callable, decl.mayBlock))
+    let header ← scopeHeader (some (rows.size + 1, decl.fields.callable, decl.mayBlock)) false storage
     rows := rows.push (decl,header)
   return ⟨rows, ← scopePlan⟩
+
+def consoleProofScope := serviceProofScope false
 
 -- codecs/term_wire.rs, scalar_qualification_wire::Catalog. Check singleton
 -- sets and vacuous completions with matching value coercions. This checks
@@ -401,6 +405,23 @@ private def envelopeWith {α β : Type} (scalars : Identities → Read β) (scop
   tag 0; emptyLists 1 -- no folded target or dependencies
   emptyLists 4 -- scalar applications, ranges, predicates and completions
   return (entry, ← scope profile, spans)
+
+-- The storage reviewer authenticates the entire identity table, including
+-- the single Placement<u8> domain name, against the independent project.
+-- No qualification edges, establishment, predicate or access policy.
+def storageEnvelope (buffer : Bool) (domain : Nat) :
+    Read (Nat × ServiceScope × Identities) := do
+  let readDomains : Identities → Read Unit := fun names => do
+    if buffer then
+      need ((← count) == 1) "expected Placement domain"
+      let (name,sign,width) ← outputDomain names 1
+      need (sign == 2 && width == 8) "wrong Placement carrier"
+      let c ← get
+      let some (pos,sz) := names[domain]? | throw "missing Placement name"
+      need (sz > 0 && name.toUTF8 == c.bytes.extract pos (pos+sz)) "wrong Placement name"
+      emptyLists 7
+    else emptyLists 8
+  envelopeWith readDomains (fun _ => serviceProofScope true)
 
 def envelope : Read (Nat × List Nat) := do
   let (entry, ids, _) ← envelopeWith (fun _ => emptyLists 8) (fun _ => proofScope)

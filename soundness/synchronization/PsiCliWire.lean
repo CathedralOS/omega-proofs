@@ -33,7 +33,7 @@ def Kind.build (k : Kind) : ByteArray :=
     "    let reach: [BoundaryServiceReference; 1] = [Build::service::<|process|::" ++ k.service ++ ">(plan)];\n" ++
     "    _ = |dependency|::add(plan, system, @reach[..]);\n" ++ String.join (k.targets.map bind) ++ "}\n").toUTF8
 
-def systemKey := "61f65409d86ea21105d758c61a5a665e209da532b0a85753950f0de23595cebc"
+def systemKey := "88e67aa54b342488937b2a0919ed812febd3aeba716784e820639bb230da5438"
 
 def nominal (owner path : String) :=
   "nominal(package-owner(32:" ++ owner ++ "),path(" ++ path ++ "))"
@@ -91,46 +91,46 @@ structure Method where
 def Kind.methods : Kind → List Method
   | .stderr => [
     ⟨5,"write_line",[.view],.unit,
-      "b0c0101d8bdf7c7bd734e8249741dba13483387896aedd7640ac8a59f9fe9dab"⟩,
+      "c2329c8cf7b5c05bac902be022d9d16c19a845c5aa028264a1f240d144ba4559"⟩,
     ⟨5,"write",[.view],.unit,
-      "411d0d4309d1ea61c90b789372c5a7d6dcc3b20a5c5f4a6dae392a14a6d40cfd"⟩,
+      "8de24dadfdc5d93bfb973e2d23aaba298582fdef72b1e75fafd8364a44007217"⟩,
     ⟨5,"write_byte",[.i32],.unit,
-      "e68c46a285e5da42e7751f56cdf6a3974b35c7c9576fa3f0f4bb92ee93aed416"⟩,
+      "d0b1595af515b94c068536cb0f8a9f34a9d660a5197b8ccfd570cb11bbbdae27"⟩,
     ⟨5,"write_stderr_bytes",[.view],.value,
-      "374e8e909df7e8597c45a90abec544bd2da24e603da7f8c82f7ec39c06332332"⟩,
+      "a06b3b267bb1c9e80228ceffbc65caf17c20751cf63f8f7f66eabb9d54541c0b"⟩,
     ⟨6,"write",[.i32,.cell,.u64],.i64,
-      "16891abd0ab826893e45f61fe635718eac0ced87cdcd0c028cbbcea4038241fe"⟩,
+      "9c2538b1c977b2a8b091c03dd0bf88567a0c74a453b82a22186fa00cde8fc7d5"⟩,
     ⟨6,"write_slice",[.i32,.view],.i64,
-      "43309a6f8b50db8909b70ccb84cf9139f5be86ac293e8e80d16dc59cd1e547ae"⟩]
+      "b6e0168e8a2c71b772be1f4d1651b2451bea672dbb09038d4d27c28bf15beaa3"⟩]
   | .arguments => [
     ⟨5,"read_argument",[.u64,.dest],.value,
-      "95b3628924fb665aa38173da056d9655c4959eeff3232d6f401ba49ee87b605b"⟩,
+      "23e58c43d05c80ad4fcd3e3e88a371fcba10d6bd1be9b0c2b1d46c2c1ee8dd73"⟩,
     ⟨6,"getpid",[],.i32,
-      "4c45b1c3a9c3f7b308bf31d3cf1efd04d40e2d87f90e711a14ac29ad9c984c0f"⟩,
+      "270ef7796c80dec5da689a3b3e7376c12736c356bc4fdb91ab3b9dda31208816"⟩,
     ⟨6,"sysctl",[.mib,.u32,.data,.length,.u64,.u64],.i32,
-      "19e6c244ac86a520f0633c48fa9a31adff70a280894ec2b5566fdf08ab456770"⟩,
+      "50c108e444b5d171fd896a30cde3aa05d5d8c4276f65c19a12d62aab2a20a3d9"⟩,
     ⟨7,"openat",[.i32,.path,.i32,.i32],.i32,
-      "ff9a6bccd6076d8e9767ebb13e3d7ed3e71c8a241630558122942c2a1ae864e6"⟩,
+      "2aa2fb914923687ce8e95aebab552735e6d6c6e1a557d05efa42c60391814804"⟩,
     ⟨7,"close",[.i32],.i32,
-      "28f2acf944d05e556f8fd6c69513f7814aaf140d89bd903e7f9b04171596a87c"⟩,
+      "888e42f62c559b8705abac1b1153958da4b0498b8b59ba10e3a5c865f6bb24c5"⟩,
     ⟨8,"openat",[.i32,.path,.i32,.i32],.i32,
-      "1cd4bc4b08318e17fc1396fc208c7b3dd800c5225ff04b137eca541fdaffeac7"⟩,
+      "d157d607030f24b1ba60e147270fb80132dba08c90f2ff96b50e98c0c5096d2a"⟩,
     ⟨8,"close",[.i32],.i32,
-      "7b747a0817a46c3ec6ddd5d93cc89816a2c7799bd9ad4ede973997f06f852c27"⟩,
+      "0e66f456b9638c387e986885c138fae945f110e51899289bf06b8747b2ec9a41"⟩,
     ⟨7,"read",[.i32,.dest],.i64,
-      "f6e5b8b04e8f89611ffbc4e5a9b83550429ea5e8ffb687f4ac6124106fd8b143"⟩,
+      "d88a271494845c10992e7798a1f342aa3729cf3f39ded09b842c0cb5cb3b7fcb"⟩,
     ⟨8,"read",[.i32,.dest],.i64,
-      "bfc15880ceb5b19d94d272300487b485d6e32267a26b248e3aa486260c3070eb"⟩]
+      "eb12aa4ef475edf11ef4528fa7f926a6fe178ac54d5d4380fa7171ce9fe03f00"⟩]
 
 private def services : Kind → List String
   | .stderr => [
-    "2330e277096937bdd6c7eb7057a8d3d7c2b32a398c43e15fb6737fe50ab96323",
-    "ea47dc897c3109d5734de96476e1ddb29003dce763af625006fbdfa18fa8c5a1"]
+    "53fdbe30cdf8f6d9b2242465ceb56d5525fc3f63af66e8cacda08e845312f576",
+    "1c2a014c37757738f9f8a3edf763dfd1dc0a77920d5b493eb661c51a2afed756"]
   | .arguments => [
-    "d8780d44deb7712bd9ac312a69d154e13b517798d9ae0e285101a4965c225c91",
-    "5dddc5657995cf310758f7d03061f0ff13e07ac1dc43034a389ad71de1522f1f",
-    "d3a0030826693582f3f289d948ace10686d742d70e18ec759c45191f7ac62ddd",
-    "827657e8283b08b062b3179f4c59df29549428af8ce9cc0a859bba4580242c7a"]
+    "ab961800a9a394920eb57c630a33e1baeed743f0507b41ccb946cb186644a5b0",
+    "4bff309cd07dbb42c6d30737cd91949df26d5989c2f24b9a9b43ab78e90dd87f",
+    "1c48162110b9fb9a578806099a270047b23723d2425b2c0c2a743847eb5fe6b6",
+    "61356d49078ef4eb2ff01279efb95d7807affa36985168df76b5f4e460d88e13"]
 
 -- Each candidate has a separate machine contract, including same-named
 -- implementations for inactive target architectures.
@@ -142,20 +142,20 @@ structure Offered where
 def Kind.candidates : Kind → List Offered
   | .stderr => [
     ⟨1,"stderr.omg::LinuxX86ErrorConsole",
-      "10fb7e6516023cbfca3786c5bb0a31f3c50ce5b6723452abcb576344ce2be06e"⟩,
+      "a43d4ffe0ac878425ec9b6f85515fc2d2778ff296c318292abf6737a9bc35127"⟩,
     ⟨2,"stderr.omg::LinuxX86ErrorConsole",
-      "fdbfed3b8084b68926141a5539b405be961d131a8fc40b17ec624a4896612f89"⟩,
+      "a3eb32db676f3ff24a4018b2dbd38a101f646711cd45976fd53486a1bbd446b2"⟩,
     ⟨3,"stderr.omg::LinuxX86ErrorConsole",
-      "84db13fc1dff128b7511445f0805152e15a3f4952b831d0b9eb838676b106ae6"⟩,
+      "7da5ed12b3f2fdc9f410733508f7dba06edb2e01740fdb68b60fbb529f9a20fc"⟩,
     ⟨4,"stderr.omg::LinuxX86ErrorConsole",
-      "748f9569781c276d260d66532f635dda3e9dc264fb21bdf2a6ef34708787846c"⟩]
+      "a714cfd2170ae563c74cb1359c5465d52d091ef8e5c1b7e02bd18150bc38dbf4"⟩]
   | .arguments => [
     ⟨1,arm ++ "ArgumentReader",
-      "1e8b0e386afad3a426fa1bdd1b6ef443a62e962e2a2d898f315d72b585fab907"⟩,
+      "30754c126429f15808402da924f80bb1bf7ebcfe6b7207dd75a76cf26a2588b3"⟩,
     ⟨1,linux ++ "ArgumentReader",
-      "3ea2995adc2b4e30988b6f0a4ec9373f66797e7a58d4341863ef6ffd6a68c18b"⟩,
+      "ebb74f81601d8f5c9eef646c227294d03f570bdc776a560cd142536e567c8b1c"⟩,
     ⟨1,mac ++ "ArgumentReader",
-      "8b2f8df20c80d3b466c914c8c4d59398f27969a1fea2f8a136cdbccb48e56516"⟩]
+      "764f0cd1eb9cca04d701606cf4732ebcb19fb6c15e16779a646c33a67bd2d1d2"⟩]
 
 def Kind.offers (k : Kind) : Hosted.Link.Offers :=
   k.candidates.zipIdx.map fun (o,i) => (o.boundary,i+2)
