@@ -1,21 +1,24 @@
 # Four Linux CLI service installations
 
-A retained Rust Psi launch can now be checked against a second publication,
+A retained Rust Psi launch can be checked against a second publication,
 the Build, the selected SDK and a fixed Linux x86-64 provider policy.
 The unit of this result is **one service program**. These four
 programs exercise parts of the [hosted CLI](PSISYNC-HOSTED-CLI.md).
-This audit reads files and has no authority to install a provider, issue a package lock or launch a guest.
+The checker cannot issue a package lock, install a provider or launch a guest.
 
-| Direct application | Machines | Report rows | Installed table entries | Permitted host slots |
+| Service application | Machines | Report rows | Installed table entries | Permitted host slots |
 | --- | ---: | ---: | ---: | --- |
 | `indexed_arguments` | 90 | 1,791 | 9 | 6 openat, 7 close, 9 read |
 | `errors` | 75 | 1,152 | 3 | 5 write |
 | `metadata_query` | 538 | 5,452 | 74 | 125 newfstatat |
 | `round_trip` | 130 | 1,652 | 15 | 15 mmap, 16 munmap |
 
-Each row counts an independent Linux x86-64 Rust publication and a
-byte-identical retained direct launch. Together the four snapshots have
-833 machines, 10,047 synchronization report rows and 101 binding entries.
+At the [tested revision](https://github.com/CathedralOS/Omega/commit/ffda97a686e16167451d9b3fd59805f748cc5ad1),
+all four Linux x86-64 programs launched both directly and from an
+authorized saved image. Each pair matched the independently published
+bytes. Count each program once across both installations. Together the
+four have 833 machines, 10,047 synchronization report rows and 101
+binding entries.
 Unbound entries are included in the table sizes. The last two page
 operations use the interpreter's allocation ledger.
 
@@ -128,14 +131,14 @@ call can remain outside the program indefinitely.
 
 ## Reproduce from ordinary Rust launches
 
-Use the [reviewed Omega revision](https://github.com/CathedralOS/Omega/tree/b017245f305d538bd666522140229981902c9b1a)
-from [Omega #18597](https://github.com/CathedralOS/Omega/pull/18597) and
+Use the [reviewed Omega revision](https://github.com/CathedralOS/Omega/tree/ffda97a686e16167451d9b3fd59805f748cc5ad1)
+from [Omega #18691](https://github.com/CathedralOS/Omega/pull/18691) and
 an absolute path to the compiler built from it. The inspector and program
 must use the same wire revision. Keep the original project paths for
 verification. Copying the files to a new project changes the owner.
 
-Run the following in Bash from the proof repository. No saved-program
-authority is needed.
+Run the following in Bash from the proof repository. Use a fresh shell
+without any host lock or pin for these direct launches.
 
 ```bash
 set -eu
@@ -247,15 +250,130 @@ four project or code edits. The controls never furnish admission evidence.
 
 ## Saved launches
 
-All four saved images refused before dispatch on the reviewed compiler
-without independently supplied receiver authority. Each reported a
-missing provider and exited with status 200. The original argument probe
-lacked three host methods and the diagnostic probe lacked one.
-An earlier attempt to prepare a fresh receiver lock for the argument Build with
-`omega packages update --project . --target linux_x86_64 --offline --build-input build.omg --build-input main.omg`
-stopped at machine 0, tag 152. Full `system` package review encountered
-callback applications. This is a global publication obligation.
-Neither granting a provider based on the producer's image nor suppressing
-that check is permitted. Keep these launches unverified until the
-receiver independently approves a valid package and the direct and saved
-installations can be compared.
+All four saved images exited successfully with just the guest image in
+the working directory and no SDK at the selected path. The argument
+probe received the same five arguments and stderr wrote the same bytes.
+The checker compared the two installations for each program.
+
+All 32 negative launches exited with status 200 before dispatch. Each
+image was tried without configuration, with either variable missing,
+with a short pin, with a stale pin, with an invalid lock and matching
+pin, with a relative path and with one extra byte in the approved lock.
+No failed run produced a dispatch table or receiver record. The offline
+comparison also rejected an exchanged guest, a receipt from a different
+successful launch under the same lock, an altered lock and a wrong pin.
+
+The consumer is a separate application. Its package manager reviews
+`system` for four service requests. The guest supplies **only its image**.
+One lock can authorize several programs, but the reviewer still checks
+the exact guest table for each. The host must select the lock and pin
+independently. A receipt or a digest supplied by the guest conveys no
+authority.
+
+[CallbackReview](PsiCallbackReview.lean) separates review of an entryless
+inventory from permission to execute it. The registration check accounts
+for both sides of every asynchronous binding by machine, operation and
+binder position. It checks the inbound declaration, corresponding
+candidate and unique body. During package review only the declared ABI
+policy roots on the original in-memory module can use the separate
+evaluation rule. Their complete direct-call closure must exclude callback
+bodies, registrars, blocking actions, indirect transfers and cleanup
+calls. The Linux inventory had 12 registrations and 26 policy roots
+reaching 379 machines. Either registration evidence or a binder keeps
+tag 152 active for ordinary execution. The review decision cannot issue
+invocation code or reopen a raw SDK inventory as an executable. An application root still uses ordinary publication.
+
+[Receiver.exact](PsiReceiver.lean) checks equality of the image, identity,
+dispatch and VM files, the BLAKE3 digest of the selected lock and all
+98 bytes of `psi.receiver`. The first 66 bytes are the identity record.
+The last 32 are the pin used to recover the host installation.
+`Receiver.transfer` transports a fact about the direct snapshot to
+the saved one. It assumes the acquisition and provenance of the files.
+Rust must implement the abstract inventory and call graph, validate the
+lock and install only its approved bindings. The
+[source controls](PsiSelfPublicationCheck.lean) detect changes to these
+routes. They do not prove the Rust implementation or the contents of a
+host-approved lock. The audit does not use an execution trace.
+
+### Prepare an independent receiver
+
+Continue the direct recipe above. Keep these files under host control.
+This test receiver reuses the buffer entry as its own application body.
+The Build is separate from every guest and explicitly requests all
+four services. The package review itself is broader. On this revision
+it listed 83 native bindings and 12 capability declarations for the
+bundled SDK. Keep the test lock private to this disposable receiver.
+It is unsuitable as a general deployment policy. Run only the four
+previously checked images.
+
+```bash
+mkdir "$stage/host"
+cp "$stage/buffer/main.omg" "$stage/host/"
+cat >"$stage/host/build.omg" <<'OMG'
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "psi_receiver" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|process|::ProcessArguments>(builder),
+        Build::service::<|process|::StandardError>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}
+OMG
+(
+    cd "$stage/host"
+    "$OMEGA_BIN" packages update --project . --target linux_x86_64 --offline \
+        --build-input build.omg --build-input main.omg </dev/null
+)
+```
+
+If the package manager returns 3, stop and review its findings in
+`build/package-manager/review-linux_x86_64.txt`. Decide each pending
+item independently. Resume the same proposal from the host directory
+using `"$OMEGA_BIN" packages update --project . --offline --resume`.
+Proceed only with an approved lock. Keep the approved pin under the
+receiver's control before processing any guest. The example uses
+`b3sum` to compute the pin from that specific approved file.
+
+```bash
+lock="$stage/host/omega.lock"
+pin=$(b3sum --no-names "$lock")
+launch_saved() (
+    name=$1
+    shift
+    cd "$stage/$name"
+    mkdir receiver saved
+    cp "../$name.psi" receiver/product.psi
+    export OMEGA_HOST_PACKAGE_LOCK="$lock" OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$pin"
+    export TMPDIR="$PWD/saved" TEMP="$PWD/saved" TMP="$PWD/saved"
+    cd receiver
+    export OMEGA_LIBRARY_ROOT="$PWD/absent-sdk"
+    "$OMEGA_BIN" run --keep --target linux_x86_64 product.psi "$@" </dev/null
+)
+launch_saved args -- 'notes draft' '' 'a"b' 'trail \' 'é😀'
+launch_saved err
+launch_saved buffer
+launch_saved metadata
+printf 'Omega diagnostic\n' | cmp - "$stage"/err/saved/*/terminal.stderr
+(
+    set --
+    for name in args err buffer metadata; do
+        set -- "$@" "$stage/$name/build.omg" "$stage/$name.psi" \
+            "$stage/$name.inspect" "$stage/$name"/run/* "$stage/$name"/saved/* "$lock" "$pin"
+    done
+    python3 -B verify_soundness.py --psi-dispatch --cli-receiver "$OMEGA" linux_x86_64 "$@"
+)
+```
+
+Each service must report `receiver-lock=matched direct-saved=identical`
+and `provider-review=checked execution=unverified`. A matching pair
+does not certify the full hosted CLI or the self-hosted compiler.
