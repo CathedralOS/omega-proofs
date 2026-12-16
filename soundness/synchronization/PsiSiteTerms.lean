@@ -20,7 +20,7 @@ private def postorder (arity : Read Nat) : Read Unit := do
 
 -- terms/scalar.rs. Check the wire grammar used by the selected contracts
 -- and block invariants. The truth of these predicates is a separate check.
-def siteScalarTerm : Read Unit := postorder do
+def scalarTermWith (cli : Bool) : Read Unit := postorder do
   match ← byte with
   | 1 => nonzero; scalarType
   | 2 => discard flag
@@ -38,32 +38,81 @@ def siteScalarTerm : Read Unit := postorder do
   | 15 | 16 | 17 => integerType; return 2 -- and, or, xor
   | 18 | 19 => integerType; integerType; return 2 -- wrapping shifts
   | 20 => integerType; return 1 -- bitwise complement
+  | 21 | 22 =>
+    need cli "unsupported integer conversion"
+    integerType; integerType; return 1
   | 25 | 26 | 27 => integerType; return 2 -- exact add, subtract and multiply
+  | 34 => need cli "unexpected Boolean field"; nonzero; fieldPath
   | 35 | 36 => nonzero; fieldPath; integerType -- field or view extent
+  | 46 =>
+    need (cli && [1,2].contains (← byte)) "unexpected floating point bits"
+    return 1
   | 39 =>
     need ([1,2,4,8].contains (← byte)) "unknown byte predicate"
     nonzero; fieldPath
   | _ => throw s!"unsupported scalar term at {(← get).pos-1}"
   return 0
 
-private def integerTerm : Read Unit := postorder do
+def siteScalarTerm := scalarTermWith false
+
+private def integerTerm (cli : Bool) : Read Unit := postorder do
   match ← byte with
   | 1 => discard flag; skip 16
   | 2 => integerType; nonzero
   | 3 => return 2 -- sum
-  | 7 => siteScalarTerm -- embedded scalar expression
+  | 7 => scalarTermWith cli -- embedded scalar expression
   | _ => throw s!"unsupported mathematical integer term at {(← get).pos-1}"
   return 0
 
-def propositionFor (storage : Bool) : Read Unit := postorder do
+-- Tags in the Linux x86-64 CPU feature catalog. A feature test is a
+-- scalar observation, never an invocation or an assumption of truth.
+def x86Feature : Read Unit := do
+  tag 0
+  let f ← byte
+  need (1 ≤ f && f ≤ 19) "unknown x86-64 feature"
+
+-- terms/proposition.rs, DeclarationIdentity. Only the floating-point
+-- projection and fixed-operation application clauses are used here.
+-- The authenticated declarations supply the contract digests. Reading
+-- a proof clause never licenses a corresponding executable effect.
+private def floatIdentity : Read Unit := do
+  let n ← count
+  for i in [0:n] do
+    tag 3
+    let format ← byte
+    need ([1,2].contains format) "unknown float identity format"
+    tag 4
+    match ← byte with
+    | 0 =>
+      scalarTermWith true
+      skip 38 -- projection format, operation, declaration, version, digest
+    | 1 =>
+      tag 0 -- fixed semantic operation
+      skip 35 -- operation, catalog version, digest
+      tag format
+      table do
+        match ← byte with
+        | 0 => tag format
+        | 1 => need ((← word32) < i) "unknown float operand"
+        | _ => throw "unsupported float operand"
+    | _ => throw "unsupported float identity"
+  need ((← word32) < n && (← word32) < n) "unknown identity operand"
+
+def propositionWith (cli storage : Bool) : Read Unit := postorder do
   match ← byte with
   | 1 => pure () -- truth
-  | 4 | 5 | 6 => siteScalarTerm; siteScalarTerm
+  | 2 => need cli "unexpected falsehood"
+  | 4 | 5 | 6 => scalarTermWith cli; scalarTermWith cli
   | 7 => return ← count -- conjunction
+  | 8 => need cli "unexpected implication"; return 2
   | 10 => need storage "unexpected disjunction"; return ← count
-  | 16 => integerTerm; integerTerm -- mathematical integer inequality
+  | 23 => need cli "unexpected declaration identity"; floatIdentity
+  | 30 => need cli "unexpected CPU feature"; x86Feature
+  | 16 => integerTerm cli; integerTerm cli -- mathematical integer inequality
   | _ => throw s!"unsupported proposition at {(← get).pos-1}"
   return 0
+
+def propositionFor := propositionWith false
 
 def siteProposition := propositionFor false
 
