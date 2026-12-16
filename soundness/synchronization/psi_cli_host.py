@@ -10,6 +10,7 @@ from . import psi_cli_packages
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
 INVENTORY = "30c17ccb25f8b1e6e7b1cb10ce2cf0ea4f19fb2e8640f5cf7d6f61f766a5f97a"
+LAUNCH = "ca3b1f6e12ecf0e10e0659a90ea898d9b138725ec103bc3ec6625b9fb9681356"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
            "package", "fixture", "inspection", "restriction", "places", "codec", "codegen"}
 OPEN = {"pending-codegen", "pending-codec"}
@@ -62,6 +63,28 @@ def review(omega, sdk, *, report=False):
     baseline = pinned("PSISYNC-MANDATORY.sha256", BASELINE)
     inventory = pinned("PSISYNC-CLI-HOST.tsv", INVENTORY)
     sources = entries(baseline, inventory)
+    check_files(omega, sdk, sources)
+    if report:
+        psi_cli_packages.review(omega, sources)
+    return Counter(group for group, _ in sources.values())
+
+
+def review_launch(omega):
+    """Additional guard for the typed Rust launch pair, independent of the old host audit."""
+    rows = pinned("PSISYNC-CLI-LAUNCH.sha256", LAUNCH)
+    sources = {}
+    for line in rows:
+        digest, name = line.split("  ")
+        if (not name.startswith("source-rust/subsystems/") or name in sources
+                or ".." in Path(name).parts or not re.fullmatch("[0-9a-f]{64}", digest)):
+            raise RuntimeError("Invalid launch review")
+        sources[name] = ("launch", digest)
+    if len(sources) != 12:
+        raise RuntimeError("Incomplete CLI launch review")
+    check_files(omega, omega, sources)
+
+
+def check_files(omega, sdk, sources):
     changed, missing = [], []
     if not sdk.is_absolute() or sdk.resolve(strict=True) != sdk:
         raise RuntimeError("Expected an absolute, non-aliased CLI SDK root")
@@ -78,9 +101,6 @@ def review(omega, sdk, *, report=False):
     if changed or missing:
         raise RuntimeError(f"Review the CLI host inputs: {(changed or missing)[0]} "
                            f"changed={len(changed)} unavailable={len(missing)}")
-    if report:
-        psi_cli_packages.review(omega, sources)
-    return Counter(group for group, _ in sources.values())
 
 
 def check_output(result):

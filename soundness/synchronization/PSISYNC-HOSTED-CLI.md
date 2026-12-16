@@ -120,9 +120,10 @@ identity and 32-byte manifest. The manifest matched the compiler's
 The independent receiver used a separate application, the same SDK,
 the CLI's 13 system service requests and an approved Linux package lock.
 
-[CliProduct](PsiCliProduct.lean) audits only this published layout. It
-checks the manifest before accepting a fixed table of offsets. It reads
-the entry, 69,894 identities, boundary count of 461, selected records
+[CliProduct](PsiCliProduct.lean) recognizes two reviewed layouts. Size
+selects a candidate. Both the semantic identity and manifest must match
+that layout. The checker reads the entry, 69,894 or 70,814 identities,
+boundary count of 461, selected records
 and repeated signature references from the semantic section. It compares
 the lock's complete requirement strings with the identity table. Each
 matching Linux import needs an explicit classification, even when the
@@ -213,7 +214,7 @@ the numeric adapter returns a local reply. It does not prove IEEE
 rounding correctness. These slots do not come from the Linux package.
 
 [CliSnapshot](PsiCliSnapshot.lean) checks the ordered machine directory
-for this layout. Its 69,894 identities exceed the ordinary reader's
+for each layout. Both name tables exceed the ordinary reader's
 65,536-entry limit. Keep that bound for other images. The CLI reader
 first requires the exact section sizes, vocabulary, entry and identity
 count, then reuses the ordinary metadata and evidence checks. It compares
@@ -236,6 +237,71 @@ particular, the snapshot check consumes the inspector's report, control
 and the host's captured dispatch and lowered instructions. It relies on
 faithful extraction, accurate capture, immutable inputs and an independently
 selected pin. It cannot turn retained files into a pre-execution gate.
+
+### Ordinary Rust launch pair
+
+The same patched release compiler built and ran the CLI directly from
+`source/application/build.omg`. A separate directory with the approved
+receiver reopened the resulting 190,137,185 bytes (SHA-256
+`d891b0d57f3a4dd27a74f0ffb232d9d5417836af2de61496e8b298a21e450b4a`).
+Both `--help` invocations exited successfully with identical 5,630 bytes
+of guest stdout and empty guest stderr. The compiler emitted an unused
+import warning during the source build. These are **two working Rust
+launches and zero certified compilers out of two**.
+
+| Checked publication | Machines | Active bodies | Synchronization rows | Boundary calls | Completions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original saved | 10,878 | 9,337 | 571,395 | 1,054 | 68 |
+| Direct and saved | 11,024 | 9,483 | 581,203 | 1,067 | 68 |
+
+The pair check compares the complete program, 66-byte identity, dispatch
+and VM code with [Receiver.check](PsiReceiver.lean). The direct directory
+must be separate and have no receiver receipt. The saved receipt must
+be exactly the common identity followed by the independently approved
+32-byte lock digest. Neither stdout nor observed events enter this check.
+Both publications have the same 422 binding rows. Each must pass the
+graph, candidate, completion, mandatory admission and VM comparisons
+against its own entry and instructions.
+
+[CliSnapshot.grant_iff](PsiCliSnapshot.lean) connects all 39 Linux
+methods to the active bodies of that graph. A callable import must have
+its exact provider class precisely when a live body calls it. An unused
+method needs a single absent binding. An exit cannot enable a call.
+Neither ungranted input method may be active. Both installations have 24
+active Linux imports, including the two mapped libc operations.
+
+[CliFlock.nonwaiting](PsiCliFlock.lean) checks the scalar operand of the
+Linux file lock directly in the authenticated program. The active wrapper
+computes a signed i32 constant in operation 5 and passes value 3 as
+the second scalar argument of operation 6. In both layouts the value is
+6 (exclusive and nonblocking). Guest slot 143 selects machine 302.
+Two calls forward the pair of scalar arguments before the final call to
+slot 327. The checker decodes all four complete bodies and compares them
+with the control listing. It requires the exact incoming calls in active
+bodies, rejects an additional provider route or computed catalog, and
+excludes waiting for every open file description and every set of lock
+holders in the model. Blocking constants 1 and 2 in dormant wrappers
+cannot justify a live call. This result still relies on correct SSA
+argument passing, the reviewed body locations and faithful realization of
+the Linux adapter.
+
+For a pair the driver also checks the [12 launch inputs](PSISYNC-CLI-LAUNCH.sha256)
+before and after replay. These include serial capture and invocation,
+typed storage contracts and dispatch, the transfer prerequisite and the
+mapped host adapters. [The Rust source check](PsiHostedAdmissionCheck.lean)
+requires the same sealed classifier at both decisions, the installed
+resolver, no competing supply and the ownership-preserving invocation
+loop. The historical byte-run review keeps its original predicate.
+The launch inputs matched the [squash commit](https://github.com/CathedralOS/Omega/commit/7b9cda8ef28e472aaf9d38a7ee42f538ae43f229).
+The CLI images cover the specified build revisions only.
+
+The 12 inputs do not replace the older 282-file host inventory. At the
+tested Rust launch revision 222 of those paths still match, 57 differ
+and three are unavailable at the recorded paths. The old review still
+refuses that checkout. The independent replay checks retained artifacts
+after execution. The remaining requirements include descriptor origin
+and aliasing, other service operands, provider implementation refinement,
+source-to-artifact correspondence and enforcement before invocation.
 
 ### Reproduce the publication review
 
@@ -268,6 +334,9 @@ change five declaration coordinates or operation choices and seven
 modeled table entries for each Run. Another 237 controls cover all 39
 method classes and three extra host slots. The 696 numeric controls
 cover six declaration changes and six table changes per operation.
+Another 78 changes test missing and superfluous method grants. The 18
+lock checks cover ten mutations of the actual bytes and eight changes
+to the model's active calls, bindings and candidate catalog.
 
 For the saved installation, use the newer host binary referenced above.
 Keep `IMAGE`, `LOCK`, `PIN` and the executable paths absolute. Use an empty
@@ -290,11 +359,39 @@ python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
   "$IMAGE" "$LOCK" "$PIN" "$stage/inspection" "$stage"/kept/omega-run-*/
 ```
 
-The full workload command below remains the test of ordinary certification.
+For the ordinary pair set `HOSTED_OMEGA` to a clean checkout of
+`cefd9420bd2e89d5c2e359579d6aca8a52b07f1d` and use its release binary
+as `PATCHED_OMEGA`. Keep the independently approved receiver from the
+previous example. Run from the proof repository.
+
+```bash
+pair=$(mktemp -d)
+mkdir "$pair/direct" "$pair/saved" "$pair/image"
+(
+  cd "$HOSTED_OMEGA"
+  unset OMEGA_HOST_PACKAGE_LOCK OMEGA_HOST_PACKAGE_LOCK_BLAKE3
+  export TMPDIR="$pair/direct" OMEGA_LIBRARY_ROOT="$HOSTED_OMEGA/source/library"
+  "$PATCHED_OMEGA" run --keep --target linux_x86_64 source/application/build.omg -- --help
+)
+cp "$pair"/direct/omega-run-*/program.oterm "$pair/image/cli.psi"
+(
+  cd "$pair/image"
+  export TMPDIR="$pair/saved" OMEGA_LIBRARY_ROOT="$pair/absent-sdk"
+  export OMEGA_HOST_PACKAGE_LOCK="$LOCK" OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$PIN"
+  "$PATCHED_OMEGA" run --keep --max-psi-input-bytes 190137185 --target linux_x86_64 cli.psi -- --help
+)
+"$PATCHED_OMEGA" psi inspect --artifact "$pair/image/cli.psi" > "$pair/inspection"
+python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
+  "$pair/image/cli.psi" "$LOCK" "$PIN" "$pair/inspection" \
+  "$pair"/saved/omega-run-*/ "$pair"/direct/omega-run-*/ "$HOSTED_OMEGA"
+```
+
+The check reports `execution=unverified` on success. The full workload
+command below remains the test of ordinary certification.
 
 ## Reproduce
 
-Use the Omega revision linked above and a path to its compiler. Run the
+Use the af836f5 source review revision and a path to its compiler. Run the
 following from the proof repository.
 
 ```sh

@@ -1,13 +1,15 @@
 import PsiCliSnapshot
+import PsiCliFlock
 
 open Omega.Synchronization.Compiler
 
-private def storageControls (pub : ByteArray) : IO Unit := do
-  let some spans := CliProduct.names? pub | throw (IO.userError "Missing declaration names")
+private def storageControls (v : CliProduct.Layout) (pub : ByteArray) : IO Unit := do
+  let some spans := CliProduct.names? v pub | throw (IO.userError "Missing declaration names")
   let table := CliRuns.slots.map fun s => (2*s.id,12,0)
   unless CliRuns.installed table do throw (IO.userError "Invalid local model")
   let mut rejected := 0
-  for s in CliRuns.slots do
+  for original in CliRuns.slots do
+    let s := v.runSlot original
     let other := if s.action == .retirePlain then CliRuns.Action.retireBytes else .retirePlain
     let wrong := [{s with id := s.id+1},{s with pos := s.pos+1},
       {s with placement := s.placement+1},{s with element := s.element+1},{s with action := other}]
@@ -21,8 +23,27 @@ private def storageControls (pub : ByteArray) : IO Unit := do
     rejected := rejected + wrong.length + bad.length
   IO.println s!"cli-run-declarations={CliRuns.slots.length} rejected={rejected} dispatch-controls=model"
 
-private def dispatchControls (pub : ByteArray) : IO Unit := do
-  let some directory := CliSnapshot.directory? pub |
+private def grantControls : IO Unit := do
+  let absent := CliSnapshot.methods.map fun m => (2*m.1,253,0)
+  let live := fun n : Nat => n == 1
+  let mut rejected := 0
+  unless CliSnapshot.grants [] live absent do throw (IO.userError "Invalid dormant model")
+  for (id,fact) in CliSnapshot.methods do
+    let used := Control.Site.slot id false
+    let dormant : List Control.Description :=
+      [⟨1,1,false,[⟨1,[.slot id true]⟩]⟩, ⟨2,1,false,[⟨1,[used]⟩]⟩]
+    let active := Control.Description.mk 1 1 false [⟨1,[used,used]⟩] :: dormant.drop 1
+    let enabled := (2*id,if fact == 253 then 4 else fact,0) :: absent.erase (2*id,253,0)
+    unless CliSnapshot.grants dormant live absent &&
+        CliSnapshot.grants active live enabled == (fact != 253) do
+      throw (IO.userError "Wrong classification of active or dormant call")
+    if CliSnapshot.grants dormant live enabled || CliSnapshot.grants active live absent then
+      throw (IO.userError "Granted an unused method or admitted a live absence")
+    rejected := rejected + 2
+  IO.println s!"cli-grants={CliSnapshot.methods.length} rejected={rejected} dispatch-controls=model"
+
+private def dispatchControls (v : CliProduct.Layout) (pub : ByteArray) : IO Unit := do
+  let some directory := CliSnapshot.directory? v pub |
     throw (IO.userError "Incomplete published machine directory")
   let localRows := CliRuns.slots.map fun s => (2*s.id,12,0)
   let table := localRows ++ (CliSnapshot.methods.map fun m => (2*m.1,m.2,0)) ++ CliNumeric.rows
@@ -41,10 +62,40 @@ private def dispatchControls (pub : ByteArray) : IO Unit := do
     throw (IO.userError "Accepted additional external adapter")
   IO.println s!"cli-machines={directory.names.length} methods={CliSnapshot.methods.length} rejected={rejected+3} dispatch-controls=model"
 
-private def numericControls (pub : ByteArray) : IO Unit := do
-  let some spans := CliProduct.names? pub | throw (IO.userError "Missing numeric identities")
+private def flockControls (v : CliProduct.Layout) (pub : ByteArray) : IO Unit := do
+  let some (6,code) := CliFlock.decode v pub | throw (IO.userError "Expected the CLI lock chain")
+  let r := CliFlock.route v
+  let t := [(2*143,2,302),(2*327,4,0)]
+  let test := fun bytes ms live table catalog => CliFlock.check v bytes ms live table catalog
+  let active := fun _ : Nat => true
+  unless test pub code active t [] do throw (IO.userError "Missing nonblocking lock")
+  -- Change the signed immediate, its high word, its type and the actual
+  -- value IDs. The three forwarders have different operation headers.
+  let changes : List (Nat × UInt8) :=
+    [(r.callerPos+598,1),(r.callerPos+598,2),(r.callerPos+598,4),
+     (r.callerPos+606,1),(r.callerPos+597,2),
+     (r.callerPos+659,3),(r.callerPos+667,2),
+     (r.providerPos+141,1),(r.firstPos+149,1),(r.secondPos+141,1)]
+  for (pos,byte) in changes do
+    if pub[pos]? == some byte || test (pub.set! pos byte) code active t [] then
+      throw (IO.userError s!"Accepted altered scalar at {pos}")
+  let extra := fun op => Control.Description.mk 1 1 false [⟨1,[op]⟩] :: code
+  let other := (2*144,2,r.second) :: t
+  let bad := [test pub code (fun id => id != r.caller) t [],
+    test pub code active t [r.second],
+    test pub code active [(2*143,2,r.first),(2*327,4,0)] [],
+    test pub code active [(2*143,2,302),(2*327,253,0)] [],
+    test pub (extra (.call 302)) active t [],
+    test pub (extra (.slot 327 false)) active t [],
+    test pub (extra (.slot 143 true)) active t [],
+    test pub (extra (.slot 144 false)) active other []]
+  if bad.contains true then throw (IO.userError "Accepted a second route to the lock")
+  IO.println s!"cli-flock=6 rejected={changes.length + bad.length} dispatch-controls=model"
+
+private def numericControls (v : CliProduct.Layout) (pub : ByteArray) : IO Unit := do
+  let some spans := CliProduct.names? v pub | throw (IO.userError "Missing numeric identities")
   let rows := CliNumeric.rows
-  unless CliNumeric.check pub spans rows do throw (IO.userError "Invalid numeric declarations")
+  unless CliNumeric.check v pub spans rows do throw (IO.userError "Invalid numeric declarations")
   let mut rejected := 0
   for s in CliNumeric.slots do
     let op := s.op
@@ -52,7 +103,7 @@ private def numericControls (pub : ByteArray) : IO Unit := do
       {op with wide := !op.wide}, {op with encoding := op.encoding.set 0 255}]
     let wrong := [{s with id := s.id+1}, {s with offset := s.offset+1}] ++
       changed.map (fun other => {s with op := other})
-    if wrong.any (CliNumeric.matchesSlot pub spans) then
+    if wrong.any (CliNumeric.matchesSlot v pub spans) then
       throw (IO.userError "Substituted numeric signature or intrinsic")
     let row := (2*s.id,6,0)
     let rest := rows.erase row
@@ -70,12 +121,15 @@ def main (args : List String) : IO Unit := do
   let pub ← IO.FS.readBinFile image
   let lock ← IO.FS.readBinFile host
   let approved ← IO.FS.readBinFile pin
-  unless CliProduct.review pub lock approved do
+  let some v := CliProduct.layout? pub | throw (IO.userError "Unknown CLI layout")
+  unless CliProduct.review v pub lock approved do
     throw (IO.userError "Unreviewed publication or installed Linux adapter inventory")
-  storageControls pub
-  dispatchControls pub
-  numericControls pub
-  let some (reqs,_) := CliProduct.decode? pub | throw (IO.userError "Unsupported requirements")
+  storageControls v pub
+  dispatchControls v pub
+  grantControls
+  flockControls v pub
+  numericControls v pub
+  let some (reqs,_) := CliProduct.decode? v pub | throw (IO.userError "Unsupported requirements")
   let some rows := CliLock.decode lock | throw (IO.userError "Unsupported receiver")
   let mut checks := 0
   for s in CliProduct.slots do

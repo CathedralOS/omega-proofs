@@ -4,20 +4,20 @@ import PsiCliNumeric
 namespace Omega.Synchronization.Compiler.CliSnapshot
 open ExitWire Hosted Hosted.Link
 
--- This publication has more than 65,536 identities. Keep the ordinary
+-- Both publications have more than 65,536 identities. Keep the ordinary
 -- EntryNames reader's bounds. Only the exact CLI header proves the entry,
 -- identity count, section sizes and absence of a debug section used here.
-def directory? (b : ByteArray) : Option EntryNames.Names := do
-  let names ← CliProduct.names? b
-  let p := CliProduct.publicationStart
+def directory? (v : CliProduct.Layout) (b : ByteArray) : Option EntryNames.Names := do
+  let names ← CliProduct.names? v b
+  let p := v.publicationStart
   let .ok n := word64.run' ⟨b,p,b.size,0⟩ | none
   let f : EntryNames.Frame := ⟨1,names.size,p,b.size-p,n⟩
   let (rows,pos) ← EntryNames.metadata? b f
-  guard (EntryNames.Valid b f rows pos ∧ rows.length = 10878)
+  guard (EntryNames.Valid b f rows pos ∧ rows.length = v.machineCount)
   return ⟨f.entry,rows⟩
 
-theorem ordered {b d} (ok : directory? b = some d) :
-    d.entry = 1 ∧ d.names.map Prod.fst = List.range' 1 10878 := by
+theorem ordered {v b d} (ok : directory? v b = some d) :
+    d.entry = 1 ∧ d.names.map Prod.fst = List.range' 1 v.machineCount := by
   unfold directory? at ok
   obtain ⟨spans,_,ok⟩ := Option.bind_eq_some_iff.mp ok
   dsimp only at ok
@@ -82,31 +82,86 @@ theorem unique {t : Bindings} (ok : dispatch t = true) {m} (mem : m ∈ methods)
     rcases e with rfl | rfl <;> simp [found]
   · contradiction
 
-def numeric (pub : ByteArray) (table : Bindings) : Bool :=
-  match CliProduct.names? pub with
-  | some spans => CliNumeric.check pub spans table
+-- The catalog is a ceiling on what the host may install. Require a call
+-- in an active body before accepting a grant. Do not count an exit, a
+-- dormant declaration or an observed trace as such a call.
+def requested (code : List Control.Description) (live : Nat → Bool) : List Nat :=
+  code.flatMap fun m =>
+    if live m.id then m.blocks.flatMap fun b => b.sites.filterMap fun
+      | .slot id false => some id
+      | _ => none
+    else []
+
+def grants (code : List Control.Description) (live : Nat → Bool) (table : Bindings) : Bool :=
+  let ids := requested code live
+  methods.all fun (id,fact) =>
+    let active := ids.contains id
+    (!active || fact != 253) &&
+      decide (table.filter (fun r => r.1 / 2 == id) =
+        [(2*id, if active then fact else 253, 0)])
+
+theorem grant_iff {code live t} (ok : grants code live t = true) {id fact}
+    (method : (id,fact) ∈ methods) :
+    ((∃ m ∈ code, live m.id = true ∧ ∃ b ∈ m.blocks, Control.Site.slot id false ∈ b.sites) ↔
+      fact ≠ 253 ∧ t.filter (fun r => r.1 / 2 == id) = [(2*id,fact,0)]) ∧
+    ((id ∉ requested code live) →
+      t.filter (fun r => r.1 / 2 == id) = [(2*id,253,0)]) := by
+  have sites : id ∈ requested code live ↔
+      ∃ m ∈ code, live m.id = true ∧ ∃ b ∈ m.blocks, Control.Site.slot id false ∈ b.sites := by
+    simp only [requested,List.mem_flatMap]
+    apply exists_congr
+    intro m
+    cases h : live m.id with
+    | false => simp
+    | true =>
+      simp only [ite_true,true_and,List.mem_flatMap,List.mem_filterMap]
+      apply and_congr_right
+      intro _
+      apply exists_congr
+      intro b
+      apply and_congr_right
+      intro _
+      constructor
+      · rintro ⟨site,mem,found⟩
+        split at found
+        · cases Option.some.inj found
+          exact mem
+        · contradiction
+      · exact fun mem => ⟨.slot id false,mem,rfl⟩
+  have h := List.all_eq_true.mp ok (id,fact) method
+  rw [← sites]
+  by_cases mem : id ∈ requested code live
+  · simp [mem] at h
+    simp [mem,h]
+  · simp [mem] at h
+    simp [mem,h]
+    exact fun hne eq => hne eq.symm
+
+def numeric (v : CliProduct.Layout) (pub : ByteArray) (table : Bindings) : Bool :=
+  match CliProduct.names? v pub with
+  | some spans => CliNumeric.check v pub spans table
   | none => false
 
 -- The receiver pin comes from outside the artifact and the receipt.
 -- Keep the exact bytes even after checking the manifest.
-def check (pub lock pin receipt : ByteArray) (saved : Receiver.Snapshot)
+def check (v : CliProduct.Layout) (pub lock pin receipt : ByteArray) (saved : Receiver.Snapshot)
     (table : Bindings) (ids : List Nat) : Bool :=
-  CliProduct.review pub lock pin && dispatch table && numeric pub table &&
+  CliProduct.review v pub lock pin && dispatch table && numeric v pub table &&
   decide (saved.image = pub ∧ saved.identity.size = 66 ∧
-    ServiceWire.keyHex saved.identity = CliProduct.identity ∧
+    ServiceWire.keyHex saved.identity = v.identity ∧
     receipt = saved.identity ++ pin) &&
-  match directory? pub with
+  match directory? v pub with
   | none => false
   | some d => decide (ids = d.names.map Prod.fst)
 
-theorem bound {pub lock pin receipt saved table ids}
-    (ok : check pub lock pin receipt saved table ids = true) :
+theorem bound {v pub lock pin receipt saved table ids}
+    (ok : check v pub lock pin receipt saved table ids = true) :
     saved.image = pub ∧ pin = SourceDigest.digest lock ∧
-    saved.identity.size = 66 ∧ ServiceWire.keyHex saved.identity = CliProduct.identity ∧
-    receipt = saved.identity ++ pin ∧ ids = List.range' 1 10878 ∧
-    CliProduct.review pub lock pin = true ∧ dispatch table = true ∧
+    saved.identity.size = 66 ∧ ServiceWire.keyHex saved.identity = v.identity ∧
+    receipt = saved.identity ++ pin ∧ ids = List.range' 1 v.machineCount ∧
+    CliProduct.review v pub lock pin = true ∧ dispatch table = true ∧
     CliRuns.installed table = true ∧
-    ∃ spans, CliProduct.names? pub = some spans ∧ CliNumeric.check pub spans table = true := by
+    ∃ spans, CliProduct.names? v pub = some spans ∧ CliNumeric.check v pub spans table = true := by
   simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨⟨review,dispatchOk⟩,num⟩,image,idSize,idEq,received⟩,names⟩ := ok
   refine ⟨image,(CliProduct.exact review).1,idSize,idEq,received,?_,review,dispatchOk,
@@ -123,6 +178,7 @@ theorem bound {pub lock pin receipt saved table ids}
       exact ⟨spans,found,num⟩
     · contradiction
 
+#print axioms grant_iff
 #print axioms ordered
 #print axioms known
 #print axioms unique

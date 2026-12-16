@@ -1,4 +1,4 @@
-import PsiCliRuns
+import PsiCliProduct
 
 namespace Omega.Synchronization.Compiler.CliNumeric
 open ExitWire
@@ -95,8 +95,8 @@ private def readAt (spans : Identities) (s : Slot) : Read Unit := do
   emptyLists 2
   tag 1; scalar (.float op.wide)
 
-def matchesSlot (b : ByteArray) (spans : Identities) (s : Slot) : Bool :=
-  ((readAt spans s).run' ⟨b,s.offset,b.size,spans.size⟩).isOk
+def matchesSlot (v : CliProduct.Layout) (b : ByteArray) (spans : Identities) (s : Slot) : Bool :=
+  ((readAt spans s).run' ⟨b,s.offset + v.shift,b.size,spans.size⟩).isOk
 
 def rows : Hosted.Link.Bindings := slots.map fun s => (2*s.id,6,0)
 
@@ -105,12 +105,12 @@ def rows : Hosted.Link.Bindings := slots.map fun s => (2*s.id,6,0)
 def selected (table : Hosted.Link.Bindings) : Hosted.Link.Bindings :=
   table.filter fun r => r.2.1 == 6 || (slots.map Slot.id).contains (r.1 / 2)
 
-def check (b : ByteArray) (spans : Identities) (table : Hosted.Link.Bindings) :=
-  decide (selected table = rows) && slots.all (matchesSlot b spans)
+def check (v : CliProduct.Layout) (b : ByteArray) (spans : Identities) (table : Hosted.Link.Bindings) :=
+  decide (selected table = rows) && slots.all (matchesSlot v b spans)
 
-theorem local_only {b spans table} (ok : check b spans table = true)
+theorem local_only {v b spans table} (ok : check v b spans table = true)
     {s} (mem : s ∈ slots) (env : Serial.Environment) (reply : Serial.LocalReply) :
-    selected table = rows ∧ matchesSlot b spans s = true ∧ (2*s.id,6,0) ∈ table ∧
+    selected table = rows ∧ matchesSlot v b spans s = true ∧ (2*s.id,6,0) ∈ table ∧
     Serial.targets env (Serial.decode (38,6)) (Serial.localState reply) ∧
     Serial.localState reply ≠ .internal ∧ Serial.localState reply ≠ .outside ∧
     Serial.localState reply ≠ .reentered := by
