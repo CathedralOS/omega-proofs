@@ -55,6 +55,24 @@ def Realizes (t : Ticket src pub lock pin) (v : View) : Prop :=
   v.installation.bytes = pub ∧ v.code = t.program.code ∧
   v.offers = t.program.offers ∧ v.requirements = t.links ∧ v.bindings = t.plan.table
 
+-- Keep only the ordered keys and non-guest part of the host contract.
+-- Reconstruct *all* guest methods from the approved executable at once.
+-- No individual guest target is an input to the remaining comparison.
+def receiver (t : Ticket src pub lock pin) (v : View) : Bool :=
+  decide (v.installation.bytes = pub ∧ v.code = t.program.code ∧
+    v.offers = t.program.offers ∧ v.requirements = t.links ∧
+    CliSelection.localPlan v.bindings = CliSelection.localPlan t.plan.table) &&
+  CliSelection.check pub t.program.candidates v.bindings
+
+theorem realizes_iff : receiver t v = true ↔ Realizes t v := by
+  simp only [receiver,Bool.and_eq_true,decide_eq_true_eq,Realizes]
+  constructor
+  · rintro ⟨⟨image,program,offers,exits,other⟩,checked⟩
+    exact ⟨image,program,offers,exits,CliSelection.unique checked t.supplied other⟩
+  · rintro ⟨image,program,offers,exits,same⟩
+    rw [same]
+    exact ⟨⟨image,program,offers,exits,rfl⟩,t.supplied⟩
+
 theorem admission (sources : CliInputs.check inputs = true) (matchesHost : Realizes t v)
     (run : Run inputs.selector (some v) live env s) :
     CliRust.admit t inputs (some v) = true := by
@@ -120,6 +138,14 @@ theorem deadlock_free (sources : CliInputs.check inputs = true) (matchesHost : R
   have path := (RustCursor.reach_iff cursor).mp (refines run)
   exact ⟨ok,(Vm.run_safe path).2.2.2.2⟩
 
+theorem received (sources : CliInputs.check inputs = true) (checked : receiver t v = true)
+    (run : Run inputs.selector (some v) live env s) :
+    CliRust.admit t inputs (some v) = true ∧ s.stop ≠ some .badCode ∧
+    s.mode ≠ .internal ∧ s.mode ≠ .reentered :=
+  deadlock_free sources (realizes_iff.mp checked) run
+
+#print axioms realizes_iff
+#print axioms received
 #print axioms forced
 #print axioms admission
 #print axioms refines

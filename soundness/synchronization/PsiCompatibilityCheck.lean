@@ -533,8 +533,7 @@ private def providerReview (root sdk path target image row publication dir : Str
     IO.println s!"service={label} receiver-lock=matched direct-saved=identical native-bindings={(CliSlots.slots k).length}"
   IO.println s!"service={label} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
 
--- Inventory one authorized saved installation of the reviewed publication.
--- No launch token, source certification or additional provider is issued.
+-- Derive the plan from the image with no retained launch files.
 private def cliAdmission (root image host pin : String) : IO Unit := do
   let omega := System.FilePath.mk root
   let src ← CliBuild.readProject (omega / "source/application")
@@ -545,6 +544,10 @@ private def cliAdmission (root image host pin : String) : IO Unit := do
   let approved ← IO.FS.readBinFile pin
   let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
   let rejected ← CliPreflight.controls t inputs
+  let some selections := CliSelection.read pub | throw (IO.userError "Missing provider selections")
+  let chosen := CliSelection.candidates selections t.program.candidates
+  let guestCount := (t.plan.table.filter fun (_,f,_) => f == 2 || f == 3).length
+  IO.println s!"cli-providers records={selections.length} linux={(CliSelection.linux selections).length} selected={chosen.length} guest-slots={guestCount}"
   let rows := (t.cert.val.bodies.map (·.rows.length)).sum
   IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} sources={inputs.files.length} rejected={rejected} vm=lazy selector=checked installation=unverified"
 
@@ -585,9 +588,10 @@ private def cliSnapshot (image row publication dir host pin : String)
     let src ← CliBuild.readProject (omega / "source/application")
     let inputs ← CliInputs.read omega
     let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
-    unless CliInvocation.prepare view g.live && CliRust.admit t inputs (some view) do
+    unless CliInvocation.prepare view g.live && CliInvocation.receiver t view &&
+        CliRust.admit t inputs (some view) do
       throw (IO.userError "CLI pair differs from the independent preflight")
-    IO.println s!"cli-pair sources={inputs.files.length} bindings={view.bindings.length} preflight=matched"
+    IO.println s!"cli-pair sources={inputs.files.length} bindings={view.bindings.length} provider-selections=matched preflight=matched"
   else if v = .hosted && !CliRust.replay pub view then
     throw (IO.userError "CLI body, provider or completion differs from the independent Psi reading")
   let mode := if directDir.isSome then "direct-saved" else "saved"

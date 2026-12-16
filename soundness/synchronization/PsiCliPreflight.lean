@@ -1,3 +1,4 @@
+import PsiCliSelection
 import PsiCliDispatch
 import PsiCliStreams
 import PsiSiteExecution
@@ -33,6 +34,7 @@ structure Ticket (src : CliBuild.Inputs) (pub lock pin : ByteArray) where
   plan : Plan
   derived : propose program = some plan
   links : ExitLinks.Links
+  supplied : CliSelection.check pub program.candidates plan.table = true
   checked : profile pub program plan links = true
   cert : Mandatory.CertifiedPsi ⟨pub,1⟩ (source program) program.offers [] plan.table
     (some (installed pub program plan.table)) plan.live.contains
@@ -50,13 +52,15 @@ def issue (src : CliBuild.Inputs) (pub lock pin : ByteArray) :
         match a : propose p with
         | none => throw "ambiguous CLI dispatch"
         | some plan =>
-          if k : profile pub p plan links then
-            let some cert := Mandatory.certify ⟨pub,1⟩ (source p) p.offers [] plan.table
-              (some (installed pub p plan.table)) plan.live.contains | throw "CLI graph refused"
-            if v : Cursor.admit cert.val.bodies (Control.link plan.table p.code) then
-              return ⟨h,r,p,d,plan,a,links,k,cert,v⟩
-            else throw "CLI execution cursor refused"
-          else throw "CLI dispatch or directory differs"
+          if s : CliSelection.check pub p.candidates plan.table then
+            if k : profile pub p plan links then
+              let some cert := Mandatory.certify ⟨pub,1⟩ (source p) p.offers [] plan.table
+                (some (installed pub p plan.table)) plan.live.contains | throw "CLI graph refused"
+              if v : Cursor.admit cert.val.bodies (Control.link plan.table p.code) then
+                return ⟨h,r,p,d,plan,a,links,s,k,cert,v⟩
+              else throw "CLI execution cursor refused"
+            else throw "CLI dispatch or directory differs"
+          else throw "CLI guest bindings disagree with the executable's provider selections"
     else throw "CLI image or host contract differs"
   else throw "unreviewed CLI build"
 
