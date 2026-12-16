@@ -41,10 +41,12 @@ The [controls](PsiCliBuildCheck.lean) reject each of the 20 former
 paths individually and three earlier product layouts, even though
 the requested services agree.
 
-The [Linux argument adapter](PSISYNC-ARGUMENTS.md) has a separate
-leaf-lock proof and production source review. The explicit workload
-command now checks it against the actual SDK. This does not add an
-installation profile for the entire CLI.
+The [argument cursor](PSISYNC-ARGUMENTS.md) has a separate leaf-lock
+proof. The [two Linux service reviews](PSISYNC-CLI-PROVIDERS.md) cover
+direct Rust Psi snapshots for indexed arguments and one diagnostic.
+The explicit workload preflight checks the adapter sources against
+the selected SDK. The CLI requests more services and has a different
+machine graph. Neither snapshot authorizes it.
 
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
@@ -75,7 +77,7 @@ give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. The Linux argument review passes. The [host review](PSISYNC-MANDATORY.sha256)
+revision. The argument and stderr source reviews pass. The [host review](PSISYNC-MANDATORY.sha256)
 reports `changed=28 unavailable=36` across 210 files. The first
 change is in `host_imports.rs`. The old `psi-to-native/driver/driver.rs`
 is the first unavailable path. A renamed file cannot replace a reviewed

@@ -247,6 +247,7 @@ TARGETS = {
     )},
     "PsiCliBuild": {f"Compiler.CliBuild.{name}": psi.CLASSICAL for name in ("exact", "changed")},
     "PsiCliAdmission": {"Compiler.CliBuild.insufficient": psi.CLASSICAL},
+    "PsiCliWire": {f"Compiler.CliWire.{name}": psi.CLASSICAL for name in ("exact", "unique")},
     "PsiArgumentCursor": {
         "Compiler.ArgumentCursor.invariant": ("propext", "Quot.sound"),
         "Compiler.ArgumentCursor.growth": psi.CLASSICAL,
@@ -259,6 +260,10 @@ TARGETS = {
                           for name in ("decreases", "serial", "dispatch")},
     "PsiArgumentInstallation": {f"Compiler.ArgumentInstallation.{name}": psi.CLASSICAL
                                 for name in ("exact", "changed")},
+    "PsiCliInstallation": {f"Compiler.CliInstallation.{name}": psi.CLASSICAL
+                           for name in ("exact", "changed")},
+    "PsiCliProvider": {f"Compiler.CliProvider.{name}": psi.CLASSICAL
+                       for name in ("exact", "refused", "host_call", "all_runs")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -360,6 +365,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
+    "PsiCliWire", "PsiCliInstallation", "PsiCliProvider",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -541,7 +547,36 @@ def machine_entry(inspection):
     return roots[0]
 
 
+def provider_snapshots(lean, check_theorems, args):
+    """Audit ordinary Linux CLI service snapshots without launching a program or granting a slot."""
+    if len(args) < 6 or (len(args) - 2) % 4:
+        raise ValueError("Usage: --psi-dispatch --cli-provider OMEGA TARGET "
+                         "BUILD PUBLISHED INSPECTION RETAINED_DIR [...]")
+    omega = Path(args[0]).resolve(strict=True)
+    sdk = Path(os.environ.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
+    if not sdk.is_absolute():
+        raise ValueError("Expected an absolute SDK path")
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, _):
+        entry = replay_entry(lean, env, out)
+        for i in range(2, len(args), 4):
+            build, image, inspection, retained = (Path(p).absolute() for p in args[i:i+4])
+            text = inspection.read_text()
+            if machine_entry(text) != "1":
+                raise ValueError("CLI service profile requires entry 1")
+            rows, code = out / "rows", out / "code"
+            rows.write_text(projection(text) + "\n")
+            code.write_text(control_projection(text.splitlines()) + "\n")
+            result = verify.run([*entry, "--cli-provider-review", omega, sdk, build, args[1],
+                                 image, rows, code, retained], cwd=SOURCE, env=env)
+            print(result.strip(), flush=True)
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProviderCheck.lean",
+                              build, image], cwd=SOURCE, env=env).strip(), flush=True)
+
+
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-provider"]:
+        return provider_snapshots(lean, check_theorems, args[1:])
     if len(args) not in (2, 5, 7):
         raise ValueError("Usage: --psi-dispatch REPORT DISPATCH "
                          "[ENTRY PUBLISHED INSTALLED [SECOND_DISPATCH SECOND_INSTALLED]]")

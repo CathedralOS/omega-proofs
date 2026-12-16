@@ -26,7 +26,7 @@ private def invocation : Read Invocation := do
     | _, _ => throw "unsupported behavior operation or invocation role"
   return ⟨blockId,id,action⟩
 
-private def behaviors : Read (Array (List Invocation)) := do
+def behaviors : Read (Array (List Invocation)) := do
   let n ← count
   need (n > 0) "missing behavior table"
   let mut rows := #[]
@@ -79,8 +79,7 @@ def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) :
   need ((← count) == expected.size) "different number of executable machines"
   return expected
 
-def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
-  let expected ← machineSection kind
+def descriptions (expected : Array (List Invocation)) : Read (List Control.Description) := do
   let mut descriptions := []
   for i in [0:expected.size] do
     let (m,sites) ← machine (i+1)
@@ -88,6 +87,9 @@ def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
     need (decide (row = sites)) s!"changed executable calls in machine {i+1}"
     descriptions := m :: descriptions
   return descriptions.reverse
+
+def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
+  descriptions (← machineSection kind)
 
 def decode? (kind : CallGraph.Profile) (pub : ByteArray) : Option (List Control.Description) :=
   match (read kind).run ⟨pub,0,pub.size,0⟩ with

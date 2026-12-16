@@ -45,10 +45,12 @@ def localContext : ByteArray :=
   SourceDigest.digest (field true "omega-external-source-context-v1".toUTF8 ++
     field true "omega-local-project-v1".toUTF8)
 
-def Project.owner (p : Project) (b : Plan) : ByteArray :=
+def Project.productKey (p : Project) (product : String) : ByteArray :=
   SourceDigest.digest (field false "omega-package-key-identity-v1".toUTF8 ++
-    field false b.product.toUTF8 ++ field false "external-local".toUTF8 ++
+    field false product.toUTF8 ++ field false "external-local".toUTF8 ++
     field false localContext ++ field false p.directory.toUTF8)
+
+def Project.owner (p : Project) (b : Plan) : ByteArray := p.productKey b.product
 
 def Project.Bound (p : Project) (b : Plan) (recorded : ByteArray) : Prop :=
   p.local = true ∧ p.directory.toUTF8.size < 2^64 ∧ b.product.toUTF8.size < 2^64 ∧

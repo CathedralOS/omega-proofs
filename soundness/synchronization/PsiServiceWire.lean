@@ -56,7 +56,7 @@ private def symbol (k : Nat) :=
 private def escape (s : String) : String :=
   ((s.replace "(" r#"\("#).replace ")" r#"\)"#).replace "," r#"\,"#
 
-private def traitName (s : String) :=
+def traitName (s : String) :=
   "trait-application(declaration(" ++ escape s ++ "),arguments(),lifetimes())"
 
 private def arguments (k : Nat) : List String :=
@@ -74,7 +74,7 @@ private def arguments (k : Nat) : List String :=
   | 12 => [val,dst]
   | _ => [val,src]
 
-private def callName (name : String) (args : List String) :=
+def callName (name : String) (args : List String) :=
   "named-callable(path(" ++ escape name ++ "),parameters(" ++
     escape (String.intercalate "," args) ++ "),result-dispatch())"
 
@@ -154,7 +154,9 @@ private def result (k : Nat) : Read Unit := do
 -- PSITERM 325 structural_signature_wire.rs and terms/{proposition,scalar}.rs.
 -- Read one scalar requirement (a three-row postorder conjunction) and no
 -- ensures. Return the only matching slot in the scoped 13-boundary profile.
-private def consolePredicateSlot : Read Nat := do
+-- StandardError has its own descriptor. Keep it distinct from input
+-- and output even when the scalar predicate and view bound coincide.
+private def descriptorPredicate (errorStream : Bool) : Read (Nat × Bool) := do
   need ((← word32) == 1 && (← word32) == 3) "expected one console conjunction"
   tag 4 -- Equal(Value(1, i32), Integer(i32, descriptor))
   need ((← word32) == 1) "expected one console descriptor term"
@@ -164,7 +166,7 @@ private def consolePredicateSlot : Read Nat := do
   tag 3; tag 1; need ((← word16) == 32) "expected descriptor literal i32"
   tag 1
   let descriptor ← word64
-  need (descriptor ≤ 1 && (← word64) == 0) "unsupported console descriptor"
+  need ((if errorStream then descriptor == 2 else descriptor ≤ 1) && (← word64) == 0) "unsupported console descriptor"
   tag 6 -- LessOrEqual(Value(2, u64) or ViewExtent(1, [], u64), bound)
   need ((← word32) == 1) "expected one length term"
   let term ← byte
@@ -185,10 +187,14 @@ private def consolePredicateSlot : Read Nat := do
   tag 7 -- conjunction with exactly the preceding children in order
   need ((← word32) == 2 && (← word32) == 0 && (← word32) == 1) "bad conjunction"
   emptyLists 1 -- scalar ensures
-  return (if term == 1 then 10 else 12) + descriptor
+  return (descriptor, term == 36)
 
 private def consolePredicatesFor (id : Nat) : Read Unit := do
-  need ((← consolePredicateSlot) == id) "wrong console predicate for boundary"
+  let (descriptor,view) ← descriptorPredicate false
+  need ((if view then 12 else 10) + descriptor == id) "wrong console predicate for boundary"
+
+def errorPredicates (view : Bool) : Read Unit := do
+  need ((← descriptorPredicate true) == (2,view)) "wrong standard error predicate"
 
 -- The two-service root still declares StandardInput after the platform
 -- services. Its methods require service 6, outside both selected roots.

@@ -64,7 +64,9 @@ independently mutates the two selectors, changes both together, removes
 the bind, changes the target or classification, substitutes a try-lock,
 moves allocation inside the guard, drops close and changes cursor math.
 The ordinary explicit hosted [workload check](PSISYNC-HOSTED-CLI.md)
-runs this review before the host check.
+runs this review before the host check. The [CLI provider review](PSISYNC-CLI-PROVIDERS.md)
+also checks the Linux diagnostic path and can compare each of the
+two service programs to a retained launch independently.
 
 The Lean model assumes that Rust implements the reviewed operations,
 the table and payload are scoped as described, and mutex, allocation,
