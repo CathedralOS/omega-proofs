@@ -1,4 +1,4 @@
-import PsiCliMir
+import PsiCliProduction
 import PsiCliDescriptors
 
 namespace Omega.Synchronization.Compiler.CliPreflight
@@ -17,6 +17,12 @@ def rustFlow (root : System.FilePath) : IO Unit := do
       if CliFlow.separates bad (CliFlow.cut bad [e]) then
         throw (IO.userError s!"Accepted a shortcut around {e} from {pc}")
       refused := refused+1
+  for a in CliMir.production do
+    let scope := a.scope g
+    let bad := {scope with edges := (a.pass.1,30000)::(30000,a.result)::g.edges}
+    if CliFlow.separates bad (CliFlow.cut bad [a.pass]) then
+      throw (IO.userError s!"Accepted unchecked runtime product at {a.pass}")
+    refused := refused+1
   let ctor := CliMir.constructorGraph g
   for e in CliMir.checks do
     let bad := {ctor with edges := (e.1,16036)::ctor.edges}
@@ -32,7 +38,7 @@ def rustFlow (root : System.FilePath) : IO Unit := do
         (CliMir.review raw (src.eraseIdx i)).isSome then
       throw (IO.userError s!"Accepted changed Rust caller {path}")
     refused := refused+2
-  IO.println s!"cli-mir functions={CliMir.directory.length} blocks={b.terms.size} edges={g.edges.length} roots={CliMir.entries.length} constructor={CliMir.checks.length} rejected={refused+2}"
+  IO.println s!"cli-mir functions={CliMir.directory.length} blocks={b.terms.size} edges={g.edges.length} roots={CliMir.entries.length} constructor={CliMir.checks.length} producer={CliMir.production.length} rejected={refused+2}"
 
 -- Exercise the selection reader before any publication hash or report
 -- comparison. A provider for another target may be offered at the same

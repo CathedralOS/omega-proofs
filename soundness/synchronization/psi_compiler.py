@@ -342,7 +342,10 @@ TARGETS = {
                    ("dominates", "reaches", "combine", "guards", "receiver", "refines",
                     "deadlock_free", "enabled")},
     "PsiCliMir": {f"Compiler.CliMir.{name}": psi.CLASSICAL for name in
-                  ("verified", "checked", "constructor", "ordinary")},
+                  ("verified", "checked", "producer_guard", "constructor", "ordinary")},
+    "PsiCliProduction": {"Compiler.CliProduction.fixed": (),
+                         **{f"Compiler.CliProduction.{name}": psi.CLASSICAL for name in
+                            ("selection", "constructed", "before", "refines", "deadlock_free", "enabled")}},
     "PsiCliPreflightCheck": {},
     "PsiCliStreams": {"Compiler.CliStreams.operand": psi.CLASSICAL},
     "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
@@ -463,7 +466,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiCliCode", "PsiCliSelection", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
     "PsiCliDescriptors", "PsiCliInvocation", "PsiCliClosure", "PsiCliSupplies", "PsiCliOrdinary",
-    "PsiCliFlow", "PsiCliMir", "PsiCliPreflightCheck",
+    "PsiCliFlow", "PsiCliMir", "PsiCliProduction", "PsiCliPreflightCheck",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",

@@ -3,7 +3,8 @@
 Use rustc 1.100.1 and the pinned Omega sources. This exporter records
 terminators, never successor sets, cuts, paths or an admission decision.
 From omega-proofs, run python3 -B -m soundness.synchronization.psi_cli_mir
-OMEGA_BIN.mir TERMINAL_RUNTIME.mir. Do not supply the omega library MIR.
+OMEGA_BIN.mir TERMINAL_RUNTIME.mir COMPILER.mir ADMISSION.mir SELECTIONS.mir
+TERMINAL_INTERPRETER.mir. Use the binary target of omega.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +26,18 @@ RUNTIME = (
     "execute_installed_mode", "execute_installed_with_analysis_mode",
     SERIAL + "prepare", SERIAL + "invoke",
 )
+HOST = ("execution::<impl at source-rust/subsystems/interpreter/host/src/execution/"
+        "execution.rs:670:1: 670:47>::")
+VM = ("program::execution::<impl at source-rust/subsystems/interpreter/embedding/"
+      "program/execution.rs:14:1: 14:43>::")
+PRODUCTION = (
+    ("compilation::compile", "saved_program::prepare"),
+    ("compile_with_timings",),
+    ("plan_identified_target_execution",),
+    ("close_roots_with_analyses",),
+    (HOST + "admit_runtime_supplies", HOST + "prepare_internal"),
+    (VM + "admit_runtime_supplies",),
+)
 # Include local statements for the request, result, argument and owner
 # transfers as well as the terminators. Every body is pinned in full.
 TRANSFERS = {
@@ -35,6 +48,14 @@ TRANSFERS = {
     "execute_installed_with_analysis_mode": {190, 203, 204, 205, 217},
     SERIAL + "prepare": set(range(47)),
     SERIAL + "invoke": {0},
+    "compilation::compile": {18, 19, 22, 25, 26, 30, 107, 108, 112, 117},
+    "saved_program::prepare": {19, 20, 25, 26},
+    "compile_with_timings": {32, 33, 36, 37},
+    "plan_identified_target_execution": {12, 13, 25, 26, 41, 42, 45},
+    "close_roots_with_analyses": {102, 103, 184, 185, 189, 190},
+    HOST + "admit_runtime_supplies": {4, 6},
+    HOST + "prepare_internal": {27, 28, 29, 37, 78},
+    VM + "admit_runtime_supplies": {0, 1, 3, 4, 74},
 }
 FUNCTION = re.compile(r"^fn ([^\n(]+)\([^\n]*\{\n.*?^}\n", re.M | re.S)
 BLOCK = re.compile(r"^    bb([0-9]+)(?: \(cleanup\))?: \{\n(.*?)^    }\n", re.M | re.S)
@@ -53,7 +74,7 @@ def export(path, required):
             selected[name] = function[0]
     for name in required:
         body = selected[name]
-        label = name.replace(SERIAL, "serial::")
+        label = name.replace(SERIAL, "serial::").replace(HOST, "host::").replace(VM, "vm::")
         yield f"fn\t{label}\t{sha256(body.encode()).hexdigest()}"
         blocks = list(BLOCK.finditer(body))
         if (not blocks or len(blocks) != len(re.findall(r"^    bb", body, re.M))
@@ -69,13 +90,16 @@ def export(path, required):
             yield f"bb\t{index}\t{terminator}"
 
 
-def render(app, host):
-    return "\n".join([*export(app, APPLICATION), *export(host, RUNTIME)]) + "\n"
+def render(app, host, compiler, planning, logical, interpreter):
+    rows = [*export(app, APPLICATION), *export(host, RUNTIME)]
+    sources = app, compiler, planning, logical, host, interpreter
+    for crate, names in zip(sources, PRODUCTION, strict=True):
+        rows.extend(export(crate, names))
+    return "\n".join(rows) + "\n"
 
 
 if __name__ == "__main__":
-    application, runtime = (Path(s) for s in sys.argv[1:])
-    result = render(application, runtime)
+    result = render(*(Path(s) for s in sys.argv[1:]))
     if result.encode() != INPUT.read_bytes():
         raise SystemExit("Review changed Rust control flow")
-    print(f"Matched {len(APPLICATION) + len(RUNTIME)} complete MIR function digests and all terminators.")
+    print(f"Matched {len(APPLICATION) + len(RUNTIME) + sum(map(len, PRODUCTION))} complete MIR function digests and all terminators.")

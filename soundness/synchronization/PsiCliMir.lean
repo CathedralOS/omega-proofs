@@ -11,7 +11,10 @@ def directory := [
   "retained_image::execute","retained_image::execute_sliced","retained_image::execute_streaming",
   "execute_profiled","execute","execute_sliced","execute_streaming","execute_installed",
   "execute_installed_streaming","execute_installed_mode","execute_installed_with_analysis_mode",
-  "serial::prepare","serial::invoke"]
+  "serial::prepare","serial::invoke",
+  "compilation::compile","saved_program::prepare","compile_with_timings",
+  "plan_identified_target_execution","close_roots_with_analyses",
+  "host::admit_runtime_supplies","host::prepare_internal","vm::admit_runtime_supplies"]
 
 def files : List Stamp := [
   ("source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs",18472,
@@ -31,10 +34,22 @@ def files : List Stamp := [
   ("source-rust/application/src/commands/run/run.rs",10489,
     0x052ab6ebcc56fe6c6b13eecce0489ffd9b2c8192872089deb03087f18a6c46b2),
   ("source-rust/application/src/main.rs",6075,
-    0xc7c9bfaebafda934ee8b5a2862373610677ce1f26f0e417d8ee764c5c5142df8)]
+    0xc7c9bfaebafda934ee8b5a2862373610677ce1f26f0e417d8ee764c5c5142df8),
+  ("source-rust/application/src/execution/compilation.rs",6845,
+    0x725b7e02d6d52cb1fb959c4b47f26af2f0d2914003abe155a445a1da738a1e3c),
+  ("source-rust/application/src/saved_program/saved_program.rs",7199,
+    0xe5610b98c8283a0abf02344464e70debefc1ee119840a3789b6eaf3ba989d081),
+  ("source-rust/subsystems/compiler/compiler.rs",28221,
+    0xb4f66b8ddbbc40dc7b6ad1851c11f23ef20a9d988fb89d6c584f3826647b16c2),
+  ("source-rust/subsystems/interpreter/host/src/execution/execution.rs",43155,
+    0xd2b911db61581f231b2abead81fb650bf57ce35d30408e8ec45d3c7e0301c144),
+  ("source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand/src/lib.rs",11643,
+    0xe0037c1f5276c7104337680ad6701fcc21c36f172037350018072428b1b88416),
+  ("source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs",6107,
+    0xebdfba1e01a3dd3c0f8a90cb777969f3d7c33873c21e93a365c3cfc2ab58a336)]
 
-def compiled : Stamp := ("PSISYNC-CLI-MIR.tsv",95671,
-  0xcf5cec43b3b3fad929b96cce3242d782c00fb75b75d12ef994847b4583dcd7fc)
+def compiled : Stamp := ("PSISYNC-CLI-MIR.tsv",180554,
+  0x3430fea275b514727b84eabc0cdc3b928196af8218fa2b6122bc06e8a10c22b5)
 
 private def target (s : String) : Option Nat := do
   guard (s.startsWith "bb")
@@ -66,6 +81,9 @@ private def callee (term : String) : Option String := do
   | "serial::Invocation::<'_, '_>::invoke" => return "serial::invoke"
   | "serial::Invocation::<'_, '_>::prepare" => return "serial::prepare"
   | "TerminalInstance::<'_, '_>::invoke" => return "guest"
+  | "HostedTerminalProgram::<'_>::admit_runtime_supplies" => return "host::admit_runtime_supplies"
+  | "terminal_interpreter::embedding::program::execution::<impl TerminalProgram<'_>>::admit_runtime_supplies" =>
+    return "vm::admit_runtime_supplies"
   | other => return (other.dropPrefix "terminal_runtime::").toString
 
 structure Blocks where
@@ -106,7 +124,7 @@ def parse (text : String) : Option Blocks := do
       if name == "guest" then effects := pc :: effects
       if let some calleeIndex := directory.idxOf? name then
         edges := (pc,1000*calleeIndex) :: edges
-  guard (names.reverse == directory && terms.size == 1020)
+  guard (names.reverse == directory && terms.size == 1871)
   guard (edges.all fun edge => terms.contains edge.2)
   guard (effects == [17000])
   return ⟨⟨0,edges.reverse,effects⟩,terms,locals⟩
@@ -181,9 +199,68 @@ def route (g : Graph) (entry : Nat) : Option Route := do
 
 def constructorGraph (g : Graph) : Graph := {g with entry := 16000, effects := [16036]}
 
+-- Guards for production of the retained runtime product. Entries 24028
+-- and 24034 start inside the Some(provisions) and Some(target) arms.
+-- A missing option cannot be interpreted as a successful comparison.
+structure Gate where
+  entry : Nat
+  result : Nat
+  pass : Edge
+  deriving DecidableEq
+
+def Gate.scope (a : Gate) (g : Graph) : Graph :=
+  { g with entry := a.entry, effects := [a.result] }
+
+def Gate.valid (a : Gate) (g : Graph) : Bool :=
+  let subgraph := a.scope g
+  separates subgraph (cut subgraph [a.pass]) &&
+    (witness subgraph a.result).any (follows subgraph a.entry · a.result)
+
+def production : List Gate := [
+  ⟨18000,18030,(18018,18019)⟩,⟨18000,18030,(18025,18026)⟩,
+  ⟨18000,18117,(18107,18108)⟩,⟨18000,18117,(18108,18112)⟩,
+  ⟨19000,19026,(19019,19020)⟩,⟨19000,19026,(19025,19026)⟩,
+  ⟨20000,20037,(20032,20033)⟩,⟨20000,20037,(20036,20037)⟩,
+  ⟨21000,21045,(21012,21013)⟩,⟨21000,21045,(21026,21033)⟩,
+  ⟨21000,21045,(21041,21042)⟩,⟨22000,22189,(22102,22103)⟩,
+  ⟨22000,22189,(22185,22186)⟩,⟨23000,23006,(23004,23006)⟩,
+  ⟨24028,24078,(24029,24030)⟩,⟨24034,24078,(24037,24039)⟩,
+  ⟨25000,25074,(25001,25003)⟩,⟨25000,25074,(25004,25006)⟩]
+
+def productTransfers (b : Blocks) : Bool :=
+  let term := fun pc s => (b.terms.getD pc "").contains (s : String)
+  let localAt := fun pc s => (b.locals.getD pc []).any (·.contains (s : String))
+  term 18014 "configured_host_packages()" &&
+  term 18018 "_28) -> [0: bb19," &&
+  term 18022 "saved_program::prepare(move _34, copy _24, move _35, const ExecutionProduct::Runtime)" &&
+  term 18025 "_37) -> [0: bb26," && localAt 18030 "product: move _42, receiver_lock: move _43" &&
+  term 18104 "compiler::compile(" && term 18107 "_166) -> [0: bb108," &&
+  term 18108 "_169) -> [1: bb112," && localAt 18112 "as Runtime).0:" &&
+  localAt 18117 "product: move _177, receiver_lock: move _178" &&
+  term 19016 "compiler::compile(" && term 19019 "_35) -> [0: bb20," &&
+  term 19025 "_41) -> [1: bb26," && localAt 19026 "as Runtime).0:" &&
+  term 20030 "NativeProgram::admit_runtime" && term 20032 "_56) -> [0: bb33," &&
+  term 20036 "CompletedProduct::from_runtime(move _62)" && localAt 20037 "Artifact::Runtime(move _61)" &&
+  term 21009 "selected_boundary_implementations(" && term 21012 "_23) -> [0: bb13," &&
+  term 21025 ">::ne(move _39, move _40)" && term 21026 "_38) -> [0: bb33," &&
+  term 21038 "RealizedTargetSupply::resolve_installation_reach(" &&
+  term 21041 "_63) -> [0: bb42," && term 21045 "SelectedExecution::from_realization(" &&
+  term 22099 "ClosedLogicalProviders::select(" && term 22102 "_127) -> [0: bb103," &&
+  term 22184 ">::eq(move _226, move _227)" && term 22185 "otherwise: bb186" &&
+  localAt 22189 "selection: move _232, bindings: move _233" &&
+  term 23001 ">::admit_runtime_supplies(" && term 23004 "_9) -> [0: bb6," &&
+  term 23006 "admit_cpu_feature_observations(move _11," &&
+  term 24028 "RuntimeExecutionProvisions::matches_artifact(" && term 24029 "otherwise: bb30" &&
+  term 24036 ">::ne(move _42, move _46)" && term 24037 "_41) -> [0: bb39," &&
+  localAt 24078 "providers: move _114, host_boundaries: move _115" &&
+  term 25000 "Option::<&AdmittedProviderSelections>::is_some_and" && term 25001 "_3) -> [0: bb3," &&
+  term 25003 "Option::<&TerminalTargetContext>::is_some_and" && term 25004 "_7) -> [0: bb6," &&
+  localAt 25074 ">::Ok(move _92)"
+
 def verify (b : Blocks) : Bool :=
   let ctor := constructorGraph b.graph
-  transfers b && (witness ctor 16036).any (follows ctor 16000 · 16036) &&
+  productTransfers b && production.all (·.valid b.graph) &&
+    transfers b && (witness ctor 16036).any (follows ctor 16000 · 16036) &&
     checks.all (fun e => separates ctor (cut ctor [e])) &&
     entries.all (fun pc => (route b.graph pc).any CliFlow.check)
 
@@ -221,6 +298,15 @@ theorem checked (ok : review raw src = some b) (entry : pc ∈ entries) :
   | none => rw [found] at hit; contradiction
   | some r => exact ⟨r,rfl,by rw [found] at hit; exact hit⟩
 
+theorem producer_guard (ok : review raw src = some b)
+    {a : Gate} (required : a ∈ production) {allow : Edge → Prop}
+    (path : Path (a.scope b.graph) allow a.result) : allow a.pass := by
+  have good := (verified ok).2.2
+  simp only [verify,Gate.valid,Bool.and_eq_true,List.all_eq_true] at good
+  obtain ⟨found,mem,passed⟩ :=
+    dominates (good.1.1.1.1.2 a required).1 path (List.mem_singleton_self _)
+  exact (List.mem_singleton.mp mem : found = a.pass) ▸ passed
+
 theorem constructor (ok : review raw src = some b)
     {allow : Edge → Prop} (path : Path (constructorGraph b.graph) allow 16036)
     {e} (required : e ∈ checks) : allow e := by
@@ -245,6 +331,7 @@ theorem ordinary {project pub lock pin} {t : CliPreflight.Ticket project pub loc
 
 #print axioms verified
 #print axioms checked
+#print axioms producer_guard
 #print axioms constructor
 #print axioms ordinary
 end Omega.Synchronization.Compiler.CliMir
