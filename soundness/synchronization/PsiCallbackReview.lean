@@ -32,6 +32,11 @@ structure Application where
   admitted : Bool
   deriving DecidableEq
 
+structure Candidate where
+  inbound : Nat
+  body : Nat
+  deriving DecidableEq
+
 -- Inputs come from the closed module, including all dormant bodies. A
 -- body key denotes a complete checked declaration including its contract.
 structure Inventory where
@@ -39,6 +44,7 @@ structure Inventory where
   binders : List Binder
   inbound : Nat → Option Declaration
   bodies : List Nat
+  candidates : List Candidate
   applications : List Application
 
 def matchesBinder (b : Binder) (a : Application) : Bool :=
@@ -46,7 +52,8 @@ def matchesBinder (b : Binder) (a : Application) : Bool :=
 
 def valid (m : Inventory) (a : Application) : Bool :=
   a.admitted && decide (m.inbound a.inbound = some a.declaration) &&
-  decide (m.bodies.count a.body = 1) && m.binders.any (fun b => matchesBinder b a)
+  decide (m.bodies.count a.body = 1) && decide (Candidate.mk a.inbound a.body ∈ m.candidates) &&
+  m.binders.any (fun b => matchesBinder b a)
 
 def review (m : Inventory) : Bool :=
   m.entry.isNone && decide (m.binders.map Binder.slot).Nodup &&
@@ -66,25 +73,23 @@ theorem complete {m : Inventory} (ok : review m = true) :
 theorem exact_application {m : Inventory} (ok : review m = true)
     {a} (mem : a ∈ m.applications) :
     a.admitted = true ∧ m.inbound a.inbound = some a.declaration ∧
-    m.bodies.count a.body = 1 ∧
+    m.bodies.count a.body = 1 ∧ Candidate.mk a.inbound a.body ∈ m.candidates ∧
     ∃ b ∈ m.binders, a.slot = b.slot ∧
       a.declaration.requirement = b.requirement ∧ b.synchronous = false := by
   have h := List.all_eq_true.mp ((Bool.and_eq_true _ _).mp ok).2 a mem
   simp only [valid, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, matchesBinder] at h
-  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
 -- The callback row is global. A different entry, a different root's body
 -- rows or different provider declarations cannot remove this obligation.
 def rows (m : Inventory) (before after : List Input) : List Input :=
   before ++ (if m.applications.isEmpty && m.binders.isEmpty then [] else [.other 152]) ++ after
 
-theorem no_authority {m : Inventory} (ok : review m = true)
-    (present : m.binders ≠ []) (d : Declarations) (before after : List Input) :
+theorem no_authority {m : Inventory}
+    (present : m.binders ≠ [] ∨ m.applications ≠ []) (d : Declarations) (before after : List Input) :
     screen d (rows m before after) = false ∧ publish d (rows m before after) = false := by
-  obtain ⟨b, mem⟩ := List.exists_mem_of_ne_nil m.binders present
-  obtain ⟨a, ha, _⟩ := (complete ok).2.2.2 b mem
-  have apps : m.applications.isEmpty = false := List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem ha)
-  have seen : Input.other 152 ∈ rows m before after := by simp [rows, apps]
+  have seen : Input.other 152 ∈ rows m before after := by
+    rcases present with h | h <;> simp [rows, List.isEmpty_eq_false_iff.mpr h]
   refine ⟨no_escape (by decide) seen, Bool.eq_false_iff.mpr fun issued => ?_⟩
   have h := publish_safe issued seen (by decide)
   contradiction

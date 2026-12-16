@@ -370,9 +370,9 @@ private def receiverRoutes (omega : System.FilePath) : IO Unit := do
     if rust (checked.replace text "unchecked") output then throw (IO.userError "Accepted changed publication")
     count := count + 1
   count := count + (← checkRoute "package purpose" (← IO.FS.readFile (compiler / "source-to-psi/driver/driver.rs"))
-    ["if matches!(entry, ProductEntry::PackageReview) { checked.terminal_publication.review_package(",
+    ["if matches!(entry, ProductEntry::PackageReview) && checked.terminal_publication.accepted()?.entry().is_none() { checked.terminal_publication.review_package(",
      "} else { product.publish(&checked, timings) }"]
-    [("ProductEntry::PackageReview", "ProductEntry::BuildBindings"), ("product.publish(", "product.review_package(")])
+    [("ProductEntry::PackageReview", "ProductEntry::BuildBindings"), ("entry().is_none()", "entry().is_some()"), ("product.publish(", "product.review_package(")])
   count := count + (← checkRoute "publication cache" (← IO.FS.readFile (stage / "source/publication.rs"))
     ["self.publish_for( PublicationPurpose::Program, optimizations, authority, timings, )",
      "self.publish_for( PublicationPurpose::PackageReview, optimizations, authority, timings, )",
@@ -425,23 +425,23 @@ private def receiverRoutes (omega : System.FilePath) : IO Unit := do
      ("inbound_abi.declaring_application", "other"), ("bodies.next()", "None"),
      ("p.candidate == body.id", "true"), ("!applications.is_empty()", "false"), ("has_registrar(module)", "false")])
   count := count + (← checkRoute "policy closure" sync
-    ["review_inventory(module)?; let mut roots", "if let Ok(TargetMachineCallable::Machine(id)) = instance.policy && instance.policy_declaration.is_ok() { roots.insert(id);",
-     "let mut pending: Vec<_> = roots.iter().copied().collect();",
+    ["review_inventory(module)?; let mut roots", "if let Ok(TargetMachineCallable::Machine(id)) = instance.policy && instance.policy_declaration.is_ok() { roots.push(id);",
+     "let mut pending = roots.clone();",
      "a.registrar_machine == id || machine.declaration.as_ref() == Some(&a.body)",
      "action.invoked_machine().is_some()", "if op.suspension_crossing.is_some() || !policy_operation(&op.kind)",
      "if let Some(callee) = op.kind.direct_callee() { pending.push(callee); }",
      "operation(kind) == SynchronizationRow::Other(0) && matches!("]
     [("review_inventory(module)?;", ""), ("instance.policy_declaration.is_ok()", "true"),
-     ("roots.iter().copied().collect()", "vec![]"), ("a.registrar_machine == id", "false"),
+     ("roots.clone()", "vec![]"), ("a.registrar_machine == id", "false"),
      ("Some(&a.body)", "None"), ("action.invoked_machine().is_some()", "false"),
      ("!policy_operation(&op.kind)", "false"), ("pending.push(callee);", ""), ("Other(0) &&", "Other(77) &&")])
   count := count + (← checkRoute "closed policy" (← IO.FS.readFile (codec / "closed_module.rs"))
     ["package_policies: None,", "if self.requires_host_trust() { return Err(",
      "let policies = crate::synchronization::package_policies(self.module())?;
-      self.package_policies = Some(Arc::new(policies));",
-     "self.package_policies .as_ref() .is_some_and(|roots| roots.contains(&entry))"]
+      self.package_policies = Some(policies.into());",
+     "self.package_policies .as_ref() .is_some_and(|roots| roots.binary_search(&entry).is_ok())"]
     [("package_policies: None,", "package_policies: received,"), ("self.requires_host_trust()", "false"),
-     ("package_policies(self.module())", "package_policies(other)"), ("roots.contains(&entry)", "true")])
+     ("package_policies(self.module())", "package_policies(other)"), ("roots.binary_search(&entry).is_ok()", "true")])
   count := count + (← checkRoute "interpreter" (← IO.FS.readFile (src / "subsystems/interpreter/embedding/program/execution.rs"))
     ["crate::float_result_policy::FloatEvaluation::CompileTime => {
       if self .closed_module() .is_ok_and(|closed| closed.admits_package_policy(entry)) {

@@ -99,13 +99,6 @@ TARGETS = {
         "Compiler.AtomicPolicy.producers_agree": ("propext",),
         "Compiler.AtomicPolicy.illegal_refused": psi.CLASSICAL,
     },
-    "PsiCallbackReview": {
-        "Compiler.CallbackReview.complete": ("propext", "Quot.sound"),
-        "Compiler.CallbackReview.exact_application": ("propext", "Quot.sound"),
-        "Compiler.CallbackReview.no_authority": psi.CLASSICAL,
-        "Compiler.CallbackReview.all_paths": psi.CLASSICAL,
-        "Compiler.CallbackReview.isolated": psi.CLASSICAL,
-    },
     "PsiMandatory": {
         **{f"Compiler.Mandatory.{name}": ("propext", "Quot.sound") for name in (
             "screen_iff", "refines", "no_escape", "no_reentry",
@@ -114,6 +107,13 @@ TARGETS = {
             "publish_safe", "no_hardware",
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
+    },
+    "PsiCallbackReview": {
+        "Compiler.CallbackReview.complete": ("propext", "Quot.sound"),
+        "Compiler.CallbackReview.exact_application": ("propext", "Quot.sound"),
+        "Compiler.CallbackReview.no_authority": psi.CLASSICAL,
+        "Compiler.CallbackReview.all_paths": psi.CLASSICAL,
+        "Compiler.CallbackReview.isolated": psi.CLASSICAL,
     },
     "PsiSelfFetch": {
         "Compiler.SelfFetch.suffix_checked": (),
@@ -221,10 +221,10 @@ TARGETS = {
         "exact", "malformed", "contiguous", "lookup_iff", "unique", "entry_member",
     )},
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
-    "PsiReceiver": {f"Compiler.Receiver.{name}": ("propext", "Quot.sound")
-                    for name in ("exact", "transfer")},
     "PsiSourceDigest": {f"Compiler.SourceDigest.{name}": ("propext", "Quot.sound")
                         for name in ("digest", "digest_size")},
+    "PsiReceiver": {f"Compiler.Receiver.{name}": ("propext", "Quot.sound")
+                    for name in ("exact", "transfer")},
     "PsiManifest": {f"Compiler.Manifest.{name}": psi.CLASSICAL
                     for name in ("exact", "lengths", "malformed")},
     "PsiCohort": {f"Compiler.Cohort.{name}": psi.CLASSICAL
@@ -584,6 +584,8 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
             out, env, _):
         entry = replay_entry(lean, env, out)
         if receiver:
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiReceiverCheck.lean"],
+                              cwd=SOURCE, env=env).strip(), flush=True)
             print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean",
                               "--receiver", omega], cwd=SOURCE, env=env).strip(), flush=True)
         for i in range(2, len(args), stride):
