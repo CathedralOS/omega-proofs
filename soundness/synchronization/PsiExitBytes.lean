@@ -742,12 +742,15 @@ private def signature (kind : Nat) : Read Unit := do
   table nonzero -- published service ceiling
   emptyLists 1 -- synchronous entries
 
--- This first profile has exactly a public provider and a sealed process
--- exit primitive. Parse each entire record to locate its successor.
-private def boundaries (entry : Nat) : Read Declarations := do
-  let publicId ← header
-  tag 0 -- provider
+-- Separated public and primitive records in larger boundary tables use
+-- the same checked headers and completion signatures.
+def publicExit : Read Nat := do
+  let id ← header
+  tag 0
   signature 1
+  return id
+
+def primitiveExit (entry publicId : Nat) : Read Declarations := do
   let primitive ← header
   need (publicId < primitive) "unordered boundary IDs"
   tag 10; tag 0 -- hosted primitive, ProcessExit
@@ -756,6 +759,11 @@ private def boundaries (entry : Nat) : Read Declarations := do
   need (requirement == publicId) "wrong public exit requirement"
   signature 0
   return ⟨entry,publicId,primitive,requirement,requirementPos⟩
+
+-- This first profile has exactly a public provider and a sealed process
+-- exit primitive. Parse each entire record to locate its successor.
+private def boundaries (entry : Nat) : Read Declarations := do
+  primitiveExit entry (← publicExit)
 
 -- Keep an unsupported or truncated prefix distinct from an observed zero
 -- count. The entry and count position come from this same traversal.

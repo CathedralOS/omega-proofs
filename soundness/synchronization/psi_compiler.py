@@ -323,6 +323,12 @@ TARGETS = {
     "PsiCliLock": {f"Compiler.CliLock.{name}": psi.CLASSICAL for name in ("at_site", "reject_elf", "resolved", "exact")},
     "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
     "PsiCliNumeric": {"Compiler.CliNumeric.local_only": psi.CLASSICAL},
+    "PsiCliCode": {},
+    "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
+    "PsiCliPreflight": {f"Compiler.CliPreflight.{name}": psi.CLASSICAL
+                        for name in ("fetch", "bound", "all_runs")},
+    "PsiCliRust": {f"Compiler.CliRust.{name}": psi.CLASSICAL
+                   for name in ("exact", "replay_exact", "paired", "all_runs")},
     "PsiCliFlock": {"Compiler.CliFlock.nonwaiting": psi.CLASSICAL},
     "PsiCliSnapshot": {f"Compiler.CliSnapshot.{name}": psi.CLASSICAL for name in ("ordered", "known", "unique", "grant_iff", "bound")},
     "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact", "local_runs")},
@@ -434,6 +440,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
     "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
+    "PsiCliCode", "PsiCliDispatch", "PsiCliPreflight", "PsiCliRust",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -676,15 +683,14 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
     elif len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
         raise ValueError("Usage: --psi-dispatch --cli-publication IMAGE LOCK APPROVED_BLAKE3")
     image, lock = (Path(p).resolve(strict=True) for p in args[:2])
-    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
-            out, env, _):
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck",
+                                    build=snapshot) as (out, env, entry):
         approved = out / "approved"
         approved.write_bytes(bytes.fromhex(args[2]))
         if snapshot:
             rows, code = out / "rows", out / "code"
             rows.write_text(projection(inspection) + "\n")
             code.write_text(control_projection(inspection.splitlines()) + "\n")
-            entry = replay_entry(lean, env, out)
             if direct:
                 declarations = [lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
                                 (omega / HOSTED_MAIN).parent]
@@ -702,7 +708,27 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
                           image, lock, approved], cwd=SOURCE, env=env).strip(), flush=True)
 
 
+def admission_review(lean, check_theorems, args):
+    """Check the hosted image with no inspector input, VM dump or captured execution."""
+    if len(args) != 4 or not re.fullmatch("[0-9a-f]{64}", args[3]):
+        raise ValueError("Usage: --psi-dispatch --cli-admission OMEGA IMAGE LOCK APPROVED_BLAKE3")
+    omega, image, lock = (Path(p).resolve(strict=True) for p in args[:3])
+    check_boundary()
+    psi_cli_host.review_launch(omega)
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck",
+                                    build=True) as (out, env, entry):
+        typed_launch_controls(lean, env, out, omega)
+        approved = out / "approved"
+        approved.write_bytes(bytes.fromhex(args[3]))
+        result = verify.run([*entry, "--cli-admission", omega, image, lock, approved],
+                            cwd=SOURCE, env=env)
+        psi_cli_host.review_launch(omega)
+        print(result.strip(), flush=True)
+
+
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-admission"]:
+        return admission_review(lean, check_theorems, args[1:])
     if args[:1] == ["--cli-snapshot"]:
         return publication_review(lean, check_theorems, args[1:], snapshot=True)
     if args[:1] == ["--cli-publication"]:
@@ -3111,6 +3137,9 @@ def serial_controls(lean, env, out, path, caller, check, *, split, mandatory, ho
 
 def typed_launch_controls(lean, env, out, omega):
     interpreter = omega / "source-rust/subsystems/interpreter"
+    cursor = interpreter / "instructions/execution/cursor.rs"
+    print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiRustCursorCheck.lean", cursor],
+                     cwd=SOURCE, env=env).strip(), flush=True)
     host = interpreter / "host/src/execution"
     instance = interpreter / "embedding/instance/instance.rs"
     command = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean", "--typed-cli"]

@@ -5,6 +5,7 @@ import PsiServiceAdmission
 import PsiCliAdmission
 import PsiCliSnapshot
 import PsiCliFlock
+import PsiCliRust
 import PsiCliProvider
 import PsiReceiver
 import PsiStorageProvider
@@ -534,6 +535,18 @@ private def providerReview (root sdk path target image row publication dir : Str
 
 -- Inventory one authorized saved installation of the reviewed publication.
 -- No launch token, source certification or additional provider is issued.
+private def cliAdmission (root image host pin : String) : IO Unit := do
+  let omega := System.FilePath.mk root
+  let src ← CliBuild.readProject (omega / "source/application")
+  let selector ← IO.FS.readBinFile (omega / "source-rust/subsystems/interpreter/instructions/execution/cursor.rs")
+  unless RustCursor.check selector do throw (IO.userError "Unrecognized Rust cursor")
+  let pub ← IO.FS.readBinFile image
+  let lock ← IO.FS.readBinFile host
+  let approved ← IO.FS.readBinFile pin
+  let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
+  let rows := (t.cert.val.bodies.map (·.rows.length)).sum
+  IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} vm=lazy selector=checked installation=unverified"
+
 private def cliSnapshot (image row publication dir host pin : String)
     (directDir : Option String := none) : IO Unit := do
   let base := System.FilePath.mk dir
@@ -565,11 +578,16 @@ private def cliSnapshot (image row publication dir host pin : String)
     throw (IO.userError "CLI lock operation, scalar operands or provider route disagrees")
   unless CliSnapshot.check v pub lock approved receipt saved g.table ids do
     throw (IO.userError "CLI identity, method, storage resolver class or directory disagrees")
+  if v = .hosted then
+    unless CliRust.replay pub ⟨g.installed,code,g.offers,g.table,g.declared,g.links⟩ do
+      throw (IO.userError "CLI body, provider or completion differs from the independent Psi reading")
   let mode := if directDir.isSome then "direct-saved" else "saved"
   IO.println s!"cli-snapshot mode={mode} machines={ids.length} rows={g.rows} slots={g.table.length} methods={CliSnapshot.methods.length} storage={CliRuns.slots.length} numeric={CliNumeric.slots.length} flock=nonwaiting execution=unverified"
 
 
 def main (args : List String) : IO Unit := do
+  if let ["--cli-admission",root,image,host,pin] := args then
+    return ← cliAdmission root image host pin
   if let ["--cli-snapshot",image,row,control,dir,lock,pin,direct] := args then
     return ← cliSnapshot image row control dir lock pin (some direct)
   if let ["--cli-snapshot",image,row,control,dir,lock,pin] := args then
