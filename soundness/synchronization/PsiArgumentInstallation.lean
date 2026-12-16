@@ -13,17 +13,17 @@ abbrev Stamp := String × Nat × Nat
 
 def reviewed : List Stamp := [
   ("source/application/application.omg",
-    29661,0x8777f21c3695cacee38f907c1f88e0ff080878635689c076ac3132d9da0037c8),
+    30302,0x29883d8565582d40a795dd52f4166d30a5ddb57e33fb7718932349d3f6768b9a),
   ("source/application/arguments/arguments.omg",
-    3881,0x0f4cb274f9e8fce0ada363836c2a1447e39834e667f13c93bfc1e5b00008604f),
+    3908,0x9c251f9e4769dcbf96d80b8c3c932f4cdc081772453c123351b85c34dd9e9c88),
   ("source/library/core/authority/process_authority.omg",
     388,0xf9c27bf5a518fe65c8f541ad85145b762127d3d3d64823759227ab793d0c7a58),
   ("source/library/system/build.omg",
     144474,0x6dd0a7980411d636c9310faf4e68a7e488c848578a606ac49252fdac41599bcb),
   ("source/library/system/arguments.omg",
-    1926,0xebc8052aec9f1380ba3b95d25dcc679422f00b22a476786dd2382f22a35eeeec),
+    1560,0xe661ca1febb1d1626cf6071aa87c3ed8ba00874b02d30b8841e272d7da96f53c),
   ("source/library/system/targets/linux_x86_64/arguments.omg",
-    2201,0x51e85a12b67b451dfe8406d4ca2aea9e3673434b7978df3bf32f6cd19bbd50f2),
+    2404,0x61bbb9f7dee7195f7dccc1c8f2834687d2cb16f579d79de1a965eebfd01ccaad),
   ("source/library/system/families/linux/argument_reader.omg",
     7408,0x7057ec39631cc460c84c05a9d1c7aebcdd6aefd508796b3a99bd9b514dc2c39d),
   ("source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs",
@@ -33,19 +33,19 @@ def reviewed : List Stamp := [
   ("source-rust/subsystems/interpreter/host/src/execution/host_imports/linux_arguments.rs",
     7075,0x9706d7122a3edaf702033bbce76523d7fcf5b065240d08cf71fce828cacfde9d),
   ("source/application/arguments/cursor.omg",
-    4656,0x004e1697a35d99c6aa4b8824adcc4615802dcc552b77d65275fd88343e5f0759),
+    7282,0x334078a7a94b7cbbf9a87c04eb82ac6cebf2cd77719983b3d681d1560103fbe8),
   ("source/application/arguments/rewrite.omg",
     9022,0xe1cbe1309f71138410b077ed99ba078aa2557506c848c40e75867ea018511867),
   ("source/application/commands/analyze/analyze.omg",
     269069,0x62bab386cfd5bdfecdc0ea6641efb2b8a970572add2917bf275ebca05ca982a5),
   ("source/application/commands/compile/compile.omg",
-    20460,0x258663101b6b41b26cf49344d36b6a0617c418aebdcac467598b4e0a28e716a0),
+    20595,0x6d94ee57fa504db6c213c2ad2fc81aa70eada2ef8a17946961025b456010cd44),
   ("source/application/commands/format.omg",
     31402,0x083e7f453f1add59332f2b165dfa58c59234638fb63562fb9a0624c4805d62ad),
   ("source/application/commands/inspect/inspect.omg",
     25274,0x2618d92d5872ea8da08ba0614ae06efdc9fb42361d0ff3c169a58ae971d1fa81),
   ("source/application/commands/run/run.omg",
-    38512,0x7c7b81c3fe8d3d06c7aa05c8eba1b9f58464bc00503c1ac7508a27be29e645b6),
+    39803,0xbf92ddcf76029e50dc0f6c67d02278117563d765638c574dc4fce191c249d2d2),
   ("source/application/commands/source.omg",
     22652,0x4070bb50117ea55d85e11cb2411ae136243f1dccbea5462fb7bf325281983c0d)]
 
@@ -113,6 +113,25 @@ def source (fs : Inputs) (n : Nat) : Option String := do
   let (_,bytes) ← fs[n]?
   String.fromUTF8? bytes
 
+-- Review the indexed reader independently of the separate command line
+-- slice API. Keep both parser paths and each command's own call count.
+private def indexedReader (fs : Inputs) : Bool := Id.run do
+  let some api := source fs 4 | return false
+  let some provider := source fs 5 | return false
+  let some cursor := source fs 10 | return false
+  let calls := [2,1,1,2,1,2,2,5]
+  let readers := fs.drop 10
+  return once api "public boundary trait ProcessArgumentReader {" &&
+    once provider "public LinuxX64ArgumentReader satisfies |arguments|::ProcessArgumentReader {" &&
+    once provider "|reader|::read_argument::<LinuxX64ArgumentFile>(index, output)" &&
+    once provider "LinuxX64CommandLineIo::read(fd, bytes)" &&
+    once provider "LinuxX64CommandLineIo::close(fd)" &&
+    (cursor.splitOn "transition next_value(args, scratch)").length == 3 &&
+    readers.length == calls.length &&
+    (readers.zip calls).all fun ((_,bytes),count) =>
+      (String.fromUTF8? bytes).any fun text =>
+        (text.splitOn "|argv|::ProcessArgumentReader::read_argument(").length == count + 1
+
 def structural (fs : Inputs) : Bool := Id.run do
   let some app := source fs 0 | return false
   let some parser := source fs 1 | return false
@@ -121,7 +140,7 @@ def structural (fs : Inputs) : Bool := Id.run do
   let some installer := source fs 7 | return false
   let some adapter := source fs 8 | return false
   let some table := source fs 9 | return false
-  return once app "blocks? |parser|::parse(@mutable argument[..], @mutable names, @mutable inputs)" &&
+  return indexedReader fs && once app "blocks? |parser|::parse(@mutable argument[..], @mutable names, @mutable inputs)" &&
     once parser "|cursor|::next_argument(@mutable args, output, false)" &&
     (cursor.splitOn "|argv|::ProcessArgumentReader::read_argument(index, output)").length == 3 &&
     once sdk linux.bindings && once adapter linux.selector &&

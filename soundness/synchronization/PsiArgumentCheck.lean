@@ -18,6 +18,10 @@ private def controls (cli : CliBuild.Inputs) (fs : Inputs) : IO Unit := do
   let both ← replace sdk 8 linux.selector swapped.selector
   let edits := [sdk,rust,both,
     ← replace fs 1 "|cursor|::next_argument(@mutable args, output, false)" "read_other()",
+    ← replace fs 4 "public boundary trait ProcessArgumentReader {" "public boundary trait Other {",
+    ← replace fs 5 "read_argument::<LinuxX64ArgumentFile>(index, output)" "read_argument::<Other>(index, output)",
+    ← replace fs 5 "LinuxX64CommandLineIo::close(fd)" "0",
+    ← replace fs 11 "|argv|::ProcessArgumentReader::read_argument(" "other(",
     ← replace fs 7 installation (installation.replace "instance.bind_import(*slot, adapter)?;" ""),
     ← replace fs 7 installation (installation.replace "TargetProfile::LinuxX64" "TargetProfile::LinuxArm64"),
     ← replace fs 7 installation (installation.replace "installed.synchronous.push" "installed.timers.push"),
@@ -114,6 +118,10 @@ def main (args : List String) : IO Unit := do
   let changes := [
     ← replace storage 0 "blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)" "",
     ← replace storage 2 "Syscall { number: 262 }" "Syscall { number: 261 }",
+    ← replace storage 3 "visit_synchronization_rows_at(module, entry," "visit_synchronization_rows_at(module, other,",
+    ← replace storage 3 "|| self.unbound_external_completions().next().is_some()" "",
+    ← replace storage 4 "instance.visit_synchronization_bindings(" "instance.visit_synchronization_dispatch(",
+    ← replace storage 4 "&adapters.synchronous," "&adapters.timers,",
     ← replace storage 3 "std::ptr::addr_eq(installed, resolver)" "true",
     ← replace storage 4 "!instance.uses_local_storage(boundary, adapters.storage())" "false",
     ← replace storage 5 "self.byte_run(operation, byte_op, boundary_declaration, handler)?;" "",
