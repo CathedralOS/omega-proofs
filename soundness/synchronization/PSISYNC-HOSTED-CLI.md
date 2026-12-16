@@ -156,9 +156,35 @@ offset selection for another layout. Its success issues no ticket.
 | Artifact inspection and saved `run --keep` with receiver authorization | `commands/format.omg::format_single_file`, block 18, operation 31. Semantic validation could not establish the routed prerequisites of a value transfer |
 | Reviewing the CLI itself as a package-manager project | Public `ExpressionTable` includes the private `expressions::PATH_MEMBER_CAPACITY`. The separate test receiver does not repair that package |
 
-Neither run supplied an installed image for comparison. Both compiler
-paths remain uncertified. A private filesystem test, native worker or
-new package approval cannot stand in for the ordinary mapped launch.
+### Reopening the original image
+
+[Omega #18814](https://github.com/CathedralOS/Omega/pull/18814)
+fixed the routed value-transfer prerequisite. A newer reader reopened
+the original image without rebuilding it. Its control listing has
+10,878 machines and 571,395 synchronization rows, including 1,054
+boundary calls and 68 completions. Neither relaxing transfer checks nor
+changing the source of `format_single_file` was necessary.
+
+[Omega #19059](https://github.com/CathedralOS/Omega/pull/19059)
+adds confined Linux directory adapters for both libc imports. The
+resolver returns a guest path. The two adapters share an invocation's
+error cell and never issue an unrestricted host `realpath`. With those
+adapters alone, the ordinary direct and authorized saved launches
+both reached machine 605 and refused a live unresolved call (tag 38,
+fact 253). Its workspace uses a typed `Run`. The interpreter handles
+these operations before host lookup. Serial admission must validate the
+same sealed contracts and the identity of the installed storage resolver.
+
+[CliRuns](PsiCliRuns.lean) reads all 34 reviewed Run declarations
+at boundaries 207 through 240 in this publication. The checks compare
+the operation, element and placement, access mode where applicable,
+and repeated signature references. [CliProduct.local_runs](PsiCliProduct.lean)
+requires each to occur exactly once in the binding table as a local call
+(fact 12, target zero). A completion, guest provider or missing method
+cannot supply that binding. The local result theorem assumes that the
+installed storage operation implements `Serial.LocalReply`. It does
+not verify the Rust heap, establish pointer identity from a file, or
+authorize a launch. Both compiler paths remain uncertified.
 
 [CliBinding.at_pc](PsiCliBinding.lean) checks a proposed full dispatch
 against the machine, block and instruction index of every external
@@ -196,8 +222,10 @@ a callable, schema or supplier for each syscall slot and check all four
 other records. The 20 mapped libc controls include duplicate or missing
 rows, wrong suppliers, altered symbols, versions, objects and syscall
 substitutions. They also exchange methods and change both copies of a
-callable or schema in the decoded records. The full workload command below remains the
-test of ordinary certification.
+callable or schema in the decoded records. The 408 storage controls
+change five declaration coordinates or operation choices and seven
+modeled table entries for each Run. The full workload command below
+remains the test of ordinary certification.
 
 ## Reproduce
 
@@ -336,9 +364,6 @@ Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 
-Next, preserve routed prerequisites at transfer and bind the two libc
-imports under the ordinary directory contract. Recover both installations,
-compare their complete code and dispatch with the publication,
-then check the complete blocking graph and invocation semantics on both
-launches. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
+Compare both complete installations with the same publication,
+including code, dispatch, the blocking graph and invocation semantics. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
 input checks separately from the end-to-end compiler theorem.

@@ -1,4 +1,4 @@
-import PsiCliLock
+import PsiCliRuns
 
 namespace Omega.Synchronization.Compiler.CliProduct
 open ExitWire CliLock
@@ -164,8 +164,15 @@ theorem classified {rows reqs names} (ok : classify rows reqs names = true)
   obtain ⟨⟨name,schema⟩,eq,rfl⟩ := Option.map_eq_some_iff.mp matchName
   exact ⟨id,member,schema,eq⟩
 
+def names? (pub : ByteArray) := (header.run' ⟨pub,0,pub.size,0⟩).toOption
+
+def checkedRuns (pub : ByteArray) : Bool :=
+  match names? pub with
+  | some spans => CliRuns.slots.all (CliRuns.matchesSlot pub spans)
+  | none => false
+
 def review (pub lock pin : ByteArray) : Bool :=
-  decide (pin = SourceDigest.digest lock) &&
+  decide (pin = SourceDigest.digest lock) && checkedRuns pub &&
   match Manifest.read? pub, decode? pub, CliLock.decode lock with
   | some id, some (reqs,names), some rows =>
     ServiceWire.keyHex (id.semantic ++ id.manifest) == identity &&
@@ -181,7 +188,7 @@ theorem exact {pub lock pin} (ok : review pub lock pin = true) :
       ∀ s ∈ slots, ∃ req r, reqs[s.1-1]? = some req ∧ r ∈ rows ∧
         BindsFor supplier r req s.2 ∧ rows.filter (·.requirement == req.1) = [r] := by
   simp only [review,Bool.and_eq_true,decide_eq_true_eq] at ok
-  refine ⟨ok.1,?_⟩
+  refine ⟨ok.1.1,?_⟩
   have hit := ok.2
   split at hit
   · rename_i id reqs names rows manifest parsed recovered
@@ -201,6 +208,26 @@ theorem mapped_exact {pub lock pin} (ok : review pub lock pin = true) :
   refine ⟨reqs,names,rows,pubEq,lockEq,fun id pos k mem => ?_⟩
   exact of_decide_eq_true (h.1.2 (id,pos,k) mem)
 
+-- The dispatch comparison is separate from publication review. The
+-- installed resolver and the local response contract are host obligations.
+theorem local_runs {pub lock pin table} (ok : review pub lock pin = true)
+    (host : CliRuns.installed table = true) (env : Serial.Environment) :
+    ∃ spans, names? pub = some spans ∧ ∀ s ∈ CliRuns.slots, CliRuns.matchesSlot pub spans s = true ∧
+      table.filter (fun r => r.1 / 2 == s.id) = [(2*s.id,12,0)] ∧
+      ∀ reply, Serial.targets env (Serial.decode (38,12)) (Serial.localState reply) ∧
+        Serial.localState reply ≠ .internal ∧ Serial.localState reply ≠ .outside ∧
+        Serial.localState reply ≠ .reentered := by
+  simp only [review,Bool.and_eq_true] at ok
+  have runs := ok.1.2
+  unfold checkedRuns at runs
+  split at runs
+  · rename_i spans found
+    refine ⟨spans,found,fun s mem => ⟨List.all_eq_true.mp runs s mem,?_,fun reply => ?_⟩⟩
+    · exact (CliRuns.local_only host mem env .completed).1
+    · exact (CliRuns.local_only host mem env reply).2
+  · contradiction
+
+#print axioms local_runs
 #print axioms mapped_exact
 #print axioms roster
 #print axioms classified

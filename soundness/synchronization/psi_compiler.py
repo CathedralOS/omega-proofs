@@ -321,7 +321,8 @@ TARGETS = {
     "PsiCliBinding": {f"Compiler.CliBinding.{name}": psi.CLASSICAL
                       for name in ("covered", "no_wait", "at_pc", "exact", "all_runs")},
     "PsiCliLock": {f"Compiler.CliLock.{name}": psi.CLASSICAL for name in ("at_site", "reject_elf", "resolved", "exact")},
-    "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact")},
+    "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
+    "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact", "local_runs")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -428,7 +429,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
-    "PsiCliBinding", "PsiCliLock", "PsiCliProduct",
+    "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",

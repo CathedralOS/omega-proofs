@@ -2,6 +2,25 @@ import PsiCliProduct
 
 open Omega.Synchronization.Compiler
 
+private def storageControls (pub : ByteArray) : IO Unit := do
+  let some spans := CliProduct.names? pub | throw (IO.userError "Missing declaration names")
+  let table := CliRuns.slots.map fun s => (2*s.id,12,0)
+  unless CliRuns.installed table do throw (IO.userError "Invalid local model")
+  let mut rejected := 0
+  for s in CliRuns.slots do
+    let other := if s.action == .retirePlain then CliRuns.Action.retireBytes else .retirePlain
+    let wrong := [{s with id := s.id+1},{s with pos := s.pos+1},
+      {s with placement := s.placement+1},{s with element := s.element+1},{s with action := other}]
+    if wrong.any (CliRuns.matchesSlot pub spans) then
+      throw (IO.userError "Wrong sealed Run specialization accepted")
+    let row := (2*s.id,12,0)
+    let rest := table.erase row
+    let bad := [rest, row::table, (2*s.id,253,0)::rest, (2*s.id,2,1)::rest,
+      (2*s.id+1,12,0)::rest,(2*s.id,12,1)::rest,(2*s.id,4,0)::rest]
+    if bad.any CliRuns.installed then throw (IO.userError "Incorrect Run installation accepted")
+    rejected := rejected + wrong.length + bad.length
+  IO.println s!"cli-run-declarations={CliRuns.slots.length} rejected={rejected} dispatch-controls=model"
+
 -- Diagnostic only. No provider or execution capability is issued here.
 def main (args : List String) : IO Unit := do
   let [image,host,pin] := args |
@@ -11,6 +30,7 @@ def main (args : List String) : IO Unit := do
   let approved ← IO.FS.readBinFile pin
   unless CliProduct.review pub lock approved do
     throw (IO.userError "Unreviewed publication or installed Linux adapter inventory")
+  storageControls pub
   let some (reqs,_) := CliProduct.decode? pub | throw (IO.userError "Unsupported requirements")
   let some rows := CliLock.decode lock | throw (IO.userError "Unsupported receiver")
   let mut checks := 0
