@@ -136,6 +136,16 @@ TARGETS = {
         "tally_zero", "scan_iff", "parsed", "interpreted", "publication_iff", "admission",
         "typed_neutral", "shared", "dormant", "no_blocked_group", "launch", "all_dispatches", "saved_frames",
     )},
+    "PsiReopen": {f"Compiler.Reopen.{name}": psi.CLASSICAL for name in (
+        "zero_iff", "interpreted", "pending", "ready_iff", "executable_iff", "no_blocked_group",
+        "local_count", "selection", "every_step",
+    )},
+    "PsiRequestIndex": {
+        "Compiler.RequestIndex.unique": psi.CLASSICAL,
+        "Compiler.RequestIndex.indexed": ("propext", "Quot.sound"),
+        "Compiler.RequestIndex.ordinary": psi.CLASSICAL,
+        "Compiler.RequestIndex.exact": psi.CLASSICAL,
+    },
     "PsiDirectTransfer": {
         "Compiler.Direct.closed_graph": ("propext",),
         **{f"Compiler.Direct.{name}": ("propext", "Quot.sound") for name in (
@@ -378,7 +388,8 @@ TARGETS = {
 HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiCallbackReview",
-    "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
+    "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiReopen", "PsiRequestIndex",
+    "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiSourceDigest", "PsiReceiver", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
@@ -2306,6 +2317,10 @@ def check_workload(lean, check_theorems, args):
                 raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
             print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiArgumentCheck.lean",
                               omega, sdk], cwd=SOURCE, env=env).strip(), flush=True)
+            # Run both producers' source checks before the older whole-host
+            # manifest. A passing source review cannot authorize execution.
+            wire = omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure"
+            review_self_publication(lean, env, out, omega, wire / "machine_body_catalog.omg")
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
@@ -2535,6 +2550,12 @@ def scalar_output(lean, env, compiler):
     print(verify.run(command, cwd=SOURCE, env=env).strip(), flush=True)
 
 
+def review_self_publication(lean, env, out, omega, wire):
+    self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", wire)
+    publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
+    print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
+
+
 def self_fetch(lean, env, out, engine, wire):
     command = [lean, "-DwarningAsError=true", "--run", "PsiSelfFetchCheck.lean"]
     print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
@@ -2549,13 +2570,24 @@ def self_fetch(lean, env, out, engine, wire):
         (0, "indexed.offset != r.offset", "false"),
         (0, "ops_remaining = ocnt.value as u64;", "ops_remaining = 0u64;"),
         (0, "!admitted_operation(site, semantic, machines) -> yield_op(", "false -> yield_op("),
+        (0, "site.tag == 35u8 && calls.length != 0", "site.tag == 35u8"),
+        (0, "site.tag == 35u8 && calls.length != 0", "calls.length != 0"),
+        (0, "exec_with_requests(semantic, summary, tables, vm, calls, pending)",
+         "exec_with_requests(semantic, summary, tables, vm, other, pending)"),
+        (0, "false -> step_until_event(semantic, summary, tables, vm, calls, pending)",
+         "false -> step_until_event(semantic, summary, tables, vm, other, pending)"),
+        (0, "!|requests|::selected(calls, key) ||", "false ||"),
+        (0, "vm.frames[fidx].op_offset = after;", "vm.frames[fidx].op_offset = before;"),
+        (0, "matches_sync_obligation_count(semantic, selected, tables, calls.length)",
+         "matches_sync_obligation_count(semantic, selected, tables, 0)"),
         (0, "&& !assembly.value", "&& true"),
         (0, "frame.ops_remaining - 1u64;", "frame.ops_remaining;"),
         (0, "r.offset = site.payload;", "r.offset = frame.op_offset;"),
         (0, "ttag.status != |codec|::CODEC_OK -> yield_op(", "false -> yield_op("),
-        (0, "push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value,",
-         "push_call_frame(semantic, @tables.machines[..mcount], vm, 1u64,"),
+        (0, "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value,",
+         "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, 1u64,"),
         (1, "op_tag == 145u8 || op_tag == 158u8 -> {", "op_tag == 1u8 || op_tag == 158u8 -> {"),
+        (1, "op_tag == 35u8 -> {", "op_tag != 35u8 -> {"),
     )
     for index, old, new in changes:
         paths = [engine, wire]
@@ -2833,9 +2865,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if mandatory:
         digest = [lean, "-DwarningAsError=true", "--run", "PsiSourceDigestCheck.lean"]
         print(verify.run(digest, cwd=SOURCE, env=env).strip(), flush=True)
-        self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", policies[2])
-        publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
-        print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
+        review_self_publication(lean, env, out, omega, policies[2])
         scalar_output(lean, env, omega / "source/subsystems/compiler")
         cursor = root / "interpreter/instructions/execution/cursor.rs"
         select = [lean, "-DwarningAsError=true", "--run", "PsiRustCursorCheck.lean", cursor]
