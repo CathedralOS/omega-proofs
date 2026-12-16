@@ -120,9 +120,10 @@ identity and 32-byte manifest. The manifest matched the compiler's
 The independent receiver used a separate application, the same SDK,
 the CLI's 13 system service requests and an approved Linux package lock.
 
-[CliProduct](PsiCliProduct.lean) audits only this published layout. It
-checks the manifest before accepting a fixed table of offsets. It reads
-the entry, 69,894 identities, boundary count of 461, selected records
+[CliProduct](PsiCliProduct.lean) recognizes two reviewed layouts. Size
+selects a candidate. Both the semantic identity and manifest must match
+that layout. The checker reads the entry, 69,894 or 70,814 identities,
+boundary count of 461, selected records
 and repeated signature references from the semantic section. It compares
 the lock's complete requirement strings with the identity table. Each
 matching Linux import needs an explicit classification, even when the
@@ -132,7 +133,17 @@ entry never calls it.
 | --- | ---: | --- |
 | Filesystem, process arguments, output streams, page memory | 35 | Exact callable, service schema, package and syscall match the entry catalog |
 | Standard input | 2 | Both declarations may block. Neither has an entry grant |
-| `PosixErrno::slot` and `PosixCanonicalLibc::resolve` | 2 | Versioned ELF imports at 330 and 345. Neither can supply a syscall proof |
+| `PosixErrno::slot` and `PosixCanonicalLibc::resolve` | 2 | Exact mapped libc contracts at 330 and 345. Neither can supply a syscall proof |
+
+[CliProduct.mapped_exact](PsiCliProduct.lean) requires the exact callable,
+schema and one unique Linux binding for each mapped libc method. For
+`__errno_location` it requires glibc 2.2.5 and a zero-argument callable.
+For `realpath` it requires glibc 2.3 and distinct shared input and mutable
+output arrays of 4,096 bytes. Both symbols must come from `libc.so.6`
+and the reviewed package. The checker compares the publication and lock
+to these contracts independently. Changing both sides to agree on the
+same substituted ABI still fails. This does not authorize a call into
+process libc.
 
 This accounts for 39 names. It establishes neither which sites execute
 nor which adapters a running VM installs. The diagnostic comparison
@@ -146,9 +157,71 @@ offset selection for another layout. Its success issues no ticket.
 | Artifact inspection and saved `run --keep` with receiver authorization | `commands/format.omg::format_single_file`, block 18, operation 31. Semantic validation could not establish the routed prerequisites of a value transfer |
 | Reviewing the CLI itself as a package-manager project | Public `ExpressionTable` includes the private `expressions::PATH_MEMBER_CAPACITY`. The separate test receiver does not repair that package |
 
-Neither run supplied an installed image for comparison. Both compiler
-paths remain uncertified. A private filesystem test, native worker or
-new package approval cannot stand in for the ordinary mapped launch.
+### Reopening the original image
+
+[Omega #18814](https://github.com/CathedralOS/Omega/pull/18814)
+fixed the routed value-transfer prerequisite. A newer reader reopened
+the original image without rebuilding it. Its control listing has
+10,878 machines and 571,395 synchronization rows, including 1,054
+boundary calls and 68 completions. Neither relaxing transfer checks nor
+changing the source of `format_single_file` was necessary.
+
+[Omega #19059](https://github.com/CathedralOS/Omega/pull/19059)
+adds confined Linux directory adapters for both libc imports. The
+resolver returns a guest path. The two adapters share an invocation's
+error cell and never issue an unrestricted host `realpath`. With those
+adapters alone, the ordinary direct and authorized saved launches
+both reached machine 605 and refused a live unresolved call (tag 38,
+fact 253). Its workspace uses a typed `Run`. The interpreter handles
+these operations before host lookup. Serial admission must validate the
+same sealed contracts and the identity of the installed storage resolver.
+
+[CliRuns](PsiCliRuns.lean) reads all 34 reviewed Run declarations
+at boundaries 207 through 240 in this publication. The checks compare
+the operation, element and placement, access mode where applicable,
+and repeated signature references. [CliProduct.local_runs](PsiCliProduct.lean)
+requires each to occur exactly once in the binding table as a local call
+(fact 12, target zero). A completion, guest provider or missing method
+cannot supply that binding. The local result theorem assumes that the
+installed storage operation implements `Serial.LocalReply`. It does
+not verify the Rust heap, establish pointer identity from a file, or
+authorize a launch. Both compiler paths remain uncertified.
+
+The [patched host](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d)
+ran the original saved CLI with `--help`, a separate receiver and no SDK
+in the image directory. The executed image matches the publication byte
+for byte (SHA-256
+`58f5fcfcc39c0114675287a84a6019229e43721dcf37d28e9c2f25718e030bee`).
+The retained installation contains 422 distinct bindings. The entry
+reaches 9,337 machine bodies in the projected graph. Reachability here
+uses all possible outgoing edges, independent of the help command's trace.
+
+| Installed class | Slots | Check |
+| --- | ---: | --- |
+| Local providers | 82 | 81 ordinary calls and one completion. Preserve declared candidate edges and completion requirements. |
+| Confined descriptor operations | 19 | Includes 330 and 345. Both calls occur in live bodies. |
+| Synchronous host operations | 5 | Check the three argument and two page methods against the service catalog. |
+| Numeric primitives | 58 | Require the exact numeric declarations and installation. |
+| Sealed storage | 34 | Require the exact local Run bindings with no guest target. |
+| Host completion | 1 | Match the public requirement for each exit site. |
+| Absent | 223 | Only in dormant bodies. Includes both ungranted input methods at 333 and 335. |
+
+[CliNumeric](PsiCliNumeric.lean) reads toolchain-owned scalar conversions,
+square roots and arithmetic directly from the publication. It compares
+the exact callable, 24-byte intrinsic including rounding and precision,
+argument order, scalar types and result. Its local step result assumes
+the numeric adapter returns a local reply. It does not prove IEEE
+rounding correctness. These slots do not come from the Linux package.
+
+[CliSnapshot](PsiCliSnapshot.lean) checks the ordered machine directory
+for each layout. Both name tables exceed the ordinary reader's
+65,536-entry limit. Keep that bound for other images. The CLI reader
+first requires the exact section sizes, vocabulary, entry and identity
+count, then reuses the ordinary metadata and evidence checks. It compares
+the retained bytes, identity and receiver receipt with the independently
+approved publication and lock. Every installed external class must have
+a reviewed key, method and effect or be a checked completion. No additional
+slot can claim the numeric or local storage effect.
 
 [CliBinding.at_pc](PsiCliBinding.lean) checks a proposed full dispatch
 against the machine, block and instruction index of every external
@@ -158,7 +231,88 @@ bits and checks method identity, stream and nonwaiting lock flags.
 product with the same bytes, identity, root, code, candidates, descriptors
 and table. The premises include a mandatory certificate, validated
 lowering and independently supplied operand and installation evidence.
-The rejected CLI does not furnish those premises.
+A matching saved installation does not supply the missing source,
+operand, descriptor provenance and host implementation proofs. In
+particular, the snapshot check consumes the inspector's report, control
+and the host's captured dispatch and lowered instructions. It relies on
+faithful extraction, accurate capture, immutable inputs and an independently
+selected pin. It cannot turn retained files into a pre-execution gate.
+
+### Ordinary Rust launch pair
+
+The same patched release compiler built and ran the CLI directly from
+`source/application/build.omg`. A separate directory with the approved
+receiver reopened the resulting 190,137,185 bytes (SHA-256
+`d891b0d57f3a4dd27a74f0ffb232d9d5417836af2de61496e8b298a21e450b4a`).
+Both `--help` invocations exited successfully with identical 5,630 bytes
+of guest stdout and empty guest stderr. The compiler emitted an unused
+import warning during the source build. These are **two working Rust
+launches and zero certified compilers out of two**.
+
+| Checked publication | Machines | Active bodies | Synchronization rows | Boundary calls | Completions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original saved | 10,878 | 9,337 | 571,395 | 1,054 | 68 |
+| Direct and saved | 11,024 | 9,483 | 581,203 | 1,067 | 68 |
+
+The pair check compares the complete program, 66-byte identity, dispatch
+and VM code with [Receiver.check](PsiReceiver.lean). The direct directory
+must be separate and have no receiver receipt. The saved receipt must
+be exactly the common identity followed by the independently approved
+32-byte lock digest. Neither stdout nor observed events enter this check.
+Both publications have the same 422 binding rows. Each must pass the
+graph, candidate, completion, mandatory admission and VM comparisons
+against its own entry and instructions.
+
+[CliSnapshot.grant_iff](PsiCliSnapshot.lean) connects all 39 Linux
+methods to the active bodies of that graph. A callable import must have
+its exact provider class precisely when a live body calls it. An unused
+method needs a single absent binding. An exit cannot enable a call.
+Neither ungranted input method may be active. Both installations have 24
+active Linux imports, including the two mapped libc operations.
+
+[CliFlock.nonwaiting](PsiCliFlock.lean) checks the scalar operand of the
+Linux file lock directly in the authenticated program. The active wrapper
+computes a signed i32 constant in operation 5 and passes value 3 as
+the second scalar argument of operation 6. In both layouts the value is
+6 (exclusive and nonblocking). Guest slot 143 selects machine 302.
+Two calls forward the pair of scalar arguments before the final call to
+slot 327. The checker decodes all four complete bodies and compares them
+with the control listing. It requires the exact incoming calls in active
+bodies, rejects an additional provider route or computed catalog, and
+excludes waiting for every open file description and every set of lock
+holders in the model. Blocking constants 1 and 2 in dormant wrappers
+cannot justify a live call. This result still relies on correct SSA
+argument passing, the reviewed body locations and faithful realization of
+the Linux adapter.
+
+Before and after paired replay the driver checks the four Build and entry
+declarations and [15 Rust launch inputs](PSISYNC-CLI-LAUNCH.sha256).
+These include serial capture and invocation, typed storage contracts and
+dispatch, the mapped host adapters, the routed transfer test and all three
+production files changed by #18814 for private payloads. That fix keeps a
+membership fact across an unknown call only under the applicable privacy
+conditions. In particular, the new wholly owned case requires independent
+storage, typed memory, no native write reach, an unexposed root and a
+plain owned shape. It cannot excuse an actual store. [The Rust source check](PsiHostedAdmissionCheck.lean)
+requires the same sealed classifier at both decisions, the installed
+resolver, no competing supply and the ownership-preserving invocation
+loop. The historical byte-run review keeps its original predicate.
+The launch inputs matched the [squash commit](https://github.com/CathedralOS/Omega/commit/7b9cda8ef28e472aaf9d38a7ee42f538ae43f229).
+The CLI images cover the specified build revisions only.
+
+The launch review is narrower than the older 282-file host inventory.
+At the tested Rust launch revision 222 of those paths still match.
+The 57 changes cover 28 Rust files and 29 Omega files. The other three
+paths (rows 168–170) belonged to the duplicate saved-Psi pipeline
+removed by [Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
+That change also updated the canonical driver Build and moved the
+surviving regressions to `saved_psi_pipeline_test.omg`. The ordinary
+workload gate still refuses this checkout. Dropping those three rows
+would leave the successor review incomplete.
+
+The independent replay checks retained artifacts after execution. The remaining requirements include descriptor origin
+and aliasing, other service operands, provider implementation refinement,
+source-to-artifact correspondence and enforcement before invocation.
 
 ### Reproduce the publication review
 
@@ -180,15 +334,75 @@ The four-probe lock belongs to a different SDK identity.
 python3 -B verify_soundness.py --psi-dispatch --cli-publication "$IMAGE" "$LOCK" "$PIN"
 ```
 
-The comparison reports `entry-adapters=35 native-names=39 ungranted=2
-unsupported-elf=2 rejected=118 installation=unverified`. The controls
-change a callable, schema or supplier for each eligible slot and change
-or omit excluded imports. The full workload command below remains the
-test of ordinary certification.
+The comparison reports `syscall-adapters=35 native-names=39 ungranted=2
+mapped-elf=2 rejected=138 installation=unverified`. The controls change
+a callable, schema or supplier for each syscall slot and check all four
+other records. The 20 mapped libc controls include duplicate or missing
+rows, wrong suppliers, altered symbols, versions, objects and syscall
+substitutions. They also exchange methods and change both copies of a
+callable or schema in the decoded records. The 408 storage controls
+change five declaration coordinates or operation choices and seven
+modeled table entries for each Run. Another 237 controls cover all 39
+method classes and three extra host slots. The 696 numeric controls
+cover six declaration changes and six table changes per operation.
+Another 78 changes test missing and superfluous method grants. The 18
+lock checks cover ten mutations of the actual bytes and eight changes
+to the model's active calls, bindings and candidate catalog.
+
+For the saved installation, use the newer host binary referenced above.
+Keep `IMAGE`, `LOCK`, `PIN` and the executable paths absolute. Use an empty
+temporary directory for this one launch. `--max-psi-input-bytes` sets
+the input budget to the actual file size. All semantic checks remain in
+effect.
+
+```bash
+stage=$(mktemp -d)
+cp "$IMAGE" "$stage/cli.psi"
+mkdir "$stage/kept"
+"$PATCHED_OMEGA" psi inspect --artifact "$IMAGE" > "$stage/inspection"
+(
+  cd "$stage"
+  export TMPDIR="$stage/kept" OMEGA_LIBRARY_ROOT="$stage/absent-sdk"
+  export OMEGA_HOST_PACKAGE_LOCK="$LOCK" OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$PIN"
+  "$PATCHED_OMEGA" run --keep --max-psi-input-bytes 185908683 --target linux_x86_64 cli.psi -- --help
+)
+python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
+  "$IMAGE" "$LOCK" "$PIN" "$stage/inspection" "$stage"/kept/omega-run-*/
+```
+
+For the ordinary pair set `HOSTED_OMEGA` to a clean checkout of
+`cefd9420bd2e89d5c2e359579d6aca8a52b07f1d` and use its release binary
+as `PATCHED_OMEGA`. Keep the independently approved receiver from the
+previous example. Run from the proof repository.
+
+```bash
+pair=$(mktemp -d)
+mkdir "$pair/direct" "$pair/saved" "$pair/image"
+(
+  cd "$HOSTED_OMEGA"
+  unset OMEGA_HOST_PACKAGE_LOCK OMEGA_HOST_PACKAGE_LOCK_BLAKE3
+  export TMPDIR="$pair/direct" OMEGA_LIBRARY_ROOT="$HOSTED_OMEGA/source/library"
+  "$PATCHED_OMEGA" run --keep --target linux_x86_64 source/application/build.omg -- --help
+)
+cp "$pair"/direct/omega-run-*/program.oterm "$pair/image/cli.psi"
+(
+  cd "$pair/image"
+  export TMPDIR="$pair/saved" OMEGA_LIBRARY_ROOT="$pair/absent-sdk"
+  export OMEGA_HOST_PACKAGE_LOCK="$LOCK" OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$PIN"
+  "$PATCHED_OMEGA" run --keep --max-psi-input-bytes 190137185 --target linux_x86_64 cli.psi -- --help
+)
+"$PATCHED_OMEGA" psi inspect --artifact "$pair/image/cli.psi" > "$pair/inspection"
+python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
+  "$pair/image/cli.psi" "$LOCK" "$PIN" "$pair/inspection" \
+  "$pair"/saved/omega-run-*/ "$pair"/direct/omega-run-*/ "$HOSTED_OMEGA"
+```
+
+The check reports `execution=unverified` on success. The full workload
+command below remains the test of ordinary certification.
 
 ## Reproduce
 
-Use the Omega revision linked above and a path to its compiler. Run the
+Use the af836f5 source review revision and a path to its compiler. Run the
 following from the proof repository.
 
 ```sh
@@ -323,9 +537,6 @@ Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 
-Next, preserve routed prerequisites at transfer and bind the two libc
-imports under the ordinary directory contract. Recover both installations,
-compare their complete code and dispatch with the publication,
-then check the complete blocking graph and invocation semantics on both
-launches. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
+Compare both complete installations with the same publication,
+including code, dispatch, the blocking graph and invocation semantics. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
 input checks separately from the end-to-end compiler theorem.

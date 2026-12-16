@@ -75,7 +75,7 @@ private def hostedBranch := r#"    pub(super) fn prepare_hosted(
 
 -- The sealed storage fact needs a matching local adapter and no
 -- competing provider. Check the capture and replay arms together.
-private def storageCapture := r#"        let mut exits = Vec::new();
+private def storageCapture (predicate : String) := r#"        let mut exits = Vec::new();
         let entry = instance.visit_synchronization_bindings(
             cohort,
             &adapters.descriptors,
@@ -92,7 +92,7 @@ private def storageCapture := r#"        let mut exits = Vec::new();
                         if module
                             .boundary_machine(boundary)
                             .is_some_and(|declaration| {
-                                TerminalInstance::is_sealed_byte_run(module, declaration)
+                                TerminalInstance::"# ++ predicate ++ r#"(module, declaration)
                             }) =>
                     {
                         if fact != 253
@@ -109,7 +109,7 @@ private def storageCapture := r#"        let mut exits = Vec::new();
                 let tag = row.tag();
 "#
 
-private def parse (splitMode legacy storage : Bool) (source : String) : Option Policy := do
+private def parse (splitMode legacy storage : Bool) (predicate source : String) : Option Policy := do
   let [_, _] := source.splitOn r#"        let catalog = if computed {
             module
                 .execution
@@ -161,7 +161,7 @@ private def parse (splitMode legacy storage : Bool) (source : String) : Option P
                     exits.push((id.get(), required.get()));
                 }
 "#
-  guard (!storage || (source.splitOn (storageCapture ++ capture)).length == 2)
+  guard (!storage || (source.splitOn (storageCapture predicate ++ capture)).length == 2)
   guard (legacy || ((source.splitOn capture).length == 2 &&
     (source.splitOn "        let mut exits = self.exits.iter();\n").length == 2))
   let [_, _] := source.splitOn r#"                if let Some(key) = row.boundary_slot() {
@@ -204,7 +204,7 @@ private def parse (splitMode legacy storage : Bool) (source : String) : Option P
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
                                     Some(callable) => callable.execution.placement_operation().is_some()"# ++
-      (if storage then "\n                                        || TerminalInstance::is_sealed_byte_run(module, boundary)" else "") ++ r#",
+      (if storage then "\n                                        || TerminalInstance::" ++ predicate ++ "(module, boundary)" else "") ++ r#",
                                     None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
                                 }
                             })
@@ -303,11 +303,37 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
     rules.splitOn "\n" | none
   lines.mapM arm
 
+-- The launch review separately checks complete files. Make the obligations
+-- at the resolver boundary explicit so a digest refresh alone cannot drop one.
+private def sealedStorage (input : String) : Bool := Id.run do
+  let [_, region] := input.splitOn "    pub fn is_sealed_storage_run(" | return false
+  let [body, resolver] := region.splitOn "    pub fn uses_local_storage(" | return false
+  let [localGuard, bind] := resolver.splitOn "    pub fn bind_storage_resolver(" | return false
+  let once := fun (s token : String) => (s.splitOn token).length == 2
+  let contracts := ["byte_run_initialize", "zeroed_run_initialize", "byte_run_retire", "run_slice"]
+  return contracts.all (fun name => once body ("terminal_semantics::" ++ name ++
+           "_contract(types, boundary).is_ok()")) &&
+    ["ByteRunOperation::InitializeZeroedBytes", "CheckedBoundaryExecution::ZeroedRun { .. }",
+     "ByteRunOperation::RetireByteRun | ByteRunOperation::RetirePlainRun",
+     "CheckedBoundaryExecution::RunSlice(_)", "_ => false,"].all (once body) &&
+    ["std::ptr::addr_eq(installed, resolver)", "!execution.boundary_supplies.contains_key(&boundary)",
+     "&& !execution.external_bindings.contains_key(&boundary)",
+     "&& !self.program.program.has_provider(&boundary)"].all (once localGuard) &&
+    once bind "if self.invoked || self.closed || self.storage_resolver.is_some() {" &&
+    once bind "self.storage_resolver = Some(resolver);"
+
 def main (args : List String) : IO Unit := do
   let splitMode := args.head? == some "--split"
   let legacy := splitMode || args.head? == some "--v62"
-  let storage := args.head? == some "--hosted-cli"
-  let [path, caller] := if legacy || storage then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  let typed := args.head? == some "--typed-cli"
+  let storage := typed || args.head? == some "--hosted-cli"
+  let predicate := if typed then "is_sealed_storage_run" else "is_sealed_byte_run"
+  let sources := if typed then args.drop 2 else if legacy || storage then args.drop 1 else args
+  let [path, caller] := sources | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  if typed then
+    let some instancePath := args[1]? | throw (IO.userError "Missing installed storage source")
+    unless sealedStorage (← IO.FS.readFile (System.FilePath.mk instancePath)) do
+      throw (IO.userError "Unreviewed Rust sealed storage resolver")
   let host ← IO.FS.readFile caller
   let [_, _] := host.splitOn (r#"pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
@@ -428,7 +454,7 @@ pub fn execute_installed_streaming(
 
 "#
       | throw (IO.userError "Unexpected Rust decision syntax")
-  let some rules := parse splitMode legacy storage source | throw (IO.userError "Unexpected Rust decision syntax")
+  let some rules := parse splitMode legacy storage predicate source | throw (IO.userError "Unexpected Rust decision syntax")
   let expected := if legacy then reviewed.filter (fun row => row.1 != (38,11) && row.1 != (38,12) && row.1 != (38,13) && row.1 != (127,14)) else reviewed
   unless rules == expected && (legacy || review rules) do throw (IO.userError "Unreviewed Rust admission table")
   IO.println "Reviewed Rust serial admission, ownership and invocation loop."

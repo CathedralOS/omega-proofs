@@ -321,7 +321,11 @@ TARGETS = {
     "PsiCliBinding": {f"Compiler.CliBinding.{name}": psi.CLASSICAL
                       for name in ("covered", "no_wait", "at_pc", "exact", "all_runs")},
     "PsiCliLock": {f"Compiler.CliLock.{name}": psi.CLASSICAL for name in ("at_site", "reject_elf", "resolved", "exact")},
-    "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact")},
+    "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
+    "PsiCliNumeric": {"Compiler.CliNumeric.local_only": psi.CLASSICAL},
+    "PsiCliFlock": {"Compiler.CliFlock.nonwaiting": psi.CLASSICAL},
+    "PsiCliSnapshot": {f"Compiler.CliSnapshot.{name}": psi.CLASSICAL for name in ("ordered", "known", "unique", "grant_iff", "bound")},
+    "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact", "local_runs")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -428,7 +432,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
-    "PsiCliBinding", "PsiCliLock", "PsiCliProduct",
+    "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -654,20 +658,53 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
-def publication_review(lean, check_theorems, args):
-    """Audit only a published CLI and a receiver's independently approved package."""
-    if len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
+def publication_review(lean, check_theorems, args, *, snapshot=False):
+    """Audit a reviewed CLI publication, a saved installation, or the entire pair."""
+    if snapshot:
+        if len(args) not in (5, 7) or not re.fullmatch("[0-9a-f]{64}", args[2]):
+            raise ValueError("Usage: --psi-dispatch --cli-snapshot IMAGE LOCK APPROVED_BLAKE3 INSPECTION SAVED_DIR [DIRECT_DIR OMEGA]")
+        inspection = Path(args[3]).read_text()
+        if machine_entry(inspection) != "1":
+            raise ValueError("Expected the CLI publication entry")
+        saved = Path(args[4]).resolve(strict=True)
+        direct = [Path(args[5]).resolve(strict=True)] if len(args) == 7 else []
+        if direct and direct[0].samefile(saved):
+            raise ValueError("Expected separate direct and saved installations")
+        if direct:
+            omega = Path(args[6]).resolve(strict=True)
+            psi_cli_host.review_launch(omega)
+    elif len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
         raise ValueError("Usage: --psi-dispatch --cli-publication IMAGE LOCK APPROVED_BLAKE3")
     image, lock = (Path(p).resolve(strict=True) for p in args[:2])
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         approved = out / "approved"
         approved.write_bytes(bytes.fromhex(args[2]))
+        if snapshot:
+            rows, code = out / "rows", out / "code"
+            rows.write_text(projection(inspection) + "\n")
+            code.write_text(control_projection(inspection.splitlines()) + "\n")
+            entry = replay_entry(lean, env, out)
+            if direct:
+                declarations = [lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
+                                (omega / HOSTED_MAIN).parent]
+                print(verify.run(declarations, cwd=SOURCE, env=env).strip(), flush=True)
+                typed_launch_controls(lean, env, out, omega)
+            result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *direct],
+                                cwd=SOURCE, env=env)
+            if direct:
+                verify.run(declarations, cwd=SOURCE, env=env)
+                files = psi_cli_host.review_launch(omega)
+                print(f"cli-launch inputs={files} declarations=checked", flush=True)
+            print(result.strip(), flush=True)
+            return
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProductCheck.lean",
                           image, lock, approved], cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-snapshot"]:
+        return publication_review(lean, check_theorems, args[1:], snapshot=True)
     if args[:1] == ["--cli-publication"]:
         return publication_review(lean, check_theorems, args[1:])
     if args[:1] == ["--cli-receiver"]:
@@ -2996,9 +3033,11 @@ def serial_controls(lean, env, out, path, caller, check, *, split, mandatory, ho
         ("report: String::new(),", "report: projection.report(),"),
     ) if split else ()
     if hosted:
+        predicate = "is_sealed_storage_run" if "--typed-cli" in check else "is_sealed_byte_run"
         extra += (("if fact != 253", "if false"), ("|| provider.is_some()", "|| false"),
                   ("!instance.uses_local_storage(boundary, adapters.storage())", "false"),
-                  ("|| TerminalInstance::is_sealed_byte_run(module, boundary)", "|| true"))
+                  (f"TerminalInstance::{predicate}(module, declaration)", "true"),
+                  (f"|| TerminalInstance::{predicate}(module, boundary)", "|| true"))
     if mandatory:
         extra += (("(38, 11) => true", "(38, 15) => true"),
                   ("(38, 12) => true", "(38, 252) => true"),
@@ -3068,6 +3107,33 @@ def serial_controls(lean, env, out, path, caller, check, *, split, mandatory, ho
         message = verify.run([*check, path, altered], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Rust invocation" not in message:
             raise RuntimeError(f"Unexpected host invocation failure: {message}")
+
+
+def typed_launch_controls(lean, env, out, omega):
+    interpreter = omega / "source-rust/subsystems/interpreter"
+    host = interpreter / "host/src/execution"
+    instance = interpreter / "embedding/instance/instance.rs"
+    command = [lean, "-DwarningAsError=true", "--run", "PsiHostedAdmissionCheck.lean", "--typed-cli"]
+    serial, caller = host / "serial.rs", host / "execution.rs"
+    serial_controls(lean, env, out, serial, caller, [*command, instance],
+                    split=False, mandatory=True, hosted=True)
+    source = instance.read_text()
+    changed = out / "changed-instance.rs"
+    guards = ("byte_run_initialize", "zeroed_run_initialize", "byte_run_retire", "run_slice")
+    edits = [f"terminal_semantics::{name}_contract(types, boundary).is_ok()" for name in guards]
+    edits += ["std::ptr::addr_eq(installed, resolver)",
+              "!execution.boundary_supplies.contains_key(&boundary)",
+              "!execution.external_bindings.contains_key(&boundary)",
+              "!self.program.program.has_provider(&boundary)",
+              "self.invoked || self.closed || self.storage_resolver.is_some()"]
+    for token in edits:
+        if source.count(token) != 1:
+            raise ValueError(f"Missing sealed storage guard: {token}")
+        changed.write_text(source.replace(token, "false" if token.startswith("self.invoked") else "true"))
+        result = verify.run([*command, changed, serial, caller], cwd=SOURCE, env=env, expected=(1,))
+        if "Unreviewed Rust sealed storage resolver" not in result:
+            raise RuntimeError(f"Unexpected storage review failure: {result}")
+    print(f"cli-launch resolver-changes-rejected={len(edits)}", flush=True)
 
 
 def cli_runtime_controls(lean, env, out, omega):
