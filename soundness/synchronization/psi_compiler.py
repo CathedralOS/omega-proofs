@@ -318,6 +318,10 @@ TARGETS = {
     "PsiCliProvider": {f"Compiler.CliProvider.{name}": psi.CLASSICAL
                        for name in ("exact", "refused", "host_call", "all_runs")},
     "PsiCliSlots": {f"Compiler.CliSlots.{name}": psi.CLASSICAL for name in ("cli", "storage", "at_site")},
+    "PsiCliBinding": {f"Compiler.CliBinding.{name}": psi.CLASSICAL
+                      for name in ("covered", "no_wait", "at_pc", "exact", "all_runs")},
+    "PsiCliLock": {f"Compiler.CliLock.{name}": psi.CLASSICAL for name in ("at_site", "reject_elf", "resolved", "exact")},
+    "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -424,6 +428,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
+    "PsiCliBinding", "PsiCliLock", "PsiCliProduct",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -624,6 +629,8 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
         if receiver:
             print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiReceiverCheck.lean"],
                               cwd=SOURCE, env=env).strip(), flush=True)
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliLockCheck.lean",
+                              Path(args[7]).resolve(strict=True)], cwd=SOURCE, env=env).strip(), flush=True)
             print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean",
                               "--receiver", omega], cwd=SOURCE, env=env).strip(), flush=True)
         for i in range(2, len(args), stride):
@@ -647,7 +654,22 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
+def publication_review(lean, check_theorems, args):
+    """Audit only a published CLI and a receiver's independently approved package."""
+    if len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
+        raise ValueError("Usage: --psi-dispatch --cli-publication IMAGE LOCK APPROVED_BLAKE3")
+    image, lock = (Path(p).resolve(strict=True) for p in args[:2])
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
+            out, env, _):
+        approved = out / "approved"
+        approved.write_bytes(bytes.fromhex(args[2]))
+        print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProductCheck.lean",
+                          image, lock, approved], cwd=SOURCE, env=env).strip(), flush=True)
+
+
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-publication"]:
+        return publication_review(lean, check_theorems, args[1:])
     if args[:1] == ["--cli-receiver"]:
         return provider_snapshots(lean, check_theorems, args[1:], receiver=True)
     if args[:1] == ["--cli-provider"]:

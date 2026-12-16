@@ -33,7 +33,12 @@ private def places (src : System.FilePath) : IO Nat := do
   n := n + (← require stage "storage_types.omg" [
     ("ty == 0 || ty > map.ids.length -> Declaration::Unsupported, map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },",
       "ty == 0 -> Declaration::Ready { id: 1 },"),
-    ("resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 -> Declaration::Unsupported,", ""),
+    ("resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id -> Declaration::Unsupported,", ""),
+    ("resolved.symbol_kind[slot] != |resolved_table|::KIND_DOMAIN || resolved.symbol_parent[slot] != resolved.symbol_parent[record] -> 0,", ""),
+    ("!|resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]) -> 0, _ -> typed.domain_predicates[slot].byte_mask", "_ -> 255"),
+    ("let domain: u32 = typed.byte_field_domains[index]; let bits: u8 = byte_predicate(resolved, typed, owner, domain);", ""),
+    ("domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) -> Declaration::Unsupported,", ""),
+    ("inline && bits != 0 -> |field_wire|::FieldType::PredicateByteSequence { value: |field_wire|::PredicateByteSeqRecord { carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW), predicate_bits: bits", ""),
     ("field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) -> Declaration::Unsupported,", ""),
     ("view && (application.owner == 0 || resolved.stored_view_owner[index] != application.owner) -> Declaration::Unsupported,", ""),
     ("name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,", ""),

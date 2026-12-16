@@ -9,18 +9,18 @@ from . import psi_cli_packages
 
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
-INVENTORY = "15737fb007e253e5a190940e69eccf5b89d0bd8f0e08baa9180124fb983e0880"
+INVENTORY = "30c17ccb25f8b1e6e7b1cb10ce2cf0ea4f19fb2e8640f5cf7d6f61f766a5f97a"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
            "package", "fixture", "inspection", "restriction", "places", "codec", "codegen"}
 OPEN = {"pending-codegen", "pending-codec"}
 
 # Manifest ordinals and number of mandatory controls per file. References
 # include the two wire definitions in the support tail (physical rows).
-CODEC = {183: 22, 185: 11, 190: 18, 197: 34, 199: 6, 200: 29}
+CODEC = {183: 24, 185: 11, 190: 18, 191: 3, 197: 34, 199: 6, 200: 33}
 CODEGEN = {12: 2, 18: 14, 164: 6, 167: 13, 169: 8, 173: 11, 175: 4, 176: 10,
            177: 2, 180: 4, 181: 13}
 REFERENCES = {11: 3, 20: 2, 39: 1, 76: 1, 79: 1, 80: 1, 82: 1, 90: 2, 187: 3,
-              189: 3, 271: 6, 272: 1}
+              189: 3, 271: 6, 272: 1, 273: 10}
 
 
 def pinned(name, expected):

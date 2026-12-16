@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/0c06361852289de8c48bc051a4701c37a369c587/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/af836f55a5a9ef8d77d4cece0a377c2022d5284b/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -110,6 +110,82 @@ review aids under a stable-checkout assumption. They do not prove Build
 evaluation, the Rust or self-host implementation, atomic file reads or
 the identity of a supplied compiler binary.
 
+## The CLI publication and the host installation
+
+The [Rust build at 0c06361](https://github.com/CathedralOS/Omega/tree/0c06361852289de8c48bc051a4701c37a369c587)
+published 185,908,683 bytes from 994 source files for Linux x86-64.
+[Manifest.read?](PsiManifest.lean) reconstructed the 34-byte semantic
+identity and 32-byte manifest. The manifest matched the compiler's
+`9253ad72c49a185b161cb724fbbdf7977a9fce9e3cea9bd19684e551c2abca10`.
+The independent receiver used a separate application, the same SDK,
+the CLI's 13 system service requests and an approved Linux package lock.
+
+[CliProduct](PsiCliProduct.lean) audits only this published layout. It
+checks the manifest before accepting a fixed table of offsets. It reads
+the entry, 69,894 identities, boundary count of 461, selected records
+and repeated signature references from the semantic section. It compares
+the lock's complete requirement strings with the identity table. Each
+matching Linux import needs an explicit classification, even when the
+entry never calls it.
+
+| Linux requirements shared by the publication and the approved lock | Count | Disposition |
+| --- | ---: | --- |
+| Filesystem, process arguments, output streams, page memory | 35 | Exact callable, service schema, package and syscall match the entry catalog |
+| Standard input | 2 | Both declarations may block. Neither has an entry grant |
+| `PosixErrno::slot` and `PosixCanonicalLibc::resolve` | 2 | Versioned ELF imports at 330 and 345. Neither can supply a syscall proof |
+
+This accounts for 39 names. It establishes neither which sites execute
+nor which adapters a running VM installs. The diagnostic comparison
+uses the host's independently selected lock, a stable image and the
+collision resistance of the reviewed commitments. It does not prove
+offset selection for another layout. Its success issues no ticket.
+
+| Ordinary route tested on that build | First refusal |
+| --- | --- |
+| Direct `run --keep` with the default directory mapping | No trusted implementation for boundary 330, glibc `__errno_location`. The private filesystem adapter requires a different namespace |
+| Artifact inspection and saved `run --keep` with receiver authorization | `commands/format.omg::format_single_file`, block 18, operation 31. Semantic validation could not establish the routed prerequisites of a value transfer |
+| Reviewing the CLI itself as a package-manager project | Public `ExpressionTable` includes the private `expressions::PATH_MEMBER_CAPACITY`. The separate test receiver does not repair that package |
+
+Neither run supplied an installed image for comparison. Both compiler
+paths remain uncertified. A private filesystem test, native worker or
+new package approval cannot stand in for the ordinary mapped launch.
+
+[CliBinding.at_pc](PsiCliBinding.lean) checks a proposed full dispatch
+against the machine, block and instruction index of every external
+slot, including repeated and dormant occurrences. It retains completion
+bits and checks method identity, stream and nonwaiting lock flags.
+`all_runs` transports the existing universal VM result to a checked
+product with the same bytes, identity, root, code, candidates, descriptors
+and table. The premises include a mandatory certificate, validated
+lowering and independently supplied operand and installation evidence.
+The rejected CLI does not furnish those premises.
+
+### Reproduce the publication review
+
+Use a separate checkout and Rust release binary from the publication
+revision above. Keep the [test receiver](PSISYNC-CLI-PROVIDERS.md#prepare-an-independent-receiver)
+isolated. Its Build uses the five authority and service imports from
+`source/application/product.omg` together with that file's complete
+`system_reach` and `dependency::add` call. Keep the receiver's own
+application name and entry. Review its package decisions independently.
+Set `LOCK` and `PIN` to that receiver's approved lock and BLAKE3 digest.
+The four-probe lock belongs to a different SDK identity.
+
+```bash
+(
+  cd "$PUBLICATION_OMEGA"
+  export OMEGA_LIBRARY_ROOT="$PUBLICATION_OMEGA/source/library"
+  "$RUST_OMEGA" build --emit-psi "$IMAGE" --target linux_x86_64 source/application/build.omg
+)
+python3 -B verify_soundness.py --psi-dispatch --cli-publication "$IMAGE" "$LOCK" "$PIN"
+```
+
+The comparison reports `entry-adapters=35 native-names=39 ungranted=2
+unsupported-elf=2 rejected=118 installation=unverified`. The controls
+change a callable, schema or supplier for each eligible slot and change
+or omit excluded imports. The full workload command below remains the
+test of ordinary certification.
+
 ## Reproduce
 
 Use the Omega revision linked above and a path to its compiler. Run the
@@ -133,7 +209,8 @@ controls, both producers' source paths and the exact inventory before
 refusing. The first nine names are the gap in the existing console
 profile. They are covered in the new source catalog, but they still
 need full executable evidence. The self-host checks include 24 dispatch
-and wire edits, 22 request and row edits, 69 command and verdict edits,
+and wire edits, 32 request and row edits, 13 entry identity and schema edits,
+70 command and verdict edits,
 17 provider edits, 48 publication edits and 30 additional edits to
 scope, evidence handling and restrictions. The Rust receiver check
 exercises 54 changes. These commands do not run the hosted CLI.
@@ -147,22 +224,28 @@ ordinal (or `+` for support), review group, SHA-256 and current path.
 [The checker](psi_cli_host.py) pins both lists, requires complete
 ordered coverage and rejects duplicate paths, aliased files, missing
 inputs or digest drift. It reads library inputs from the selected SDK.
-It repeats the file check after the controls. The 62 support rows include the
-two definitions of the byte sequence type and carrier. They do not enter
+It repeats the file check after the controls. The 72 support rows include the shared scalar, service schema,
+filesystem and value transfer definitions. They do not enter
 the denominator of 210.
 
 Against [the previous revision](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150)
 there were 125 identical paths, 8 unchanged moves and 77 changed inputs.
-Rows 23, 88 and 90 changed since that inventory. The new distribution is
-**123 unchanged, 7 identical moves, 80 reviewed changes, 0 pending**.
-This covers all 77 original changes and the three new ones at the pinned
-Omega revision. Later changes on Omega main require a fresh comparison.
+The [publication revision](https://github.com/CathedralOS/Omega/tree/0c06361852289de8c48bc051a4701c37a369c587)
+cleared those 77 plus changes to rows 23, 88 and 90. For the
+[af836f5 source checkpoint](https://github.com/CathedralOS/Omega/tree/af836f55a5a9ef8d77d4cece0a377c2022d5284b)
+we compared all 14 tracked changes, including support row 270, and
+added 10 dependencies. Five of the new dependencies also differ between
+these revisions. The new comparison is **122 unchanged, 7 identical
+moves, 81 reviewed changes, 0 pending**. All 282 changed and 282 missing
+input controls failed as required. The publication above carries no
+execution credit to the newer source revision.
 Review records the scope of the source comparison. It does not extend
 the compiler theorem to those files.
 
 | Review | Rows | What was checked |
 | --- | --- | --- |
-| Imports and layout | 152, 155, 157, 159, 160, 162, 171, 179, 186, 193, 194, 201 | Compared the old and new bodies after import moves, comments and line wrapping. Every successor is pinned in full. |
+| Imports and layout | 152, 155, 157, 159, 160, 162, 171, 179, 186 | Compared the old and new bodies after import moves, comments and line wrapping. Every successor is pinned in full. |
+| Entry identity | 193, 194, 201 | The original import rows now also check the selected identity span, two distinct schema arrivals and equal verifier entry. |
 | Removed helpers | 14, 57, 88, 90, 122 | Removal of the integer reader, caller recorder, standalone candidate record helpers, `project_arc_for_machines` and unused backing query. No new dispatch in these deltas. |
 | Runtime provisions | 24 | Removal of the component error constructor. Provider and identity controls check the remaining admission path. |
 | Target restrictions | 21, 23 | Unsupported architecture returns false or no realization. Interrupt settlement requires a native engine, exact boundary and operation. No new backend is admitted. |
@@ -171,23 +254,23 @@ the compiler theorem to those files.
 | Storage | 133, 140, 141, 143 | [Prefix equivalence and local access](PsiCliStorage.lean), resident hints on transfer, [15 source changes](PsiCliStorageCheck.lean). |
 | Self-host publication | 151, 153, 154, 156, 158, 184, 189, 195, 203, 205, 206, 208 | [Build preparation, verdict, invocation ownership, request index, checked publication and fetch](PsiSelfPublicationCheck.lean). The explicit Build branch still refuses after preparation. |
 | Evidence inspection | 187, 188, 196 | Parameter boundaries, ambiguity, exhaustion, seal counts, section bounds and comparison with re-encoded goals. The goal encoder is reviewed below. |
-| Lowering and interpreter storage | 202, 204, 210 | [Field paths, borrow permissions, stored view owner, identity, overlap and copy depth](PsiCliPlaces.lean), checked against 37 changes to the lowerer, storage code and engine. |
+| Lowering and interpreter storage | 202, 204, 210 | [Field paths, borrow permissions, stored view owner, identity, overlap and copy depth](PsiCliPlaces.lean), checked against 42 changes to the lowerer, storage code and engine. |
 | Package declarations | 163, 168, 172, 178, 192, 207 | [Restricted package grammar](psi_cli_packages.py), 122 source dependencies and 43 test registrations. |
 | Test fixtures | 165, 166, 170, 174, 182, 198, 209 | Pinned test bodies and their use as test groups in the reviewed Builds. No inference about the tested backend's correctness. |
-| Byte and evidence publication | 183, 185 | Access and multiplicity, mixed parameter order, target identity, crash ownership, integer goal formation and seal payload bounds. |
+| Byte and evidence publication | 183, 185, 191 | Checked byte extents, bounded list lengths and shared predicate fields. Access and multiplicity, mixed parameter order, target identity, crash ownership, integer goal formation and seal payload bounds. |
 | Scalar inspection | 190, 197, 199 | Entry and original machine IDs, call targets and crash masks, selected graph, evidence owners and complete synchronization scan. |
-| Structural operations | 200 | Case membership carries source, path and variant. Array construction carries ordered owned elements. The three lengths carry an access-qualified argument. Byte reads carry that argument, index, length and obligation. |
+| Structural operations | 200 | The shared scalar table fixes the unary and binary trap codes and operand counts. Case membership carries source, path and variant. Array construction carries ordered owned elements. The three lengths carry an access-qualified argument. Byte reads carry that argument, index, length and obligation. |
 | Target selection | 12, 18, 164 | Exact Psi staging, separate Alpha product, screening before supplier binding, propagation of admission failures, native authorization before the stack/register split and allocator and emitter verdicts. |
 | Native bridge | 167, 169, 173, 176 | Selected profile and entry, register and stack argument limits, operation ID and widths, rejection of unknown returns, scratch and liveness limits. |
 | Wasm output | 175, 177, 180, 181 | Return space, memory32 address and alignment limits, memory/table/global type constraints, local and operation pools, section scan and original fingerprint. |
 
 ### Output review and proof boundary
 
-[The source controls](PsiCliOutputCheck.lean) check 17 changed files
-and 12 cross-references. The references include the Rust readers of the
+[The source controls](PsiCliOutputCheck.lean) check 18 changed files
+and 13 cross-references. The references include the Rust readers of the
 carrier and operation seals, the self-hosted goal comparison and global
 synchronization scan, and the wire declarations. The workload driver
-checks the exact ordered list of file paths and 232 control results
+checks the exact ordered list of file paths and 251 control results
 against the pinned inventory. A missing review, different ordinal, or
 partial count fails the check. String and declaration comparisons are
 drift checks under the stable-checkout assumption. They do not prove
@@ -240,8 +323,9 @@ Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 
-Next, link the interpreted Build result to the real Psi installation.
-Account for all requested services and the exact selected implementations,
+Next, preserve routed prerequisites at transfer and bind the two libc
+imports under the ordinary directory contract. Recover both installations,
+compare their complete code and dispatch with the publication,
 then check the complete blocking graph and invocation semantics on both
 launches. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
 input checks separately from the end-to-end compiler theorem.

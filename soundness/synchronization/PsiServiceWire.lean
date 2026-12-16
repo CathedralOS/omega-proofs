@@ -74,9 +74,10 @@ private def arguments (k : Nat) : List String :=
   | 12 => [val,dst]
   | _ => [val,src]
 
+def callHead (name : String) := "named-callable(path(" ++ escape name ++ "),parameters("
+
 def callName (name : String) (args : List String) :=
-  "named-callable(path(" ++ escape name ++ "),parameters(" ++
-    escape (String.intercalate "," args) ++ "),result-dispatch())"
+  callHead name ++ escape (String.intercalate "," args) ++ "),result-dispatch())"
 
 private def callable (k : Nat) := callName (symbol k) (arguments k)
 
