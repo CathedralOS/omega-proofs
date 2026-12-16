@@ -12,7 +12,7 @@ structure Inputs where
   host : ByteArray
   deriving DecidableEq
 
-inductive Layout where | one | lines | nested
+inductive Layout where | one | lines | nested | custody
 
 structure Dependency where
   aliasName : String
@@ -37,7 +37,7 @@ def dependencies : List Dependency := [
   ⟨"", "../foundation/arena", .one⟩,
   ⟨"", "../foundation/bounded-process", .one⟩,
   ⟨"", "../foundation/bounded-process/capture_and_syscalls", .one⟩,
-  ⟨"", "../foundation/filesystem", .one⟩,
+  ⟨"", "../foundation/filesystem", .custody⟩,
   ⟨"", "../foundation/worker-host", .one⟩,
   ⟨"", "commands/policy", .one⟩,
   ⟨"", "inspection", .one⟩,
@@ -69,17 +69,6 @@ def dependencies : List Dependency := [
   ⟨"", "../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire", .one⟩,
   ⟨"", "../subsystems/source/analysis", .one⟩,
   ⟨"", "project_build/entry", .one⟩]
-
-private def Dependency.render (d : Dependency) : String :=
-  let lhs := if d.aliasName.isEmpty then "_" else "let " ++ d.aliasName ++ ": DependencyRegistration"
-  let start := "    " ++ lhs ++ " = Build::dependency("
-  let location := "location: \"" ++ d.path ++ "\""
-  let path := "|dependency|::from_source(Source::Path {"
-  match d.layout with
-  | .one => start ++ "builder, " ++ path ++ " " ++ location ++ " }));\n"
-  | .lines => start ++ "\n        builder,\n        " ++ path ++ " " ++ location ++ " })\n    );\n"
-  | .nested => start ++ "\n        builder,\n        " ++ path ++ "\n            " ++ location ++
-      "\n        })\n    );\n"
 
 -- Use the same service identities for the Build and entry. The entry
 -- imports filesystem_authority under a shorter local alias.
@@ -129,9 +118,34 @@ private def reference (entry : Bool) (s : Service) : String :=
   let qualifier := if entry && s.1 == "fsauth" then "auth" else s.1
   "|" ++ qualifier ++ "|::" ++ s.2
 
+-- The filesystem dependency has its own requested subset. It cannot
+-- inherit all services requested from the bundled system package.
+def custodyRequests : List Service := [
+  ("fsauth","FilesystemContentRead"), ("fsauth","FilesystemContentWrite"),
+  ("fsauth","FilesystemMetadataQuery"), ("fsauth","FilesystemMetadataMutation"),
+  ("fsauth","FilesystemNamespaceMutation")]
+
+private def serviceLine (s : Service) : String :=
+  "        Build::service::<" ++ reference false s ++ ">(builder)"
+
+private def Dependency.render (d : Dependency) : String :=
+  let lhs := if d.aliasName.isEmpty then "_" else "let " ++ d.aliasName ++ ": DependencyRegistration"
+  let start := "    " ++ lhs ++ " = Build::dependency("
+  let location := "location: \"" ++ d.path ++ "\""
+  let path := "|dependency|::from_source(Source::Path {"
+  match d.layout with
+  | .one => start ++ "builder, " ++ path ++ " " ++ location ++ " }));\n"
+  | .lines => start ++ "\n        builder,\n        " ++ path ++ " " ++ location ++ " })\n    );\n"
+  | .nested => start ++ "\n        builder,\n        " ++ path ++ "\n            " ++ location ++
+      "\n        })\n    );\n"
+  | .custody =>
+    "    let custody: DependencyDescription = " ++ path ++ " " ++ location ++ " });\n" ++
+    "    let custody_reach: [BoundaryServiceReference; " ++ toString custodyRequests.length ++ "] = [\n" ++
+    String.intercalate ",\n" (custodyRequests.map serviceLine) ++ "\n    ];\n" ++
+    "    _ = |dependency|::add(builder, custody, @custody_reach[..]);\n"
+
 def renderProduct (deps : List Dependency) (services : List Service)
     (hosts : List (String × String)) (platforms : List String) : String :=
-  let service := fun s => "        Build::service::<" ++ reference false s ++ ">(builder)"
   let host := fun (p : String × String) =>
     "    Build::select_provider::<|hosted|::HostTarget, |hosted|::" ++ p.2 ++ ">(builder, " ++ p.1 ++ ");\n"
   let bind := fun t => "    Build::bind(builder, " ++ t ++ "::ProgramEntry, |app|::entry_start);\n"
@@ -142,7 +156,7 @@ def renderProduct (deps : List Dependency) (services : List Service)
   String.join (deps.map Dependency.render) ++
   "    " ++ system ++ " name: \"system\" });\n" ++
   "    let system_reach: [BoundaryServiceReference; " ++ toString services.length ++ "] = [\n" ++
-  String.intercalate ",\n" (services.map service) ++ "\n    ];\n" ++
+  String.intercalate ",\n" (services.map serviceLine) ++ "\n    ];\n" ++
   "    _ = |dependency|::add(builder, system, @system_reach[..]);\n" ++
   String.join (hosts.map host) ++ String.join (platforms.map bind) ++ "}\n"
 
@@ -171,6 +185,7 @@ def check (src : Inputs) := decide (src = expected)
 def Covered : Prop :=
   requests.Nodup ∧ reaches.Nodup ∧ (∀ s ∈ reaches, s ∈ requests) ∧
   ("process_authority","ProcessArguments") ∈ reaches ∧
+  custodyRequests.Nodup ∧ (∀ s ∈ custodyRequests, s ∈ reaches) ∧
   targets.Nodup ∧ (providers.map Prod.fst).Perm targets ∧
   providers.map Prod.snd = hostBodies.map Prod.fst ∧ (hostBodies.map Prod.fst).Nodup ∧
   (hostBodies.map Prod.snd).Nodup ∧ (dependencies.map (·.path)).Nodup

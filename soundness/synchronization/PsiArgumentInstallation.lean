@@ -13,7 +13,7 @@ abbrev Stamp := String × Nat × Nat
 
 def reviewed : List Stamp := [
   ("source/application/application.omg",
-    29629,0xbf98842b683df2705179978b86fd48233e30e48f6e1401699104fa4f82b1398c),
+    29661,0x8777f21c3695cacee38f907c1f88e0ff080878635689c076ac3132d9da0037c8),
   ("source/application/arguments/arguments.omg",
     3881,0x0f4cb274f9e8fce0ada363836c2a1447e39834e667f13c93bfc1e5b00008604f),
   ("source/library/core/authority/process_authority.omg",
@@ -45,7 +45,7 @@ def reviewed : List Stamp := [
   ("source/application/commands/inspect/inspect.omg",
     25274,0x2618d92d5872ea8da08ba0614ae06efdc9fb42361d0ff3c169a58ae971d1fa81),
   ("source/application/commands/run/run.omg",
-    38576,0xf8708a927877e3f187f2c42bb51ef0ff39ef7cf3df36be8fed00771e1d89eb5f),
+    38512,0x7c7b81c3fe8d3d06c7aa05c8eba1b9f58464bc00503c1ac7508a27be29e645b6),
   ("source/application/commands/source.omg",
     22652,0x4070bb50117ea55d85e11cb2411ae136243f1dccbea5462fb7bf325281983c0d)]
 

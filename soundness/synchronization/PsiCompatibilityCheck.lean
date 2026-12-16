@@ -4,6 +4,7 @@ import PsiLoopAdmission
 import PsiServiceAdmission
 import PsiCliAdmission
 import PsiCliProvider
+import PsiReceiver
 import PsiStorageProvider
 import PsiStorageInstallation
 import PsiCliInstallation
@@ -486,10 +487,20 @@ private def serviceRoots (list : String) (products : Bool) : IO Unit := do
         let label := if products && isConstruction p then "construction-" else ""
         IO.println (label ++ selection p)
 
--- Reporting only. Each reviewer reads the complete catalog and machine
--- control before narrowing the very same mandatory ticket.
--- This cannot issue a service Build certificate or start a guest.
-private def providerReview (root sdk path target image row publication dir : String) : IO Unit := do
+private def retained (base : System.FilePath) : IO Receiver.Snapshot := do
+  return ⟨← IO.FS.readBinFile (base / "program.oterm"), ← IO.FS.readBinFile (base / "psi.identity"),
+    ← IO.FS.readBinFile (base / "psi.dispatch"), ← IO.FS.readBinFile (base / "psi.vm")⟩
+
+private def recordLine (data : ByteArray) : IO String := do
+  let some text := String.fromUTF8? data | throw (IO.userError "Invalid record encoding")
+  let line := text.trimAscii.toString
+  if line.isEmpty || line.contains '\n' then throw (IO.userError "Expected one record")
+  pure line
+
+-- Reporting only. The same retained bytes feed the installation check
+-- and the comparison. Receipt files never supply an approved digest.
+private def providerReview (root sdk path target image row publication dir : String)
+    (receiver : Option (String × String × String) := none) : IO Unit := do
   let some build ← buildAt path | throw (IO.userError "Missing CLI service Build")
   let (k,label) ← match [StorageWire.Kind.metadata,.buffer].find? (fun t => build.source == t.build) with
     | some kind => do
@@ -501,22 +512,29 @@ private def providerReview (root sdk path target image row publication dir : Str
       CliInstallation.verify root sdk
       pure (ServiceReview.cli kind,kind.service)
   let base := System.FilePath.mk dir
-  let load := fun (p : System.FilePath) => do
-    let line := (← IO.FS.readFile p).trimAscii.toString
-    if line.isEmpty || line.contains '\n' then throw (IO.userError "Expected one record")
-    pure line
-  let some code := parseControl (← load publication) | throw (IO.userError "Unsupported control")
-  let some vm := parseVm (← load (base / "psi.vm")) | throw (IO.userError "Unsupported VM")
+  let direct ← retained base
+  let some code := parseControl (← recordLine (← IO.FS.readBinFile publication)) |
+    throw (IO.userError "Unsupported control")
+  let some vm := parseVm (← recordLine direct.vm) | throw (IO.userError "Unsupported VM")
   let pub ← IO.FS.readBinFile image
-  let held ← IO.FS.readBinFile (base / "program.oterm")
-  let record ← IO.FS.readBinFile (base / "psi.identity")
-  let snapshot : Expected := ⟨1,pub,held,some (code,vm),none,none⟩
-  let some g := compareGraph false (← load row) (← load (base / "psi.dispatch"))
-      (some snapshot) (some (k,build,target,record)) |
+  let snapshot : Expected := ⟨1,pub,direct.image,some (code,vm),none,none⟩
+  let some g := compareGraph false (← recordLine (← IO.FS.readBinFile row)) (← recordLine direct.dispatch)
+      (some snapshot) (some (k,build,target,direct.identity)) |
     throw (IO.userError "CLI service publication, dispatch or installation disagrees")
+  if let some (saved,lock,pin) := receiver then
+    if ← (base / "psi.receiver").pathExists then throw (IO.userError "Expected a direct installation")
+    let other := System.FilePath.mk saved
+    let some digest := bytes pin | throw (IO.userError "Invalid receiver pin")
+    let approved := ByteArray.mk (digest.map Nat.toUInt8).toArray
+    unless Receiver.check direct (← retained other) (← IO.FS.readBinFile lock) approved
+        (← IO.FS.readBinFile (other / "psi.receiver")) do
+      throw (IO.userError "Saved installation or receiver approval differs")
+    IO.println s!"service={label} receiver-lock=matched direct-saved=identical"
   IO.println s!"service={label} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
 
 def main (args : List String) : IO Unit := do
+  if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir, saved, lock, pin] := args then
+    return ← providerReview root sdk path target image row control dir (some (saved,lock,pin))
   if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir] := args then
     return ← providerReview root sdk path target image row control dir
   if let ["--hosted-cli", dir] := args then
