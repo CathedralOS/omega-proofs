@@ -108,6 +108,14 @@ TARGETS = {
             "neutral_iff", "no_blocked_group", "launch_iff", "deadlock_free",
         )},
     },
+    "PsiCallbackReview": {
+        "Compiler.CallbackReview.complete": ("propext", "Quot.sound"),
+        "Compiler.CallbackReview.exact_application": ("propext", "Quot.sound"),
+        "Compiler.CallbackReview.no_authority": psi.CLASSICAL,
+        "Compiler.CallbackReview.all_paths": psi.CLASSICAL,
+        "Compiler.CallbackReview.isolated": psi.CLASSICAL,
+        "Compiler.CallbackReview.separation": psi.CLASSICAL,
+    },
     "PsiSelfFetch": {
         "Compiler.SelfFetch.suffix_checked": (),
         "Compiler.SelfFetch.scan_sound": ("propext", "Quot.sound"),
@@ -216,6 +224,8 @@ TARGETS = {
     "PsiCallSource": {"Compiler.CallSource.parse_exact": psi.CLASSICAL},
     "PsiSourceDigest": {f"Compiler.SourceDigest.{name}": ("propext", "Quot.sound")
                         for name in ("digest", "digest_size")},
+    "PsiReceiver": {f"Compiler.Receiver.{name}": ("propext", "Quot.sound")
+                    for name in ("exact", "transfer")},
     "PsiManifest": {f"Compiler.Manifest.{name}": psi.CLASSICAL
                     for name in ("exact", "lengths", "malformed")},
     "PsiCohort": {f"Compiler.Cohort.{name}": psi.CLASSICAL
@@ -367,11 +377,11 @@ TARGETS = {
 
 HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
-    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
+    "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiCallbackReview",
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
     "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
-    "PsiCallSource", "PsiSourceDigest", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
+    "PsiCallSource", "PsiSourceDigest", "PsiReceiver", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
@@ -558,9 +568,13 @@ def machine_entry(inspection):
     return roots[0]
 
 
-def provider_snapshots(lean, check_theorems, args):
+def provider_snapshots(lean, check_theorems, args, *, receiver=False):
     """Audit ordinary Linux CLI service snapshots without launching a program or granting a slot."""
-    if len(args) < 6 or (len(args) - 2) % 4:
+    stride = 7 if receiver else 4
+    if len(args) < 2 + stride or (len(args) - 2) % stride:
+        if receiver:
+            raise ValueError("Usage: --psi-dispatch --cli-receiver OMEGA TARGET "
+                             "BUILD PUBLISHED INSPECTION DIRECT_DIR SAVED_DIR LOCK APPROVED_BLAKE3 [...]")
         raise ValueError("Usage: --psi-dispatch --cli-provider OMEGA TARGET "
                          "BUILD PUBLISHED INSPECTION RETAINED_DIR [...]")
     omega = Path(args[0]).resolve(strict=True)
@@ -570,7 +584,12 @@ def provider_snapshots(lean, check_theorems, args):
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         entry = replay_entry(lean, env, out)
-        for i in range(2, len(args), 4):
+        if receiver:
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiReceiverCheck.lean"],
+                              cwd=SOURCE, env=env).strip(), flush=True)
+            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean",
+                              "--receiver", omega], cwd=SOURCE, env=env).strip(), flush=True)
+        for i in range(2, len(args), stride):
             build, image, inspection, retained = (Path(p).absolute() for p in args[i:i+4])
             text = inspection.read_text()
             if machine_entry(text) != "1":
@@ -578,14 +597,22 @@ def provider_snapshots(lean, check_theorems, args):
             rows, code = out / "rows", out / "code"
             rows.write_text(projection(text) + "\n")
             code.write_text(control_projection(text.splitlines()) + "\n")
+            options = []
+            if receiver:
+                saved, lock = (Path(p).resolve(strict=True) for p in args[i+4:i+6])
+                if saved.samefile(retained):
+                    raise ValueError("Expected independent direct and saved installations")
+                options = [saved, lock, args[i+6]]
             result = verify.run([*entry, "--cli-provider-review", omega, sdk, build, args[1],
-                                 image, rows, code, retained], cwd=SOURCE, env=env)
+                                 image, rows, code, retained, *options], cwd=SOURCE, env=env)
             print(result.strip(), flush=True)
             print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProviderCheck.lean",
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-receiver"]:
+        return provider_snapshots(lean, check_theorems, args[1:], receiver=True)
     if args[:1] == ["--cli-provider"]:
         return provider_snapshots(lean, check_theorems, args[1:])
     if len(args) not in (2, 5, 7):

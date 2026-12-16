@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/b017245f305d538bd666522140229981902c9b1a/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/ffda97a686e16167451d9b3fd59805f748cc5ad1/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -21,7 +21,7 @@ the Build or follows a file name from it.
 | File | Obligation |
 | --- | --- |
 | `build.omg` | The interpreted Build selects `product.omg` after adding the bundled system dependency. |
-| `product.omg` | The product is `omega`. Preserve all 49 path dependencies in order, 13 service requests, six target selections and six bindings to `entry_start`. |
+| `product.omg` | The product is `omega`. Preserve all 49 path dependencies in order, 13 system service requests, five filesystem dependency permissions, six target selections and six bindings to `entry_start`. |
 | `main.omg` | Every one of the eleven distinct entry services was requested. Preserve the blocking call to `app::run`. |
 | `project_build/host_target.omg` | Each selected type has its exact body returning a distinct named profile constant. |
 
@@ -32,17 +32,20 @@ verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
 The reviewed product uses the relocated CLI packages, wire codecs,
-type records and package capture code. The [controls](PsiCliBuildCheck.lean)
+type records and package capture code. The filesystem dependency
+requests five specific permissions also declared by the entry. The [controls](PsiCliBuildCheck.lean)
 reject individual former paths, the old host import and three earlier
 layouts even when the requested services agree.
 
-[Four direct Linux service programs](PSISYNC-CLI-PROVIDERS.md) have
-checked provider snapshots and a shared proof for every modeled schedule.
-They exercise indexed arguments, stderr, metadata queries and a page-backed
-byte buffer. The [argument cursor](PSISYNC-ARGUMENTS.md) and
-[page ledger](PSISYNC-PAGES.md) retain separate lock proofs. This adds
-no full application, saved receiver or self-host coverage. The CLI
-requests more services and has its own machine graph.
+[Four Linux service programs](PSISYNC-CLI-PROVIDERS.md) have matching
+direct and authorized saved installations under the Rust compiler.
+All four pairs passed the independent provider check. They exercise
+indexed arguments, stderr, metadata queries and a page-backed byte
+buffer. They share a proof for every modeled schedule. The
+[argument cursor](PSISYNC-ARGUMENTS.md) and
+[page ledger](PSISYNC-PAGES.md) retain separate lock proofs. The
+full application requests more services and has its own machine graph.
+No execution family gains end-to-end coverage from these service tests.
 
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
@@ -75,10 +78,15 @@ The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
 revision. All four service source reviews pass. The separate
 [host review](PSISYNC-MANDATORY.sha256) reports
-`changed=16 unavailable=59` across 210 files. The first changed file
-is `source-rust/subsystems/compiler/build/publication/output.rs`.
+`changed=24 unavailable=59` across 210 files. The first changed file
+is `source-rust/application/src/execution/retained_artifacts.rs`.
 The first unavailable file is `source-rust/application/src/commands/inspect.rs`.
-The full host manifest has not been repinned. The check refuses before compilation and execution.
+The full host manifest has not been repinned. The check refuses before
+compilation and execution. The separate self-host source check also
+refuses the changed local publication policy. That compiler now
+distinguishes reopening a source artifact with pending requirements
+from installing a local executable. This receiver check covers only
+the Rust route.
 Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.

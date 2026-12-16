@@ -287,7 +287,9 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
 -- output. Check the independent Rust preparations, component rosters, direct
 -- and reloaded cohorts, and exact agreement before sharing a portable file.
 private def rust (checked output : String) : Bool :=
-  once checked "terminal_codec::admit_psi_publication(module.module()).map_err(PublicationError::Semantic)?;" &&
+  once checked "self.prepare_for(PublicationPurpose::Program)" &&
+  once checked "if self.purpose != PublicationPurpose::Program {" &&
+  once (squash checked) "match purpose { PublicationPurpose::Program => { terminal_codec::admit_psi_publication(module.module()) .map_err(PublicationError::Semantic)?; } PublicationPurpose::PackageReview => { module .review_package_inventory() .map_err(PublicationError::Semantic)?; } }" &&
   once output "terminal_codec::admit_psi_publication(self.artifact.semantic_module())?;" &&
   once output "for component in execution.components()? {\n                terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;" &&
   once output "pub fn into_loaded(self) -> Result<LoadedPsiProgram, String> {\n        self.admit_publication()?;" &&
@@ -353,7 +355,108 @@ private def providerRoutes (omega : System.FilePath) : IO Unit := do
      ("program.artifact.to_bytes()", "other.to_bytes()")])
   IO.println s!"Refused {count} provider binding and identity record changes."
 
+-- A drift check for the Rust package route. The mathematical result is
+-- proved separately in PsiCallbackReview and PsiReceiver.
+private def receiverRoutes (omega : System.FilePath) : IO Unit := do
+  let src := omega / "source-rust"
+  let compiler := src / "subsystems/compiler"
+  let stage := compiler / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/src"
+  let checked ← IO.FS.readFile (compiler / "source-to-psi/representations/checked-program/checked_program.rs")
+  let output ← IO.FS.readFile (compiler / "build/publication/output.rs")
+  unless rust checked output do throw (IO.userError "Changed Rust publication gate")
+  let mut count := 0
+  for text in ["admit_psi_publication(module.module())", "self.prepare_for(PublicationPurpose::Program)",
+      "self.purpose != PublicationPurpose::Program", "review_package_inventory()"] do
+    if rust (checked.replace text "unchecked") output then throw (IO.userError "Accepted changed publication")
+    count := count + 1
+  count := count + (← checkRoute "package purpose" (← IO.FS.readFile (compiler / "source-to-psi/driver/driver.rs"))
+    ["if matches!(entry, ProductEntry::PackageReview) && checked.terminal_publication.accepted()?.entry().is_none() { checked.terminal_publication.review_package(",
+     "} else { product.publish(&checked, timings) }"]
+    [("ProductEntry::PackageReview", "ProductEntry::BuildBindings"), ("entry().is_none()", "entry().is_some()"), ("product.publish(", "product.review_package(")])
+  count := count + (← checkRoute "publication cache" (← IO.FS.readFile (stage / "source/publication.rs"))
+    ["self.publish_for( PublicationPurpose::Program, optimizations, authority, timings, )",
+     "self.publish_for( PublicationPurpose::PackageReview, optimizations, authority, timings, )",
+     "self.retain(purpose, optimizations, || { let produced = self.accepted()?.prepare_for(purpose, None, timings)?.publish(timings)?;",
+     "if retained.purpose != purpose { return Err("]
+    [("PublicationPurpose::Program", "PublicationPurpose::PackageReview"), ("retained.purpose != purpose", "false"),
+     ("prepare_for(purpose,", "prepare_for(other,")])
+  count := count + (← checkRoute "checked image" (← IO.FS.readFile (stage / "production/accepted.rs"))
+    ["|| self.closure.prepare_for(purpose),"] [("prepare_for(purpose)", "prepare_for(other)")])
+  count := count + (← checkRoute "receiver pin" (← IO.FS.readFile (src / "subsystems/package-manager/dependencies/reviewed_host_packages.rs"))
+    ["if !path.is_absolute() { return Err(", "if crate::digest_encoder::content_identity(&bytes) != expected { return Err(",
+     "PackageLock::recover_text(text, limits) .map(|lock| Self { lock, approved_digest: expected, })",
+     "pub fn approved_digest(&self) -> [u8; 32] { self.approved_digest }"]
+    [("!path.is_absolute()", "false"), ("!= expected", "== expected"), ("approved_digest: expected", "approved_digest: other")])
+  count := count + (← checkRoute "saved provider" (← IO.FS.readFile (src / "application/src/saved_program/saved_program.rs"))
+    ["ReviewedHostPackages::open(Path::new(&path), digest.to_str().unwrap_or_default())",
+     "Some(packages) => packages .providers(profile) .map(|providers| providers.for_program(program))",
+     "installation: installation(&program, profile, packages)?,"]
+    [("Path::new(&path)", "other"), ("providers.for_program(program)", "providers.for_program(other)"),
+     ("profile, packages)?", "profile, None)?")])
+  count := count + (← checkRoute "saved admission" (← IO.FS.readFile (src / "application/src/execution/compilation.rs"))
+    ["let host = crate::saved_program::configured_host_packages()?;
+      let product = crate::saved_program::prepare(
+      artifact, profile, host.as_ref(), ExecutionProduct::Runtime, )",
+     "receiver_lock: host.as_ref().map(|packages| packages.approved_digest()),", "receiver_lock: None,"]
+    [("host.as_ref()", "None"), ("packages.approved_digest()", "other"), ("receiver_lock: None,", "receiver_lock: dummy,")])
+  count := count + (← checkRoute "receiver evidence" (← IO.FS.readFile (src / "application/src/execution/retained_artifacts.rs"))
+    [r#"if let Some(pin) = product.receiver_lock {
+       let mut receiver = [0u8; 98];
+       receiver[..66].copy_from_slice(&identity);
+       receiver[66..].copy_from_slice(&pin);
+       std::fs::write(directory.join("psi.receiver"), receiver)"#]
+    [("..66", "..65"), ("&pin", "&dummy"), ("psi.receiver", "other")])
+  let codec := compiler / "psi/artifact/codec"
+  let sync ← IO.FS.readFile (codec / "synchronization.rs")
+  count := count + (← checkRoute "registration" sync
+    ["if module.entry.is_some() { return Err(", "review_registrations(module) .map_err(",
+     "if applications.insert(slot, app).is_some() { return Err(",
+     "if binder.invokes_synchronously { return Err(",
+     "let slot = (machine.id, op.id, binder.static_machine_ordinal); let app = applications .remove(&slot)",
+     "if !app.entry_admitted", "callable.source.contract != app.published_contract",
+     "module.identities.text(inbound_abi.declaring_application) != Some(app.calling_owner_application.as_str())",
+     "let (Some(body), None) = (bodies.next(), bodies.next()) else { return Err(",
+     "p.boundary == inbound.id && p.candidate == body.id", "if !applications.is_empty() { return Err(",
+     "if !interfaces.callback_applications.is_empty() || has_registrar(module) { emit(Other(152)); }"]
+    [("module.entry.is_some()", "false"), ("review_registrations(module)", "Ok(())"),
+     ("insert(slot, app).is_some()", "insert(slot, app).is_none()"), ("binder.invokes_synchronously", "false"),
+     ("binder.static_machine_ordinal", "0"), ("remove(&slot)", "get(&slot)"),
+     ("!app.entry_admitted", "false"), ("!= app.published_contract", "== app.published_contract"),
+     ("inbound_abi.declaring_application", "other"), ("bodies.next()", "None"),
+     ("p.candidate == body.id", "true"), ("!applications.is_empty()", "false"), ("has_registrar(module)", "false")])
+  count := count + (← checkRoute "policy closure" sync
+    ["review_inventory(module)?; let mut roots", "if let Ok(TargetMachineCallable::Machine(id)) = instance.policy && instance.policy_declaration.is_ok() { roots.push(id);",
+     "let mut pending = roots.clone();",
+     "a.registrar_machine == id || machine.declaration.as_ref() == Some(&a.body)",
+     "action.invoked_machine().is_some()", "if op.suspension_crossing.is_some() || !policy_operation(&op.kind)",
+     "if let Some(callee) = op.kind.direct_callee() { pending.push(callee); }",
+     "operation(kind) == SynchronizationRow::Other(0) && matches!("]
+    [("review_inventory(module)?;", ""), ("instance.policy_declaration.is_ok()", "true"),
+     ("roots.clone()", "vec![]"), ("a.registrar_machine == id", "false"),
+     ("Some(&a.body)", "None"), ("action.invoked_machine().is_some()", "false"),
+     ("!policy_operation(&op.kind)", "false"), ("pending.push(callee);", ""), ("Other(0) &&", "Other(77) &&")])
+  count := count + (← checkRoute "closed policy" (← IO.FS.readFile (codec / "closed_module.rs"))
+    ["package_policies: None,", "if self.requires_host_trust() { return Err(",
+     "let policies = crate::synchronization::package_policies(self.module())?;
+      self.package_policies = Some(policies.into());",
+     "self.package_policies .as_ref() .is_some_and(|roots| roots.binary_search(&entry).is_ok())"]
+    [("package_policies: None,", "package_policies: received,"), ("self.requires_host_trust()", "false"),
+     ("package_policies(self.module())", "package_policies(other)"), ("roots.binary_search(&entry).is_ok()", "true")])
+  count := count + (← checkRoute "interpreter" (← IO.FS.readFile (src / "subsystems/interpreter/embedding/program/execution.rs"))
+    ["crate::float_result_policy::FloatEvaluation::CompileTime => {
+      if self .closed_module() .is_ok_and(|closed| closed.admits_package_policy(entry)) {
+      None } else { terminal_codec::first_unreviewed_publication_row(self.module(), root) } }
+      crate::float_result_policy::FloatEvaluation::Runtime => {
+      terminal_codec::first_unreviewed_row(self.module(), root) }",
+     "if unreviewed.is_some() { return Err(", "self.check_synchronization_rows_with(entry, execution.float_evaluation)?;"]
+    [("admits_package_policy(entry)", "admits_package_policy(other)"),
+     ("first_unreviewed_publication_row(self.module(), root)", "None"),
+     ("first_unreviewed_row(self.module(), root)", "None"), ("unreviewed.is_some()", "false"),
+     ("entry, execution.float_evaluation", "entry, other")])
+  IO.println s!"Checked Rust receiver publication and refused {count} route changes."
+
 def main (args : List String) : IO Unit := do
+  if let ["--receiver", path] := args then return ← receiverRoutes (System.FilePath.mk path)
   let [path] := args | throw (IO.userError "Expected an Omega checkout")
   let omega := System.FilePath.mk path
   let root := omega / "source/subsystems/compiler"
@@ -361,7 +464,7 @@ def main (args : List String) : IO Unit := do
   let checked ← IO.FS.readFile (compiler / "source-to-psi/representations/checked-program/checked_program.rs")
   let output ← IO.FS.readFile (compiler / "build/publication/output.rs")
   unless rust checked output do throw (IO.userError "Changed Rust publication gate")
-  let codec ← IO.FS.readFile (root / "psi/artifact/codec/module_psi_report.omg")
+  let codec ← IO.FS.readFile (root / "psi/artifact/codec/inspection/module_psi_report.omg")
   let stage ← IO.FS.readFile (root / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg")
   let front ← IO.FS.readFile (root / "source-to-psi/source_to_psi_envelope.omg")
   unless policy codec == some tests do throw (IO.userError "Changed local synchronization policy")
@@ -386,6 +489,9 @@ def main (args : List String) : IO Unit := do
     (2, "ok: published.result.ok,", "ok: true,"),
     (2, "|stage07_canonical|::publish_for_entry(", "unchecked("),
     (3, "admit_psi_publication(module.module())", "unchecked(module.module())"),
+    (3, "self.prepare_for(PublicationPurpose::Program)", "self.prepare_for(PublicationPurpose::PackageReview)"),
+    (3, "self.purpose != PublicationPurpose::Program", "false"),
+    (3, "review_package_inventory()", "unchecked(&module)"),
     (4, "admit_psi_publication(self.artifact.semantic_module())", "unchecked()"),
     (4, "component.artifact().semantic_module()", "root.psi_artifact().semantic_module()"),
     (4, "self.admit_publication()?;", ""),

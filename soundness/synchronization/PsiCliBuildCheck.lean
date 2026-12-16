@@ -48,6 +48,10 @@ private def controls : IO Unit := do
   let edits : List Inputs := (moved.map fun pair => old (revert dependencies pair)) ++ [
     { expected with product := ((renderProduct dependencies requests providers targets).replace
         "project_build/host_target.omg" "host_target.omg").toUTF8 },
+    old (dependencies.map fun d =>
+      if d.path == "../foundation/filesystem" then { d with layout := .one } else d),
+    { expected with product := ((renderProduct dependencies requests providers targets).replace
+        "@custody_reach[..]" "@system_reach[..]").toUTF8 },
     old (moved.foldl revert dependencies),
     old ((inputs ++ application).foldl revert dependencies),
     old (inputs.foldl revert dependencies),
