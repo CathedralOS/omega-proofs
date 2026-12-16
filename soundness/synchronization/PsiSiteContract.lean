@@ -143,11 +143,15 @@ private def closedReach : Read Unit := do
 
 -- callable-encoding/src/contracts.rs. The result is the published flag,
 -- independently checked against the inner declaration when present.
-def contractWith (cli storage : Bool) : Read Bool := do
+def contractHeader : Read Bool := do
   nonzero
   tag 1
   let declared ← checkedDeclaration
   if ← flag then dispatch
+  return declared
+
+def contractWith (cli storage : Bool) : Read Bool := do
+  let declared ← contractHeader
   table valueDecl
   table (discard flag) -- parameter order
   table structuralParameter

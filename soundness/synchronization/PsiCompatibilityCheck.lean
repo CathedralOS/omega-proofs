@@ -5,7 +5,7 @@ import PsiServiceAdmission
 import PsiCliAdmission
 import PsiCliSnapshot
 import PsiCliFlock
-import PsiCliRust
+import PsiCliPreflightCheck
 import PsiCliProvider
 import PsiReceiver
 import PsiStorageProvider
@@ -538,17 +538,18 @@ private def providerReview (root sdk path target image row publication dir : Str
 private def cliAdmission (root image host pin : String) : IO Unit := do
   let omega := System.FilePath.mk root
   let src ← CliBuild.readProject (omega / "source/application")
-  let selector ← IO.FS.readBinFile (omega / "source-rust/subsystems/interpreter/instructions/execution/cursor.rs")
-  unless RustCursor.check selector do throw (IO.userError "Unrecognized Rust cursor")
+  let inputs ← CliInputs.read omega
+  unless CliInputs.check inputs do throw (IO.userError "Unreviewed CLI provider or execution source")
   let pub ← IO.FS.readBinFile image
   let lock ← IO.FS.readBinFile host
   let approved ← IO.FS.readBinFile pin
   let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
+  let rejected ← CliPreflight.controls t inputs
   let rows := (t.cert.val.bodies.map (·.rows.length)).sum
-  IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} vm=lazy selector=checked installation=unverified"
+  IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} sources={inputs.files.length} rejected={rejected} vm=lazy selector=checked installation=unverified"
 
 private def cliSnapshot (image row publication dir host pin : String)
-    (directDir : Option String := none) : IO Unit := do
+    (directDir : Option (String × String) := none) : IO Unit := do
   let base := System.FilePath.mk dir
   let saved ← retained base
   let receipt ← IO.FS.readBinFile (base / "psi.receiver")
@@ -559,7 +560,7 @@ private def cliSnapshot (image row publication dir host pin : String)
       receipt == saved.identity ++ approved do
     throw (IO.userError "Saved image or approved receipt differs")
   let some v := CliProduct.layout? pub | throw (IO.userError "Unknown CLI layout")
-  if let some direct := directDir then
+  if let some (direct,_) := directDir then
     unless v = .hosted do throw (IO.userError "Expected the hosted CLI pair")
     let origin := System.FilePath.mk direct
     if ← (origin / "psi.receiver").pathExists then throw (IO.userError "Expected direct installation")
@@ -578,9 +579,17 @@ private def cliSnapshot (image row publication dir host pin : String)
     throw (IO.userError "CLI lock operation, scalar operands or provider route disagrees")
   unless CliSnapshot.check v pub lock approved receipt saved g.table ids do
     throw (IO.userError "CLI identity, method, storage resolver class or directory disagrees")
-  if v = .hosted then
-    unless CliRust.replay pub ⟨g.installed,code,g.offers,g.table,g.declared,g.links⟩ do
-      throw (IO.userError "CLI body, provider or completion differs from the independent Psi reading")
+  let view : CliRust.View := ⟨g.installed,code,g.offers,g.table,g.declared,g.links⟩
+  if let some (_,root) := directDir then
+    let omega := System.FilePath.mk root
+    let src ← CliBuild.readProject (omega / "source/application")
+    let inputs ← CliInputs.read omega
+    let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
+    unless CliInvocation.prepare view g.live && CliRust.admit t inputs (some view) do
+      throw (IO.userError "CLI pair differs from the independent preflight")
+    IO.println s!"cli-pair sources={inputs.files.length} bindings={view.bindings.length} preflight=matched"
+  else if v = .hosted && !CliRust.replay pub view then
+    throw (IO.userError "CLI body, provider or completion differs from the independent Psi reading")
   let mode := if directDir.isSome then "direct-saved" else "saved"
   IO.println s!"cli-snapshot mode={mode} machines={ids.length} rows={g.rows} slots={g.table.length} methods={CliSnapshot.methods.length} storage={CliRuns.slots.length} numeric={CliNumeric.slots.length} flock=nonwaiting execution=unverified"
 
@@ -588,8 +597,8 @@ private def cliSnapshot (image row publication dir host pin : String)
 def main (args : List String) : IO Unit := do
   if let ["--cli-admission",root,image,host,pin] := args then
     return ← cliAdmission root image host pin
-  if let ["--cli-snapshot",image,row,control,dir,lock,pin,direct] := args then
-    return ← cliSnapshot image row control dir lock pin (some direct)
+  if let ["--cli-snapshot",image,row,control,dir,lock,pin,direct,omega] := args then
+    return ← cliSnapshot image row control dir lock pin (some (direct,omega))
   if let ["--cli-snapshot",image,row,control,dir,lock,pin] := args then
     return ← cliSnapshot image row control dir lock pin
   if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir, saved, lock, pin] := args then

@@ -64,6 +64,25 @@ def choose (allowed : List ServiceWire.Candidate) (key : Nat) : Option (Nat × N
   | [],none,none => guard (key % 2 == 0); return (253,0)
   | _,_,_ => none
 
+-- Validate a row independently of the algorithm which proposed it.
+-- Keep the selected candidate (including its owner) for a guest edge.
+-- For host edges the class and target alone cannot establish identity.
+def Licensed (p : Program) (key fact target : Nat) : Prop :=
+  (∃ c ∈ p.candidates, approved c = true ∧ c.boundary = key / 2 ∧
+    c.machine = target ∧ target ≠ 0 ∧ fact = if key % 2 = 1 then 3 else 2) ∨
+  (key,fact,target) = (2*164+1,5,0) ∨
+  (key,fact,target) ∈ CliNumeric.rows ∨
+  (∃ s ∈ CliRuns.slots, (key,fact,target) = (2*s.id,12,0)) ∨
+  (∃ m ∈ CliProduct.slots, (key,fact,target) = (2*m.1,m.2.fact,0)) ∨
+  (∃ m ∈ CliProduct.mapped, (key,fact,target) = (2*m.1,4,0))
+
+instance (p key fact target) : Decidable (Licensed p key fact target) := by
+  unfold Licensed
+  infer_instance
+
+def licensed (p : Program) (t : Bindings) : Bool :=
+  t.all fun (key,fact,target) => decide (fact = 253 ∨ Licensed p key fact target)
+
 structure Plan where
   table : Bindings
   live : Std.HashSet Nat

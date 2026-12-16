@@ -324,11 +324,20 @@ TARGETS = {
     "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
     "PsiCliNumeric": {"Compiler.CliNumeric.local_only": psi.CLASSICAL},
     "PsiCliCode": {},
+    "PsiCliInputs": {f"Compiler.CliInputs.{name}": psi.CLASSICAL for name in ("exact", "mismatch")},
+    "PsiCliDescriptors": {
+        "Compiler.CliDescriptors.unique": ("propext", "Quot.sound"),
+        **{f"Compiler.CliDescriptors.{name}": psi.CLASSICAL
+           for name in ("irreversible", "provenance", "reused", "output", "nonwaiting")}},
+    "PsiCliInvocation": {f"Compiler.CliInvocation.{name}": psi.CLASSICAL for name in
+                         ("forced", "admission", "refines", "enabled", "equivalent", "deadlock_free")},
+    "PsiCliPreflightCheck": {},
+    "PsiCliStreams": {"Compiler.CliStreams.operand": psi.CLASSICAL},
     "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
     "PsiCliPreflight": {f"Compiler.CliPreflight.{name}": psi.CLASSICAL
-                        for name in ("fetch", "bound", "all_runs")},
+                        for name in ("streams", "fetch", "bound", "all_runs")},
     "PsiCliRust": {f"Compiler.CliRust.{name}": psi.CLASSICAL
-                   for name in ("exact", "replay_exact", "paired", "all_runs")},
+                   for name in ("exact", "replay_exact", "required", "paired", "all_runs", "provider_at")},
     "PsiCliFlock": {"Compiler.CliFlock.nonwaiting": psi.CLASSICAL},
     "PsiCliSnapshot": {f"Compiler.CliSnapshot.{name}": psi.CLASSICAL for name in ("ordered", "known", "unique", "grant_iff", "bound")},
     "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact", "local_runs")},
@@ -440,7 +449,8 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
     "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
-    "PsiCliCode", "PsiCliDispatch", "PsiCliPreflight", "PsiCliRust",
+    "PsiCliCode", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
+    "PsiCliDescriptors", "PsiCliInvocation", "PsiCliPreflightCheck",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -696,7 +706,8 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
                                 (omega / HOSTED_MAIN).parent]
                 print(verify.run(declarations, cwd=SOURCE, env=env).strip(), flush=True)
                 typed_launch_controls(lean, env, out, omega)
-            result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *direct],
+            paths = [*direct, omega] if direct else []
+            result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *paths],
                                 cwd=SOURCE, env=env)
             if direct:
                 verify.run(declarations, cwd=SOURCE, env=env)
@@ -3136,6 +3147,8 @@ def serial_controls(lean, env, out, path, caller, check, *, split, mandatory, ho
 
 
 def typed_launch_controls(lean, env, out, omega):
+    print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliServicesCheck.lean",
+                      omega, omega / "source/library"], cwd=SOURCE, env=env).strip(), flush=True)
     interpreter = omega / "source-rust/subsystems/interpreter"
     cursor = interpreter / "instructions/execution/cursor.rs"
     print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiRustCursorCheck.lean", cursor],

@@ -1,5 +1,6 @@
 import PsiCliPreflight
 import PsiRustDispatch
+import PsiCliInputs
 
 namespace Omega.Synchronization.Compiler.CliRust
 open Hosted Hosted.Link Serial CliPreflight
@@ -22,13 +23,17 @@ def expected (t : Ticket src pub lock pin) : View :=
 
 def matchesPlan (program : CliCode.Program) (plan : CliDispatch.Plan)
     (links : ExitLinks.Links) (pub : ByteArray) (v : View) : Bool :=
-  decide (v.code = program.code ∧ v.offers = program.offers ∧ v.bindings = plan.table ∧
-    v.requirements = links ∧ v.exits = links ∧ v.installation.entry = 1 ∧
-    v.installation.descriptors = [] ∧ v.installation.bytes = pub ∧
+  decide (v.bindings = plan.table ∧ v.offers = program.offers ∧ v.requirements = links ∧
+    v.exits = links ∧ v.installation.entry = 1 ∧ v.installation.descriptors = [] ∧
+    v.installation.bytes = pub ∧ v.code = program.code ∧
     v.installation.bodies = (source program).map (bind plan.table))
 
 def check (t : Ticket src pub lock pin) (selector : ByteArray) (v : View) : Bool :=
   RustCursor.check selector && matchesPlan t.program t.plan t.links pub v
+
+-- A missing actual installation cannot be substituted by the proposal.
+def admit (t : Ticket src pub lock pin) (inputs : CliInputs.Sources) (actual : Option View) : Bool :=
+  CliInputs.check inputs && actual.any (check t inputs.selector)
 
 theorem exact (ok : check t selector v = true) :
     RustCursor.check selector = true ∧ v = expected t := by
@@ -55,6 +60,18 @@ theorem replay_exact (ticket : Ticket src pub lock pin) (ok : replay pub v = tru
   obtain ⟨_,_,_,_,_,_,_,_,_,d,exits,links,_⟩ := bound ticket
   simp only [replay,ticket.decoded,exits,ticket.derived] at ok
   simp only [check,cursor,links,ok,Bool.and_self]
+
+theorem required {inputs actual} (ok : admit t inputs actual = true) :
+    inputs.files.map ArgumentInstallation.stamp = CliInputs.expected ∧
+    RustCursor.check inputs.selector = true ∧ actual = some (expected t) ∧
+    check t inputs.selector (expected t) = true := by
+  obtain ⟨sources,installed⟩ := Bool.and_eq_true _ _ |>.mp ok
+  cases actual with
+  | none => contradiction
+  | some view =>
+    have accepted : check t inputs.selector view = true := installed
+    obtain ⟨cursor,rfl⟩ := exact accepted
+    exact ⟨(CliInputs.exact sources).2.2.2.2.2.2,cursor,rfl,accepted⟩
 
 theorem paired {a b : View} {selector'} (x : check t selector a = true)
     (y : check t selector' b = true) : a = b :=
@@ -98,8 +115,56 @@ theorem all_runs (ok : check t selector v = true) (env : Environment) :
   · rw [RustCursor.step_exact cursor run]
     exact steps site u next
 
+-- A slot in any live frame (also a suspended caller) has an independently
+-- licensed resolution. Fact 253 is allowed in the publication only. The
+-- machine ID, block ID and position all come from the image lookup.
+theorem provider_at (ok : check t selector v = true) {env : Environment} {s pc id exit}
+    (path : RustCursor.Reach selector t.cert env (Control.link v.bindings v.code) s)
+    (frame : pc ∈ s.pc :: s.saved)
+    (read : instruction pub pc = some (.slot id exit)) :
+    let key := Control.slotKey id exit
+    ∃ fact target, v.bindings.lookup key = some (fact,target) ∧ fact ≠ 253 ∧
+      CliDispatch.Licensed t.program key fact target ∧
+      ∀ site, Vm.accepted (Control.link v.bindings v.code) pc site = true →
+        RustCursor.fetch selector (Control.link v.bindings v.code) pc site =
+          some (Control.action v.bindings (.slot id exit)) := by
+  obtain ⟨_,_,_,runs⟩ := all_runs ok env
+  obtain ⟨op,seen,_,dispatch,active⟩ := (runs s path).1 pc frame
+  obtain ⟨_,same⟩ := exact ok
+  subst v
+  dsimp only [expected] at seen dispatch active ⊢
+  rw [(bound t).2.2.2.1,read] at seen
+  cases Option.some.inj seen
+  simp only [instruction,t.decoded,Except.toOption,Option.bind_some,SiteWire.lookup] at read
+  obtain ⟨m,hm,rest⟩ := Option.bind_eq_some_iff.mp read
+  obtain ⟨b,hb,hs⟩ := Option.bind_eq_some_iff.mp rest
+  have machine : Control.inventory m ∈ source t.program :=
+    List.mem_map_of_mem (List.mem_of_find?_eq_some hm)
+  have row : (38,Control.slotKey id exit) ∈ (Control.inventory m).rows := by
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨.slot id exit,
+      List.mem_flatMap.mpr ⟨b,List.mem_of_find?_eq_some hb,List.mem_of_getElem? hs⟩,rfl⟩)
+  have replay := (Mandatory.launch_iff.mp t.cert.property).2.2
+  have linked := (Bool.and_eq_true _ _ |>.mp (Bool.and_eq_true _ _ |>.mp replay).2).2
+  obtain ⟨fact,target,hit,valid,_,_⟩ := Hosted.Link.site linked machine row
+  have present : (Control.slotKey id exit,fact,target) ∈ t.plan.table := by
+    obtain ⟨before,after,eq,_⟩ := List.lookup_eq_some_iff.mp hit
+    rw [eq]; simp
+  have allowed := List.all_eq_true.mp (streams t).2.2 _ present
+  have nonempty : fact ≠ 253 := by
+    intro absent
+    subst fact
+    have zero : target = 0 := by
+      unfold Hosted.Link.valid at valid
+      split at valid <;> simp at valid
+      exact valid.2
+    subst target
+    exact active id (Control.unbound_iff.mpr ⟨hit,valid⟩)
+  exact ⟨fact,target,hit,nonempty,(of_decide_eq_true allowed).resolve_left nonempty,dispatch⟩
+
+#print axioms provider_at
 #print axioms exact
 #print axioms replay_exact
+#print axioms required
 #print axioms paired
 #print axioms all_runs
 end Omega.Synchronization.Compiler.CliRust

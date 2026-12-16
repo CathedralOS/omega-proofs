@@ -310,9 +310,119 @@ surviving regressions to `saved_psi_pipeline_test.omg`. The ordinary
 workload gate still refuses this checkout. Dropping those three rows
 would leave the successor review incomplete.
 
-The independent replay checks retained artifacts after execution. The remaining requirements include descriptor origin
-and aliasing, other service operands, provider implementation refinement,
-source-to-artifact correspondence and enforcement before invocation.
+### Admission from the hosted image
+
+The independent preflight accepts the 190,137,185-byte Linux x86-64
+publication from [cefd942](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d).
+It needs the reviewed checkout, the image, the receiver's lock and an
+independently approved lock digest. It reads **no execution files**.
+The same preflight is mandatory in the paired verification command.
+The ordinary Rust binary does not invoke that command.
+
+| Check | Result on this image |
+| --- | --- |
+| Executable bodies matched against their invocation records | 11,024 of 11,024 |
+| Active bodies from entry 1 | 9,483 |
+| Ordered synchronization rows | 581,203 |
+| Candidate rows read directly from Psi | 416 |
+| Independently derived bindings matching both installations | 422 of 422 |
+| Completion occurrences matched to the public exit | 68 of 68 |
+| Rust ordinary launches | 2 of 2 working |
+| Ordinary compilers certified | **0 of 2** |
+
+[CliCode](PsiCliCode.lean) starts the behavior table at byte 37,909,545
+of this authenticated image. It reads the provider candidates, intervening
+declarations, every block, operation, terminator and machine contract.
+The last machine must end at byte 95,165,337. These reviewed offsets
+are specific to this semantic identity and manifest. The checker rejects
+a discrepancy with the independent invocation table. It has no generic
+fallback for an unknown opcode. Only the hosted grammar adds the reviewed
+predicate, packed arithmetic, CPU feature and local disposal forms.
+
+[CliDispatch](PsiCliDispatch.lean) selects guest candidates using full
+conformance paths, declaration names and package owners. Several target
+conformances can share a machine. It rejects ambiguous choices, constructs
+guest edges before computing reachability, then limits native grants to
+live calls. The mandatory kernel checks closure independently. The
+two exit records identify 105 as the public requirement and 164 as the
+host primitive. The selected guest completion enters machine 185 at
+the host completion. Dormant and repeated sites must agree too.
+
+[CliStreams](PsiCliStreams.lean) reads the descriptor and byte count for
+writes to slots 334 and 347. It checks the argument order, both forwarding
+bodies and every possible incoming call to those bodies. The scalar values
+are 1 and 2. [CliDescriptors](PsiCliDescriptors.lean) models guest slots
+separately from native descriptors and open file descriptions. Closing a
+standard stream allows a file to reuse its number. An uncertain close
+leaves a tombstone. Issue may take any free guest slot, and requires the
+kernel to supply a fresh simultaneously owned OS descriptor. Different
+descriptors can refer to the same open description. The lock result
+excludes waiting for every descriptor and set of holders using the
+operand recovered by [CliFlock](PsiCliFlock.lean).
+
+[CliInputs](PsiCliInputs.lean) checks the original four structural provider
+contracts against 46 inputs at the hosted revision. Ten files changed.
+Four CLI files cover snapshot loading, inspection, execution and file reads.
+The six Rust changes cover the sealed Run and confined libc paths also
+reviewed by the launch inventory. Seven further files bind the Linux guest
+descriptor table, lazy translation, validation, dispatch, cursor selector,
+synchronization classifier and embedding execution. The complete ordered
+set of 53 source stamps is checked together. The older fixture checkers
+continue to require their original source sets.
+
+#### What follows from the proof
+
+* [CliPreflight.issue](PsiCliPreflight.lean) checks the declarations,
+  image, approved lock, entry, directory, control graph, provider plan
+  and cursor. A ticket supplies an initial state. Every current and
+  suspended return position admits a translation, and all accepted
+  translations fetch the action at the same position in the image.
+* [CliRust.provider_at](PsiCliRust.lean) excludes absent providers at
+  every reachable slot, including saved frames. The proof covers
+  arbitrary validated lazy translations, sponsor pauses, resumptions,
+  failed operations and external waits. It never uses a post-run VM
+  dump as a premise.
+* [CliInvocation.forced](PsiCliInvocation.lean) derives mandatory launch
+  from the modeled invocation guard and execution. No certificate is
+  passed into the run relation. For the independently generated plan,
+  `enabled` and `equivalent` show that a run can start and that the
+  reachable configurations coincide with the cursor semantics.
+  `deadlock_free` excludes bad code, internal blocking and reentry
+  under the explicit `Realizes` and host contracts.
+
+**The open production implication is `Realizes`.** For every ordinary
+installation the receiver must deliver the approved bytes, the loaded
+code, candidates and completion declarations must correspond to those
+bytes, and the effective provider table must be the derived table.
+The direct and saved observations satisfy these comparisons. The
+proof does not establish them for all Rust installations. In particular
+the host's check of semantic bytes and offered targets does not itself
+validate the whole publication against this receiver's plan. The
+source checks do not prove Build evaluation, the source-to-image
+translation, binary provenance or faithful execution of Rust instructions.
+The VM and host models still require faithful argument passing, adapter
+implementation and the external descriptor contract. The stable-input
+and digest assumptions above still apply. The result establishes no
+termination, starvation or external I/O progress guarantee.
+
+To run the preflight before launching a saved image, set `HOSTED_OMEGA`
+to the tested checkout, `IMAGE` to the hosted publication and `LOCK`
+and `PIN` to the independently reviewed receiver values. Run from
+the proof repository with the pinned Lean toolchain and its C compiler.
+
+```bash
+python3 -B verify_soundness.py --psi-dispatch --cli-admission \
+  "$HOSTED_OMEGA" "$IMAGE" "$LOCK" "$PIN"
+```
+
+The [negative controls](PsiCliPreflightCheck.lean) exercise 918 refusals.
+They include missing capture, one edit to each binding and each candidate,
+coordinated changes to the 68 declared and installed exit requirements,
+five installation or code changes, a changed selector, an altered high
+byte of the public exit requirement and four stream mutations. The
+positive control is a synthetic installation. The command reports
+`installation=unverified`. The paired check below additionally compares
+the two actual retained installations and requires `preflight=matched`.
 
 ### Reproduce the publication review
 
@@ -385,6 +495,8 @@ mkdir "$pair/direct" "$pair/saved" "$pair/image"
   "$PATCHED_OMEGA" run --keep --target linux_x86_64 source/application/build.omg -- --help
 )
 cp "$pair"/direct/omega-run-*/program.oterm "$pair/image/cli.psi"
+python3 -B verify_soundness.py --psi-dispatch --cli-admission \
+  "$HOSTED_OMEGA" "$pair/image/cli.psi" "$LOCK" "$PIN"
 (
   cd "$pair/image"
   export TMPDIR="$pair/saved" OMEGA_LIBRARY_ROOT="$pair/absent-sdk"

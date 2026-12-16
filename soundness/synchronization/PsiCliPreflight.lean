@@ -1,4 +1,5 @@
 import PsiCliDispatch
+import PsiCliStreams
 import PsiSiteExecution
 
 namespace Omega.Synchronization.Compiler.CliPreflight
@@ -16,7 +17,9 @@ def directory (pub : ByteArray) (p : Program) : Bool :=
 def profile (pub : ByteArray) (p : Program) (plan : Plan) (links : ExitLinks.Links) : Bool :=
   let t := plan.table
   let live := plan.live.contains
-  directory pub p && CliSnapshot.dispatch t && CliSnapshot.numeric .hosted pub t &&
+  CliStreams.check pub p.code CliStreams.stdout t 1 &&
+    CliStreams.check pub p.code CliStreams.stderr t 2 && licensed p t &&
+    directory pub p && CliSnapshot.dispatch t && CliSnapshot.numeric .hosted pub t &&
     CliSnapshot.grants p.code live t && CliFlock.check .hosted pub p.code live t [] &&
     checkExit pub p.code t links
 
@@ -63,6 +66,15 @@ def Ticket.code (t : Ticket src pub lock pin) := Control.link t.plan.table t.pro
 
 def instruction (pub : ByteArray) (pc : Cursor.PC) : Option Control.Site :=
   (CliCode.decode pub).toOption.bind fun p => SiteWire.lookup p.code pc
+
+theorem streams (t : Ticket src pub lock pin) :
+    CliStreams.check pub t.program.code CliStreams.stdout t.plan.table 1 = true ∧
+    CliStreams.check pub t.program.code CliStreams.stderr t.plan.table 2 = true ∧
+    licensed t.program t.plan.table = true := by
+  have ok := t.checked
+  simp only [profile,Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨out,err⟩,approved⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
+  exact ⟨out,err,approved⟩
 
 theorem fetch (t : Ticket src pub lock pin) (pc : Cursor.PC) :
     Cursor.fetch t.code pc = (instruction pub pc).map (Control.action t.plan.table) := by
@@ -121,6 +133,7 @@ theorem all_runs (t : Ticket src pub lock pin) (env : Environment) :
   intro id bad
   exact Cursor.unbound_unreachable cursor mem id (found.trans (congrArg some bad))
 
+#print axioms streams
 #print axioms fetch
 #print axioms bound
 #print axioms all_runs
