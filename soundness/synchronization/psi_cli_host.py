@@ -9,10 +9,18 @@ from . import psi_cli_packages
 
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
-INVENTORY = "037889c11bcf957f243aaffe6cfd8b65994fc90a22a6b8fb5ac10878737ee648"
+INVENTORY = "15737fb007e253e5a190940e69eccf5b89d0bd8f0e08baa9180124fb983e0880"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
-           "package", "fixture", "inspection", "restriction", "places"}
+           "package", "fixture", "inspection", "restriction", "places", "codec", "codegen"}
 OPEN = {"pending-codegen", "pending-codec"}
+
+# Manifest ordinals and number of mandatory controls per file. References
+# include the two wire definitions in the support tail (physical rows).
+CODEC = {183: 22, 185: 11, 190: 18, 197: 34, 199: 6, 200: 29}
+CODEGEN = {12: 2, 18: 14, 164: 6, 167: 13, 169: 8, 173: 11, 175: 4, 176: 10,
+           177: 2, 180: 4, 181: 13}
+REFERENCES = {11: 3, 20: 2, 39: 1, 76: 1, 79: 1, 80: 1, 82: 1, 90: 2, 187: 3,
+              189: 3, 271: 6, 272: 1}
 
 
 def pinned(name, expected):
@@ -75,9 +83,27 @@ def review(omega, sdk, *, report=False):
     return Counter(group for group, _ in sources.values())
 
 
-def finish(counts):
+def check_output(result):
+    """Require the Lean run to cover the exact review set, including its readers."""
+    inventory = pinned("PSISYNC-CLI-HOST.tsv", INVENTORY)
+    rows = [line.split("\t") for line in inventory]
+    for group, expected in (("codec", CODEC), ("codegen", CODEGEN)):
+        actual = {i for i, (_, label, _, _) in enumerate(rows, 1) if label == group}
+        if actual != expected.keys():
+            raise RuntimeError(f"Wrong hosted CLI {group} review set")
+    controls = CODEC | CODEGEN | REFERENCES
+    expected = [f"{i}\t{rows[i-1][3]}\t{n}" for i, n in controls.items()]
+    if result.splitlines() != expected:
+        raise RuntimeError("Incomplete hosted CLI output controls")
+    print(f"hosted-cli codec={len(CODEC)} codegen={len(CODEGEN)} "
+          f"references={len(REFERENCES)} rejected={sum(controls.values())}", flush=True)
+
+
+def finish(counts, output):
     """Even a fully drained source queue supplies no execution authority."""
     pending = sum(counts[k] for k in OPEN)
+    if not pending:
+        check_output(output)
     checked = sum(counts[k] for k in REVIEWS)
     print(f"hosted-cli same={counts['same']} moved={counts['moved']} reviewed={checked} "
           f"pending={pending} support={counts['support']} execution=unverified", flush=True)
