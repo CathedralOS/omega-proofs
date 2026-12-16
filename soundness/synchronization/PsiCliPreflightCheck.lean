@@ -54,6 +54,19 @@ def controls {src pub lock pin} (t : Ticket src pub lock pin)
     if CliStreams.check (pub.set! offset value) t.program.code route t.plan.table fd then
       throw (IO.userError "Changed CLI stream descriptor or forwarding argument")
     n := n + 1
-  return n+2
+  -- The exact package policy matters independently of graph safety.
+  -- Slot 70 has a published Windows candidate. Rebuild all projection
+  -- rows and edges consistently with that candidate, rather than just
+  -- damaging a report. This is a synthetic view, not a Rust loading path.
+  let key := Control.slotKey 70 false
+  let alternate := v.bindings.map fun (k,fact,target) =>
+    if k == key then (k,2,148) else (k,fact,target)
+  let foreign := {v with bindings := alternate, installation := installed pub t.program alternate}
+  unless v.bindings.lookup key == some (253,0) && v.offers.contains (70,148) &&
+      CliInvocation.prepare foreign t.plan.live.contains do
+    throw (IO.userError "Review the dormant provider control")
+  if CliDispatch.licensed t.program alternate || accept foreign then
+    throw (IO.userError "Accepted an off-target provider")
+  return n+3
 
 end Omega.Synchronization.Compiler.CliPreflight

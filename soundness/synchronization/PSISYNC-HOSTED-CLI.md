@@ -415,12 +415,18 @@ python3 -B verify_soundness.py --psi-dispatch --cli-admission \
   "$HOSTED_OMEGA" "$IMAGE" "$LOCK" "$PIN"
 ```
 
-The [negative controls](PsiCliPreflightCheck.lean) exercise 918 refusals.
+The [negative controls](PsiCliPreflightCheck.lean) exercise 919 refusals.
 They include missing capture, one edit to each binding and each candidate,
 coordinated changes to the 68 declared and installed exit requirements,
 five installation or code changes, a changed selector, an altered high
 byte of the public exit requirement and four stream mutations. The
-positive control is a synthetic installation. The command reports
+last control rebuilds the graph and rows using a published Windows
+provider (machine 148) at dormant slot 70. The generic serial guard
+accepts this synthetic graph. Both Linux provider classification and
+exact plan comparison reject it. The control does not establish that
+a Rust loader can produce this graph.
+
+The positive control is a synthetic installation. The command reports
 `installation=unverified`. The paired check below additionally compares
 the two actual retained installations and requires `preflight=matched`.
 
