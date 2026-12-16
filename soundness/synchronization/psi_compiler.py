@@ -272,6 +272,12 @@ TARGETS = {
         "Compiler.CliStorage.transfer": ("propext",),
         "Compiler.CliStorage.local_only": psi.CLASSICAL,
     },
+    "PsiCliPlaces": {
+        "Compiler.CliPlaces.append_exact": ("propext", "Quot.sound"),
+        "Compiler.CliPlaces.no_overlap": (),
+        **{f"Compiler.CliPlaces.{name}": psi.CLASSICAL for name in (
+            "loan_exact", "copy_exact", "no_collapse", "retained", "copied_loan")},
+    },
     "PsiCliServices": {f"Compiler.CliServices.{name}": psi.CLASSICAL for name in (
         "coverage", "nonwaiting", "recovery", "flags_bound", "accepted", "all_runs")},
     "PsiCliPlan": {f"Compiler.CliPlan.{name}": psi.CLASSICAL for name in (
@@ -405,7 +411,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiCallSource", "PsiSourceDigest", "PsiReceiver", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
-    "PsiCliBuild", "PsiCliAdmission", "PsiCliServices", "PsiCliPlan", "PsiCliStorage",
+    "PsiCliBuild", "PsiCliAdmission", "PsiCliServices", "PsiCliPlan", "PsiCliStorage", "PsiCliPlaces",
     "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",

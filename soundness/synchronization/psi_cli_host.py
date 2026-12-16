@@ -9,10 +9,10 @@ from . import psi_cli_packages
 
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
-INVENTORY = "3f8ad024abf0b51fa75a3dd729a135cbe9534174d9c3fe3ebf1f94d0dfff98d2"
+INVENTORY = "037889c11bcf957f243aaffe6cfd8b65994fc90a22a6b8fb5ac10878737ee648"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
-           "package", "fixture", "inspection", "restriction"}
-OPEN = {"pending-codegen", "pending-codec", "pending-lowering", "pending-interpreter"}
+           "package", "fixture", "inspection", "restriction", "places"}
+OPEN = {"pending-codegen", "pending-codec"}
 
 
 def pinned(name, expected):

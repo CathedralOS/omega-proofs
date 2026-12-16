@@ -1,4 +1,4 @@
-import PsiCliStorage
+import PsiCliPlaces
 
 -- The independent inventory binds whole files. These controls make the
 -- exact obligations of the prefix and resident models explicit as well.
@@ -14,6 +14,54 @@ private def require (root : System.FilePath) (name : String) (sites : List (Stri
   for (needle,edit) in sites do
     if accepts (text.replace needle edit) then throw (IO.userError s!"Ineffective storage edit: {needle}")
   return sites.length
+
+private def places (src : System.FilePath) : IO Nat := do
+  let stage := src / "subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production"
+  let runtime := src / "subsystems/interpreter"
+  let mut n ← require stage "field_projection.omg" [
+    ("remaining > path.segments.length || at >= input.path_segs.length -> false,", ""),
+    ("input.path_segs[at] = path.segments[remaining - 1]; input.path_seg_count = at + 1; append_path(path, input, remaining - 1, omit_leaf)",
+      "input.path_segs[at] = path.segments[0];"),
+    ("!nominal(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,", ""),
+    ("!valid || root >= slot || root >= values.length || count > 16 -> invalid,", ""),
+    ("first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,", ""),
+    ("access == |tags|::ACCESS_MUTABLE_BORROW && !writable(typed, program.locals[local - 1]) -> invalid,", ""),
+    ("!append_path(@path, input, count, false) -> invalid, _ -> Place { id: place, storage: map.ids[key], access: access, first_seg: first as u32, seg_count: count as u32",
+      "_ -> Place { id: place, storage: 0, access: access, first_seg: 0, seg_count: 0"),
+    ("true -> |types|::type_data_b(@typed.pool, local.type_id) == |types|::REF_ACCESS_MUTABLE, false -> local.is_mutable",
+      "true -> true, false -> true")]
+  n := n + (← require stage "storage_types.omg" [
+    ("ty == 0 || ty > map.ids.length -> Declaration::Unsupported, map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },",
+      "ty == 0 -> Declaration::Ready { id: 1 },"),
+    ("resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 -> Declaration::Unsupported,", ""),
+    ("field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) -> Declaration::Unsupported,", ""),
+    ("view && (application.owner == 0 || resolved.stored_view_owner[index] != application.owner) -> Declaration::Unsupported,", ""),
+    ("name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,", ""),
+    ("child == 0 && fixed_storage_scalar(applied) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,", "")])
+  let retirement := [("cells","cells"),("cases","cases"),("views","byte_fields")].flatMap fun (name,array) => [
+    ("transition row.root_id == root && has_prefix(row.path, prefix) { true -> match replace { false -> false, true -> prepare_" ++
+      name ++ "(vm, root, prefix, replace, cursor + 1, kept, count)", "transition true { true -> true"),
+    ("vm." ++ array ++ "[kept] = row;", ""),
+    ("prepare_" ++ name ++ "(vm, root, prefix, replace, cursor + 1, kept + 1, count)", "true")]
+  n := n + (← require runtime "memory/storage.omg" (retirement ++ [
+    ("transition found.found && found.index < MAX_LEAF_CELLS && vm.cells[found.index].opaque_identity == 0 {", "transition found.found {"),
+    ("found.found && (found.index >= MAX_LEAF_CELLS || leaf.opaque_identity != 0 || vm.cells[found.index].opaque_identity != 0) -> false,", ""),
+    ("place_id == 0 || type_id == 0 || identity == 0 || frame_get_place(vm, place_id).found -> false,", ""),
+    ("previous == |bs_store|::U64_MAX_VALUE || count >= MAX_LEAF_CELLS -> false,", ""),
+    ("vm.cells[found.index].opaque_type == binding.type_id { true -> vm.cells[found.index].opaque_identity,", "true { true -> 1,"),
+    ("(destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH", "true"),
+    ("src_root == dst_root && path_equal(src_prefix, dst_prefix) -> replace,", "src_root == dst_root -> true,"),
+    ("src_root == dst_root && (has_prefix(src_prefix, dst_prefix) || has_prefix(dst_prefix, src_prefix)) -> false,", ""),
+    ("prepare_cells(vm, dst_root, dst_prefix, replace, 0, 0, cells) && prepare_cases(vm, dst_root, dst_prefix, replace, 0, 0, cases) && prepare_views( vm, dst_root, dst_prefix, replace, 0, 0, views ) && copy_payload(vm, src_root, src_prefix, dst_root, dst_prefix)", "true"),
+    ("mutable copy: LeafCell = cell; copy.root_id = dst_root; copy.path = path_append_suffix_loop(dst_prefix, cell.path, plen); match fits_at_destination(cell.path, src_prefix, dst_prefix) && write_leaf(vm, copy) { false -> false,",
+      "match write_leaf(vm, cell) { false -> true,"),
+    ("fits_at_destination(entry.path, src_prefix, dst_prefix) && case_set(vm, dst_root, new_path, entry.case_id)", "true"),
+    ("fits_at_destination(entry.path, src_prefix, dst_prefix) && byte_field_set(vm, dst_root, target_path, entry.binding)", "true")]))
+  n := n + (← require runtime "engine.omg" [
+    ("let complete: bool = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);", "let complete: bool = true;"),
+    ("match complete && |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace) { true -> cont_op(), false -> yield_op(RunEvent::Malformed { code: 89u8 }) }",
+      "cont_op()")])
+  return n
 
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "Expected Omega root")
@@ -50,4 +98,6 @@ def main (args : List String) : IO Unit := do
       "self.rows.append(&mut other.rows)?;"),
     ("resident.write(value)?; staged.may_have_residents = true; staged.rows.insert(key, resident)?;",
       "staged.rows.insert(key, resident)?;")])
+  let edits ← places (System.FilePath.mk dir / "source")
+  IO.println s!"Checked lowering and self-host payload copies. Refused {edits} changes."
   IO.println s!"Checked both prefix searches, local stores and resident transfers. Refused {n} changes."
