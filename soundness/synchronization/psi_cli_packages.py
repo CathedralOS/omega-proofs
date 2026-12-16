@@ -14,6 +14,10 @@ PACKAGES = {
     "psi_artifact_wire": (18, 25),
     "omega_interpreter": (51, 7),
 }
+HOSTED = {name: counts for name, counts in PACKAGES.items()
+          if name != "native_driver_full_native_pipeline"}
+HOSTED.update(canonical_native_pipeline=(14, 5), psi_artifact_wire=(19, 26),
+              omega_interpreter=(51, 8))
 DEPENDENCY = re.compile(
     r'(?:_|let foundation: DependencyRegistration) = Build::dependency\( ?builder, '
     r'\|dependency\|::from_source\(Source::Path \{ location: "((?:\.\./)*[a-zA-Z0-9_/-]+)" \}\) ?\)')
@@ -23,7 +27,7 @@ DISPATCH = ("let dispatch_tests: TestGroup = builder.tests.group::<|etest|::Engi
             '|etest|::with_engine_bufs>(); TestGroup::tag(dispatch_tests, "psisync");')
 
 
-def parse(text):
+def parse(text, packages=PACKAGES):
     source = " ".join(s for line in text.splitlines()
                       if (s := line.strip()) and not s.startswith("//"))
     head, sep, body = source.partition("machine build( builder: @mutable BuildPlan ) { ")
@@ -44,7 +48,7 @@ def parse(text):
         raise RuntimeError("Missing host dependency import")
     product, _, rest = body.partition("; ")
     match = re.fullmatch(r'builder\.product = BuildProduct::Package \{ name: "(\w+)" \}', product)
-    if not match or (package := match[1]) not in PACKAGES:
+    if not match or (package := match[1]) not in packages:
         raise RuntimeError("Unreviewed host package product")
     groups, used, paths = 0, set(), set()
     if package == "omega_interpreter":
@@ -63,19 +67,20 @@ def parse(text):
             used.update(x for x in test.groups() if x)
         else:
             raise RuntimeError(f"Unexpected host package Build statement: {line}")
-    if used != set(imports) or (len(paths), groups) != PACKAGES[package]:
+    if used != set(imports) or (len(paths), groups) != packages[package]:
         raise RuntimeError(f"Unexpected host package registrations: {package}")
     return package, paths, imports.values()
 
 
-def review(omega, sources):
+def review(omega, sources, *, hosted=False):
+    packages = HOSTED if hosted else PACKAGES
     seen, registered = set(), set()
     root = omega / "source"
     for name, (group, _) in sources.items():
         if group != "package":
             continue
         build = omega / name
-        package, deps, tests = parse(build.read_text())
+        package, deps, tests = parse(build.read_text(), packages)
         if package in seen:
             raise RuntimeError(f"Duplicate host package: {package}")
         seen.add(package)
@@ -84,8 +89,8 @@ def review(omega, sources):
                 raise RuntimeError(f"Host package path outside source: {path}")
         registered.update(str(Path(name).parent / t) for t in tests)
     fixtures = {name for name, (group, _) in sources.items() if group == "fixture"}
-    if seen != set(PACKAGES) or not fixtures or fixtures - registered:
+    if seen != set(packages) or not fixtures or fixtures - registered:
         raise RuntimeError("Incomplete host package or test inventory")
     print(f"hosted-cli packages={len(seen)} changed-fixtures={len(fixtures)} "
-          f"dependencies={sum(n for n, _ in PACKAGES.values())} "
-          f"test-groups={sum(n for _, n in PACKAGES.values())}", flush=True)
+          f"dependencies={sum(n for n, _ in packages.values())} "
+          f"test-groups={sum(n for _, n in packages.values())}", flush=True)

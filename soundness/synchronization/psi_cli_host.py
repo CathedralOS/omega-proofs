@@ -10,6 +10,7 @@ from . import psi_cli_packages
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
 INVENTORY = "30c17ccb25f8b1e6e7b1cb10ce2cf0ea4f19fb2e8640f5cf7d6f61f766a5f97a"
+RECEIVER = "29795f0a520edc4755aaaeb1ccbf76b142ffc031104de0cf02a005afdaf15fea"
 LAUNCH = "3c3ccb143f7ac9989b919c9966ae2c18780a1b81b8b45bcfb318c85c77c0370e"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
            "package", "fixture", "inspection", "restriction", "places", "codec", "codegen"}
@@ -59,18 +60,94 @@ def entries(baseline, inventory):
     return result
 
 
-def review(omega, sdk, *, report=False):
+def receiver_inputs(sources):
+    """Account for all predecessors. A retirement needs both absence and a checked successor."""
+    rows = pinned("PSISYNC-CLI-RECEIVER.tsv", RECEIVER)
+    names = list(sources)
+    successors = {168: names[162], 169: names[166],
+                  170: str(Path(names[162]).with_name("saved_psi_pipeline_test.omg"))}
+    retired, changed, added = {}, set(), set()
+    result = sources.copy()
+    for line in rows:
+        number, group, digest, name = line.split("\t")
+        if (not name.startswith(("source/", "source-rust/")) or ".." in Path(name).parts
+                or str(Path(name)) != name or not re.fullmatch("[0-9a-f]{64}", digest)):
+            raise RuntimeError(f"Invalid receiver input {name}")
+        if number == "+":
+            if name in result or group not in ("fixture", "support"):
+                raise RuntimeError(f"Invalid receiver support file {name}")
+            added.add(name)
+            result[name] = group, digest
+            continue
+        index = int(number)
+        if not 1 <= index <= len(names) or index in changed or index in retired:
+            raise RuntimeError(f"Invalid receiver predecessor {number}")
+        old = names[index-1]
+        if index in successors:
+            if group != "replaced" or name != successors[index]:
+                raise RuntimeError(f"Missing successor for {old}")
+            retired[index] = old
+            del result[old]
+            if index == 170:
+                if name in result:
+                    raise RuntimeError("Duplicate saved Psi regression")
+                result[name] = "fixture", digest
+            elif result[name][1] != digest:
+                raise RuntimeError(f"Unreviewed canonical successor for {old}")
+        else:
+            kind, previous = sources[old]
+            if name != old or digest == previous or group == "replaced":
+                raise RuntimeError(f"Wrong receiver update {number}")
+            changed.add(index)
+            result[name] = kind, digest
+    if (len(sources), len(changed), retired.keys(), len(added), len(result)) != (
+            282, 57, successors.keys(), 14, 294):
+        raise RuntimeError("Incomplete hosted receiver inventory")
+    return result, tuple(retired.values())
+
+
+def require_retired(omega, retired):
+    # The removed Build, implementation and test share one directory.
+    # Reject also a dangling link or a substitute Build under that name.
+    for name in retired:
+        folder = (omega / name).parent
+        if folder.parent.resolve(strict=True) != folder.parent:
+            raise RuntimeError(f"Noncanonical receiver path {folder}")
+        try:
+            folder.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError(f"Retired saved Psi pipeline is present at {folder}")
+
+
+def review(omega, sdk, *, report=False, hosted=False):
     baseline = pinned("PSISYNC-MANDATORY.sha256", BASELINE)
     inventory = pinned("PSISYNC-CLI-HOST.tsv", INVENTORY)
     sources = entries(baseline, inventory)
+    if hosted:
+        sources, retired = receiver_inputs(sources)
+        require_retired(omega, retired)
     check_files(omega, sdk, sources)
     if report:
-        psi_cli_packages.review(omega, sources)
+        psi_cli_packages.review(omega, sources, hosted=hosted)
+        if hosted:
+            print(f"hosted-cli unchanged=222 changed=57 retired={len(retired)} "
+                  f"pinned={len(sources)}", flush=True)
     return Counter(group for group, _ in sources.values())
 
 
+def historical_serial(omega):
+    """Select a whole edition. Neither edition may borrow files from the other."""
+    rows = pinned("PSISYNC-CLI-HOST.tsv", INVENTORY)
+    _, group, digest, name = rows[120].split("\t")
+    if group != "serial":
+        raise RuntimeError("Unexpected serial admission predecessor")
+    return sha256((omega / name).read_bytes()).hexdigest() == digest
+
+
 def review_launch(omega):
-    """Additional guard for the typed Rust launch pair, independent of the old host audit."""
+    """Require both the receiver edition of the host audit and the Rust launch guard."""
+    review(omega, omega / "source/library", hosted=True)
     rows = pinned("PSISYNC-CLI-LAUNCH.sha256", LAUNCH)
     sources = {}
     for line in rows:
@@ -104,7 +181,7 @@ def check_files(omega, sdk, sources):
                            f"changed={len(changed)} unavailable={len(missing)}")
 
 
-def check_output(result):
+def check_output(result, *, hosted=False):
     """Require the Lean run to cover the exact review set, including its readers."""
     inventory = pinned("PSISYNC-CLI-HOST.tsv", INVENTORY)
     rows = [line.split("\t") for line in inventory]
@@ -113,6 +190,12 @@ def check_output(result):
         if actual != expected.keys():
             raise RuntimeError(f"Wrong hosted CLI {group} review set")
     controls = CODEC | CODEGEN | REFERENCES
+    if hosted:
+        # The old constant-only body is gone. Check its canonical caller
+        # and the surviving saved-program regression at its new path.
+        rows[169][3] = str(Path(rows[162][3]).with_name("saved_psi_pipeline_test.omg"))
+        controls = {(170 if k == 169 else k): v for k, v in controls.items()}
+        controls.update({164: 10, 167: 17, 190: 21})
     expected = [f"{i}\t{rows[i-1][3]}\t{n}" for i, n in controls.items()]
     if result.splitlines() != expected:
         raise RuntimeError("Incomplete hosted CLI output controls")

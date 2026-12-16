@@ -678,6 +678,22 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
+def receiver_sources(lean, env, out, omega):
+    """Run the full host inventory at the same revision as the launch."""
+    sdk = omega / "source/library"
+    psi_cli_host.review(omega, sdk, hosted=True)
+    run = [lean, "-DwarningAsError=true", "--run"]
+    for command in (["PsiArgumentCheck.lean", "--hosted", omega, sdk],
+                    ["PsiCliStorageCheck.lean", omega]):
+        print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
+    wire = omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure"
+    review_self_publication(lean, env, out, omega, wire / "machine_body_catalog.omg", hosted=True)
+    cli_runtime_controls(lean, env, out, omega, typed=True)
+    output = verify.run([*run, "PsiCliOutputCheck.lean", "--hosted", omega], cwd=SOURCE, env=env)
+    psi_cli_host.check_output(output, hosted=True)
+    psi_cli_host.review(omega, sdk, hosted=True, report=True)
+
+
 def publication_review(lean, check_theorems, args, *, snapshot=False):
     """Audit a reviewed CLI publication, a saved installation, or the entire pair."""
     if snapshot:
@@ -708,7 +724,7 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
                 declarations = [lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
                                 (omega / HOSTED_MAIN).parent]
                 print(verify.run(declarations, cwd=SOURCE, env=env).strip(), flush=True)
-                typed_launch_controls(lean, env, out, omega)
+                receiver_sources(lean, env, out, omega)
             paths = [*direct, omega] if direct else []
             result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *paths],
                                 cwd=SOURCE, env=env)
@@ -731,7 +747,7 @@ def admission_review(lean, check_theorems, args):
     psi_cli_host.review_launch(omega)
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck",
                                     build=True) as (out, env, entry):
-        typed_launch_controls(lean, env, out, omega)
+        receiver_sources(lean, env, out, omega)
         approved = out / "approved"
         approved.write_bytes(bytes.fromhex(args[3]))
         result = verify.run([*entry, "--cli-admission", omega, image, lock, approved],
@@ -1550,12 +1566,12 @@ def native_launch(binary, out, omega):
     print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
-def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False):
+def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False, typed=False):
     check = [lean, "-DwarningAsError=true", "--run", "PsiAtomicPolicyCheck.lean"]
     if hosted:
         if not mandatory or len(paths) != 8:
             raise ValueError("Incomplete hosted atomic policy inputs")
-        check.append("--hosted-cli")
+        check.append("--typed-cli" if typed else "--hosted-cli")
     elif mandatory:
         check.append("--mandatory")
     boundary = (
@@ -1607,6 +1623,9 @@ def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False):
         (2, "ord.value == 3u8 || ord.value == 5u8", "ord.value == 2u8 || ord.value == 5u8"),
         (2, "sync_cmpxchg_orderings_legal(succ.value, fail.value)", "true"),
         *screen,
+        *(((3, "SynchronizationRow::Other(0 | 125 | 126)", "SynchronizationRow::Other(0 | 125 | 126 | 152)"),
+           (3, "matches!(row, Other(125 | 126)) && *transfer", "matches!(row, Other(125 | 126))"),
+           (3, "&& !*transfer", "&& false")) if typed else ()),
         (3, "AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
         (4, "if !guest_atomic {", "if false {"),
         (5, "parent.access.atomic == Some(atom)", "parent.access.atomic.is_some()"),
@@ -2468,6 +2487,13 @@ def check_workload(lean, check_theorems, args):
                 raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
             # Bind the exact files being reviewed, including the selected SDK.
             # Neither reviewed sources nor a matching product grant a launch.
+            if not psi_cli_host.historical_serial(omega):
+                if sdk != omega / "source/library":
+                    raise RuntimeError("Expected the SDK of the reviewed Rust CLI receiver")
+                psi_cli_host.review_launch(omega)
+                receiver_sources(lean, env, out, omega)
+                psi_cli_host.review_launch(omega)
+                raise RuntimeError("Hosted CLI needs executable and installed-provider evidence")
             psi_cli_host.review(omega, sdk)
             run = [lean, "-DwarningAsError=true", "--run"]
             for command in (["PsiArgumentCheck.lean", omega, sdk],
@@ -2708,7 +2734,7 @@ def scalar_output(lean, env, compiler):
     print(verify.run(command, cwd=SOURCE, env=env).strip(), flush=True)
 
 
-def review_self_publication(lean, env, out, omega, wire):
+def review_self_publication(lean, env, out, omega, wire, *, hosted=False):
     changes = (
         (0, "site.tag == 35u8 && calls.length != 0", "site.tag == 35u8"),
         (0, "site.tag == 35u8 && calls.length != 0", "calls.length != 0"),
@@ -2724,7 +2750,7 @@ def review_self_publication(lean, env, out, omega, wire):
          "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, 1u64,"),
         (1, "op_tag == 35u8 -> {", "op_tag != 35u8 -> {"),
     )
-    publication_controls(lean, env, out, omega, wire, SOURCE, changes)
+    publication_controls(lean, env, out, omega, wire, SOURCE, changes, hosted=hosted)
 
 
 def review_construction_publication(lean, env, out, omega, wire):
@@ -2747,7 +2773,7 @@ def review_construction_publication(lean, env, out, omega, wire):
     publication_controls(lean, env, out, omega, wire, snapshot, changes)
 
 
-def publication_controls(lean, env, out, omega, wire, checks, specific):
+def publication_controls(lean, env, out, omega, wire, checks, specific, *, hosted=False):
     engine = omega / "source/subsystems/interpreter/engine.omg"
     command = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfFetchCheck.lean"]
     print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
@@ -2781,7 +2807,8 @@ def publication_controls(lean, env, out, omega, wire, checks, specific):
         if "Changed self-host fetch policy" not in message:
             raise RuntimeError(f"Unexpected fetch rejection: {message}")
     print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
-    publication = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfPublicationCheck.lean", omega]
+    publication = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfPublicationCheck.lean",
+                   *(["--hosted"] if hosted else []), omega]
     print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
 
 
@@ -3181,7 +3208,7 @@ def typed_launch_controls(lean, env, out, omega):
     print(f"cli-launch resolver-changes-rejected={len(edits)}", flush=True)
 
 
-def cli_runtime_controls(lean, env, out, omega):
+def cli_runtime_controls(lean, env, out, omega, *, typed=False):
     root = omega / "source-rust/subsystems"
     interpreter = root / "interpreter"
     execution = interpreter / "host/src/execution"
@@ -3195,13 +3222,17 @@ def cli_runtime_controls(lean, env, out, omega):
         root / "compiler/psi/artifact/codec/synchronization/interrupts.rs",
         interpreter / "embedding/program/execution.rs",
     )
-    atomic_policy(lean, env, out, policies, mandatory=True, hosted=True)
+    atomic_policy(lean, env, out, policies, mandatory=True, hosted=True, typed=typed)
     run = [lean, "-DwarningAsError=true", "--run"]
-    serial_controls(lean, env, out, execution / "serial.rs", execution / "execution.rs",
-                    [*run, "PsiHostedAdmissionCheck.lean", "--hosted-cli"],
-                    split=False, mandatory=True, hosted=True)
-    cursor = interpreter / "instructions/execution/cursor.rs"
-    for command in (["PsiRustCursorCheck.lean", cursor], ["PsiSourceDigestCheck.lean"],
+    if typed:
+        typed_launch_controls(lean, env, out, omega)
+    else:
+        serial_controls(lean, env, out, execution / "serial.rs", execution / "execution.rs",
+                        [*run, "PsiHostedAdmissionCheck.lean", "--hosted-cli"],
+                        split=False, mandatory=True, hosted=True)
+        cursor = interpreter / "instructions/execution/cursor.rs"
+        print(verify.run([*run, "PsiRustCursorCheck.lean", cursor], cwd=SOURCE, env=env).strip(), flush=True)
+    for command in (["PsiSourceDigestCheck.lean"],
                     ["PsiSelfPublicationCheck.lean", "--receiver", omega]):
         print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
 

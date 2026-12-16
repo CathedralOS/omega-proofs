@@ -300,15 +300,42 @@ loop. The historical byte-run review keeps its original predicate.
 The launch inputs matched the [squash commit](https://github.com/CathedralOS/Omega/commit/7b9cda8ef28e472aaf9d38a7ee42f538ae43f229).
 The CLI images cover the specified build revisions only.
 
-The launch review is narrower than the older 282-file host inventory.
-At the tested Rust launch revision 222 of those paths still match.
-The 57 changes cover 28 Rust files and 29 Omega files. The other three
-paths (rows 168–170) belonged to the duplicate saved-Psi pipeline
-removed by [Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
-That change also updated the canonical driver Build and moved the
-surviving regressions to `saved_psi_pipeline_test.omg`. The ordinary
-workload gate still refuses this checkout. Dropping those three rows
-would leave the successor review incomplete.
+### Receiver source review
+
+The [receiver inventory](PSISYNC-CLI-RECEIVER.tsv) reconciles every
+[historical input](PSISYNC-CLI-HOST.tsv) at the Rust launch revision.
+222 paths match and 57 changed (28 Rust and 29 Omega). Rows 168–170
+belonged to the duplicate saved-Psi pipeline removed by
+[Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
+Require the old directory to be absent, the canonical Build and caller
+(rows 163 and 167) to match, and the surviving regression to match at
+`saved_psi_pipeline_test.omg`. The two shared successors count once.
+With two more fixtures and twelve support files this gives 294 inputs.
+
+| Inventory rows | What changed and what the review retains |
+| --- | --- |
+| 2, 3, 110, 114 | Test budgets and cohort exit demands. The execution path still propagates failed preparation. |
+| 13, 14, 29, 84, 89, 94, 103, 104, 111, 112, 116, 138, 217 | Visibility, test helpers and unused wrappers. Check numeric installation and the serial decision at the remaining production callers. |
+| 38, 109, 121 | Typed claims and storage dispatch. Require caller checks for empty plans, local claim handling for tags 125 and 126, and the sealed resolver before capture. |
+| 106, 131 | The arena can activate backing bytes lazily. The backing allocation grants no authority to select a provider. |
+| 151, 153, 155, 245 | Build imports and parsed positions. Keep the reviewed import inventory, capture and proof limits. |
+| 154, 156–158, 240, 249 | Command snapshot and range handling. Check the manifest, target and publication verdicts on the new paths. |
+| 163, 166, 192, 198, 207 | Package and test group membership. Follow the canonical Build and two additional fixtures. |
+| 164, 167 | Batched emission. Require the pending and terminal checks, entry lookup and saved-Psi regression. |
+| 183, 187, 189, 190, 195, 201, 203, 205, 206, 278 | Evidence fingerprints, checked scratch and site reset. Require the full synchronization section and matching steps before crossing into the native driver. |
+| 202, 204, 218, 220 | Indexed transfers, side tables and streaming. Follow the transfer lifetime and section 6 checks. |
+| 222, 224, 280, 281 | Mapped filesystem isolation. Retain the confined libc adapter checks. |
+
+Both the independent preflight and the paired replay require this whole
+edition plus the 15 launch inputs. A workload review picks one complete
+edition by the serial implementation. There is no retry on a failed check.
+The historical edition still exercises 251 output mutations. The receiver
+edition exercises 262, with five package inventories, nine fixtures, 103
+dependency entries and 45 test groups. Reproduce the file checks with
+`python3 -B -m soundness.synchronization.psi_cli_host_test "$HOSTED_OMEGA"`
+from the proofs checkout. Each changed or omitted file, any restored
+pipeline path and a dangling directory link must fail. These checks
+establish source identity only.
 
 ### Admission from the hosted image
 

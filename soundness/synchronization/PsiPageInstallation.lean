@@ -168,13 +168,16 @@ theorem changed {cli shared extra other} (ok : check cli shared extra = true)
 
 -- Classify only the selected Linux x86-64 adapter, never arbitrary
 -- synchronous host facts, intrinsic byte-run calls or native mappings.
-def operation (cli : CliBuild.Inputs) (shared extra : Inputs)
+def select (accepted : Bool)
     (target : String) (syscall : Nat) : Option Operation :=
-  if target == "linux_x86_64" && check cli shared extra then
+  if target == "linux_x86_64" && accepted then
     if syscall = linux.mmap then some .allocate
     else if syscall = linux.munmap then some .release
     else none
   else none
+
+def operation (cli : CliBuild.Inputs) (shared extra : Inputs) :=
+  select (check cli shared extra)
 
 theorem dispatch {cli shared extra target id op}
     (ok : operation cli shared extra target id = some op) :
@@ -182,7 +185,7 @@ theorem dispatch {cli shared extra target id op}
     ((id = 9 ∧ op = .allocate) ∨ (id = 11 ∧ op = .release)) ∧
     ∀ k s, Workers.Reaches (fun _ => program [⟨k,op⟩]) (s : Workers.State 1) →
       ∀ env rejected, Serial.targets env (Serial.decode (38,11)) (outcome s rejected) := by
-  simp only [operation, linux, Bool.and_eq_true, beq_iff_eq] at ok
+  simp only [operation, select, linux, Bool.and_eq_true, beq_iff_eq] at ok
   split at ok
   · next h =>
       refine ⟨h.2,h.1,?_,fun _ _ runs env rejected => PageLedger.dispatch env runs rejected⟩
