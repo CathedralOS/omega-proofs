@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 import verify
-from . import psi, psi_extension, psi_native, psi_nested, psi_production
+from . import psi, psi_cli_host, psi_extension, psi_native, psi_nested, psi_production
 
 SOURCE = psi.SOURCE
 HOSTED_MAIN = Path("source/application/main.omg")
@@ -267,6 +267,15 @@ TARGETS = {
     )},
     "PsiCliBuild": {f"Compiler.CliBuild.{name}": psi.CLASSICAL for name in ("exact", "changed")},
     "PsiCliAdmission": {"Compiler.CliBuild.insufficient": psi.CLASSICAL},
+    "PsiCliStorage": {
+        "Compiler.CliStorage.prefix_exact": psi.CLASSICAL,
+        "Compiler.CliStorage.transfer": ("propext",),
+        "Compiler.CliStorage.local_only": psi.CLASSICAL,
+    },
+    "PsiCliServices": {f"Compiler.CliServices.{name}": psi.CLASSICAL for name in (
+        "coverage", "nonwaiting", "recovery", "flags_bound", "accepted", "all_runs")},
+    "PsiCliPlan": {f"Compiler.CliPlan.{name}": psi.CLASSICAL for name in (
+        "service_partition", "exact", "lock_flags", "all_runs")},
     "PsiCliWire": {f"Compiler.CliWire.{name}": psi.CLASSICAL for name in ("exact", "unique")},
     "PsiArgumentCursor": {
         "Compiler.ArgumentCursor.invariant": ("propext", "Quot.sound"),
@@ -294,6 +303,7 @@ TARGETS = {
                                for name in ("exact", "changed")},
     "PsiCliProvider": {f"Compiler.CliProvider.{name}": psi.CLASSICAL
                        for name in ("exact", "refused", "host_call", "all_runs")},
+    "PsiCliSlots": {f"Compiler.CliSlots.{name}": psi.CLASSICAL for name in ("cli", "storage", "at_site")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
         "project_exact", "extract_ordered", "extract_exact",
@@ -395,9 +405,10 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiCallSource", "PsiSourceDigest", "PsiReceiver", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
-    "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
+    "PsiCliBuild", "PsiCliAdmission", "PsiCliServices", "PsiCliPlan", "PsiCliStorage",
+    "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
-    "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation",
+    "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -1425,18 +1436,46 @@ def native_launch(binary, out, omega):
     print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
-def atomic_policy(lean, env, out, paths, *, mandatory=False):
+def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False):
     check = [lean, "-DwarningAsError=true", "--run", "PsiAtomicPolicyCheck.lean"]
-    if mandatory:
+    if hosted:
+        if not mandatory or len(paths) != 8:
+            raise ValueError("Incomplete hosted atomic policy inputs")
+        check.append("--hosted-cli")
+    elif mandatory:
         check.append("--mandatory")
-    screen = (
-        (3, "if !accepted {", "if false {"),
-        (3, "&& *caller)", "|| *caller)"),
+    boundary = (
+        (3, "return !reentrant;", "return true;"),
+        (3, "_ if reentrant => false", "_ if reentrant => true"),
+        (3, "StaticInterruptArrivalFrame => interrupts", "StaticInterruptArrivalFrame => true"),
+        (3, "local_provider_choice(module, id, admission, interrupts)", "true"),
+        (3, "reviewed, |_| false, false)", "reviewed, |_| true, false)"),
+        (3, "reviewed, |_| false, false)", "reviewed, |_| false, true)"),
+        (3, "first_unreviewed_hardware_row(module, root, Admission::Native)", "None"),
+        (3, "first_unreviewed_hardware_row(module, root, Admission::Publication)", "None"),
+        (3, "|| has_registrar(module) {", "{"),
+        (3, "Other(152 | 153) if interrupts => true", "Other(152 | 153) => true"),
+        (3, "if module.machine(candidate.candidate).is_none()", "if false"),
+        (3, "reviewed_boundary(module, id, false)", "true"),
+        (6, "|| !helpers_match(module)", "|| false"),
+        (6, "|| cb.static_machine_ordinal as usize != ordinal", "|| false"),
+        (6, "if entries.next().is_some()", "if false"),
+        (7, "terminal_codec::first_unreviewed_row(self.module(), root)",
+         "terminal_codec::first_unreviewed_publication_row(self.module(), root)"),
+        (7, "closed.admits_package_policy(entry)", "true"),
+    ) if hosted else (
         (3, "if !decl.published_synchronous_entries.is_empty() {", "if false {"),
         (3, "StaticInterruptArrivalFrame => false", "StaticInterruptArrivalFrame => true"),
         (3, "local_provider_choice(module, id)", "true"),
         (3, "reviewed, |_| false)", "reviewed, |_| true)"),
         (3, "reviewed_for_publication, |_| false)", "reviewed_for_publication, |_| true)"),
+    )
+    screen = (
+        (3, "if !accepted {", "if false {"),
+        (3, "first_unreviewed_with(module, root, reviewed,",
+         "first_unreviewed_with(module, root, reviewed_for_publication,"),
+        (3, "&& *caller)", "|| *caller)"),
+        *boundary,
         (3, "requirements.peek().is_some()", "true"),
         (3, "plans.len() != sites.len()", "false"),
         (3, "|| covered[index]", "|| false"),
@@ -1444,8 +1483,6 @@ def atomic_policy(lean, env, out, paths, *, mandatory=False):
         (3, "covered.into_iter().all(|present| present)", "true"),
         (3, "caller || direct_caller_transfers(module)", "true"),
         (3, "Other(141 | 142)", "Other(141 | 142 | 255)"),
-        (3, "first_unreviewed_with(module, root, reviewed,",
-         "first_unreviewed_with(module, root, reviewed_for_publication,"),
     ) if mandatory else ((3, "170..=176 | 255", "170..=175 | 255"),)
     print(verify.run([*check, *paths], cwd=SOURCE, env=env).strip(), flush=True)
     for index, old, new in (
@@ -2315,12 +2352,18 @@ def check_workload(lean, check_theorems, args):
             sdk = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
             if not sdk.is_absolute():
                 raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
-            print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiArgumentCheck.lean",
-                              omega, sdk], cwd=SOURCE, env=env).strip(), flush=True)
-            # Run both producers' source checks before the older whole-host
-            # manifest. A passing source review cannot authorize execution.
+            # Bind the exact files being reviewed, including the selected SDK.
+            # Neither reviewed sources nor a matching product grant a launch.
+            psi_cli_host.review(omega, sdk)
+            run = [lean, "-DwarningAsError=true", "--run"]
+            for command in (["PsiArgumentCheck.lean", omega, sdk],
+                            ["PsiCliServicesCheck.lean", omega, sdk],
+                            ["PsiCliStorageCheck.lean", omega]):
+                print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
             wire = omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure"
             review_self_publication(lean, env, out, omega, wire / "machine_body_catalog.omg")
+            cli_runtime_controls(lean, env, out, omega)
+            psi_cli_host.finish(psi_cli_host.review(omega, sdk, report=True))
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
@@ -2898,7 +2941,11 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         check.append("--split")
     elif not mandatory:
         check.append("--v62")
-    caller = execution / "execution.rs"
+    serial_controls(lean, env, out, path, execution / "execution.rs", check,
+                    split=split, mandatory=mandatory, hosted=False)
+
+
+def serial_controls(lean, env, out, path, caller, check, *, split, mandatory, hosted):
     print(verify.run([*check, path, caller], cwd=SOURCE, env=env).strip(), flush=True)
     source = path.read_text()
     altered = out / "changed-serial.rs"
@@ -2910,6 +2957,10 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         ("first_disallowed_ordinary_row(module, root).is_some()", "first_disallowed_ordinary_row(module, root).is_none()"),
         ("report: String::new(),", "report: projection.report(),"),
     ) if split else ()
+    if hosted:
+        extra += (("if fact != 253", "if false"), ("|| provider.is_some()", "|| false"),
+                  ("!instance.uses_local_storage(boundary, adapters.storage())", "false"),
+                  ("|| TerminalInstance::is_sealed_byte_run(module, boundary)", "|| true"))
     if mandatory:
         extra += (("(38, 11) => true", "(38, 15) => true"),
                   ("(38, 12) => true", "(38, 252) => true"),
@@ -2979,6 +3030,31 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
         message = verify.run([*check, path, altered], cwd=SOURCE, env=env, expected=(1,))
         if "Unexpected Rust invocation" not in message:
             raise RuntimeError(f"Unexpected host invocation failure: {message}")
+
+
+def cli_runtime_controls(lean, env, out, omega):
+    root = omega / "source-rust/subsystems"
+    interpreter = root / "interpreter"
+    execution = interpreter / "host/src/execution"
+    policies = (
+        root / "compiler/foundation/language-core/src/atomic/atomic.rs",
+        root / "compiler/psi/artifact/wire/src/codecs/block_wire/atomic_operations.rs",
+        omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/machine_body_catalog.omg",
+        root / "compiler/psi/artifact/codec/synchronization.rs",
+        interpreter / "instructions/execution/atomic_operations.rs",
+        interpreter / "memory/primitives/component_scalar_loans.rs",
+        root / "compiler/psi/artifact/codec/synchronization/interrupts.rs",
+        interpreter / "embedding/program/execution.rs",
+    )
+    atomic_policy(lean, env, out, policies, mandatory=True, hosted=True)
+    run = [lean, "-DwarningAsError=true", "--run"]
+    serial_controls(lean, env, out, execution / "serial.rs", execution / "execution.rs",
+                    [*run, "PsiHostedAdmissionCheck.lean", "--hosted-cli"],
+                    split=False, mandatory=True, hosted=True)
+    cursor = interpreter / "instructions/execution/cursor.rs"
+    for command in (["PsiRustCursorCheck.lean", cursor], ["PsiSourceDigestCheck.lean"],
+                    ["PsiSelfPublicationCheck.lean", "--receiver", omega]):
+        print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def self_projection(lean, env, out, omega):

@@ -3,6 +3,7 @@ import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
 import PsiCliAdmission
+import PsiCliSlots
 import PsiCliProvider
 import PsiReceiver
 import PsiStorageProvider
@@ -335,8 +336,10 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
           match k with
           | .cli kind =>
             guard (CliProvider.review (ms := code) (vm := vm) kind project platform identity ticket).isSome
+            guard (CliSlots.audit (.cli kind) table)
           | .storage kind =>
             guard (StorageProvider.review (ms := code) (vm := vm) kind project platform identity ticket).isSome
+            guard (CliSlots.audit (.storage kind) table)
         match target.source with
         | some (.calls src) =>
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
