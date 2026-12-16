@@ -61,6 +61,23 @@ FUNCTION = re.compile(r"^fn ([^\n(]+)\([^\n]*\{\n.*?^}\n", re.M | re.S)
 BLOCK = re.compile(r"^    bb([0-9]+)(?: \(cleanup\))?: \{\n(.*?)^    }\n", re.M | re.S)
 
 
+# Check the two whole MIR inputs before discarding unselected functions.
+# A new entry, an indirect use of invoke or an extra owner requires review.
+# The prepared test-cohort API is separate and cannot be an ordinary root.
+APP_USE = re.compile(
+    r"\b(?:TerminalInstance|PreparedCohortSession|invoke|execute_entry|execute_installed\w*|"
+    r"execute_prepared(?:_sliced|_cohort_entry)?|execute_profiled)\b|terminal_runtime::(?:retained_image::)?execute\w*"
+)
+HOST_USE = re.compile(r"\binvoke\b|serial::Invocation[^\n]*(?:\{ instance:|::prepare\()")
+
+
+def check_uses(text, selected, expression, count):
+    all_uses = [line for line in text.splitlines() if expression.search(line)]
+    included = [line for body in selected.values() for line in body.splitlines() if expression.search(line)]
+    if len(included) != count or sorted(all_uses) != sorted(included):
+        raise ValueError("Rust guest entry or invocation outside the reviewed MIR directory")
+
+
 def export(path, required):
     text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
     if not text.startswith("// WARNING: This output format is intended for human consumers only"):
@@ -72,6 +89,10 @@ def export(path, required):
             if name in selected:
                 raise ValueError(f"Duplicate MIR body {name}")
             selected[name] = function[0]
+    if required == APPLICATION:
+        check_uses(text, selected, APP_USE, 4)
+    if required == RUNTIME:
+        check_uses(text, selected, HOST_USE, 5)
     for name in required:
         body = selected[name]
         label = name.replace(SERIAL, "serial::").replace(HOST, "host::").replace(VM, "vm::")

@@ -1036,8 +1036,9 @@ both [original source checkers](regression/4829b146) from
 They check the compiler used by Construction, which predates the
 separate package-review and reopening routes. Omit the binary argument
 to check the historical sources and replay controls alone. The current
-[CLI workload](PSISYNC-HOSTED-CLI.md#reproduce) uses the new publication
-and request checks. A failed check never retries the historical policy.
+[CLI workload](PSISYNC-HOSTED-CLI.md#qualify-the-ordinary-rust-workload)
+binds the Linux Rust release, published image and independently approved
+receiver before comparing the direct and saved installations. A failed check never retries the historical policy.
 
 With current Lean imports, the focused check from the synchronization
 directory is
