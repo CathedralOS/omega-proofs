@@ -147,14 +147,16 @@ ordinal (or `+` for support), review group, SHA-256 and current path.
 [The checker](psi_cli_host.py) pins both lists, requires complete
 ordered coverage and rejects duplicate paths, aliased files, missing
 inputs or digest drift. It reads library inputs from the selected SDK.
-It repeats the file check after the controls. The separate 60 support
-rows do not enter the denominator of 210.
+It repeats the file check after the controls. The 62 support rows include the
+two definitions of the byte sequence type and carrier. They do not enter
+the denominator of 210.
 
 Against [the previous revision](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150)
 there were 125 identical paths, 8 unchanged moves and 77 changed inputs.
 Rows 23, 88 and 90 changed since that inventory. The new distribution is
-**123 unchanged, 7 identical moves, 63 reviewed changes, 17 pending**.
-The 63 include 60 of the original 77 and all three new changes.
+**123 unchanged, 7 identical moves, 80 reviewed changes, 0 pending**.
+This covers all 77 original changes and the three new ones at the pinned
+Omega revision. Later changes on Omega main require a fresh comparison.
 Review records the scope of the source comparison. It does not extend
 the compiler theorem to those files.
 
@@ -168,22 +170,57 @@ the compiler theorem to those files.
 | Serial execution | 38, 109, 116, 121 | Separate hardware, publication and runtime policies, sealed byte-run class, installed storage identity and exclusion of competing providers. |
 | Storage | 133, 140, 141, 143 | [Prefix equivalence and local access](PsiCliStorage.lean), resident hints on transfer, [15 source changes](PsiCliStorageCheck.lean). |
 | Self-host publication | 151, 153, 154, 156, 158, 184, 189, 195, 203, 205, 206, 208 | [Build preparation, verdict, invocation ownership, request index, checked publication and fetch](PsiSelfPublicationCheck.lean). The explicit Build branch still refuses after preparation. |
-| Evidence inspection | 187, 188, 196 | Parameter boundaries, ambiguity, exhaustion, seal counts, section bounds and comparison with re-encoded goals. Goal generation remains open. |
+| Evidence inspection | 187, 188, 196 | Parameter boundaries, ambiguity, exhaustion, seal counts, section bounds and comparison with re-encoded goals. The goal encoder is reviewed below. |
 | Lowering and interpreter storage | 202, 204, 210 | [Field paths, borrow permissions, stored view owner, identity, overlap and copy depth](PsiCliPlaces.lean), checked against 37 changes to the lowerer, storage code and engine. |
 | Package declarations | 163, 168, 172, 178, 192, 207 | [Restricted package grammar](psi_cli_packages.py), 122 source dependencies and 43 test registrations. |
 | Test fixtures | 165, 166, 170, 174, 182, 198, 209 | Pinned test bodies and their use as test groups in the reviewed Builds. No inference about the tested backend's correctness. |
+| Byte and evidence publication | 183, 185 | Access and multiplicity, mixed parameter order, target identity, crash ownership, integer goal formation and seal payload bounds. |
+| Scalar inspection | 190, 197, 199 | Entry and original machine IDs, call targets and crash masks, selected graph, evidence owners and complete synchronization scan. |
+| Structural operations | 200 | Case membership carries source, path and variant. Array construction carries ordered owned elements. The three lengths carry an access-qualified argument. Byte reads carry that argument, index, length and obligation. |
+| Target selection | 12, 18, 164 | Exact Psi staging, separate Alpha product, screening before supplier binding, propagation of admission failures, native authorization before the stack/register split and allocator and emitter verdicts. |
+| Native bridge | 167, 169, 173, 176 | Selected profile and entry, register and stack argument limits, operation ID and widths, rejection of unknown returns, scratch and liveness limits. |
+| Wasm output | 175, 177, 180, 181 | Return space, memory32 address and alignment limits, memory/table/global type constraints, local and operation pools, section scan and original fingerprint. |
 
-| Pending scope | Ordinals | Required review |
-| --- | --- | --- |
-| Publication | 183, 185 | Reconcile the new borrowed-view carriers, type coordinates and integer goal encoder with independent decoding of published bytes. |
-| Scalar inspection | 190, 197, 199 | The historical reader checks trapping shifts. The new reader distinguishes trapping integers, safety obligations, local records and crashing calls. Require the complete catalog even when the selected graph is smaller. |
-| Structural operations | 200 | Compare tags 66, 107, 112, 115, 147 and 151 with their complete operands and synchronization effects. They cannot be authorized by the scalar allowlist. |
-| Target selection | 12, 18, 164 | The Rust publisher acquired an Alpha module, the driver split stack and register paths, and the allocation summary exposes admission. Check rejection on every unsupported route. |
-| Native bridge | 167, 169, 173, 176 | Review the changed trapping primitives, return-value derivation and liveness buffers against the selected target, entry and exact input. |
-| Wasm output | 175, 177, 180, 181 | Review the slice bounds, address overflow, memory type constraints and output pool sizes before trusting the saved-image writers. |
+### Output review and proof boundary
 
-Native and Wasm expansion remains frozen. None of the open rows can
-be cleared by selecting another profile or copying a newer digest.
+[The source controls](PsiCliOutputCheck.lean) check 17 changed files
+and 12 cross-references. The references include the Rust readers of the
+carrier and operation seals, the self-hosted goal comparison and global
+synchronization scan, and the wire declarations. The workload driver
+checks the exact ordered list of file paths and 232 control results
+against the pinned inventory. A missing review, different ordinal, or
+partial count fails the check. String and declaration comparisons are
+drift checks under the stable-checkout assumption. They do not prove
+that either implementation parses arbitrary input correctly.
+
+[The hosted model](PsiCliOutput.lean) proves the following properties.
+
+* The restricted borrowed-view decoder accepts exactly the shape tag 4,
+  carrier tag 1 and shared or mutable access byte 2 or 3, leaving the
+  following bytes intact. No capacity word belongs to this carrier.
+* An accepted obligation table has one zero for every retained operation
+  in its original block. An ordinary read implies the historical strict
+  check. A trapping integer in a successful read requires native mode,
+  an explicit Trap route, a false empty-frame flag and a primitive from
+  1 through 7. An absent frame does not establish an empty frame.
+  Tags 66, 107, 112, 115, 147 and 151 are excluded, as are local record
+  operations outside the scalar vocabulary.
+* Both readers check the unfiltered synchronization rows, including
+  unselected bodies. Neither the complete nor the retained rows can
+  witness a blocked group. Only the strict branch proceeds to the
+  existing output selector. Its selected rows inherit the same result.
+* The Wasm writer's two capacity checks leave room for all five slots
+  of the longest return sequence at every permitted index.
+
+The model assumes faithful decoding of the same immutable artifact,
+including all effects, obligation IDs, crash masks and links. A stored
+fingerprint alone cannot justify an integer proof. The publisher binds
+the module, machine, obligation and encoded payload. The Rust reader
+checks the site, goal and seal integrity. The self-host reader compares
+re-encoded integer goals, rejects seals on the unselected route and
+keeps them outside the selected closure. The reviewed scalar profile
+does not consume nonzero integer obligations. Neither native nor Wasm
+execution coverage expands.
 
 For a successful disjoint copy in the field model, different source
 keys have different destination keys. The copied cell keeps its type

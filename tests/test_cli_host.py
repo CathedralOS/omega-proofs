@@ -78,13 +78,49 @@ class HostInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "source/extra.omg"):
             self.check()
 
+    def output(self):
+        rows = host.pinned("PSISYNC-CLI-HOST.tsv", host.INVENTORY)
+        controls = host.CODEC | host.CODEGEN | host.REFERENCES
+        return [f"{i}\t{rows[i-1].split()[-1]}\t{n}" for i, n in controls.items()]
+
+    def test_complete_output_controls(self):
+        lines = self.output()
+        self.assertEqual((len(host.CODEC), len(host.CODEGEN), len(host.REFERENCES)), (6, 11, 12))
+        self.assertEqual(len(lines), 29)
+        with patch("builtins.print"):
+            host.check_output("\n".join(lines) + "\n")
+        for wrong in ([], lines[::-1], lines + lines[:1],
+                      [lines[0].replace("source/", "other/"), *lines[1:]]):
+            with self.assertRaisesRegex(RuntimeError, "Incomplete hosted CLI output"):
+                host.check_output("\n".join(wrong))
+        for idx, line in enumerate(lines):
+            for changes in ([], [line.rsplit("\t", 1)[0] + "\t0"]):
+                with self.subTest(idx=idx, changes=changes), self.assertRaises(RuntimeError):
+                    host.check_output("\n".join(lines[:idx] + changes + lines[idx+1:]))
+
+    def test_output_labels_cannot_replace_review(self):
+        lines = self.output()
+        rows = host.pinned("PSISYNC-CLI-HOST.tsv", host.INVENTORY)
+        for i in host.CODEC.keys() | host.CODEGEN.keys():
+            changed = rows.copy()
+            fields = changed[i-1].split("\t")
+            fields[1] = "publication"
+            changed[i-1] = "\t".join(fields)
+            with self.subTest(i=i), patch.object(host, "pinned", return_value=changed):
+                with self.assertRaisesRegex(RuntimeError, "review set"):
+                    host.check_output("\n".join(lines))
+
     def test_never_authorizes(self):
         with patch("builtins.print"):
             for scope in host.OPEN:
                 with self.subTest(scope=scope), self.assertRaisesRegex(RuntimeError, "review incomplete"):
-                    host.finish(host.Counter({scope: 1}))
+                    host.finish(host.Counter({scope: 1}), "")
+            rows = host.pinned("PSISYNC-CLI-HOST.tsv", host.INVENTORY)
+            counts = host.Counter(r.split("\t")[1] for r in rows)
+            with self.assertRaisesRegex(RuntimeError, "Incomplete hosted CLI output"):
+                host.finish(counts, "")
             with self.assertRaisesRegex(RuntimeError, "installed-provider evidence"):
-                host.finish(self.check())
+                host.finish(counts, "\n".join(self.output()))
 
     def test_registered_theorems_follow_their_imports(self):
         for modules in (compiler.TARGETS, compiler.HOST_MODULES):

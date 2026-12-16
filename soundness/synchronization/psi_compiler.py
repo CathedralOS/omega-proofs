@@ -185,6 +185,14 @@ TARGETS = {
         "Compiler.WasmBytes.source_bound": psi.CLASSICAL,
         "Compiler.WasmBytes.run_safe": psi.CLASSICAL,
     },
+    "PsiCliOutput": {
+        "Compiler.CliOutput.view_exact": ("propext",),
+        "Compiler.CliOutput.return_room": ("propext", "Quot.sound"),
+        **{f"Compiler.CliOutput.{name}": psi.CLASSICAL for name in (
+            "complete", "trap_only", "non_scalar", "ordinary_body",
+            "ordinary", "both_readers", "output_safe",
+        )},
+    },
     "PsiCertified": {f"Compiler.Mandatory.{name}": psi.CLASSICAL for name in (
         "run_refines", "run_safe",
     )},
@@ -406,7 +414,8 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory", "PsiCallbackReview",
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiReopen", "PsiRequestIndex",
     "PsiDirectTransfer", "PsiPortableProvider",
-    "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
+    "PsiSavedOutput", "PsiScalarOutput", "PsiPortableBatch", "PsiWasmBytes", "PsiCliOutput",
+    "PsiCertified", "PsiCursor", "PsiVm", "PsiControl", "PsiRebind",
     "PsiExitLinks", "PsiExitBytes", "PsiExitOrigin", "PsiServiceWire", "PsiEntryNames",
     "PsiCallSource", "PsiSourceDigest", "PsiReceiver", "PsiManifest", "PsiCohort", "PsiCallGraph", "PsiServiceBuild",
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
@@ -2369,7 +2378,8 @@ def check_workload(lean, check_theorems, args):
             wire = omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure"
             review_self_publication(lean, env, out, omega, wire / "machine_body_catalog.omg")
             cli_runtime_controls(lean, env, out, omega)
-            psi_cli_host.finish(psi_cli_host.review(omega, sdk, report=True))
+            output = verify.run([*run, "PsiCliOutputCheck.lean", omega], cwd=SOURCE, env=env)
+            psi_cli_host.finish(psi_cli_host.review(omega, sdk, report=True), output)
         host_projection(lean, env, out, omega, mandatory=True)
         if args[2:]:
             return explicit_workloads(omega, binary, entry, env, out, args[2:])
