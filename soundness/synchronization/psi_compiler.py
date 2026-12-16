@@ -334,6 +334,15 @@ TARGETS = {
     "PsiCliInvocation": {f"Compiler.CliInvocation.{name}": psi.CLASSICAL for name in
                          ("forced", "admission", "refines", "enabled", "equivalent", "deadlock_free",
                           "realizes_iff", "received")},
+    "PsiCliClosure": {"Compiler.CliClosure.settled": (), "Compiler.CliClosure.unique": ()},
+    "PsiCliSupplies": {"Compiler.CliSupplies.exact": psi.CLASSICAL},
+    "PsiCliOrdinary": {f"Compiler.CliOrdinary.{name}": psi.CLASSICAL for name in
+                       ("before", "mandatory", "installed", "equivalent")},
+    "PsiCliFlow": {f"Compiler.CliFlow.{name}": psi.CLASSICAL for name in
+                   ("dominates", "reaches", "combine", "guards", "receiver", "refines",
+                    "deadlock_free", "enabled")},
+    "PsiCliMir": {f"Compiler.CliMir.{name}": psi.CLASSICAL for name in
+                  ("verified", "checked", "constructor", "ordinary")},
     "PsiCliPreflightCheck": {},
     "PsiCliStreams": {"Compiler.CliStreams.operand": psi.CLASSICAL},
     "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
@@ -453,7 +462,8 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiCliCode", "PsiCliSelection", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
-    "PsiCliDescriptors", "PsiCliInvocation", "PsiCliPreflightCheck",
+    "PsiCliDescriptors", "PsiCliInvocation", "PsiCliClosure", "PsiCliSupplies", "PsiCliOrdinary",
+    "PsiCliFlow", "PsiCliMir", "PsiCliPreflightCheck",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
