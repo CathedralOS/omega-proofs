@@ -114,6 +114,7 @@ TARGETS = {
         "Compiler.CallbackReview.no_authority": psi.CLASSICAL,
         "Compiler.CallbackReview.all_paths": psi.CLASSICAL,
         "Compiler.CallbackReview.isolated": psi.CLASSICAL,
+        "Compiler.CallbackReview.separation": psi.CLASSICAL,
     },
     "PsiSelfFetch": {
         "Compiler.SelfFetch.suffix_checked": (),

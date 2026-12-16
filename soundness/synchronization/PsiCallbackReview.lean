@@ -107,8 +107,15 @@ structure Policy where
   declared : List Nat
   closure : List Nat
   body : Nat → Option (List Op)
-  callback : Nat → Bool
-  registrar : Nat → Bool
+  inventory : Inventory
+
+-- Derive both forbidden sets from the very same applications reviewed
+-- above. The producer supplies no separate summary of callback reach.
+def Policy.callback (p : Policy) (i : Nat) :=
+  p.inventory.applications.any fun a => decide (a.body = i)
+
+def Policy.registrar (p : Policy) (i : Nat) :=
+  p.inventory.applications.any fun a => decide (a.slot.machine = i)
 
 def allowed (ids : List Nat) : Op → Bool
   | .localStep => true
@@ -150,6 +157,30 @@ theorem isolated {p : Policy} (ok : closed p = true) {i} (path : Reachable p i) 
   obtain ⟨a, b, ops, body, good⟩ := body_closed ok (all_paths ok path)
   exact ⟨a, b, ops, body, fun bad => Bool.false_ne_true (good _ bad)⟩
 
+-- Every possible path from any admitted policy root is disjoint from
+-- both ends of every registration, including sites derived from the ABI.
+theorem separation {p : Policy} (checked : review p.inventory = true)
+    (ok : closed p = true) {i} (path : Reachable p i) :
+    (∀ a ∈ p.inventory.applications, a.body ≠ i ∧ a.slot.machine ≠ i) ∧
+    (∀ b ∈ p.inventory.binders, b.slot.machine ≠ i) := by
+  obtain ⟨hbody, hreg, _⟩ := isolated ok path
+  have regs : ∀ a ∈ p.inventory.applications, a.slot.machine ≠ i := by
+    intro a mem eq
+    have yes : p.registrar i = true :=
+      List.any_eq_true.mpr ⟨a, mem, decide_eq_true eq⟩
+    exact Bool.false_ne_true (hreg.symm.trans yes)
+  constructor
+  · intro a mem
+    refine ⟨fun eq => ?_, regs a mem⟩
+    have yes : p.callback i = true :=
+      List.any_eq_true.mpr ⟨a, mem, decide_eq_true eq⟩
+    exact Bool.false_ne_true (hbody.symm.trans yes)
+  · intro b mem
+    obtain ⟨a, ha, hslot, _⟩ := (complete checked).2.2.2 b mem
+    rw [← hslot]
+    exact regs a ha
+
+#print axioms separation
 #print axioms all_paths
 #print axioms isolated
 
