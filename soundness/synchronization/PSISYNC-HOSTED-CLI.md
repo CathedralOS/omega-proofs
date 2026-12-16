@@ -285,21 +285,32 @@ cannot justify a live call. This result still relies on correct SSA
 argument passing, the reviewed body locations and faithful realization of
 the Linux adapter.
 
-For a pair the driver also checks the [12 launch inputs](PSISYNC-CLI-LAUNCH.sha256)
-before and after replay. These include serial capture and invocation,
-typed storage contracts and dispatch, the transfer prerequisite and the
-mapped host adapters. [The Rust source check](PsiHostedAdmissionCheck.lean)
+Before and after paired replay the driver checks the four Build and entry
+declarations and [15 Rust launch inputs](PSISYNC-CLI-LAUNCH.sha256).
+These include serial capture and invocation, typed storage contracts and
+dispatch, the mapped host adapters, the routed transfer test and all three
+production files changed by #18814 for private payloads. That fix keeps a
+membership fact across an unknown call only under the applicable privacy
+conditions. In particular, the new wholly owned case requires independent
+storage, typed memory, no native write reach, an unexposed root and a
+plain owned shape. It cannot excuse an actual store. [The Rust source check](PsiHostedAdmissionCheck.lean)
 requires the same sealed classifier at both decisions, the installed
 resolver, no competing supply and the ownership-preserving invocation
 loop. The historical byte-run review keeps its original predicate.
 The launch inputs matched the [squash commit](https://github.com/CathedralOS/Omega/commit/7b9cda8ef28e472aaf9d38a7ee42f538ae43f229).
 The CLI images cover the specified build revisions only.
 
-The 12 inputs do not replace the older 282-file host inventory. At the
-tested Rust launch revision 222 of those paths still match, 57 differ
-and three are unavailable at the recorded paths. The old review still
-refuses that checkout. The independent replay checks retained artifacts
-after execution. The remaining requirements include descriptor origin
+The launch review is narrower than the older 282-file host inventory.
+At the tested Rust launch revision 222 of those paths still match.
+The 57 changes cover 28 Rust files and 29 Omega files. The other three
+paths (rows 168–170) belonged to the duplicate saved-Psi pipeline
+removed by [Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
+That change also updated the canonical driver Build and moved the
+surviving regressions to `saved_psi_pipeline_test.omg`. The ordinary
+workload gate still refuses this checkout. Dropping those three rows
+would leave the successor review incomplete.
+
+The independent replay checks retained artifacts after execution. The remaining requirements include descriptor origin
 and aliasing, other service operands, provider implementation refinement,
 source-to-artifact correspondence and enforcement before invocation.
 

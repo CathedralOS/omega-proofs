@@ -10,7 +10,7 @@ from . import psi_cli_packages
 SOURCE = Path(__file__).resolve().parent
 BASELINE = "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575"
 INVENTORY = "30c17ccb25f8b1e6e7b1cb10ce2cf0ea4f19fb2e8640f5cf7d6f61f766a5f97a"
-LAUNCH = "ca3b1f6e12ecf0e10e0659a90ea898d9b138725ec103bc3ec6625b9fb9681356"
+LAUNCH = "3c3ccb143f7ac9989b919c9966ae2c18780a1b81b8b45bcfb318c85c77c0370e"
 REVIEWS = {"imports", "retired", "provision", "serial", "storage", "receiver", "publication",
            "package", "fixture", "inspection", "restriction", "places", "codec", "codegen"}
 OPEN = {"pending-codegen", "pending-codec"}
@@ -79,9 +79,10 @@ def review_launch(omega):
                 or ".." in Path(name).parts or not re.fullmatch("[0-9a-f]{64}", digest)):
             raise RuntimeError("Invalid launch review")
         sources[name] = ("launch", digest)
-    if len(sources) != 12:
+    if len(sources) != 15:
         raise RuntimeError("Incomplete CLI launch review")
     check_files(omega, omega, sources)
+    return len(sources)
 
 
 def check_files(omega, sdk, sources):

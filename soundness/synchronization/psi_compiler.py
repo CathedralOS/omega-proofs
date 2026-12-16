@@ -686,11 +686,16 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
             code.write_text(control_projection(inspection.splitlines()) + "\n")
             entry = replay_entry(lean, env, out)
             if direct:
+                declarations = [lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
+                                (omega / HOSTED_MAIN).parent]
+                print(verify.run(declarations, cwd=SOURCE, env=env).strip(), flush=True)
                 typed_launch_controls(lean, env, out, omega)
             result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *direct],
                                 cwd=SOURCE, env=env)
             if direct:
-                psi_cli_host.review_launch(omega)
+                verify.run(declarations, cwd=SOURCE, env=env)
+                files = psi_cli_host.review_launch(omega)
+                print(f"cli-launch inputs={files} declarations=checked", flush=True)
             print(result.strip(), flush=True)
             return
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProductCheck.lean",
@@ -3128,7 +3133,7 @@ def typed_launch_controls(lean, env, out, omega):
         result = verify.run([*command, changed, serial, caller], cwd=SOURCE, env=env, expected=(1,))
         if "Unreviewed Rust sealed storage resolver" not in result:
             raise RuntimeError(f"Unexpected storage review failure: {result}")
-    print(f"cli-launch files=12 resolver-changes-rejected={len(edits)}", flush=True)
+    print(f"cli-launch resolver-changes-rejected={len(edits)}", flush=True)
 
 
 def cli_runtime_controls(lean, env, out, omega):
