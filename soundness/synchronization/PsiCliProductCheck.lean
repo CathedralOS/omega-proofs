@@ -23,14 +23,32 @@ def main (args : List String) : IO Unit := do
     checks := checks + 3
   let shared := CliProduct.coordinates.filterMap (fun id => reqs[id-1]?.map Prod.fst)
   unless CliProduct.classify rows reqs shared.toArray do throw (IO.userError "Wrong intersection")
-  for (id,_,_,_) in CliProduct.excluded do
-    let some req := reqs[id-1]? | throw (IO.userError "Missing exclusion")
+  for (id,_,_,_) in CliProduct.other do
+    let some req := reqs[id-1]? | throw (IO.userError "Missing non-entry or mapped declaration")
     let changed := rows.map fun r => if r.requirement == req.1 then { r with locator := .syscall 257 } else r
     if CliProduct.classify changed reqs shared.toArray ||
         CliProduct.classify rows reqs (shared.erase req.1).toArray ||
         CliProduct.methods.any (fun m => CliLock.bindsFor CliProduct.supplier rows reqs (id,m)) then
-      throw (IO.userError "Promoted or omitted excluded import")
+      throw (IO.userError "Promoted or omitted non-syscall or ungranted import")
     checks := checks + 3
+  for (id,_,k) in CliProduct.mapped do
+    let n := k.native
+    let run := fun rs qs => CliProduct.bindsMapped rs qs id k
+    let replace := fun r => rows.map fun old => if old == n then r else old
+    let .elf object symbol version := n.locator | throw (IO.userError "Expected ELF import")
+    let changed := [
+      run (rows.erase n) reqs, run (n::rows) reqs,
+      run (replace {n with supplier := CliWire.systemKey}) reqs,
+      run (replace {n with locator := .elf "wrong" symbol version}) reqs,
+      run (replace {n with locator := .elf object "wrong" version}) reqs,
+      run (replace {n with locator := .elf object symbol "wrong"}) reqs,
+      run (replace {n with locator := .syscall 0}) reqs,
+      run (replace {n with schema := "wrong"}) (reqs.set (id-1) (n.requirement,"wrong")),
+      run (replace {n with requirement := n.requirement ++ "x"})
+        (reqs.set (id-1) (n.requirement ++ "x",n.schema)),
+      CliProduct.bindsMapped rows reqs id (if k == .errno then .realpath else .errno)]
+    if changed.any (· == true) then throw (IO.userError "Accepted forged mapped libc binding")
+    checks := checks + changed.length
   if CliProduct.classify rows reqs (rows.map CliLock.Native.requirement).toArray then
     throw (IO.userError "Unclassified provider")
-  IO.println s!"cli-publication bytes={pub.size} entry-adapters={CliProduct.slots.length} native-names={shared.length} ungranted=2 unsupported-elf=2 rejected={checks+1} installation=unverified"
+  IO.println s!"cli-publication bytes={pub.size} syscall-adapters={CliProduct.slots.length} native-names={shared.length} ungranted={CliProduct.ungranted.length} mapped-elf={CliProduct.mapped.length} rejected={checks+1} installation=unverified"

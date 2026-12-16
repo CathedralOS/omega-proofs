@@ -23,15 +23,46 @@ def locations : List (Nat × Nat) := [
   (323,36482418),(324,36482719),(325,36482947),(326,36483175),(327,36483403),
   (328,36483640),(329,36483950),(334,36485487),(380,36505334),(388,36509330)]
 
--- These declarations occur in the same publication. The two reads lack
--- an entry grant. The remaining two require separate host contracts.
-def excluded : List (Nat × Nat × String × Locator) := [
+-- The two input calls lack an entry grant. Mapped libc imports instead
+-- require exact versioned symbols. Never turn them into syscall methods.
+def ungranted : List (Nat × Nat × String × Locator) := [
   (333,36485092,"console.omg::LinuxX86ConsoleIo::read",.syscall 0),
-  (335,36485882,"console.omg::LinuxX86ConsoleIo::read_slice",.syscall 0),
-  (330,36484212,"families/posix/filesystem_adapter.omg::PosixErrno::slot",
-    .elf "libc.so.6" "__errno_location" "GLIBC_2.2.5"),
-  (345,36489808,"families/posix/filesystem_adapter.omg::PosixCanonicalLibc::resolve",
-    .elf "libc.so.6" "realpath" "GLIBC_2.3")]
+  (335,36485882,"console.omg::LinuxX86ConsoleIo::read_slice",.syscall 0)]
+
+inductive Posix where
+  | errno | realpath
+  deriving DecidableEq
+
+def Posix.path : Posix → String
+  | .errno => "families/posix/filesystem_adapter.omg::PosixErrno::slot"
+  | .realpath => "families/posix/filesystem_adapter.omg::PosixCanonicalLibc::resolve"
+
+def Posix.locator : Posix → Locator
+  | .errno => .elf "libc.so.6" "__errno_location" "GLIBC_2.2.5"
+  | .realpath => .elf "libc.so.6" "realpath" "GLIBC_2.3"
+
+-- The callable spelling includes the entire parameter list. The contract
+-- digest includes the result and services, absent from result-dispatch().
+def Posix.native (k : Posix) : Native :=
+  let args := match k with
+    | .errno => []
+    | .realpath => [
+      "parameter(mutable(no),const(no),ref(array(named(name(u8)),literal(4096))))",
+      "parameter(mutable(yes),const(no),ref-mut(array(named(name(u8)),literal(4096))))"]
+  let schema := match k with
+    | .errno => "151309642a32dd282ea74cee696462668a4aad7b56e6dbfef9c9280539070daf"
+    | .realpath => "bd92e37edc21641a5687522e71f1f847b8d6842912d822c1e82eb4c94a046aae"
+  ⟨ServiceWire.callName (CliWire.nominal supplier k.path) args,schema,supplier,k.locator⟩
+
+def mapped : List (Nat × Nat × Posix) :=
+  [(330,36484212,.errno),(345,36489808,.realpath)]
+
+def other := ungranted ++ mapped.map fun (id,pos,k) => (id,pos,k.path,k.locator)
+
+def bindsMapped (rows : List Native) (reqs : List CliWire.Requirement) (id : Nat) (k : Posix) :=
+  let r := k.native
+  decide (id ≠ 0 ∧ reqs[id-1]? = some (r.requirement,r.schema) ∧
+    rows.filter (·.requirement == r.requirement) = [r])
 
 def methods := CliServices.catalog ++ CliPlan.streams
 def slots : List Slot := (locations.map Prod.fst).zip methods
@@ -41,7 +72,7 @@ set_option maxHeartbeats 1800000 in
 theorem roster :
     (slots.map Prod.fst).Nodup ∧ slots.map Prod.snd = methods ∧
     locations.length = methods.length ∧ slots.length = 35 ∧
-    ((slots.map Prod.fst) ++ excluded.map Prod.fst).Nodup ∧
+    ((slots.map Prod.fst) ++ other.map Prod.fst).Nodup ∧
     ∀ s ∈ slots, 0 < s.1 ∧ s.1 ≤ 461 ∧ CliPlan.Leaf.syscall s.2 ∈ CliPlan.entry := by
   decide
 
@@ -98,7 +129,7 @@ def read : Read (List CliWire.Requirement × Array String) := do
   let mut reqs := Array.replicate 461 ("","")
   for (id,pos) in locations do
     reqs := reqs.set! (id-1) (← declarationAt spans id pos)
-  for (id,pos,_,_) in excluded do
+  for (id,pos,_,_) in other do
     reqs := reqs.set! (id-1) (← declarationAt spans id pos)
   let mut names := #[]
   for i in [1:spans.size] do names := names.push (← ServiceWire.nameAt spans i)
@@ -109,14 +140,15 @@ def decode? (pub : ByteArray) :=
 
 -- Classify the full intersection with the approved Linux lock. This
 -- inventory is independent of reachability. It makes no use claim.
-def coordinates := slots.map Prod.fst ++ excluded.map Prod.fst
+def coordinates := slots.map Prod.fst ++ other.map Prod.fst
 
 def classify (rows : List Native) (reqs : List CliWire.Requirement) (names : Array String) : Bool :=
   let used := coordinates.filterMap (fun id => reqs[id-1]?.map Prod.fst)
   let shared := (rows.filter fun r => names.contains r.requirement).map Native.requirement
   decide (shared.length = 39 ∧ used.length = 39 ∧ used.Nodup) &&
   shared.all (fun name => used.contains name) &&
-  excluded.all fun (id,_,path,loc) =>
+  (mapped.all fun (id,_,k) => bindsMapped rows reqs id k) &&
+  other.all fun (id,_,path,loc) =>
     match reqs[id-1]? with
     | none => false
     | some (name,schema) =>
@@ -127,7 +159,7 @@ theorem classified {rows reqs names} (ok : classify rows reqs names = true)
     {r} (installed : r ∈ rows) (named : names.contains r.requirement = true) :
     ∃ id ∈ coordinates, ∃ schema, reqs[id-1]? = some (r.requirement,schema) := by
   simp only [classify,Bool.and_eq_true,List.all_eq_true] at ok
-  have hit := ok.1.2 _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨installed,named⟩))
+  have hit := ok.1.1.2 _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨installed,named⟩))
   obtain ⟨id,member,matchName⟩ := List.mem_filterMap.mp (List.contains_iff_mem.mp hit)
   obtain ⟨⟨name,schema⟩,eq,rfl⟩ := Option.map_eq_some_iff.mp matchName
   exact ⟨id,member,schema,eq⟩
@@ -157,6 +189,19 @@ theorem exact {pub lock pin} (ok : review pub lock pin = true) :
     exact ⟨id,reqs,names,rows,manifest,hit.1.1,parsed,recovered,hit.1.2,fun _ h => (resolved (hit.2 _ h)).2⟩
   · contradiction
 
+-- In particular, a changed ABI cannot be smuggled through by making the
+-- publication and lock agree with each other on a different requirement.
+theorem mapped_exact {pub lock pin} (ok : review pub lock pin = true) :
+    ∃ reqs names rows, decode? pub = some (reqs,names) ∧ CliLock.decode lock = some rows ∧
+      ∀ id pos k, (id,pos,k) ∈ mapped →
+        id ≠ 0 ∧ reqs[id-1]? = some (k.native.requirement,k.native.schema) ∧
+        rows.filter (·.requirement == k.native.requirement) = [k.native] := by
+  obtain ⟨_,_,reqs,names,rows,_,_,pubEq,lockEq,h,_⟩ := exact ok
+  simp only [classify,Bool.and_eq_true,List.all_eq_true] at h
+  refine ⟨reqs,names,rows,pubEq,lockEq,fun id pos k mem => ?_⟩
+  exact of_decide_eq_true (h.1.2 (id,pos,k) mem)
+
+#print axioms mapped_exact
 #print axioms roster
 #print axioms classified
 #print axioms exact

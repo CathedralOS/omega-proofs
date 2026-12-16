@@ -132,7 +132,17 @@ entry never calls it.
 | --- | ---: | --- |
 | Filesystem, process arguments, output streams, page memory | 35 | Exact callable, service schema, package and syscall match the entry catalog |
 | Standard input | 2 | Both declarations may block. Neither has an entry grant |
-| `PosixErrno::slot` and `PosixCanonicalLibc::resolve` | 2 | Versioned ELF imports at 330 and 345. Neither can supply a syscall proof |
+| `PosixErrno::slot` and `PosixCanonicalLibc::resolve` | 2 | Exact mapped libc contracts at 330 and 345. Neither can supply a syscall proof |
+
+[CliProduct.mapped_exact](PsiCliProduct.lean) requires the exact callable,
+schema and one unique Linux binding for each mapped libc method. For
+`__errno_location` it requires glibc 2.2.5 and a zero-argument callable.
+For `realpath` it requires glibc 2.3 and distinct shared input and mutable
+output arrays of 4,096 bytes. Both symbols must come from `libc.so.6`
+and the reviewed package. The checker compares the publication and lock
+to these contracts independently. Changing both sides to agree on the
+same substituted ABI still fails. This does not authorize a call into
+process libc.
 
 This accounts for 39 names. It establishes neither which sites execute
 nor which adapters a running VM installs. The diagnostic comparison
@@ -180,10 +190,13 @@ The four-probe lock belongs to a different SDK identity.
 python3 -B verify_soundness.py --psi-dispatch --cli-publication "$IMAGE" "$LOCK" "$PIN"
 ```
 
-The comparison reports `entry-adapters=35 native-names=39 ungranted=2
-unsupported-elf=2 rejected=118 installation=unverified`. The controls
-change a callable, schema or supplier for each eligible slot and change
-or omit excluded imports. The full workload command below remains the
+The comparison reports `syscall-adapters=35 native-names=39 ungranted=2
+mapped-elf=2 rejected=138 installation=unverified`. The controls change
+a callable, schema or supplier for each syscall slot and check all four
+other records. The 20 mapped libc controls include duplicate or missing
+rows, wrong suppliers, altered symbols, versions, objects and syscall
+substitutions. They also exchange methods and change both copies of a
+callable or schema in the decoded records. The full workload command below remains the
 test of ordinary certification.
 
 ## Reproduce
