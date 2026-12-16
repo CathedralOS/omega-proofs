@@ -1,7 +1,12 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/af836f55a5a9ef8d77d4cece0a377c2022d5284b/source/application)
-built by each compiler. **Neither compiler has qualified this workload.**
+The ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source/application)
+qualifies on **one of two compilers** for the pinned Linux x86-64 Psi
+profile. Rust passed the [fresh workload check](#qualify-the-ordinary-rust-workload)
+for direct execution and authorized saved execution. The self-host
+compiler remains open. This result depends on the [Rust projection and
+host contracts](#why-the-receiver-check-is-mandatory-in-the-rust-model)
+and applies only to this approved image, release and receiver.
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
 
@@ -359,7 +364,7 @@ The ordinary Rust binary does not invoke that command.
 | Independently derived bindings matching both installations | 422 of 422 |
 | Completion occurrences matched to the public exit | 68 of 68 |
 | Rust ordinary launches | 2 of 2 working |
-| Ordinary compilers certified | **0 of 2** |
+| Compilers qualified for this exact CLI profile | **1 of 2** (Rust) |
 
 [CliCode](PsiCliCode.lean) starts the behavior table at byte 37,909,545
 of this authenticated image. It reads the provider candidates, intervening
@@ -698,7 +703,8 @@ python3 -B -m soundness.synchronization.psi_cli_workload_test \
   "$PLANNING_MIR" "$PSI_PROVIDER_SELECTIONS_MIR" "$TERMINAL_INTERPRETER_MIR"
 ```
 
-The workload checker removes receiver authority from the producer environment.
+The workload checker removes receiver authority from the producer
+environment.
 It publishes a fresh image with `build --emit-psi`, checks the release
 and image, and runs the trace-free Lean preflight **before** either
 qualification launch. It requires a fresh direct compilation and a
@@ -706,12 +712,17 @@ separate authorized saved launch with no SDK. Both retained programs
 must be byte-identical to the independent publication. The paired check
 compares their actual installations as an additional regression test.
 Neither observed transitions nor `--help` output prove the theorem.
+On the reviewed build the final line is
+`hosted-cli compiler=rust direct=checked saved=checked scope=rust-cli-model`.
 The checker refuses a missing lock, symlinked lock, malformed or
 mismatched approval, changed release or different image. The original
 source-only edition cannot fall back to this path.
 
 Local package identities [include the canonical path](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/package-manager/source-acquisition/identity/git.rs#L102-L106).
 The reviewed publication used `/workspace/Omega/.agents/worktree/worker-1`.
+The source revision is the head of [Omega #19059](https://github.com/CathedralOS/Omega/pull/19059)
+(`refs/pull/19059/head`). Verify the full commit ID above when reproducing
+it. The merge commit may include unrelated changes.
 An identical source tree at a different location can produce different
 code and bindings. In the relocation control 214 of the 215 distinct
 package owners in the name table changed. The two fresh outputs agreed
@@ -724,8 +735,9 @@ use `--cli-admission` with its exact bytes and the reviewed input tree.
 
 ## Reproduce
 
-Use the af836f5 source review revision and a path to its compiler. Run the
-following from the proof repository.
+For the historical refusal control use the af836f5 source review
+revision and a path to its compiler. Run the following from the proof
+repository.
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$OMEGA/source/library"
