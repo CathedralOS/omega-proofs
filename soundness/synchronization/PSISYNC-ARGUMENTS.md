@@ -58,15 +58,15 @@ serial allowlist, missing-provider refusal, or ARM and native profiles.
 [PsiArgumentInstallation](PsiArgumentInstallation.lean) checks the
 corresponding SDK and Rust selection blocks, the installation branch and
 cursor access sites. It checks the complete ordered lengths and BLAKE3
-digests of ten reviewed files, including the CLI call site, chosen SDK
-and Rust implementation. The [source check](PsiArgumentCheck.lean)
+digests of 18 reviewed files, including the CLI entry, parser, eight
+argument reader call sites, chosen SDK and Rust implementation. The [source check](PsiArgumentCheck.lean)
 independently mutates the two selectors, changes both together, removes
 the bind, changes the target or classification, substitutes a try-lock,
 moves allocation inside the guard, drops close and changes cursor math.
 The ordinary explicit hosted [workload check](PSISYNC-HOSTED-CLI.md)
 runs this review before the host check. The [CLI provider review](PSISYNC-CLI-PROVIDERS.md)
 also checks the Linux diagnostic path and can compare each of the
-two service programs to a retained launch independently.
+four service programs to a retained launch independently.
 
 The Lean model assumes that Rust implements the reviewed operations,
 the table and payload are scoped as described, and mutex, allocation,

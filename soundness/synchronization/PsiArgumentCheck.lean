@@ -1,5 +1,6 @@
 import PsiCliInstallation
 import PsiPageInstallation
+import PsiStorageInstallation
 
 open Omega.Synchronization.Compiler ArgumentInstallation
 
@@ -16,6 +17,7 @@ private def controls (cli : CliBuild.Inputs) (fs : Inputs) : IO Unit := do
   let rust ← replace fs 8 linux.selector swapped.selector
   let both ← replace sdk 8 linux.selector swapped.selector
   let edits := [sdk,rust,both,
+    ← replace fs 1 "|cursor|::next_argument(@mutable args, output, false)" "read_other()",
     ← replace fs 7 installation (installation.replace "instance.bind_import(*slot, adapter)?;" ""),
     ← replace fs 7 installation (installation.replace "TargetProfile::LinuxX64" "TargetProfile::LinuxArm64"),
     ← replace fs 7 installation (installation.replace "installed.synchronous.push" "installed.timers.push"),
@@ -53,6 +55,7 @@ private def pages (cli : CliBuild.Inputs) (shared files : Inputs) : IO Unit := d
   let reserveOrder ← reversed (consume.replace "\n        Ok((shared, local))" "") "        let local = self"
   let refundOrder ← reversed release "        let mut local = self"
   let edits := [(sdk,files),(shared,adapter),(sdk,adapter),
+    (← replace shared 7 "instance.bind_storage_resolver(storage.clone())?;" "",files),
     (← replace shared 7 bind (bind.replace "instance.bind_import(*slot, adapter)?;" ""),files),
     (← replace shared 7 install (install.replace "synchronous" "descriptors"),files),
     (shared,← replace files 0 "|vm|::VirtualMemoryHost::deallocate(move retired)" ""),
@@ -103,4 +106,22 @@ def main (args : List String) : IO Unit := do
   unless CliInstallation.structural files changed && !CliInstallation.check cli files changed do
     throw (IO.userError "Output allocation edit escaped full source review")
   IO.println s!"Linux StandardError sources checked. Refused {edits.length} structural changes and an allocation edit."
-  pages cli files (← CliInstallation.readFiles root (System.FilePath.mk library) PageInstallation.reviewed)
+  let pageFiles ← CliInstallation.readFiles root (System.FilePath.mk library) PageInstallation.reviewed
+  pages cli files pageFiles
+  let storage ← CliInstallation.readFiles root (System.FilePath.mk library) StorageInstallation.additional
+  unless StorageInstallation.check cli files extra pageFiles storage do
+    throw (IO.userError "Unreviewed Linux metadata provider or byte-run resolver")
+  let changes := [
+    ← replace storage 0 "blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)" "",
+    ← replace storage 2 "Syscall { number: 262 }" "Syscall { number: 261 }",
+    ← replace storage 3 "std::ptr::addr_eq(installed, resolver)" "true",
+    ← replace storage 4 "!instance.uses_local_storage(boundary, adapters.storage())" "false",
+    ← replace storage 5 "self.byte_run(operation, byte_op, boundary_declaration, handler)?;" "",
+    ← replace storage 6 "terminal_semantics::run_slice_contract" "other"]
+  for other in changes do
+    if StorageInstallation.structural files extra pageFiles other then
+      throw (IO.userError "Accepted changed metadata or storage provider")
+  let modified ← replace storage 0 "machine query_metadata(" "machine query_other_metadata("
+  if StorageInstallation.check cli files extra pageFiles modified then
+    throw (IO.userError "Metadata result edit escaped full source review")
+  IO.println s!"Linux metadata and byte-run sources checked. Refused {changes.length} structural edits and a source edit."

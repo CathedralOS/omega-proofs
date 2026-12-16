@@ -8,7 +8,7 @@ open PageLedger
 -- The same SDK Build and Rust installer have already been pinned for
 -- arguments and diagnostics. These are the additional page inputs.
 def reviewed : List Stamp := [
-  ("source/application/commands/read_file.omg",
+  ("source/application/read_file.omg",
     7219,0x726ec4af019c70a68706e5ea335f87cb722eff451cc6ba7248e6cd31fe058e16),
   ("source/library/system/virtual_memory.omg",
     3309,0xeb8815438938bb7afca9e58612f42031267c3aa8e81c36d44eeedf663e21eba8),
@@ -125,7 +125,12 @@ def structural (shared extra : Inputs) : Bool := Id.run do
     (family.splitOn "Io::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64)").length == 3 &&
     once family "Io::munmap(base, length)" && once sdk linux.bindings &&
     once installer bind && once installer install &&
-    once installer "instance.bind_storage_resolver(std::rc::Rc::new(allocation::AllocationStorage {" &&
+    once installer r#"    let storage = std::rc::Rc::new(allocation::AllocationStorage {
+        values: std::sync::Arc::clone(allocations),
+    });
+    instance.bind_storage_resolver(storage.clone())?;
+    let mut installed = InstalledAdapters {
+        storage,"# &&
     once adapter linux.selector &&
     once adapter "validate_signature(&signature, declaration, binding, operation)?;" &&
     once adapter "admit_exact_foreign_call(signature, declaration, binding, &native_signature)" &&

@@ -1,6 +1,6 @@
 # Page allocation in the hosted CLI
 
-The [CLI file reader](https://github.com/CathedralOS/Omega/blob/691ba8e61b5c3f5093028ded40875a3793a7d21d/source/application/commands/read_file.omg)
+The [CLI file reader](https://github.com/CathedralOS/Omega/blob/b017245f305d538bd666522140229981902c9b1a/source/application/read_file.omg)
 uses `VirtualMemoryHost::try_allocate` and `deallocate` around a live byte
 run. On Linux x86-64 the selected provider uses syscall numbers 9 and 11.
 The Rust Psi adapter **emulates** those operations with an allocation
@@ -34,7 +34,7 @@ allocate or zero a buffer, guarantee OS progress or establish fairness.
 
 [PageInstallation](PsiPageInstallation.lean) connects the checked CLI
 request to both SDK selectors and the Rust adapter. The explicit
-[workload check](PSISYNC-HOSTED-CLI.md) uses the selected SDK, the ten
+[workload check](PSISYNC-HOSTED-CLI.md) uses the selected SDK, the 18
 shared argument inputs and nine additional source stamps. It checks the
 ABI guard, bind before recording the installed class, allocation and
 storage paths, both accounting acquisition sequences and lease release.
@@ -55,10 +55,11 @@ reversed lock order during reserve or refund, and a stamp-only change.
 * The result is conditional on the specified adapter winning ABI
   admission and installation. A recorded synchronous fact alone cannot
   establish this. No other syscall, target or arbitrary storage resolver
-  is included. The byte-run operations that can consult a resolver
-  still require separate dispatch and lifetime evidence.
+  is included. The [buffer profile](PSISYNC-CLI-PROVIDERS.md)
+  separately checks the four sealed byte operations and the installed
+  resolver. The ordinary type and lifetime checks remain trusted.
 * The unchanged host manifest and full CLI admission still refuse this
-  checkout. No host stamp was replaced. No new launch is certified.
+  checkout. The service review grants no receiver authority.
 
 ## Reproduce the distinction
 
@@ -74,7 +75,7 @@ python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" source/appli
 ```
 
 The following test uses the actual six-target Build from
-[the buffer fixture](https://github.com/CathedralOS/Omega/blob/691ba8e61b5c3f5093028ded40875a3793a7d21d/source-rust/application/tests/runtime/system/prism_runtime_io.rs).
+[the buffer fixture](https://github.com/CathedralOS/Omega/blob/b017245f305d538bd666522140229981902c9b1a/source-rust/application/tests/runtime/system/prism_runtime_io.rs).
 It removes the byte-run operations from the test body only.
 
 ```bash
@@ -120,8 +121,10 @@ bytes. The stronger control check still refuses the image. A saved
 launch without receiver approval lacks both methods and fails before
 dispatch.
 
-The original buffer fixture publishes but refuses execution at machine
-15, tag 38, fact 253. Adding only the fixture's byte-run initialization
-and retirement to the smaller test gives the same refusal at machine 1.
-A live call cannot inherit an unbound slot that is legal only in dormant
-code. Preserve this check when extending the interpreter proof.
+The full buffer fixture originally stopped at machine 15, tag 38,
+fact 253. After [Omega #18597](https://github.com/CathedralOS/Omega/pull/18597),
+the four interpreter-owned byte operations require a matching sealed
+contract and the very same resolver installed by the host. A live
+unbound import still fails. Use the [four service checks](PSISYNC-CLI-PROVIDERS.md)
+for this 1,652-row program. The smaller page-only example above is a
+separate dispatch regression.

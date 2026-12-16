@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/d508a8d1b3004b3bb06f94577ac4ce3a8d672e26/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/b017245f305d538bd666522140229981902c9b1a/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -21,9 +21,9 @@ the Build or follows a file name from it.
 | File | Obligation |
 | --- | --- |
 | `build.omg` | The interpreted Build selects `product.omg` after adding the bundled system dependency. |
-| `product.omg` | The product is `omega`. Preserve all 53 path dependencies in order, 13 service requests, six target selections and six bindings to `entry_start`. |
+| `product.omg` | The product is `omega`. Preserve all 49 path dependencies in order, 13 service requests, six target selections and six bindings to `entry_start`. |
 | `main.omg` | Every one of the eleven distinct entry services was requested. Preserve the blocking call to `app::run`. |
-| `host_target.omg` | Each selected type has its exact body returning a distinct named profile constant. |
+| `project_build/host_target.omg` | Each selected type has its exact body returning a distinct named profile constant. |
 
 [CliBuild.changed](PsiCliBuild.lean) excludes any different input after
 one matched. Even a formatting change requires a fresh review. The check
@@ -31,27 +31,18 @@ does not read the transitive dependency bodies, resolve the constants,
 verify Build evaluation, infer all blocking calls or inspect an installed
 provider. It grants no service.
 
-The reviewed product includes the [package manager moves](https://github.com/CathedralOS/Omega/pull/18442),
-the [CLI moves](https://github.com/CathedralOS/Omega/pull/18454),
-the [compiler directory rename](https://github.com/CathedralOS/Omega/pull/18450)
-and the relocated [declarations](https://github.com/CathedralOS/Omega/pull/18472),
-[wire codecs](https://github.com/CathedralOS/Omega/pull/18475) and
-[Build inputs](https://github.com/CathedralOS/Omega/pull/18479).
-The [controls](PsiCliBuildCheck.lean) reject each of the 20 former
-paths individually and three earlier product layouts, even though
-the requested services agree.
+The reviewed product uses the relocated CLI packages, wire codecs,
+type records and package capture code. The [controls](PsiCliBuildCheck.lean)
+reject individual former paths, the old host import and three earlier
+layouts even when the requested services agree.
 
-The [argument cursor](PSISYNC-ARGUMENTS.md) has a separate leaf-lock
-proof. The [two Linux service reviews](PSISYNC-CLI-PROVIDERS.md) cover
-direct Rust Psi snapshots for indexed arguments and one diagnostic.
-The explicit workload preflight checks the adapter sources against
-the selected SDK. The CLI requests more services and has a different
-machine graph. Neither snapshot authorizes it.
-
-The [page ledger](PSISYNC-PAGES.md) has a separate lock-order proof.
-The explicit preflight checks the Linux page adapter and accounting
-sources. The ordinary page-only probe runs. The CLI also initializes
-and retires byte runs, whose installation remains unverified.
+[Four direct Linux service programs](PSISYNC-CLI-PROVIDERS.md) have
+checked provider snapshots and a shared proof for every modeled schedule.
+They exercise indexed arguments, stderr, metadata queries and a page-backed
+byte buffer. The [argument cursor](PSISYNC-ARGUMENTS.md) and
+[page ledger](PSISYNC-PAGES.md) retain separate lock proofs. This adds
+no full application, saved receiver or self-host coverage. The CLI
+requests more services and has its own machine graph.
 
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
@@ -82,12 +73,13 @@ give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. The argument and stderr source reviews pass. The [host review](PSISYNC-MANDATORY.sha256)
-reports `changed=28 unavailable=36` across 210 files. The first
-change is in `host_imports.rs`. The old `psi-to-native/driver/driver.rs`
-is the first unavailable path. A renamed file cannot replace a reviewed
-input, even if its contents have stayed the same. The check refuses
-before compilation and execution. No reviewed hash has been replaced. Even with a matching host, the workload checker
+revision. All four service source reviews pass. The separate
+[host review](PSISYNC-MANDATORY.sha256) reports
+`changed=16 unavailable=59` across 210 files. The first changed file
+is `source-rust/subsystems/compiler/build/publication/output.rs`.
+The first unavailable file is `source-rust/application/src/commands/inspect.rs`.
+The full host manifest has not been repinned. The check refuses before compilation and execution.
+Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.
 

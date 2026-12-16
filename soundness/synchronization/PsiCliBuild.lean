@@ -23,7 +23,7 @@ def dependencies : List Dependency := [
   ⟨"", "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library", .lines⟩,
   ⟨"", "../subsystems/compiler/build/inputs/build_execution/build-execution-inputs", .lines⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table", .lines⟩,
-  ⟨"", "../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices", .lines⟩,
+  ⟨"", "../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices", .nested⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/lowered-program", .one⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/checked-program", .one⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/prepared-source", .one⟩,
@@ -39,17 +39,16 @@ def dependencies : List Dependency := [
   ⟨"", "../foundation/bounded-process/capture_and_syscalls", .one⟩,
   ⟨"", "../foundation/filesystem", .one⟩,
   ⟨"", "../foundation/worker-host", .one⟩,
-  ⟨"", "commands/cli_command_policies", .one⟩,
-  ⟨"", "commands/compile_reporting_and_metrics", .one⟩,
-  ⟨"", "inspection/inspection_and_diagnostics", .one⟩,
-  ⟨"", "build/project_build_and_compile_flags", .one⟩,
-  ⟨"", "saved_program/run_and_saved_program", .one⟩,
+  ⟨"", "commands/policy", .one⟩,
+  ⟨"", "inspection", .one⟩,
+  ⟨"", "arguments/options", .one⟩,
+  ⟨"", "execution", .one⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/tokens", .one⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/representations/syntax-trees", .one⟩,
   ⟨"", "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations", .nested⟩,
   ⟨"source_to_psi", "../subsystems/compiler/source-to-psi", .lines⟩,
   ⟨"psi_to_native", "../subsystems/compiler/psi-to-code", .lines⟩,
-  ⟨"", "build/source_to_native", .one⟩,
+  ⟨"", "project_build/source_to_native", .one⟩,
   ⟨"interpreter", "../subsystems/interpreter", .one⟩,
   ⟨"pkg_mgr", "../subsystems/package-manager", .one⟩,
   ⟨"", "../subsystems/package-manager/project/bundled-build-store", .one⟩,
@@ -57,7 +56,7 @@ def dependencies : List Dependency := [
   ⟨"", "../foundation/wire", .one⟩,
   ⟨"", "../subsystems/compiler/build/inputs/trees", .one⟩,
   ⟨"", "../subsystems/compiler/build/inputs/source/anonymous-owner", .one⟩,
-  ⟨"", "../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity", .lines⟩,
+  ⟨"", "../subsystems/package-manager/source-acquisition/local/capture-policy-and-identity", .lines⟩,
   ⟨"", "../subsystems/package-manager/source-acquisition", .one⟩,
   ⟨"", "../subsystems/compiler/build/planning", .one⟩,
   ⟨"", "../subsystems/compiler/psi-to-code/targets/target", .one⟩,
@@ -66,13 +65,10 @@ def dependencies : List Dependency := [
   ⟨"", "../subsystems/compiler/psi/artifact/declaration-encoding", .one⟩,
   ⟨"", "../subsystems/compiler/psi/artifact/publication", .one⟩,
   ⟨"", "../subsystems/compiler/psi/artifact/wire", .one⟩,
-  ⟨"", "../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire", .lines⟩,
-  ⟨"", "../subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire", .lines⟩,
+  ⟨"", "../subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire", .lines⟩,
+  ⟨"", "../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire", .one⟩,
   ⟨"", "../subsystems/source/analysis", .one⟩,
-  ⟨"", "execution/execution_policy", .one⟩,
-  ⟨"", "arguments/cli_argument_policies", .one⟩,
-  ⟨"", "arguments/cli_subcommand_arguments", .one⟩,
-  ⟨"", "build/build_entry", .one⟩]
+  ⟨"", "project_build/entry", .one⟩]
 
 private def Dependency.render (d : Dependency) : String :=
   let lhs := if d.aliasName.isEmpty then "_" else "let " ++ d.aliasName ++ ": DependencyRegistration"
@@ -139,7 +135,7 @@ def renderProduct (deps : List Dependency) (services : List Service)
   let host := fun (p : String × String) =>
     "    Build::select_provider::<|hosted|::HostTarget, |hosted|::" ++ p.2 ++ ">(builder, " ++ p.1 ++ ");\n"
   let bind := fun t => "    Build::bind(builder, " ++ t ++ "::ProgramEntry, |app|::entry_start);\n"
-  "use main.omg as app;\nuse host_target.omg as hosted;\nuse {omega}/build/dependency.omg;\n" ++
+  "use main.omg as app;\nuse project_build/host_target.omg as hosted;\nuse {omega}/build/dependency.omg;\n" ++
   imports "fsauth" ++ "use {system}/time_host.omg;\nuse {system}/virtual_memory.omg as vm;\n\n" ++
   "machine build(\n    builder: @mutable BuildPlan\n) {\n" ++
   "    builder.product = BuildProduct::Application { name: \"omega\" };\n" ++
@@ -212,7 +208,7 @@ private def readSource (dir : System.FilePath) (file : String) : IO ByteArray :=
 def readAt (path : System.FilePath) (root : ByteArray) : IO Inputs := do
   let product ← readSource path "product.omg"
   let entry ← readSource path "main.omg"
-  let host ← readSource path "host_target.omg"
+  let host ← readSource path "project_build/host_target.omg"
   return ⟨root,product,entry,host⟩
 
 def readProject (path : System.FilePath) : IO Inputs := do
@@ -223,7 +219,7 @@ def report (src : Inputs) : IO Unit := do
     if src.root != expected.root then throw (IO.userError "Unreviewed hosted CLI build.omg")
     if src.product != expected.product then throw (IO.userError "Unreviewed hosted CLI product.omg")
     if src.entry != expected.entry then throw (IO.userError "Unreviewed hosted CLI main.omg")
-    throw (IO.userError "Unreviewed hosted CLI host_target.omg")
+    throw (IO.userError "Unreviewed hosted CLI project_build/host_target.omg")
   IO.println (s!"hosted-cli declarations=checked dependencies={dependencies.length} requests={requests.length}" ++
     s!" entry-reaches={reaches.length} targets={targets.length} execution=unverified")
 

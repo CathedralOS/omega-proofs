@@ -119,15 +119,18 @@ private def selection (spans : Identities) : Read ServiceWire.Selection := do
     ServiceWire.keyHex key,ServiceWire.keyHex custodian⟩
 
 -- Same ABI, service and custody reader after any checked boundary catalog.
+def selectionRows (spans : Identities) : Read (List ServiceWire.Selection) := do
+  let mut selected := []
+  for _ in [0:(← count)] do selected := (← selection spans) :: selected
+  emptyLists 2 -- provider exports, opaque representations
+  return selected.reverse
+
 def selections (spans : Identities) : Read (List ServiceWire.Selection) := do
   table callingAbi
   table callingPolicy
   table serviceSchema
   table entryContract
-  let mut selected := []
-  for _ in [0:(← count)] do selected := (← selection spans) :: selected
-  emptyLists 2 -- provider exports, opaque representations
-  return selected.reverse
+  selectionRows spans
 
 -- Read from byte zero up to the unoptimized behavior table. The empty
 -- catalog already consumed the empty calling-signature count.

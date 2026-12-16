@@ -4,6 +4,8 @@ import PsiLoopAdmission
 import PsiServiceAdmission
 import PsiCliAdmission
 import PsiCliProvider
+import PsiStorageProvider
+import PsiStorageInstallation
 import PsiCliInstallation
 import PsiConstructionGraph
 
@@ -256,9 +258,13 @@ private structure Compared where
   declared : ExitLinks.Links
   links : ExitLinks.Links
 
+private inductive ServiceReview where
+  | cli (kind : CliWire.Kind)
+  | storage (kind : StorageWire.Kind)
+
 private def compareGraph (legacy : Bool) (report dispatch : String)
     (image : Option Expected)
-    (provider : Option (CliWire.Kind × ServiceBuild.Project × String × ByteArray) := none) :
+    (provider : Option (ServiceReview × ServiceBuild.Project × String × ByteArray) := none) :
     Option Compared := do
   guard (provider.isNone || (!legacy && (image.bind Expected.control).isSome))
   let (_, xs, published, some layout, slots, offers, declared) ← parseReport report | none
@@ -325,7 +331,11 @@ private def compareGraph (legacy : Bool) (report dispatch : String)
         let ticket ← Control.issue checked code vm
         guard (ExitLinks.check code table declared links)
         if let some (k,project,platform,identity) := provider then
-          guard (CliProvider.review (ms := code) (vm := vm) k project platform identity ticket).isSome
+          match k with
+          | .cli kind =>
+            guard (CliProvider.review (ms := code) (vm := vm) kind project platform identity ticket).isSome
+          | .storage kind =>
+            guard (StorageProvider.review (ms := code) (vm := vm) kind project platform identity ticket).isSome
         match target.source with
         | some (.calls src) =>
           guard (CallAdmission.issue (ms := code) (vm := vm) src ticket).isSome
@@ -476,13 +486,20 @@ private def serviceRoots (list : String) (products : Bool) : IO Unit := do
         let label := if products && isConstruction p then "construction-" else ""
         IO.println (label ++ selection p)
 
--- Reporting only. The review is a separate narrowing of compareGraph:
--- the complete service catalog and machine control come from CliWire.
+-- Reporting only. Each reviewer reads the complete catalog and machine
+-- control before narrowing the very same mandatory ticket.
 -- This cannot issue a service Build certificate or start a guest.
-private def providerReview (path target image row publication dir : String) : IO Unit := do
+private def providerReview (root sdk path target image row publication dir : String) : IO Unit := do
   let some build ← buildAt path | throw (IO.userError "Missing CLI service Build")
-  let some k := [CliWire.Kind.arguments,.stderr].find? (fun k => build.source == k.build) |
-    throw (IO.userError "Unreviewed CLI service Build")
+  let (k,label) ← match [StorageWire.Kind.metadata,.buffer].find? (fun t => build.source == t.build) with
+    | some kind => do
+      StorageInstallation.verify root sdk
+      pure (ServiceReview.storage kind,kind.product)
+    | none => do
+      let some kind := [CliWire.Kind.arguments,.stderr].find? (fun t => build.source == t.build) |
+        throw (IO.userError "Unreviewed CLI service Build")
+      CliInstallation.verify root sdk
+      pure (ServiceReview.cli kind,kind.service)
   let base := System.FilePath.mk dir
   let load := fun (p : System.FilePath) => do
     let line := (← IO.FS.readFile p).trimAscii.toString
@@ -497,12 +514,11 @@ private def providerReview (path target image row publication dir : String) : IO
   let some g := compareGraph false (← load row) (← load (base / "psi.dispatch"))
       (some snapshot) (some (k,build,target,record)) |
     throw (IO.userError "CLI service publication, dispatch or installation disagrees")
-  IO.println s!"service={k.service} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
+  IO.println s!"service={label} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
 
 def main (args : List String) : IO Unit := do
   if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir] := args then
-    CliInstallation.verify root sdk
-    return ← providerReview path target image row control dir
+    return ← providerReview root sdk path target image row control dir
   if let ["--hosted-cli", dir] := args then
     CliBuild.report (← CliBuild.readProject (System.FilePath.mk dir))
     let missing := CliBuild.unavailable.map Prod.snd

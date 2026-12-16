@@ -79,14 +79,16 @@ def machineSection (kind : CallGraph.Profile) : Read (Array (List Invocation)) :
   need ((← count) == expected.size) "different number of executable machines"
   return expected
 
-def descriptions (expected : Array (List Invocation)) : Read (List Control.Description) := do
+def descriptionsFor (storage : Bool) (expected : Array (List Invocation)) : Read (List Control.Description) := do
   let mut descriptions := []
   for i in [0:expected.size] do
-    let (m,sites) ← machine (i+1)
+    let (m,sites) ← machineFor storage (i+1)
     let some row := expected[i]? | throw "missing invocation table"
     need (decide (row = sites)) s!"changed executable calls in machine {i+1}"
     descriptions := m :: descriptions
   return descriptions.reverse
+
+def descriptions := descriptionsFor false
 
 def read (kind : CallGraph.Profile) : Read (List Control.Description) := do
   descriptions (← machineSection kind)

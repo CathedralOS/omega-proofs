@@ -124,7 +124,7 @@ private def block : Read (Control.BlockData × List Invocation) := do
   | _ => pure ()
   return (⟨blockId, (term :: sites).reverse⟩, calls.reverse)
 
-def machine (id : Nat) : Read (Control.Description × List Invocation) := do
+def machineFor (storage : Bool) (id : Nat) : Read (Control.Description × List Invocation) := do
   let (entry,n) ← machineHeader id
   let mut blocks := []
   let mut calls := []
@@ -132,7 +132,9 @@ def machine (id : Nat) : Read (Control.Description × List Invocation) := do
     let (body,invocations) ← block
     blocks := body :: blocks
     calls := invocations :: calls
-  let mayBlock ← machineContract
+  let mayBlock ← contractFor storage
   return (⟨id,entry,mayBlock,blocks.reverse⟩, calls.reverse.flatten)
+
+def machine := machineFor false
 
 end Omega.Synchronization.Compiler.SiteWire

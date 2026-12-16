@@ -6,14 +6,16 @@ namespace Omega.Synchronization.Compiler.ArgumentInstallation
 
 -- Source review for the owned Linux x86-64 argument adapter. No evidence
 -- from a retained image can name a winning adapter or grant it authority.
+-- The entry parser now delegates to a cursor. Pin every CLI source
+-- currently invoking read_argument, including command-specific readers.
 abbrev Inputs := List (String × ByteArray)
 abbrev Stamp := String × Nat × Nat
 
 def reviewed : List Stamp := [
   ("source/application/application.omg",
-    29619,0xd445c07952ff877d2fff433c703f478e02f3109ce44ea0ffe848e37365d11bad),
+    29629,0xbf98842b683df2705179978b86fd48233e30e48f6e1401699104fa4f82b1398c),
   ("source/application/arguments/arguments.omg",
-    155182,0xc9eaa0103852c7b19b7634b94f5808e487de3c48f5d58f641b121ab647927eaf),
+    3881,0x0f4cb274f9e8fce0ada363836c2a1447e39834e667f13c93bfc1e5b00008604f),
   ("source/library/core/authority/process_authority.omg",
     388,0xf9c27bf5a518fe65c8f541ad85145b762127d3d3d64823759227ab793d0c7a58),
   ("source/library/system/build.omg",
@@ -25,11 +27,27 @@ def reviewed : List Stamp := [
   ("source/library/system/families/linux/argument_reader.omg",
     7408,0x7057ec39631cc460c84c05a9d1c7aebcdd6aefd508796b3a99bd9b514dc2c39d),
   ("source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs",
-    45204,0x4f33402841737bce678b92d0f863fa1aa685292538709150ebfccf2fa3b5f30e),
+    45660,0xec7da42cdc7797bcff80ce3005ee75d9e80447d9c82e2785ac58b6764fd5da2f),
   ("source-rust/subsystems/interpreter/host/src/execution/host_imports/process.rs",
     65268,0x92fecd78e078972f46519cb7c8e1a8df12999b14e4732fd92033118088cc6ca1),
   ("source-rust/subsystems/interpreter/host/src/execution/host_imports/linux_arguments.rs",
-    7075,0x9706d7122a3edaf702033bbce76523d7fcf5b065240d08cf71fce828cacfde9d)]
+    7075,0x9706d7122a3edaf702033bbce76523d7fcf5b065240d08cf71fce828cacfde9d),
+  ("source/application/arguments/cursor.omg",
+    4656,0x004e1697a35d99c6aa4b8824adcc4615802dcc552b77d65275fd88343e5f0759),
+  ("source/application/arguments/rewrite.omg",
+    9022,0xe1cbe1309f71138410b077ed99ba078aa2557506c848c40e75867ea018511867),
+  ("source/application/commands/analyze/analyze.omg",
+    269069,0x62bab386cfd5bdfecdc0ea6641efb2b8a970572add2917bf275ebca05ca982a5),
+  ("source/application/commands/compile/compile.omg",
+    20460,0x258663101b6b41b26cf49344d36b6a0617c418aebdcac467598b4e0a28e716a0),
+  ("source/application/commands/format.omg",
+    31402,0x083e7f453f1add59332f2b165dfa58c59234638fb63562fb9a0624c4805d62ad),
+  ("source/application/commands/inspect/inspect.omg",
+    25274,0x2618d92d5872ea8da08ba0614ae06efdc9fb42361d0ff3c169a58ae971d1fa81),
+  ("source/application/commands/run/run.omg",
+    38576,0xf8708a927877e3f187f2c42bb51ef0ff39ef7cf3df36be8fed00771e1d89eb5f),
+  ("source/application/commands/source.omg",
+    22652,0x4070bb50117ea55d85e11cb2411ae136243f1dccbea5462fb7bf325281983c0d)]
 
 def stamp (f : String × ByteArray) : Stamp :=
   let bytes := SourceDigest.digest f.2
@@ -96,11 +114,17 @@ def source (fs : Inputs) (n : Nat) : Option String := do
   String.fromUTF8? bytes
 
 def structural (fs : Inputs) : Bool := Id.run do
+  let some app := source fs 0 | return false
+  let some parser := source fs 1 | return false
+  let some cursor := source fs 10 | return false
   let some sdk := source fs 3 | return false
   let some installer := source fs 7 | return false
   let some adapter := source fs 8 | return false
   let some table := source fs 9 | return false
-  return once sdk linux.bindings && once adapter linux.selector &&
+  return once app "blocks? |parser|::parse(@mutable argument[..], @mutable names, @mutable inputs)" &&
+    once parser "|cursor|::next_argument(@mutable args, output, false)" &&
+    (cursor.splitOn "|argv|::ProcessArgumentReader::read_argument(index, output)").length == 3 &&
+    once sdk linux.bindings && once adapter linux.selector &&
     once installer installation &&
     once installer "std::sync::Arc::new(linux_arguments::LinuxArgumentFiles::default())" &&
     once adapter "self.i32_result(self.files.open()?)" &&

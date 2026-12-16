@@ -55,13 +55,16 @@ private def integerTerm : Read Unit := postorder do
   | _ => throw s!"unsupported mathematical integer term at {(← get).pos-1}"
   return 0
 
-def siteProposition : Read Unit := postorder do
+def propositionFor (storage : Bool) : Read Unit := postorder do
   match ← byte with
   | 1 => pure () -- truth
   | 4 | 5 | 6 => siteScalarTerm; siteScalarTerm
   | 7 => return ← count -- conjunction
+  | 10 => need storage "unexpected disjunction"; return ← count
   | 16 => integerTerm; integerTerm -- mathematical integer inequality
   | _ => throw s!"unsupported proposition at {(← get).pos-1}"
   return 0
+
+def siteProposition := propositionFor false
 
 end Omega.Synchronization.Compiler.SiteWire
