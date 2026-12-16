@@ -324,13 +324,16 @@ TARGETS = {
     "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
     "PsiCliNumeric": {"Compiler.CliNumeric.local_only": psi.CLASSICAL},
     "PsiCliCode": {},
+    "PsiCliSelection": {f"Compiler.CliSelection.{name}": psi.CLASSICAL for name in
+                        ("exact", "origin", "unique")},
     "PsiCliInputs": {f"Compiler.CliInputs.{name}": psi.CLASSICAL for name in ("exact", "mismatch")},
     "PsiCliDescriptors": {
         "Compiler.CliDescriptors.unique": ("propext", "Quot.sound"),
         **{f"Compiler.CliDescriptors.{name}": psi.CLASSICAL
            for name in ("irreversible", "provenance", "reused", "output", "nonwaiting")}},
     "PsiCliInvocation": {f"Compiler.CliInvocation.{name}": psi.CLASSICAL for name in
-                         ("forced", "admission", "refines", "enabled", "equivalent", "deadlock_free")},
+                         ("forced", "admission", "refines", "enabled", "equivalent", "deadlock_free",
+                          "realizes_iff", "received")},
     "PsiCliPreflightCheck": {},
     "PsiCliStreams": {"Compiler.CliStreams.operand": psi.CLASSICAL},
     "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
@@ -449,7 +452,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
     "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
-    "PsiCliCode", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
+    "PsiCliCode", "PsiCliSelection", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
     "PsiCliDescriptors", "PsiCliInvocation", "PsiCliPreflightCheck",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",

@@ -52,14 +52,15 @@ def replay (pub : ByteArray) (v : View) : Bool :=
   | .ok program, some d =>
     match CliDispatch.propose program with
     | none => false
-    | some plan => matchesPlan program plan (ExitOrigin.expected program.code d) pub v
+    | some plan => CliSelection.check pub program.candidates v.bindings &&
+        matchesPlan program plan (ExitOrigin.expected program.code d) pub v
   | _,_ => false
 
 theorem replay_exact (ticket : Ticket src pub lock pin) (ok : replay pub v = true)
     (cursor : RustCursor.check selector = true) : check ticket selector v = true := by
   obtain ⟨_,_,_,_,_,_,_,_,_,d,exits,links,_⟩ := bound ticket
-  simp only [replay,ticket.decoded,exits,ticket.derived] at ok
-  simp only [check,cursor,links,ok,Bool.and_self]
+  simp only [replay,ticket.decoded,exits,ticket.derived,Bool.and_eq_true] at ok
+  simp only [check,cursor,links,ok.2,Bool.and_self]
 
 theorem required {inputs actual} (ok : admit t inputs actual = true) :
     inputs.files.map ArgumentInstallation.stamp = CliInputs.expected ∧

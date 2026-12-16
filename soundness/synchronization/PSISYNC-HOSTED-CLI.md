@@ -325,6 +325,9 @@ The ordinary Rust binary does not invoke that command.
 | Active bodies from entry 1 | 9,483 |
 | Ordered synchronization rows | 581,203 |
 | Candidate rows read directly from Psi | 416 |
+| Published provider selections for Linux x86-64 | 11 of 68 |
+| Distinct Linux boundaries with a selected candidate | 117 |
+| Guest bindings recovered from those selections | 82 of 82 |
 | Independently derived bindings matching both installations | 422 of 422 |
 | Completion occurrences matched to the public exit | 68 of 68 |
 | Rust ordinary launches | 2 of 2 working |
@@ -348,6 +351,24 @@ two exit records identify 105 as the public requirement and 164 as the
 host primitive. The selected guest completion enters machine 185 at
 the host completion. Dormant and repeated sites must agree too.
 
+[CliSelection](PsiCliSelection.lean) reads all 68 fused provider
+selections from byte 37,902,651 up to the behavior table. It requires
+matching owner and custodian keys, checks the empty export and opaque
+representation tables and verifies the ordered Linux service roster.
+It joins each candidate's declaration and receiving application to the
+same selected service, package and provider. Every candidate must have
+a supplying selection on at least one target. Only the eleven selected
+Linux x86-64 services can supply this installation.
+
+The join gives 117 distinct Linux boundaries. Of these, 81 supply guest
+calls and one supplies the guest completion. The other 35 have no slot
+in this program's synchronization rows. Selection does not add slots or
+make dormant code reachable. The checker removes guest resolutions from
+the proposed table, preserves the ordered keys and non-guest decisions,
+and reconstructs all 82 guest resolutions. It also checks absence in
+the opposite direction so a selected guest cannot become a host call
+or an absent binding. Every preflight ticket must pass this check.
+
 [CliStreams](PsiCliStreams.lean) reads the descriptor and byte count for
 writes to slots 334 and 347. It checks the argument order, both forwarding
 bodies and every possible incoming call to those bodies. The scalar values
@@ -368,7 +389,11 @@ reviewed by the launch inventory. Seven further files bind the Linux guest
 descriptor table, lazy translation, validation, dispatch, cursor selector,
 synchronization classifier and embedding execution. The complete ordered
 set of 53 source stamps is checked together. The older fixture checkers
-continue to require their original source sets.
+continue to require their original source sets. In a separate copy of
+the launch checkout, changing the final byte of each input in turn
+and omitting each input in turn produced 106 refusals before admission.
+The 15-file launch inventory rejected each appended byte and omission
+in a separate 30 checks. Eight files occur in both sets.
 
 #### What follows from the proof
 
@@ -377,6 +402,10 @@ continue to require their original source sets.
   and cursor. A ticket supplies an initial state. Every current and
   suspended return position admits a translation, and all accepted
   translations fetch the action at the same position in the image.
+* [CliSelection.origin](PsiCliSelection.lean) identifies the selected
+  Linux declaration and application for any guest binding. `unique`
+  proves that two accepted tables with the same ordered keys and
+  non-guest decisions must agree on every guest resolution.
 * [CliRust.provider_at](PsiCliRust.lean) excludes absent providers at
   every reachable slot, including saved frames. The proof covers
   arbitrary validated lazy translations, sponsor pauses, resumptions,
@@ -388,17 +417,29 @@ continue to require their original source sets.
   `enabled` and `equivalent` show that a run can start and that the
   reachable configurations coincide with the cursor semantics.
   `deadlock_free` excludes bad code, internal blocking and reentry
-  under the explicit `Realizes` and host contracts.
+  under the explicit `Realizes` and host contracts. `realizes_iff`
+  proves the executable receiver check equivalent to that installation
+  premise. `received` applies the result to every modeled run.
 
 **The open production implication is `Realizes`.** For every ordinary
 installation the receiver must deliver the approved bytes, the loaded
 code, candidates and completion declarations must correspond to those
 bytes, and the effective provider table must be the derived table.
 The direct and saved observations satisfy these comparisons. The
-proof does not establish them for all Rust installations. In particular
-the host's check of semantic bytes and offered targets does not itself
-validate the whole publication against this receiver's plan. The
-source checks do not prove Build evaluation, the source-to-image
+proof does not establish them for all Rust installations.
+
+At the tested revision the [Rust host](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/execution.rs#L253-L308)
+compares the supplied installation with a fresh admission from the
+receiving request before either streaming or capturing execution.
+[Preparation](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/execution.rs#L724-L770)
+can use retained provisions or a provider proposal. Proving the
+correspondence requires showing how both sources of authority determine
+the same selections, host grants and authorized publication before
+[serial invocation](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/serial.rs#L433-L474).
+The proof tool checks the reconstructed receiver on retained
+installations. It cannot force the Rust host to run the tool.
+
+The source checks do not prove Build evaluation, the source-to-image
 translation, binary provenance or faithful execution of Rust instructions.
 The VM and host models still require faithful argument passing, adapter
 implementation and the external descriptor contract. The stable-input
@@ -415,20 +456,28 @@ python3 -B verify_soundness.py --psi-dispatch --cli-admission \
   "$HOSTED_OMEGA" "$IMAGE" "$LOCK" "$PIN"
 ```
 
-The [negative controls](PsiCliPreflightCheck.lean) exercise 919 refusals.
-They include missing capture, one edit to each binding and each candidate,
+The [negative controls](PsiCliPreflightCheck.lean) exercise 1,549 refusals.
+The original 919 include missing capture, one edit to each binding and each candidate,
 coordinated changes to the 68 declared and installed exit requirements,
 five installation or code changes, a changed selector, an altered high
-byte of the public exit requirement and four stream mutations. The
-last control rebuilds the graph and rows using a published Windows
+byte of the public exit requirement and four stream mutations. One
+control rebuilds the graph and rows using a published Windows
 provider (machine 148) at dormant slot 70. The generic serial guard
 accepts this synthetic graph. Both Linux provider classification and
 exact plan comparison reject it. The control does not establish that
 a Rust loader can produce this graph.
 
+The other 630 controls cover 110 selection changes, 351 application
+or owner edits, 164 changed or missing guest resolutions, four raw
+byte mutations and one substitution of a published Darwin console
+(machine 23) for the Linux console (machine 9) at slot 1. The console
+substitution preserves every non-guest decision and key. The check of
+published selections rejects it independently of the full plan comparison.
+
 The positive control is a synthetic installation. The command reports
 `installation=unverified`. The paired check below additionally compares
-the two actual retained installations and requires `preflight=matched`.
+the two actual retained installations and requires
+`provider-selections=matched preflight=matched`.
 
 ### Reproduce the publication review
 
