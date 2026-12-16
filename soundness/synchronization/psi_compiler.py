@@ -334,6 +334,18 @@ TARGETS = {
     "PsiCliInvocation": {f"Compiler.CliInvocation.{name}": psi.CLASSICAL for name in
                          ("forced", "admission", "refines", "enabled", "equivalent", "deadlock_free",
                           "realizes_iff", "received")},
+    "PsiCliClosure": {"Compiler.CliClosure.settled": (), "Compiler.CliClosure.unique": ()},
+    "PsiCliSupplies": {"Compiler.CliSupplies.exact": psi.CLASSICAL},
+    "PsiCliOrdinary": {f"Compiler.CliOrdinary.{name}": psi.CLASSICAL for name in
+                       ("before", "mandatory", "installed", "equivalent")},
+    "PsiCliFlow": {f"Compiler.CliFlow.{name}": psi.CLASSICAL for name in
+                   ("dominates", "reaches", "combine", "guards", "receiver", "refines",
+                    "deadlock_free", "enabled")},
+    "PsiCliMir": {f"Compiler.CliMir.{name}": psi.CLASSICAL for name in
+                  ("verified", "checked", "producer_guard", "constructor", "ordinary")},
+    "PsiCliProduction": {"Compiler.CliProduction.fixed": (),
+                         **{f"Compiler.CliProduction.{name}": psi.CLASSICAL for name in
+                            ("selection", "constructed", "before", "refines", "deadlock_free", "enabled")}},
     "PsiCliPreflightCheck": {},
     "PsiCliStreams": {"Compiler.CliStreams.operand": psi.CLASSICAL},
     "PsiCliDispatch": {"Compiler.CliDispatch.completion": psi.CLASSICAL},
@@ -453,7 +465,8 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot", "PsiCliFlock",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiCliCode", "PsiCliSelection", "PsiCliStreams", "PsiCliDispatch", "PsiCliPreflight", "PsiCliInputs", "PsiCliRust",
-    "PsiCliDescriptors", "PsiCliInvocation", "PsiCliPreflightCheck",
+    "PsiCliDescriptors", "PsiCliInvocation", "PsiCliClosure", "PsiCliSupplies", "PsiCliOrdinary",
+    "PsiCliFlow", "PsiCliMir", "PsiCliProduction", "PsiCliPreflightCheck",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
     "PsiConstructionSeparation", "PsiConstructionAdapter", "PsiCallIsolation", "PsiCallPackage", "PsiCallAdmission",
@@ -678,6 +691,22 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
+def receiver_sources(lean, env, out, omega):
+    """Run the full host inventory at the same revision as the launch."""
+    sdk = omega / "source/library"
+    psi_cli_host.review(omega, sdk, hosted=True)
+    run = [lean, "-DwarningAsError=true", "--run"]
+    for command in (["PsiArgumentCheck.lean", "--hosted", omega, sdk],
+                    ["PsiCliStorageCheck.lean", omega]):
+        print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
+    wire = omega / "source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure"
+    review_self_publication(lean, env, out, omega, wire / "machine_body_catalog.omg", hosted=True)
+    cli_runtime_controls(lean, env, out, omega, typed=True)
+    output = verify.run([*run, "PsiCliOutputCheck.lean", "--hosted", omega], cwd=SOURCE, env=env)
+    psi_cli_host.check_output(output, hosted=True)
+    psi_cli_host.review(omega, sdk, hosted=True, report=True)
+
+
 def publication_review(lean, check_theorems, args, *, snapshot=False):
     """Audit a reviewed CLI publication, a saved installation, or the entire pair."""
     if snapshot:
@@ -708,7 +737,7 @@ def publication_review(lean, check_theorems, args, *, snapshot=False):
                 declarations = [lean, "-DwarningAsError=true", "--run", "PsiCliBuildCheck.lean",
                                 (omega / HOSTED_MAIN).parent]
                 print(verify.run(declarations, cwd=SOURCE, env=env).strip(), flush=True)
-                typed_launch_controls(lean, env, out, omega)
+                receiver_sources(lean, env, out, omega)
             paths = [*direct, omega] if direct else []
             result = verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved, *paths],
                                 cwd=SOURCE, env=env)
@@ -731,7 +760,7 @@ def admission_review(lean, check_theorems, args):
     psi_cli_host.review_launch(omega)
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck",
                                     build=True) as (out, env, entry):
-        typed_launch_controls(lean, env, out, omega)
+        receiver_sources(lean, env, out, omega)
         approved = out / "approved"
         approved.write_bytes(bytes.fromhex(args[3]))
         result = verify.run([*entry, "--cli-admission", omega, image, lock, approved],
@@ -763,7 +792,7 @@ def check_dispatch(lean, check_theorems, args):
 
 
 def publish_sample(omega, compiler, reader, main, directory, seconds, *, control=False,
-                   compiler_env=None):
+                   compiler_env=None, limit=None):
     """Build in a private directory and inspect only this invocation's output."""
     import subprocess
     import tempfile
@@ -772,7 +801,8 @@ def publish_sample(omega, compiler, reader, main, directory, seconds, *, control
     with tempfile.TemporaryDirectory(dir=directory) as stage:
         artifact = Path(stage) / "image.psi"
         cmd = [compiler, *(["build"] if build.is_file() else []),
-               "--emit-psi", artifact, "--target", "linux_x86_64",
+               "--emit-psi", artifact, *(["--max-psi-output-bytes", str(limit)] if limit else []),
+               "--target", "linux_x86_64",
                (build if build.is_file() else main).relative_to(omega)]
         for action, args in (("compile", cmd), ("inspect", [reader, "psi", "inspect",
                                                            "--artifact", artifact])):
@@ -1550,12 +1580,12 @@ def native_launch(binary, out, omega):
     print("Ordinary native source and saved builds accepted neutral and local code and refused fences.", flush=True)
 
 
-def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False):
+def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False, typed=False):
     check = [lean, "-DwarningAsError=true", "--run", "PsiAtomicPolicyCheck.lean"]
     if hosted:
         if not mandatory or len(paths) != 8:
             raise ValueError("Incomplete hosted atomic policy inputs")
-        check.append("--hosted-cli")
+        check.append("--typed-cli" if typed else "--hosted-cli")
     elif mandatory:
         check.append("--mandatory")
     boundary = (
@@ -1607,6 +1637,9 @@ def atomic_policy(lean, env, out, paths, *, mandatory=False, hosted=False):
         (2, "ord.value == 3u8 || ord.value == 5u8", "ord.value == 2u8 || ord.value == 5u8"),
         (2, "sync_cmpxchg_orderings_legal(succ.value, fail.value)", "true"),
         *screen,
+        *(((3, "SynchronizationRow::Other(0 | 125 | 126)", "SynchronizationRow::Other(0 | 125 | 126 | 152)"),
+           (3, "matches!(row, Other(125 | 126)) && *transfer", "matches!(row, Other(125 | 126))"),
+           (3, "&& !*transfer", "&& false")) if typed else ()),
         (3, "AtomicAccess { .. } => 255", "AtomicAccess { .. } => 0"),
         (4, "if !guest_atomic {", "if false {"),
         (5, "parent.access.atomic == Some(atom)", "parent.access.atomic.is_some()"),
@@ -2355,7 +2388,7 @@ def paired_workload(omega, binary, entry, env, out, main, profile):
     before = source_snapshot(main.parent)
     [service] = service_profiles(entry, env, out, [main], products=True)
     if service == "hosted-cli":
-        raise RuntimeError("No certified profile supplies all hosted CLI services, including ProcessArguments")
+        raise RuntimeError("Hosted CLI requires the reviewed application root, producer and receiver")
     if source == HOSTED_MAIN:
         raise RuntimeError("Unreviewed hosted CLI Build or entry")
     construction = service == "construction-console"
@@ -2449,18 +2482,112 @@ def explicit_workloads(omega, binary, entry, env, out, paths):
         raise RuntimeError(f"Workloads without paired verification: {', '.join(map(str, failures))}")
 
 
+# The declaration review is independent of this particular release.
+# Qualifying its two ordinary execution paths also requires the reviewed
+# producer, the full publication, and a separately supplied receiver pin.
+CLI_RELEASE = "5064697c77583cd4dded0f55937588db98216e2939cff78890632db7ea731123"
+CLI_IMAGE = "d891b0d57f3a4dd27a74f0ffb232d9d5417836af2de61496e8b298a21e450b4a"
+CLI_BYTES = 190137185
+
+
+def checked_file(path, expected):
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise RuntimeError(f"Expected a regular reviewed file at {path}")
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected:
+            raise RuntimeError(f"Unreviewed hosted CLI identity at {path}")
+
+
+def receiver_authority(env):
+    lock = Path(env.get("OMEGA_HOST_PACKAGE_LOCK", ""))
+    pin = env.get("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", "")
+    if (not lock.is_absolute() or lock.resolve(strict=True) != lock or not lock.is_file()
+            or not re.fullmatch("[0-9a-f]{64}", pin)):
+        raise RuntimeError("Expected an absolute independent receiver lock and approved BLAKE3 pin")
+    return lock, pin
+
+
+def hosted_publication(omega, binary, stage, env):
+    """Publish before execution. Never take a launch receipt as the independent input."""
+    checked_file(binary, CLI_RELEASE)
+    producer = env.copy()
+    for key in ("OMEGA_HOST_PACKAGE_LOCK", "OMEGA_HOST_PACKAGE_LOCK_BLAKE3"):
+        producer.pop(key, None)
+    producer["OMEGA_LIBRARY_ROOT"] = str(omega / "source/library")
+    status, report = publish_sample(omega, binary, binary, omega / HOSTED_MAIN, stage, 3600,
+                                    control=True, compiler_env=producer, limit=CLI_BYTES)
+    if status != "report":
+        raise RuntimeError(f"Hosted CLI publication failed {status} {report}")
+    image = (stage / "images" / HOSTED_MAIN).with_suffix(".psi")
+    checked_file(image, CLI_IMAGE)
+    if (stage / "published.entry").read_text() != "1":
+        raise RuntimeError("The hosted CLI did not publish entry 1")
+    (stage / "published.rows").write_text(projection(report) + "\n")
+    return image, producer
+
+
+def hosted_pair(omega, binary, stage, entry, env, image, producer, lock, pin):
+    """Check the actual Rust build and both installations in a private directory."""
+    import subprocess
+
+    checked_file(binary, CLI_RELEASE)
+    checked_file(image, CLI_IMAGE)
+    approved = stage / "approved"
+    approved.write_bytes(bytes.fromhex(pin))
+    admission = verify.run([*entry, "--cli-admission", omega, image, lock, approved],
+                           cwd=SOURCE, env=env)
+    print(admission.strip(), flush=True)
+
+    def launch(mode, cwd, runtime, program):
+        folder = stage / mode
+        folder.mkdir()
+        checked_file(binary, CLI_RELEASE)
+        checked_file(image, CLI_IMAGE)
+        runtime = {**runtime, **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(folder))}
+        result = subprocess.run([binary, "run", "--keep", "--target", "linux_x86_64", *program, "--", "--help"],
+                                cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, env=runtime, timeout=3600)
+        copies = list(folder.glob("omega-run-*/program.oterm"))
+        if result.returncode or len(copies) != 1:
+            raise RuntimeError(f"Hosted CLI {mode} refused {result.stderr[:400]!r}")
+        checked_file(copies[0], CLI_IMAGE)
+        return copies[0].parent
+
+    direct = launch("direct", omega, producer, [HOSTED_MAIN.with_name("build.omg")])
+    receiver = {**env, "OMEGA_LIBRARY_ROOT": str(stage / "absent-sdk"),
+                "OMEGA_HOST_PACKAGE_LOCK": str(lock), "OMEGA_HOST_PACKAGE_LOCK_BLAKE3": pin}
+    saved = launch("saved", image.parent, receiver,
+                   ["--max-psi-input-bytes", str(CLI_BYTES), image.name])
+    result = verify.run([*entry, "--cli-snapshot", image, stage / "published.rows",
+                         stage / "published.control", saved, lock, approved, direct, omega],
+                        cwd=SOURCE, env=env)
+    checked_file(binary, CLI_RELEASE)
+    checked_file(image, CLI_IMAGE)
+    psi_cli_host.review_launch(omega)
+    print(result.strip(), flush=True)
+    print("hosted-cli compiler=rust direct=checked saved=checked scope=rust-cli-model", flush=True)
+
+
 def check_workload(lean, check_theorems, args):
     """Check requested workloads or survey both corpora and require every candidate to pair."""
     if len(args) < 2:
         raise ValueError("Usage: --psi-workload OMEGA OMEGA_BINARY [MAIN ...]")
     omega, binary = (Path(path).resolve(strict=True) for path in args[:2])
     check_boundary()
-    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
-            out, env, _):
-        entry = replay_entry(lean, env, out)
-        if not args[2:]:
+    requested = [(omega / p).resolve(strict=True) for p in args[2:]]
+    if len(set(requested)) != len(requested):
+        raise ValueError("Duplicate workload")
+    hosted = omega / HOSTED_MAIN in requested
+    current = hosted and not psi_cli_host.historical_serial(omega)
+    if current:
+        psi_cli_host.review_launch(omega)
+        checked_file(binary, CLI_RELEASE)
+        lock, pin = receiver_authority(os.environ)
+    with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck",
+                                    build=current) as (out, env, native):
+        entry = native if current else replay_entry(lean, env, out)
+        if not requested:
             review_cli(lean, env, omega)
-        elif any((omega / p).resolve() == omega / HOSTED_MAIN for p in args[2:]):
+        elif hosted:
             print(verify.run([*entry, "--hosted-cli", (omega / HOSTED_MAIN).parent],
                              cwd=SOURCE, env=env).strip(), flush=True)
             sdk = Path(env.get("OMEGA_LIBRARY_ROOT", omega / "source/library"))
@@ -2468,6 +2595,18 @@ def check_workload(lean, check_theorems, args):
                 raise RuntimeError("Expected an absolute SDK path for the hosted CLI")
             # Bind the exact files being reviewed, including the selected SDK.
             # Neither reviewed sources nor a matching product grant a launch.
+            if current:
+                if sdk != omega / "source/library":
+                    raise RuntimeError("Expected the SDK of the reviewed Rust CLI receiver")
+                receiver_sources(lean, env, out, omega)
+                psi_cli_host.review_launch(omega)
+                image, producer = hosted_publication(omega, binary, out, env)
+                hosted_pair(omega, binary, out, native, env, image, producer, lock, pin)
+                requested.remove(omega / HOSTED_MAIN)
+                if not requested:
+                    return
+                host_projection(lean, env, out, omega, mandatory=True)
+                return explicit_workloads(omega, binary, replay_entry(lean, env, out), env, out, requested)
             psi_cli_host.review(omega, sdk)
             run = [lean, "-DwarningAsError=true", "--run"]
             for command in (["PsiArgumentCheck.lean", omega, sdk],
@@ -2708,7 +2847,7 @@ def scalar_output(lean, env, compiler):
     print(verify.run(command, cwd=SOURCE, env=env).strip(), flush=True)
 
 
-def review_self_publication(lean, env, out, omega, wire):
+def review_self_publication(lean, env, out, omega, wire, *, hosted=False):
     changes = (
         (0, "site.tag == 35u8 && calls.length != 0", "site.tag == 35u8"),
         (0, "site.tag == 35u8 && calls.length != 0", "calls.length != 0"),
@@ -2724,7 +2863,7 @@ def review_self_publication(lean, env, out, omega, wire):
          "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, 1u64,"),
         (1, "op_tag == 35u8 -> {", "op_tag != 35u8 -> {"),
     )
-    publication_controls(lean, env, out, omega, wire, SOURCE, changes)
+    publication_controls(lean, env, out, omega, wire, SOURCE, changes, hosted=hosted)
 
 
 def review_construction_publication(lean, env, out, omega, wire):
@@ -2747,7 +2886,7 @@ def review_construction_publication(lean, env, out, omega, wire):
     publication_controls(lean, env, out, omega, wire, snapshot, changes)
 
 
-def publication_controls(lean, env, out, omega, wire, checks, specific):
+def publication_controls(lean, env, out, omega, wire, checks, specific, *, hosted=False):
     engine = omega / "source/subsystems/interpreter/engine.omg"
     command = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfFetchCheck.lean"]
     print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
@@ -2781,7 +2920,8 @@ def publication_controls(lean, env, out, omega, wire, checks, specific):
         if "Changed self-host fetch policy" not in message:
             raise RuntimeError(f"Unexpected fetch rejection: {message}")
     print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
-    publication = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfPublicationCheck.lean", omega]
+    publication = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfPublicationCheck.lean",
+                   *(["--hosted"] if hosted else []), omega]
     print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
 
 
@@ -3181,7 +3321,7 @@ def typed_launch_controls(lean, env, out, omega):
     print(f"cli-launch resolver-changes-rejected={len(edits)}", flush=True)
 
 
-def cli_runtime_controls(lean, env, out, omega):
+def cli_runtime_controls(lean, env, out, omega, *, typed=False):
     root = omega / "source-rust/subsystems"
     interpreter = root / "interpreter"
     execution = interpreter / "host/src/execution"
@@ -3195,13 +3335,17 @@ def cli_runtime_controls(lean, env, out, omega):
         root / "compiler/psi/artifact/codec/synchronization/interrupts.rs",
         interpreter / "embedding/program/execution.rs",
     )
-    atomic_policy(lean, env, out, policies, mandatory=True, hosted=True)
+    atomic_policy(lean, env, out, policies, mandatory=True, hosted=True, typed=typed)
     run = [lean, "-DwarningAsError=true", "--run"]
-    serial_controls(lean, env, out, execution / "serial.rs", execution / "execution.rs",
-                    [*run, "PsiHostedAdmissionCheck.lean", "--hosted-cli"],
-                    split=False, mandatory=True, hosted=True)
-    cursor = interpreter / "instructions/execution/cursor.rs"
-    for command in (["PsiRustCursorCheck.lean", cursor], ["PsiSourceDigestCheck.lean"],
+    if typed:
+        typed_launch_controls(lean, env, out, omega)
+    else:
+        serial_controls(lean, env, out, execution / "serial.rs", execution / "execution.rs",
+                        [*run, "PsiHostedAdmissionCheck.lean", "--hosted-cli"],
+                        split=False, mandatory=True, hosted=True)
+        cursor = interpreter / "instructions/execution/cursor.rs"
+        print(verify.run([*run, "PsiRustCursorCheck.lean", cursor], cwd=SOURCE, env=env).strip(), flush=True)
+    for command in (["PsiSourceDigestCheck.lean"],
                     ["PsiSelfPublicationCheck.lean", "--receiver", omega]):
         print(verify.run([*run, *command], cwd=SOURCE, env=env).strip(), flush=True)
 

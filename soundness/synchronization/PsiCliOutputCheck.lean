@@ -103,7 +103,7 @@ private def review (root : System.FilePath) (row : Nat) (path : String)
   if checks == 0 then throw (IO.userError s!"No controls for {path}")
   IO.println s!"{row}\t{path}\t{checks}"
 
-private def codec (root : System.FilePath) : IO Unit := do
+private def codec (root : System.FilePath) (hosted : Bool) : IO Unit := do
   review root 183
     "source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg" [
     ("public machine append_program_entry(", [
@@ -251,42 +251,85 @@ private def codec (root : System.FilePath) : IO Unit := do
         && !z.known) -> false,"#,
        "!q.formed", "q.formed")])]
   review root 190
-    "source/subsystems/compiler/psi/artifact/codec/inspection/scalar_inspection.omg" [
-    ("public machine read_program(", [
-      (r#"inspect_program(bytes, limits, target, parameters, operations, arguments, false)"#,
-       "false", "true")]),
-    ("public machine read_for_native_admission(", [
-      ("inspect_program(bytes, limits, target, parameters, operations, arguments, true)",
-       "true", "false")]),
-    ("machine close_scalar(", [
-      (r#"sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length,
-        operations.length)) -> Inspection::RecordRefusal { reason:
-        |records|::InspectionRecords::ResourceLimit }, !|records|::valid_goals(artifact, layout, @sites,
-        goals, size) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },"#,
-       "!|records|", "|records|"),
-      (r#"layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables)
-        -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },"#,
-       "!validate_attached", "validate_attached"),
-      (r#"selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,
-        !selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,"#,
-       "!matches_entry", "matches_entry"),
-      (r#"record_count > tables.structural_types.length -> Inspection::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable types[..],
-        @tables, @module.counts, root, @ids[count..count + size], @mutable graph, record_count != 0) ->
-        Inspection::UnsupportedShape,"#,
-       "@ids[count..count + size]", "@ids[count..count]"),
-      ("matched_seal_count: sites.matched, counts: module.counts,",
-       "module.counts", "selected_counts"),
-      (r#"!|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,"#,
-       "@decoded", "@selected"),
-      (r#"!bodies(bytes, native_admission, @tables.structural_types[..record_count],
-        @tables.scalar_invariant_offsets[..], @graph, @scalar_types[..], parameters, operations, arguments,
-        @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) -> Inspection::UnsupportedShape,"#,
-       "native_admission", "true"),
-      (r#"!call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters,
-        operations, arguments, 0) -> Inspection::UnsupportedShape, _ -> Inspection::Program { summary: move
-        summary }"#,
-       "!linked", "linked")]),
+    "source/subsystems/compiler/psi/artifact/codec/inspection/scalar_inspection.omg" ((if hosted then [
+      ("public machine read_program(", [
+        (r#"read_owned(bytes, limits, target, parameters, operations, arguments, false)"#,
+         "false", "true")]),
+      ("public machine read_for_native_admission(", [
+        ("read_owned(bytes, limits, target, parameters, operations, arguments, true)",
+         "true", "false")]),
+      ("machine read_owned(", [
+        ("match inspect_program(bytes, limits, target, parameters, operations, arguments, native_admission, @mutable scratch)",
+         "native_admission", "true")]),
+      ("public machine inspect_program(", [
+        ("close_scalar(bytes, @bytes[start..start + len], scratch, layout, size, target, parameters, operations, arguments, native_admission)",
+         "native_admission", "true")]),
+      ("machine close_scalar(", [
+        ("|scalar|::reset_blocks(@mutable scratch.summary.blocks);", "reset_blocks", "skip"),
+        (r#"sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length,
+          operations.length)) -> InspectionStatus::RecordRefusal { reason:
+          |records|::InspectionRecords::ResourceLimit }, !|records|::valid_goals(artifact, layout, @sites,
+          @scratch.goals[..], size) -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },"#,
+         "!|records|", "|records|"),
+        (r#"layout.sections.has_publication && !validate_attached_publication(@scratch.metadata, @module.counts, @scratch.tables)
+          -> InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },"#,
+         "!validate_attached", "validate_attached"),
+        (r#"selected && (root == 0 || !matches_entry(layout.entry, root)) -> InspectionStatus::UnsupportedShape,
+          !selected && layout.seal_count != 0 -> InspectionStatus::UnsupportedShape,"#,
+         "!matches_entry", "matches_entry"),
+        (r#"record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
+          !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..],
+          @scratch.tables, @module.counts, root, @scratch.ids[count..count + size], @mutable scratch.graph, record_count != 0) ->
+          InspectionStatus::UnsupportedShape,"#,
+         "@scratch.ids[count..count + size]", "@scratch.ids[count..count]"),
+        ("matched_seal_count: sites.matched, counts: module.counts,",
+         "module.counts", "selected_counts"),
+        (r#"!|report|::synchronization_free(bytes, @decoded, @scratch.tables) -> InspectionStatus::UnsupportedShape,"#,
+         "@decoded", "@selected"),
+        (r#"!bodies(bytes, native_admission, @scratch.tables.structural_types[..record_count],
+          @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, @scratch.scalar_types[..], parameters, operations, arguments,
+          @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) -> InspectionStatus::UnsupportedShape,"#,
+         "native_admission", "true"),
+        (r#"!call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(@scratch.graph, @reach, @scratch.summary, parameters,
+          operations, arguments, 0) -> InspectionStatus::UnsupportedShape, _ -> InspectionStatus::Program"#,
+         "!linked", "linked")]),
+    ] else [
+      ("public machine read_program(", [
+        (r#"inspect_program(bytes, limits, target, parameters, operations, arguments, false)"#,
+         "false", "true")]),
+      ("public machine read_for_native_admission(", [
+        ("inspect_program(bytes, limits, target, parameters, operations, arguments, true)",
+         "true", "false")]),
+      ("machine close_scalar(", [
+        (r#"sites.exhausted || (size != 0 && !within_work(sites.work, bytes.length, parameters.length,
+          operations.length)) -> Inspection::RecordRefusal { reason:
+          |records|::InspectionRecords::ResourceLimit }, !|records|::valid_goals(artifact, layout, @sites,
+          goals, size) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },"#,
+         "!|records|", "|records|"),
+        (r#"layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables)
+          -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },"#,
+         "!validate_attached", "validate_attached"),
+        (r#"selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,
+          !selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,"#,
+         "!matches_entry", "matches_entry"),
+        (r#"record_count > tables.structural_types.length -> Inspection::UnsupportedShape,
+          !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable types[..],
+          @tables, @module.counts, root, @ids[count..count + size], @mutable graph, record_count != 0) ->
+          Inspection::UnsupportedShape,"#,
+         "@ids[count..count + size]", "@ids[count..count]"),
+        ("matched_seal_count: sites.matched, counts: module.counts,",
+         "module.counts", "selected_counts"),
+        (r#"!|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,"#,
+         "@decoded", "@selected"),
+        (r#"!bodies(bytes, native_admission, @tables.structural_types[..record_count],
+          @tables.scalar_invariant_offsets[..], @graph, @scalar_types[..], parameters, operations, arguments,
+          @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) -> Inspection::UnsupportedShape,"#,
+         "native_admission", "true"),
+        (r#"!call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters,
+          operations, arguments, 0) -> Inspection::UnsupportedShape, _ -> Inspection::Program { summary: move
+          summary }"#,
+         "!linked", "linked")]),
+    ]) ++ [
     ("machine has_crashing_call(", [
       (r#"remaining == 0 || first >= operations.length -> false, |scalar|::direct_call(operations[first].kind)
         && operations[first].constant != 0 -> true, _ -> has_crashing_call(operations, first + 1, remaining
@@ -319,7 +362,7 @@ private def codec (root : System.FilePath) : IO Unit := do
       (r#"let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) ==
         callee.body.crash_mask; transition crashes_covered && (!recursive ||
         !graph.rows[source].decl.envelope_terminates) && callee.first_parameter <= params.length"#,
-       "crashes_covered &&", "true &&")])]
+       "crashes_covered &&", "true &&")])])
   review root 191
     "source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg" [
     ("public machine skip_fixed_bytes(", [
@@ -478,7 +521,7 @@ private def codec (root : System.FilePath) : IO Unit := do
         |codec|::CODEC_OK { true -> |wire|::write_id(@mutable cursor, buf, obligation),"#,
        "buf, obligation", "buf, length")])]
 
-private def codegen (root : System.FilePath) : IO Unit := do
+private def codegen (root : System.FilePath) (hosted : Bool) : IO Unit := do
   review root 12
     "source-rust/subsystems/compiler/build/publication/publication.rs" [
     ("", [
@@ -524,115 +567,228 @@ private def codegen (root : System.FilePath) : IO Unit := do
        "Register", "Stack"),
       ("register::produce(",
        "register::", "stack::")])]
-  review root 164
-    "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg" [
-    ("public machine allocation_summary(", [
-      ("admitted: workspace.bound_program.admitted,",
-       "workspace.bound_program.admitted", "true")]),
-    ("machine run_canonical_native_pipeline(", [
-      ("transition !front.admitted { true -> CanonicalNativeResult { admitted: false,",
-       "!front", "front"),
-      (r#"let abi: u8 = abi_for_profile(selected_profile); let alloc_status: u32 =
-        |stage03_allocate|::allocate_selected_instructions(@workspace.selected_program, abi, @mutable
-        workspace.bound_program); transition alloc_status != |bound_ir|::ALLOC_OK ||
-        !workspace.bound_program.admitted {"#,
-       "||", "&&"),
-      (r#"let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_bound_program_to_image(
-        @workspace.bound_program, selected_profile,"#,
-       "selected_profile", "other_profile"),
-      (r#"transition !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK { true ->
-        CanonicalNativeResult { admitted: false,"#,
-       "!emitted", "emitted"),
-      (r#"admitted: true, failed_stage: STAGE_NONE, status_code: |stage04_emit|::EMIT_OK, refusal_site: 0u64,
-        entry_machine_id: input.entry_machine_id, machine_count: input.function_count,"#,
-       "input.entry_machine_id", "0u64")])]
-  review root 167
-    "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/psiart_to_canonical_native.omg" [
-    ("machine arch_for_profile(", [
-      (r#"match |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER {"#,
-       "REGISTER", "STACK"),
-      ("_ -> 255u8 }, false -> 255u8",
-       "255u8", "0u8")]),
-    ("machine lower_one_scalar_op(", [
-      ("|scalar_body|::is_trapping_binary(@op) -> {",
-       "is_trapping_binary", "is_trapping_shift"),
-      (r#"match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found &&
-        is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type) &&
-        |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) { false ->
-        failed_scalar_op(dest_cursor, next_temp_vreg),"#,
-       "left_raw.found", "true"),
-      (r#"trapping: |abstract_ir|::TrappingInteger { psi_operation: op.id, primitive: op.constant as u8,
-        value_bits: left_raw.scalar_type.width, right_bits: right_raw.scalar_type.width, right_signed:
-        right_raw.scalar_type.signed"#,
-       "psi_operation: op.id", "psi_operation: 0")]),
-    ("machine stack_words(", [
-      (r#"profile != |target_profile_mod|::PROFILE_LINUX_X64 || params.length < 7u64 || first > params.length
-        - 7u64 || count < 7 || count > 8 -> false, !word(params[first + 6].scalar_type) -> false, count == 7
-        -> true, params.length < 8u64 || first > params.length - 8u64 -> false, _ -> word(params[first +
-        7].scalar_type)"#,
-       "count > 8", "count > 9")]),
-    ("machine translate_machines(", [
-      (r#"let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count
-        > max_reg_args_for_profile(profile) && !stack_words(profile, params, machine_param_base,
-        param_count));"#,
-       "!stack_words", "stack_words"),
-      (r#"transition !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base >
-        params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length ||
-        machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count >
-        |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor || first_block > |scalar_body|::MAX_BLOCKS ||
-        block_count > |scalar_body|::MAX_BLOCKS - first_block {"#,
-       "|| unsupported_alpha", "|| false")]),
-    ("public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(", [
-      (r#"transition target_arch == 255u8 || max_reg_args == 0u64 { true ->
-        failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),"#,
-       "||", "&&"),
-      (r#"match |scalar_inspection|::read_for_native_admission( artifact_bytes, load_limits,
-        |target_profile_mod|::profile_target_name(selected_profile),"#,
-       "artifact_bytes", "other_bytes"),
-      (r#"let m_idx: u64 = find_machine_index(@summary, id); transition m_idx >= 128u64 { true ->
-        failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),"#,
-       ">=", ">"),
-      (r#"transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS { true ->
-        failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),"#,
-       "||", "&&"),
-      (r#"mutable res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @workspace.input_program, selected_profile,"#,
-       "selected_profile", "other_profile")])]
-  review root 169
-    "source/subsystems/compiler/psi-to-code/driver/full_native_pipeline/full_native_pipeline.omg" [
-    ("machine evaluate_selected_constant_step(", [
-      (r#"workspace.domain_known_const[destination_domain] = left_known && right_known && folded.known;"#,
-       "&& folded.known", "")]),
-    ("    machine prepare_entry_function(", [
-      (r#"match !return_lookup.found && blocks_end == blocks_start + 1u64 && blocks_start <
-        |selected_ir|::MAX_SELECTED_BLOCKS &&
-        workspace.selected_program.terminators[blocks_start].terminator_kind ==
-        |selected_ir|::SEL_TERM_RETURN_UNIT { true -> { workspace.domain_known_const[0u64] = true;
-        workspace.domain_const_value[0u64] = 0u64;"#,
-       "SEL_TERM_RETURN_UNIT", "SEL_TERM_RETURN"),
-      (r#"transition !built_templates.ok { true -> BridgePreparedPlan { ok: false, status_code: match
-        workspace.domain_known_const[0u64] { true -> FULL_ERR_BRIDGE_CAPACITY, false ->
-        FULL_ERR_BRIDGE_UNKNOWN_RETURN"#,
-       "FULL_ERR_BRIDGE_UNKNOWN_RETURN", "FULL_OK"),
-      (r#"evaluated_return_known: workspace.domain_known_const[0u64], evaluated_return_value:
-        workspace.domain_const_value[0u64]"#,
-       "workspace.domain_known_const[0u64]", "true")]),
-    ("    machine build_body_templates(", [
-      (r#"let scratch: TemplateBuildResult = match workspace.domain_known_const[0u64] { false ->
-        TemplateBuildResult { ok: false, count: 0u64 }, true -> append_scratch_constants_loop(workspace,
-        domain_count, 1u64, 0u64)"#,
-       "ok: false", "ok: true")]),
-    ("public machine compile_saved_psi_through_five_stages(", [
-      ("match |scalar_inspection|::read_with_arguments( artifact_bytes, load_limits,",
-       "read_with_arguments", "read_for_native_admission"),
-      (r#"|scalar_inspection|::Inspection::RecordRefusal { reason as _ } -> fail_full_compile(
-        PIPELINE_STAGE_DECODE_PSI, FULL_ERR_INVALID_PSI_ARTIFACT,"#,
-       "fail_full_compile", "compile"),
-      (r#"|scalar_inspection|::Inspection::Program { summary } -> match summary.entry {
-        |semantic_prefix|::CallableEntry::Machine { id } -> { let lowered: PsiLowerStatus =
-        lower_psi_program_to_admitted_input(@summary, contract.abstract_arch, id, workspace); match
-        !lowered.ok {"#,
-       "!lowered", "lowered")])]
+  if hosted then
+    review root 164
+      "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg" [
+      ("public machine allocation_summary(", [
+        ("workspace.completed", "workspace.completed", "other")]),
+      ("machine run_canonical_native_pipeline(", [
+        ("workspace.completed = AllocationSummary { .. };", "workspace.completed", "other"),
+        ("compile_batches(input, selected_profile, workspace, image_output, 0, limit, front, 0, 0, 0, input.function_count)",
+         "input.function_count", "0")]),
+      ("machine compile_batches(", [
+        ("transition !front.admitted { true -> CanonicalNativeResult { admitted: false,",
+         "!front", "front"),
+        (r#"let abi: u8 = abi_for_profile(selected_profile); let alloc_status: u32 =
+          |stage03_allocate|::allocate_selected_instructions(@workspace.selected_program, abi, @mutable
+          workspace.bound_program); transition alloc_status != |bound_ir|::ALLOC_OK ||
+          !workspace.bound_program.admitted {"#,
+         "||", "&&"),
+        (r#"let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_batch(
+          @workspace.bound_program, selected_profile,"#,
+         "selected_profile", "other_profile"),
+        (r#"emitted.status == |stage04_emit|::EMIT_BATCH_PENDING && limit < input.function_count -> {"#,
+         "limit <", "limit >"),
+        ("transition next > limit && remaining > 0 {", "next >", "next <"),
+        (r#"!emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK || limit != input.function_count ->
+          CanonicalNativeResult { admitted: false,"#,
+         "!emitted", "emitted"),
+        (r#"admitted: true, failed_stage: STAGE_NONE, status_code: |stage04_emit|::EMIT_OK, refusal_site: 0u64,
+          entry_machine_id: input.entry_machine_id, machine_count: input.function_count,"#,
+         "input.entry_machine_id", "0u64")])]
+  else
+    review root 164
+      "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg" [
+      ("public machine allocation_summary(", [
+        ("admitted: workspace.bound_program.admitted,",
+         "workspace.bound_program.admitted", "true")]),
+      ("machine run_canonical_native_pipeline(", [
+        ("transition !front.admitted { true -> CanonicalNativeResult { admitted: false,",
+         "!front", "front"),
+        (r#"let abi: u8 = abi_for_profile(selected_profile); let alloc_status: u32 =
+          |stage03_allocate|::allocate_selected_instructions(@workspace.selected_program, abi, @mutable
+          workspace.bound_program); transition alloc_status != |bound_ir|::ALLOC_OK ||
+          !workspace.bound_program.admitted {"#,
+         "||", "&&"),
+        (r#"let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_bound_program_to_image(
+          @workspace.bound_program, selected_profile,"#,
+         "selected_profile", "other_profile"),
+        (r#"transition !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK { true ->
+          CanonicalNativeResult { admitted: false,"#,
+         "!emitted", "emitted"),
+        (r#"admitted: true, failed_stage: STAGE_NONE, status_code: |stage04_emit|::EMIT_OK, refusal_site: 0u64,
+          entry_machine_id: input.entry_machine_id, machine_count: input.function_count,"#,
+         "input.entry_machine_id", "0u64")])]
+  if hosted then
+    review root 167
+      "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/psiart_to_canonical_native.omg" [
+      ("machine arch_for_profile(", [
+        (r#"match |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER {"#,
+         "REGISTER", "STACK"),
+        ("_ -> 255u8 }, false -> 255u8",
+         "255u8", "0u8")]),
+      ("machine lower_one_scalar_op(", [
+        ("|scalar_body|::is_trapping_binary(@op) -> {",
+         "is_trapping_binary", "is_trapping_shift"),
+        (r#"match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found &&
+          is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type) &&
+          |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) { false ->
+          failed_scalar_op(dest_cursor, next_temp_vreg),"#,
+         "left_raw.found", "true"),
+        (r#"trapping: |abstract_ir|::TrappingInteger { psi_operation: op.id, primitive: op.constant as u8,
+          value_bits: left_raw.scalar_type.width, right_bits: right_raw.scalar_type.width, right_signed:
+          right_raw.scalar_type.signed"#,
+         "psi_operation: op.id", "psi_operation: 0")]),
+      ("machine stack_words(", [
+        (r#"profile != |target_profile_mod|::PROFILE_LINUX_X64 || params.length < 7u64 || first > params.length
+          - 7u64 || count < 7 || count > 8 -> false, !word(params[first + 6].scalar_type) -> false, count == 7
+          -> true, params.length < 8u64 || first > params.length - 8u64 -> false, _ -> word(params[first +
+          7].scalar_type)"#,
+         "count > 8", "count > 9")]),
+      ("machine translate_machines(", [
+        (r#"let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count
+          > max_reg_args_for_profile(profile) && !stack_words(profile, params, machine_param_base,
+          param_count));"#,
+         "!stack_words", "stack_words"),
+        (r#"transition first_argument > argument_end || argument_end > arguments.length ||
+          !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base >
+          params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length ||
+          machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count >
+          |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor || first_block > |scalar_body|::MAX_BLOCKS ||
+          block_count > |scalar_body|::MAX_BLOCKS - first_block {"#,
+         "|| unsupported_alpha", "|| false")]),
+      ("public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(", [
+        ("compile_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, @mutable scratch)",
+         "load_limits", "other_limits")]),
+      ("public machine compile_with_inspection(", [
+        (r#"transition target_arch == 255u8 || max_reg_args == 0u64 { true ->
+          failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),"#,
+         "||", "&&"),
+        (r#"match |scalar_inspection|::inspect_program( artifact_bytes, load_limits,
+          |target_profile_mod|::profile_target_name(selected_profile),"#,
+         "artifact_bytes", "other_bytes"),
+        ("@mutable workspace.arguments[..], true, scratch", "true", "false"),
+        ("|scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),",
+         "failed_bridge", "skip"),
+        (r#"let m_idx: u64 = find_machine_index(@scratch.summary, id); transition m_idx >= 128u64 { true ->
+          failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),"#,
+         ">=", ">"),
+        (r#"transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS { true ->
+          failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),"#,
+         "||", "&&"),
+        ("transition !translated.ok { true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),",
+         "!translated", "translated"),
+        (r#"mutable res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+          @workspace.input_program, selected_profile,"#,
+         "selected_profile", "other_profile")])]
+  else
+    review root 167
+      "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/psiart_to_canonical_native.omg" [
+      ("machine arch_for_profile(", [
+        (r#"match |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER {"#,
+         "REGISTER", "STACK"),
+        ("_ -> 255u8 }, false -> 255u8",
+         "255u8", "0u8")]),
+      ("machine lower_one_scalar_op(", [
+        ("|scalar_body|::is_trapping_binary(@op) -> {",
+         "is_trapping_binary", "is_trapping_shift"),
+        (r#"match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found &&
+          is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type) &&
+          |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) { false ->
+          failed_scalar_op(dest_cursor, next_temp_vreg),"#,
+         "left_raw.found", "true"),
+        (r#"trapping: |abstract_ir|::TrappingInteger { psi_operation: op.id, primitive: op.constant as u8,
+          value_bits: left_raw.scalar_type.width, right_bits: right_raw.scalar_type.width, right_signed:
+          right_raw.scalar_type.signed"#,
+         "psi_operation: op.id", "psi_operation: 0")]),
+      ("machine stack_words(", [
+        (r#"profile != |target_profile_mod|::PROFILE_LINUX_X64 || params.length < 7u64 || first > params.length
+          - 7u64 || count < 7 || count > 8 -> false, !word(params[first + 6].scalar_type) -> false, count == 7
+          -> true, params.length < 8u64 || first > params.length - 8u64 -> false, _ -> word(params[first +
+          7].scalar_type)"#,
+         "count > 8", "count > 9")]),
+      ("machine translate_machines(", [
+        (r#"let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count
+          > max_reg_args_for_profile(profile) && !stack_words(profile, params, machine_param_base,
+          param_count));"#,
+         "!stack_words", "stack_words"),
+        (r#"transition !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base >
+          params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length ||
+          machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count >
+          |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor || first_block > |scalar_body|::MAX_BLOCKS ||
+          block_count > |scalar_body|::MAX_BLOCKS - first_block {"#,
+         "|| unsupported_alpha", "|| false")]),
+      ("public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(", [
+        (r#"transition target_arch == 255u8 || max_reg_args == 0u64 { true ->
+          failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),"#,
+         "||", "&&"),
+        (r#"match |scalar_inspection|::read_for_native_admission( artifact_bytes, load_limits,
+          |target_profile_mod|::profile_target_name(selected_profile),"#,
+         "artifact_bytes", "other_bytes"),
+        (r#"let m_idx: u64 = find_machine_index(@summary, id); transition m_idx >= 128u64 { true ->
+          failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),"#,
+         ">=", ">"),
+        (r#"transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS { true ->
+          failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),"#,
+         "||", "&&"),
+        (r#"mutable res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+          @workspace.input_program, selected_profile,"#,
+         "selected_profile", "other_profile")])]
+  if hosted then
+    review root 170
+      "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/saved_psi_pipeline_test.omg" [
+      ("machine compile(", [
+        ("|bridge|::compile_psiart_v4_via_canonical_native_pipeline( @bufs.psiart_bytes[..length], target,",
+         "length", "0"),
+        ("image.admitted && image.failed_stage == |driver|::STAGE_NONE && image.target_profile == target",
+         "image.admitted", "true"),
+        ("image.encoded_instruction_count > 0 && image.text_byte_length > 0 && image.image_byte_length > 64",
+         "> 64", "> 0")]),
+      ("public machine test_runtime_calls_after_constant_and_missing_entry(", [
+        ("bufs.publish_input.entry = |semantic_prefix|::CallableEntry::None;", "None", "Some"),
+        ("!missing.admitted && missing.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && missing.status_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY",
+         "!missing", "missing"),
+        ("missing.image_byte_length == 0 && bufs.image_output[0] == 99", "== 0", "!= 0"),
+        ("linux.machine_count == 2 && bufs.bridge_workspace.pipeline_workspace.bound_program.functions[0].has_calls",
+         "has_calls", "unused"),
+        ("windows.machine_count == 2 && windows.total_frame_bytes > linux.total_frame_bytes",
+         ">", "<")])]
+  else
+    review root 169
+      "source/subsystems/compiler/psi-to-code/driver/full_native_pipeline/full_native_pipeline.omg" [
+      ("machine evaluate_selected_constant_step(", [
+        (r#"workspace.domain_known_const[destination_domain] = left_known && right_known && folded.known;"#,
+         "&& folded.known", "")]),
+      ("    machine prepare_entry_function(", [
+        (r#"match !return_lookup.found && blocks_end == blocks_start + 1u64 && blocks_start <
+          |selected_ir|::MAX_SELECTED_BLOCKS &&
+          workspace.selected_program.terminators[blocks_start].terminator_kind ==
+          |selected_ir|::SEL_TERM_RETURN_UNIT { true -> { workspace.domain_known_const[0u64] = true;
+          workspace.domain_const_value[0u64] = 0u64;"#,
+         "SEL_TERM_RETURN_UNIT", "SEL_TERM_RETURN"),
+        (r#"transition !built_templates.ok { true -> BridgePreparedPlan { ok: false, status_code: match
+          workspace.domain_known_const[0u64] { true -> FULL_ERR_BRIDGE_CAPACITY, false ->
+          FULL_ERR_BRIDGE_UNKNOWN_RETURN"#,
+         "FULL_ERR_BRIDGE_UNKNOWN_RETURN", "FULL_OK"),
+        (r#"evaluated_return_known: workspace.domain_known_const[0u64], evaluated_return_value:
+          workspace.domain_const_value[0u64]"#,
+         "workspace.domain_known_const[0u64]", "true")]),
+      ("    machine build_body_templates(", [
+        (r#"let scratch: TemplateBuildResult = match workspace.domain_known_const[0u64] { false ->
+          TemplateBuildResult { ok: false, count: 0u64 }, true -> append_scratch_constants_loop(workspace,
+          domain_count, 1u64, 0u64)"#,
+         "ok: false", "ok: true")]),
+      ("public machine compile_saved_psi_through_five_stages(", [
+        ("match |scalar_inspection|::read_with_arguments( artifact_bytes, load_limits,",
+         "read_with_arguments", "read_for_native_admission"),
+        (r#"|scalar_inspection|::Inspection::RecordRefusal { reason as _ } -> fail_full_compile(
+          PIPELINE_STAGE_DECODE_PSI, FULL_ERR_INVALID_PSI_ARTIFACT,"#,
+         "fail_full_compile", "compile"),
+        (r#"|scalar_inspection|::Inspection::Program { summary } -> match summary.entry {
+          |semantic_prefix|::CallableEntry::Machine { id } -> { let lowered: PsiLowerStatus =
+          lower_psi_program_to_admitted_input(@summary, contract.abstract_arch, id, workspace); match
+          !lowered.ok {"#,
+         "!lowered", "lowered")])]
   review root 173
     "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native/saved_psi_to_native.omg" [
     ("machine release_expired_slots(", [
@@ -784,7 +940,7 @@ private def codegen (root : System.FilePath) : IO Unit := do
         artifact_bytes,"#,
        "artifact_bytes", "other_bytes")])]
 
-private def references (root : System.FilePath) : IO Unit := do
+private def references (root : System.FilePath) (hosted : Bool) : IO Unit := do
   review root 11
     "source-rust/subsystems/compiler/build/publication/output.rs" [
     ("    pub fn from_native(", [
@@ -847,19 +1003,35 @@ private def references (root : System.FilePath) : IO Unit := do
       (r#"if goal.site != site || !machine.names_one_site(site) || goal.proposition.as_ref() !=
         Some(&seal.goal) || !intact { return Err(mismatch());"#,
        "!intact", "intact")])]
-  review root 187
-    "source/subsystems/compiler/psi/artifact/codec/inspection/inspection_records.omg" [
-    ("public machine valid_goals(", [
-      ("sites.ambiguous || sites.matched != layout.seal_count -> false,",
-       "sites.ambiguous", "false")]),
-    ("    machine verify(", [
-      (r#"link.site.operation == 0 -> verify(section, links, expected, index + 1),
-        !|integer|::encode_goal(expected, link.site) -> false,"#,
-       "!|integer|", "|integer|"),
-      (r#"offset > section.length || n > section.length - offset || n > expected.bytes.length -> false,
-        !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false, _ -> verify(section, links,
-        expected, index + 1)"#,
-       "!same", "same")])]
+  if hosted then
+    review root 187
+      "source/subsystems/compiler/psi/artifact/codec/inspection/inspection_records.omg" [
+      ("public machine valid_goals(", [
+        ("sites.ambiguous || sites.matched != layout.seal_count -> false,",
+         "sites.ambiguous", "false")]),
+      ("    machine verify(", [
+        (r#"link.site.operation == 0 -> verify(section, links, expected, index + 1),
+          !|integer|::encode_goal(expected, link.site) -> false,"#,
+         "!|integer|", "|integer|"),
+        (r#"link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
+          offset > link.fingerprint_start || n > link.fingerprint_start - offset || n > expected.bytes.length -> false,
+          !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false, _ -> verify(section, links,
+          expected, index + 1)"#,
+         "!same", "same")])]
+  else
+    review root 187
+      "source/subsystems/compiler/psi/artifact/codec/inspection/inspection_records.omg" [
+      ("public machine valid_goals(", [
+        ("sites.ambiguous || sites.matched != layout.seal_count -> false,",
+         "sites.ambiguous", "false")]),
+      ("    machine verify(", [
+        (r#"link.site.operation == 0 -> verify(section, links, expected, index + 1),
+          !|integer|::encode_goal(expected, link.site) -> false,"#,
+         "!|integer|", "|integer|"),
+        (r#"offset > section.length || n > section.length - offset || n > expected.bytes.length -> false,
+          !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false, _ -> verify(section, links,
+          expected, index + 1)"#,
+         "!same", "same")])]
   review root 189
     "source/subsystems/compiler/psi/artifact/codec/inspection/module_psi_report.omg" [
     ("public machine synchronization_free(", [
@@ -902,8 +1074,9 @@ private def references (root : System.FilePath) : IO Unit := do
       ("row_for_tag(exact)", "exact", "operation")])]
 
 def main (args : List String) : IO Unit := do
-  let [dir] := args | throw (IO.userError "Expected Omega root")
+  let hosted := args.head? == some "--hosted"
+  let [dir] := (if hosted then args.drop 1 else args) | throw (IO.userError "Expected Omega root")
   let root := System.FilePath.mk dir
-  codec root
-  codegen root
-  references root
+  codec root hosted
+  codegen root hosted
+  references root hosted

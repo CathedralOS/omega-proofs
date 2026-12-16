@@ -1,7 +1,12 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/af836f55a5a9ef8d77d4cece0a377c2022d5284b/source/application)
-built by each compiler. **Neither compiler has qualified this workload.**
+The ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source/application)
+qualifies on **one of two compilers** for the pinned Linux x86-64 Psi
+profile. Rust passed the [fresh workload check](#qualify-the-ordinary-rust-workload)
+for direct execution and authorized saved execution. The self-host
+compiler remains open. This result depends on the [Rust projection and
+host contracts](#why-the-receiver-check-is-mandatory-in-the-rust-model)
+and applies only to this approved image, release and receiver.
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
 
@@ -185,7 +190,7 @@ requires each to occur exactly once in the binding table as a local call
 cannot supply that binding. The local result theorem assumes that the
 installed storage operation implements `Serial.LocalReply`. It does
 not verify the Rust heap, establish pointer identity from a file, or
-authorize a launch. Both compiler paths remain uncertified.
+authorize a launch. The hosted edition adds the production checks below.
 
 The [patched host](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d)
 ran the original saved CLI with `--help`, a separate receiver and no SDK
@@ -246,8 +251,9 @@ receiver reopened the resulting 190,137,185 bytes (SHA-256
 `d891b0d57f3a4dd27a74f0ffb232d9d5417836af2de61496e8b298a21e450b4a`).
 Both `--help` invocations exited successfully with identical 5,630 bytes
 of guest stdout and empty guest stderr. The compiler emitted an unused
-import warning during the source build. These are **two working Rust
-launches and zero certified compilers out of two**.
+import warning during the source build. These two launches establish
+compatibility. The pre-execution proof below establishes the receiver
+property.
 
 | Checked publication | Machines | Active bodies | Synchronization rows | Boundary calls | Completions |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -300,15 +306,42 @@ loop. The historical byte-run review keeps its original predicate.
 The launch inputs matched the [squash commit](https://github.com/CathedralOS/Omega/commit/7b9cda8ef28e472aaf9d38a7ee42f538ae43f229).
 The CLI images cover the specified build revisions only.
 
-The launch review is narrower than the older 282-file host inventory.
-At the tested Rust launch revision 222 of those paths still match.
-The 57 changes cover 28 Rust files and 29 Omega files. The other three
-paths (rows 168–170) belonged to the duplicate saved-Psi pipeline
-removed by [Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
-That change also updated the canonical driver Build and moved the
-surviving regressions to `saved_psi_pipeline_test.omg`. The ordinary
-workload gate still refuses this checkout. Dropping those three rows
-would leave the successor review incomplete.
+### Receiver source review
+
+The [receiver inventory](PSISYNC-CLI-RECEIVER.tsv) reconciles every
+[historical input](PSISYNC-CLI-HOST.tsv) at the Rust launch revision.
+222 paths match and 57 changed (28 Rust and 29 Omega). Rows 168–170
+belonged to the duplicate saved-Psi pipeline removed by
+[Omega #18998](https://github.com/CathedralOS/Omega/pull/18998).
+Require the old directory to be absent, the canonical Build and caller
+(rows 163 and 167) to match, and the surviving regression to match at
+`saved_psi_pipeline_test.omg`. The two shared successors count once.
+With two more fixtures and twelve support files this gives 294 inputs.
+
+| Inventory rows | What changed and what the review retains |
+| --- | --- |
+| 2, 3, 110, 114 | Test budgets and cohort exit demands. The execution path still propagates failed preparation. |
+| 13, 14, 29, 84, 89, 94, 103, 104, 111, 112, 116, 138, 217 | Visibility, test helpers and unused wrappers. Check numeric installation and the serial decision at the remaining production callers. |
+| 38, 109, 121 | Typed claims and storage dispatch. Require caller checks for empty plans, local claim handling for tags 125 and 126, and the sealed resolver before capture. |
+| 106, 131 | The arena can activate backing bytes lazily. The backing allocation grants no authority to select a provider. |
+| 151, 153, 155, 245 | Build imports and parsed positions. Keep the reviewed import inventory, capture and proof limits. |
+| 154, 156–158, 240, 249 | Command snapshot and range handling. Check the manifest, target and publication verdicts on the new paths. |
+| 163, 166, 192, 198, 207 | Package and test group membership. Follow the canonical Build and two additional fixtures. |
+| 164, 167 | Batched emission. Require the pending and terminal checks, entry lookup and saved-Psi regression. |
+| 183, 187, 189, 190, 195, 201, 203, 205, 206, 278 | Evidence fingerprints, checked scratch and site reset. Require the full synchronization section and matching steps before crossing into the native driver. |
+| 202, 204, 218, 220 | Indexed transfers, side tables and streaming. Follow the transfer lifetime and section 6 checks. |
+| 222, 224, 280, 281 | Mapped filesystem isolation. Retain the confined libc adapter checks. |
+
+Both the independent preflight and the paired replay require this whole
+edition plus the 15 launch inputs. A workload review picks one complete
+edition by the serial implementation. There is no retry on a failed check.
+The historical edition still exercises 251 output mutations. The receiver
+edition exercises 262, with five package inventories, nine fixtures, 103
+dependency entries and 45 test groups. Reproduce the file checks with
+`python3 -B -m soundness.synchronization.psi_cli_host_test "$HOSTED_OMEGA"`
+from the proofs checkout. Each changed or omitted file, any restored
+pipeline path and a dangling directory link must fail. These checks
+establish source identity only.
 
 ### Admission from the hosted image
 
@@ -331,7 +364,7 @@ The ordinary Rust binary does not invoke that command.
 | Independently derived bindings matching both installations | 422 of 422 |
 | Completion occurrences matched to the public exit | 68 of 68 |
 | Rust ordinary launches | 2 of 2 working |
-| Ordinary compilers certified | **0 of 2** |
+| Compilers qualified for this exact CLI profile | **1 of 2** (Rust) |
 
 [CliCode](PsiCliCode.lean) starts the behavior table at byte 37,909,545
 of this authenticated image. It reads the provider candidates, intervening
@@ -421,23 +454,93 @@ in a separate 30 checks. Eight files occur in both sets.
   proves the executable receiver check equivalent to that installation
   premise. `received` applies the result to every modeled run.
 
-**The open production implication is `Realizes`.** For every ordinary
-installation the receiver must deliver the approved bytes, the loaded
-code, candidates and completion declarations must correspond to those
-bytes, and the effective provider table must be the derived table.
-The direct and saved observations satisfy these comparisons. The
-proof does not establish them for all Rust installations.
+### Why the receiver check is mandatory in the Rust model
 
-At the tested revision the [Rust host](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/execution.rs#L253-L308)
-compares the supplied installation with a fresh admission from the
-receiving request before either streaming or capturing execution.
-[Preparation](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/execution.rs#L724-L770)
-can use retained provisions or a provider proposal. Proving the
-correspondence requires showing how both sources of authority determine
-the same selections, host grants and authorized publication before
-[serial invocation](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/interpreter/host/src/execution/serial.rs#L433-L474).
-The proof tool checks the reconstructed receiver on retained
-installations. It cannot force the Rust host to run the tool.
+[CliProduction.before](PsiCliProduction.lean) starts at the guest call
+with the actual register values. Its inputs are the pinned control
+flow, a reviewed entry, the independent validation of the published
+installation and a path to that call. It proves that the receiver returns
+this view, that `CliInvocation.receiver` holds, and that the serial guard
+succeeded. There is no hypothesis that the view realizes the certificate.
+[CliProduction.deadlock_free](PsiCliProduction.lean) carries this result
+through all modeled steps with a fixed owner, including pauses and
+resumption. It excludes bad code, internal blocking and reentry.
+`enabled` constructs a starting state at every reviewed entry. It does
+not predict that external resources will be available.
+
+There are three different comparisons.
+
+1. [Control flow](PsiCliMir.lean) reads the pinned Rust MIR terminators
+   for the 26 reviewed functions. The
+   [exporter](psi_cli_mir.py) checks invocation uses across the entire
+   CLI binary and host MIR before recording selected statements and all
+   terminators. Lean
+   reconstructs 1,871 blocks and 3,206 edges, including cleanup, unwind,
+   local continuation and calls within the slice. Nine roots cover the
+   run command, both arms of the saved-file test, cases, the common
+   call, contained execution, profiling, capture and streaming.
+   [Dominance](PsiCliFlow.lean) checks closure under **every** edge
+   outside each successful branch. Each cut also has a path to its
+   destination when the checks succeed. The single guest call requires
+   successful readmission, adapter binding and serial construction.
+   Separate checks cover five owner/constructor branches and 18 product
+   and installation branches, including the Runtime result of the saved
+   loader. Optional provision and target comparisons are checked inside
+   their respective present arms.
+2. [Selection](PsiCliClosure.lean) reads the eleven service surfaces and
+   reconstructs method demand from entry 1 with no providers installed.
+   Calling one method demands the whole fused service. There are 67
+   choices after the first round and 117 after the second. A third round
+   confirms equality. Among 82 guest slots, 17 inactive slots belong to
+   demanded services. The unbounded production iteration may return only
+   at a fixed point. `fixed` and `unique` identify that result without
+   assuming an iteration bound. The proof keeps the closed, selected,
+   retained, read-back and supplied rosters distinct until the relevant
+   success edges. Both reviewed callers set the provider proposal to
+   `None`. A separately supplied embedding proposal is outside this profile.
+3. [Installation](PsiCliSupplies.lean) reconstructs the effective slots
+   from the checked choices, 19 descriptor methods, five synchronous
+   methods, 58 numeric methods, sealed storage and public completion.
+   It compares all 422 positions with the independent image plan.
+   [Serial construction](PsiCliOrdinary.lean) projects the retained
+   instance, its actual bindings and exits against the immutable request.
+   The Rust pointer and semantic-byte comparisons protect the instance.
+   The full envelope and receiver lock belong to the independent
+   preflight. A successful Rust comparison alone cannot authenticate
+   another envelope.
+
+**Trust boundary.** This is a result for the exact admitted Linux x86-64
+image with its approved services and the modeled ordinary Rust routes.
+The projection from the release and Rust operations to these semantics
+is trusted. In particular the review assumes complete call resolution
+for this slice, faithful Rust result discriminants, immutable product
+ownership and value transfer, the semantics of provider reach and
+adapter binding, and faithful capture of the VM and its synchronization
+operations. The Rust binary does not invoke Lean. The proof establishes
+an equivalent check under these contracts. It does not prove that a
+different binary, arbitrary loader or every Omega build implements them.
+
+The [MIR input](PSISYNC-CLI-MIR.tsv) pins the complete selected function
+texts by SHA-256 and its own bytes by BLAKE3. Fifteen additional Rust
+source stamps are checked in Lean alongside the receiver and launch
+inventories. Reproduce the export at the reviewed revision with rustc
+1.100.1 and the pinned build dependencies. In the Omega checkout use
+
+```sh
+export RUSTFLAGS="-C target-cpu=x86-64-v3 --emit=mir"
+mbx check --release -j 3 --locked --offline -p terminal-runtime -p omega --lib
+mbx check --release -j 3 --locked --offline -p omega --bin omega
+```
+
+From the proof checkout pass the six emitted MIR files in order.
+The first file is the binary target containing `fn main`. The planning
+crate is `admitted-native-inputs-to-abstract-operations`.
+
+```sh
+python3 -B -m soundness.synchronization.psi_cli_mir \
+  "$OMEGA_BIN_MIR" "$TERMINAL_RUNTIME_MIR" "$COMPILER_MIR" \
+  "$PLANNING_MIR" "$PSI_PROVIDER_SELECTIONS_MIR" "$TERMINAL_INTERPRETER_MIR"
+```
 
 The source checks do not prove Build evaluation, the source-to-image
 translation, binary provenance or faithful execution of Rust instructions.
@@ -474,8 +577,11 @@ byte mutations and one substitution of a published Darwin console
 substitution preserves every non-guest decision and key. The check of
 published selections rejects it independently of the full plan comparison.
 
-The positive control is a synthetic installation. The command reports
-`installation=unverified`. The paired check below additionally compares
+The admission command also rejects 82 control-flow and source changes,
+45 service and demand changes and 205 installation changes. This gives
+1,881 negative controls in total, separate from the source review.
+The command reports `receiver=verified scope=rust-cli-model`.
+The paired check below additionally compares
 the two actual retained installations and requires
 `provider-selections=matched preflight=matched`.
 
@@ -564,13 +670,74 @@ python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
   "$pair"/saved/omega-run-*/ "$pair"/direct/omega-run-*/ "$HOSTED_OMEGA"
 ```
 
-The check reports `execution=unverified` on success. The full workload
-command below remains the test of ordinary certification.
+The pair reports `execution=rust-cli-model`. An isolated saved snapshot
+without its paired review still reports `execution=unverified`.
+
+### Qualify the ordinary Rust workload
+
+The workload path binds the producer as well as the receiver. Use the
+reviewed Linux release (SHA-256
+`5064697c77583cd4dded0f55937588db98216e2939cff78890632db7ea731123`),
+the reviewed Omega checkout, and the absolute path to a separately
+approved receiver lock. The release and image pins are deployment
+assumptions. They cannot be supplied by a command-line override.
+
+```bash
+export OMEGA_LIBRARY_ROOT="$HOSTED_OMEGA/source/library"
+export OMEGA_HOST_PACKAGE_LOCK="$LOCK"
+export OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$PIN"
+python3 -B verify_soundness.py --psi-workload \
+  "$HOSTED_OMEGA" "$PATCHED_OMEGA" source/application/main.omg
+```
+
+For an independent test of the release and caller checks, use the same
+environment, the reviewed image and the MIR inputs above. This test
+rejects a changed producer, a changed image, four invalid receiver
+configurations and two additional call sites outside the selected
+functions. It does not run the guest.
+
+```bash
+python3 -B -m soundness.synchronization.psi_cli_workload_test \
+  "$HOSTED_OMEGA" "$PATCHED_OMEGA" "$IMAGE" \
+  "$OMEGA_BIN_MIR" "$TERMINAL_RUNTIME_MIR" "$COMPILER_MIR" \
+  "$PLANNING_MIR" "$PSI_PROVIDER_SELECTIONS_MIR" "$TERMINAL_INTERPRETER_MIR"
+```
+
+The workload checker removes receiver authority from the producer
+environment.
+It publishes a fresh image with `build --emit-psi`, checks the release
+and image, and runs the trace-free Lean preflight **before** either
+qualification launch. It requires a fresh direct compilation and a
+separate authorized saved launch with no SDK. Both retained programs
+must be byte-identical to the independent publication. The paired check
+compares their actual installations as an additional regression test.
+Neither observed transitions nor `--help` output prove the theorem.
+On the reviewed build the final line is
+`hosted-cli compiler=rust direct=checked saved=checked scope=rust-cli-model`.
+The checker refuses a missing lock, symlinked lock, malformed or
+mismatched approval, changed release or different image. The original
+source-only edition cannot fall back to this path.
+
+Local package identities [include the canonical path](https://github.com/CathedralOS/Omega/blob/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d/source-rust/subsystems/package-manager/source-acquisition/identity/git.rs#L102-L106).
+The reviewed publication used `/workspace/Omega/.agents/worktree/worker-1`.
+The source revision is the head of [Omega #19059](https://github.com/CathedralOS/Omega/pull/19059)
+(`refs/pull/19059/head`). Verify the full commit ID above when reproducing
+it. The merge commit may include unrelated changes.
+An identical source tree at a different location can produce different
+code and bindings. In the relocation control 214 of the 215 distinct
+package owners in the name table changed. The two fresh outputs agreed
+at the new location, still 190,137,185 bytes long, but had SHA-256
+`45e4f70daee2ddc35f2ef2795d1c848fc14fba304a7f86e8408b5f5a9e5e9fa3`.
+Both the workload identity check and the Lean preflight independently
+refused this variant. A new layout requires its own translation
+validation. To check the already reviewed publication without rebuilding,
+use `--cli-admission` with its exact bytes and the reviewed input tree.
 
 ## Reproduce
 
-Use the af836f5 source review revision and a path to its compiler. Run the
-following from the proof repository.
+For the historical refusal control use the af836f5 source review
+revision and a path to its compiler. Run the following from the proof
+repository.
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$OMEGA/source/library"
@@ -700,10 +867,8 @@ does not install them. The [request index](PsiRequestIndex.lean) checks
 which obligations correspond to boundary calls. It grants no permission
 to handle a request.
 
-Even with a matching host, the workload checker
-refuses a matching CLI product before publication, including a relocated
-copy. The original location cannot fall back to a different product.
-
-Compare both complete installations with the same publication,
-including code, dispatch, the blocking graph and invocation semantics. The [execution family inventory](PSISYNC-MANDATORY.md) tracks
-input checks separately from the end-to-end compiler theorem.
+The legacy source-only workload check still refuses publication. The
+hosted edition separately checks the release, both complete installations,
+code, dispatch, the blocking graph and invocation semantics against the
+same publication. The [execution family inventory](PSISYNC-MANDATORY.md)
+tracks input checks separately from the language-wide compiler theorem.

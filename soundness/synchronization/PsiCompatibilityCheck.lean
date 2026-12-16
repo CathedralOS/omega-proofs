@@ -536,6 +536,7 @@ private def providerReview (root sdk path target image row publication dir : Str
 -- Derive the plan from the image with no retained launch files.
 private def cliAdmission (root image host pin : String) : IO Unit := do
   let omega := System.FilePath.mk root
+  CliPreflight.rustFlow omega
   let src ← CliBuild.readProject (omega / "source/application")
   let inputs ← CliInputs.read omega
   unless CliInputs.check inputs do throw (IO.userError "Unreviewed CLI provider or execution source")
@@ -543,13 +544,14 @@ private def cliAdmission (root image host pin : String) : IO Unit := do
   let lock ← IO.FS.readBinFile host
   let approved ← IO.FS.readBinFile pin
   let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
+  CliPreflight.ordinary t
   let rejected ← CliPreflight.controls t inputs
   let some selections := CliSelection.read pub | throw (IO.userError "Missing provider selections")
   let chosen := CliSelection.candidates selections t.program.candidates
   let guestCount := (t.plan.table.filter fun (_,f,_) => f == 2 || f == 3).length
   IO.println s!"cli-providers records={selections.length} linux={(CliSelection.linux selections).length} selected={chosen.length} guest-slots={guestCount}"
   let rows := (t.cert.val.bodies.map (·.rows.length)).sum
-  IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} sources={inputs.files.length} rejected={rejected} vm=lazy selector=checked installation=unverified"
+  IO.println s!"cli-admission machines={t.program.code.length} active={t.plan.live.size} rows={rows} candidates={t.program.candidates.length} slots={t.plan.table.length} exits={t.links.length} sources={inputs.files.length} rejected={rejected} vm=lazy selector=checked receiver=verified scope=rust-cli-model"
 
 private def cliSnapshot (image row publication dir host pin : String)
     (directDir : Option (String × String) := none) : IO Unit := do
@@ -585,17 +587,22 @@ private def cliSnapshot (image row publication dir host pin : String)
   let view : CliRust.View := ⟨g.installed,code,g.offers,g.table,g.declared,g.links⟩
   if let some (_,root) := directDir then
     let omega := System.FilePath.mk root
+    CliPreflight.rustFlow omega
     let src ← CliBuild.readProject (omega / "source/application")
     let inputs ← CliInputs.read omega
     let t ← IO.ofExcept (CliPreflight.issue src pub lock approved)
-    unless CliInvocation.prepare view g.live && CliInvocation.receiver t view &&
+    let proof ← IO.ofExcept (CliSupplies.validate t)
+    CliPreflight.services pub t.program proof.supplies
+    unless proof.supplies.checked.length == 117 && CliInvocation.prepare view g.live &&
+        CliInvocation.receiver t view &&
         CliRust.admit t inputs (some view) do
       throw (IO.userError "CLI pair differs from the independent preflight")
-    IO.println s!"cli-pair sources={inputs.files.length} bindings={view.bindings.length} provider-selections=matched preflight=matched"
+    IO.println s!"cli-pair sources={inputs.files.length} bindings={view.bindings.length} provider-selections=matched preflight=matched receiver=verified scope=rust-cli-model"
   else if v = .hosted && !CliRust.replay pub view then
     throw (IO.userError "CLI body, provider or completion differs from the independent Psi reading")
   let mode := if directDir.isSome then "direct-saved" else "saved"
-  IO.println s!"cli-snapshot mode={mode} machines={ids.length} rows={g.rows} slots={g.table.length} methods={CliSnapshot.methods.length} storage={CliRuns.slots.length} numeric={CliNumeric.slots.length} flock=nonwaiting execution=unverified"
+  let scope := if directDir.isSome then "rust-cli-model" else "unverified"
+  IO.println s!"cli-snapshot mode={mode} machines={ids.length} rows={g.rows} slots={g.table.length} methods={CliSnapshot.methods.length} storage={CliRuns.slots.length} numeric={CliNumeric.slots.length} flock=nonwaiting execution={scope}"
 
 
 def main (args : List String) : IO Unit := do

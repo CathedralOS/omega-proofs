@@ -1,6 +1,7 @@
 import PsiCliInstallation
 import PsiPageInstallation
 import PsiStorageInstallation
+import PsiCliInputs
 
 open Omega.Synchronization.Compiler ArgumentInstallation
 
@@ -10,7 +11,12 @@ private def replace (fs : Inputs) (i : Nat) (before after : String) : IO Inputs 
   unless once text before do throw (IO.userError s!"Expected one {before} in {name}")
   return fs.set i (name, (text.replace before after).toUTF8)
 
-private def controls (cli : CliBuild.Inputs) (fs : Inputs) : IO Unit := do
+-- Each revision has its own complete roster. Never allow a mixture of
+-- independently recognized files. Reuse the same structural controls.
+private def reviewedFiles (hosted : Bool) (fs : Inputs) (stamps : List Stamp) : Bool :=
+  decide (fs.map stamp = if hosted then CliInputs.update stamps else stamps)
+
+private def controls (hosted : Bool) (fs : Inputs) : IO Unit := do
   -- Do not rely on the source digests to reject these edits.
   let swapped : Numbers := ⟨257,3,0⟩
   let sdk ← replace fs 3 linux.bindings swapped.bindings
@@ -31,7 +37,7 @@ private def controls (cli : CliBuild.Inputs) (fs : Inputs) : IO Unit := do
   for other in edits do
     if structural other then throw (IO.userError "Argument cursor structural check accepted an edit")
   let changed ← replace fs 9 "let count = requested.min(payload_len - start);" "let count = requested;"
-  unless structural changed && !check cli changed do
+  unless structural changed && !reviewedFiles hosted changed reviewed do
     throw (IO.userError "Cursor arithmetic escaped the full source review")
   IO.println s!"Argument adapter refused {edits.length} structural changes and a cursor arithmetic edit."
 
@@ -41,9 +47,11 @@ private def reversed (block divider : String) : IO String := do
   let [shared,rest] := block.splitOn divider | throw (IO.userError "Missing lock order")
   return divider ++ rest ++ "\n" ++ shared
 
-private def pages (cli : CliBuild.Inputs) (shared files : Inputs) : IO Unit := do
+private def pages (hosted : Bool) (cli : CliBuild.Inputs) (shared files : Inputs) : IO Unit := do
   let target := "linux_x86_64"
-  let op := PageInstallation.operation cli shared files
+  let accepted := PageInstallation.structural shared files &&
+    reviewedFiles hosted files PageInstallation.reviewed
+  let op := if hosted then PageInstallation.select accepted else PageInstallation.operation cli shared files
   unless op target 9 = some .allocate ∧ op target 11 = some .release do
     throw (IO.userError "Unreviewed Linux page provider, allocation ledger or accounting lock")
   if (op "linux_arm64" 9).isSome || (op target 222).isSome then
@@ -73,24 +81,25 @@ private def pages (cli : CliBuild.Inputs) (shared files : Inputs) : IO Unit := d
   for (common,other) in edits do
     if PageInstallation.structural common other then throw (IO.userError "Accepted a page provider edit")
   let changed ← replace files 5 "self.next_address = next;" "self.next_address = address;"
-  unless PageInstallation.structural shared changed && !PageInstallation.check cli shared changed do
+  unless PageInstallation.structural shared changed && !reviewedFiles hosted changed PageInstallation.reviewed do
     throw (IO.userError "Allocation address edit escaped full source review")
   IO.println s!"Linux OsPageMemory sources checked. Refused {edits.length} structural changes and an address edit. Execution unverified."
 
 def main (args : List String) : IO Unit := do
-  let [omega,library] := args | throw (IO.userError "Expected Omega checkout and selected SDK")
+  let hosted := args.head? == some "--hosted"
+  let [omega,library] := (if hosted then args.drop 1 else args) | throw (IO.userError "Expected Omega checkout and selected SDK")
   let root := System.FilePath.mk omega
   let cli ← CliBuild.readProject (root / "source/application")
   let files ← CliInstallation.readFiles root (System.FilePath.mk library) reviewed
   unless structural files do throw (IO.userError "Unreviewed Linux argument provider or cursor guard")
-  unless check cli files do
+  unless CliBuild.check cli && reviewedFiles hosted files reviewed do
     for (wanted,found) in reviewed.zip (files.map stamp) do
       if wanted != found then throw (IO.userError s!"Review the argument adapter input {wanted.1}")
     throw (IO.userError "Unreviewed CLI argument source")
   IO.println "Linux x86-64 argument provider sources checked. Executable and installation still unverified."
-  controls cli files
+  controls hosted files
   let extra ← CliInstallation.readFiles root (System.FilePath.mk library) CliInstallation.additional
-  unless CliInstallation.check cli files extra do
+  unless CliInstallation.structural files extra && reviewedFiles hosted extra CliInstallation.additional do
     throw (IO.userError "Unreviewed CLI StandardError adapter")
   let swap := fun (s : String) => s.replace "number: 1" "number: 0"
   let sdk ← replace files 3 CliInstallation.bindings (swap CliInstallation.bindings)
@@ -107,13 +116,14 @@ def main (args : List String) : IO Unit := do
   for (shared,other) in edits do
     if CliInstallation.structural shared other then throw (IO.userError "Accepted a stderr provider edit")
   let changed ← replace extra 4 "destination.try_reserve(count)" "destination.try_reserve(0)"
-  unless CliInstallation.structural files changed && !CliInstallation.check cli files changed do
+  unless CliInstallation.structural files changed && !reviewedFiles hosted changed CliInstallation.additional do
     throw (IO.userError "Output allocation edit escaped full source review")
   IO.println s!"Linux StandardError sources checked. Refused {edits.length} structural changes and an allocation edit."
   let pageFiles ← CliInstallation.readFiles root (System.FilePath.mk library) PageInstallation.reviewed
-  pages cli files pageFiles
+  pages hosted cli files pageFiles
   let storage ← CliInstallation.readFiles root (System.FilePath.mk library) StorageInstallation.additional
-  unless StorageInstallation.check cli files extra pageFiles storage do
+  unless StorageInstallation.structural files extra pageFiles storage &&
+      reviewedFiles hosted storage StorageInstallation.additional do
     throw (IO.userError "Unreviewed Linux metadata provider or byte-run resolver")
   let changes := [
     ← replace storage 0 "blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)" "",
@@ -130,6 +140,6 @@ def main (args : List String) : IO Unit := do
     if StorageInstallation.structural files extra pageFiles other then
       throw (IO.userError "Accepted changed metadata or storage provider")
   let modified ← replace storage 0 "machine query_metadata(" "machine query_other_metadata("
-  if StorageInstallation.check cli files extra pageFiles modified then
+  if reviewedFiles hosted modified StorageInstallation.additional then
     throw (IO.userError "Metadata result edit escaped full source review")
   IO.println s!"Linux metadata and byte-run sources checked. Refused {changes.length} structural edits and a source edit."

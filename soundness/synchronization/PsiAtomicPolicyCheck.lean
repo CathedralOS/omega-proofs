@@ -306,12 +306,12 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
 
 -- These narrow source checks detect changes to the connection between
 -- illegal orderings, ordinary refusal and private guest loan construction.
-private def guards (mandatory hosted : Bool) (walker access loans : String) : Option Unit := do
+private def guards (mandatory hosted typed : Bool) (walker access loans : String) : Option Unit := do
   if mandatory then
     if !hosted then originalPublication walker
     -- Direct-call transfer coverage is separate from the caller-owned
     -- activation path. Guard the classifier and every use of its result.
-    let [_, _] := walker.splitOn (r#"fn direct_caller_transfers(module: &TerminalModule) -> bool {
+    let expected := (r#"fn direct_caller_transfers(module: &TerminalModule) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget;
     let execution = &module.execution;
     let plans = &execution.suspension_call_plans;
@@ -476,7 +476,36 @@ pub fn visit_at(
             emit(MayBlock);
         }
     }
-}"#) | none
+}"#)
+    let expected := if !typed then expected else
+      expected.replace "plans.is_empty()\n        || plans.len()" "plans.len()"
+        |>.replace "            if !matches!(\n                operation(&instruction.kind),\n                SynchronizationRow::Other(0)" r#"            // Claim operations use the current activation's provisioned
+            // storage. Establishment can reject the extent immediately.
+            // Custody, bounds and release order are checked independently.
+            if !matches!(
+                operation(&instruction.kind),
+                SynchronizationRow::Other(0 | 125 | 126)"#
+        |>.replace "    let transfer = caller || direct_caller_transfers(module);" r#"    // Ordinary modules without claims or suspension rows need no second walk.
+    let transfer = std::cell::LazyCell::new(|| caller || direct_caller_transfers(module));"#
+        |>.replace r#"if !transfer
+        && (execution.suspension_call_plan_count != 0
+            || !execution.suspension_call_sites.is_empty()
+            || !execution.suspension_call_plans.is_empty())"# r#"if (execution.suspension_call_plan_count != 0
+        || !execution.suspension_call_sites.is_empty()
+        || !execution.suspension_call_plans.is_empty())
+        && !*transfer"#
+        |>.replace "caller && matches!(row, Other(125 | 126))" "matches!(row, Other(125 | 126)) && *transfer"
+        |>.replace "                    emit(if transfer { CallerTransfer } else { Other(121) });" r#"                    emit(if *transfer {
+                        CallerTransfer
+                    } else {
+                        Other(121)
+                    });"#
+        |>.replace "            emit(if transfer { CallerTransfer } else { Other(121) });" r#"            emit(if *transfer {
+                CallerTransfer
+            } else {
+                Other(121)
+            });"#
+    let [_, _] := walker.splitOn expected | none
   else
     let [_, _] := walker.splitOn r#"pub fn first_disallowed_ordinary_row(
     module: &TerminalModule,
@@ -546,7 +575,8 @@ pub(crate) fn is_guest_atomic_backing(
   return ()
 
 def main (args : List String) : IO Unit := do
-  let hosted := args.head? == some "--hosted-cli"
+  let typed := args.head? == some "--typed-cli"
+  let hosted := typed || args.head? == some "--hosted-cli"
   let mandatory := hosted || args.head? == some "--mandatory"
   if hosted then
     let [_,_,_,_,hostWalker,_,_,irq,execution] := args | throw (IO.userError "Missing CLI atomic order inputs")
@@ -555,7 +585,7 @@ def main (args : List String) : IO Unit := do
   let args := if mandatory then (args.drop 1).take (if hosted then 6 else args.length) else args
   let [core, wire, machine, walker, access, loans] := args
     | throw (IO.userError "Expected ordering, wire, projection, walker, access and loan sources")
-  let some () := guards mandatory hosted (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
+  let some () := guards mandatory hosted typed (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
     | throw (IO.userError "Unexpected atomic order or guest backing guard")
   let some r := rust (← IO.FS.readFile core) (← IO.FS.readFile wire)
     | throw (IO.userError "Unexpected Rust atomic order syntax")

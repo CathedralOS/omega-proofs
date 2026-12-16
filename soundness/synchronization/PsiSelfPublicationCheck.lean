@@ -20,7 +20,7 @@ private def fields : List String :=
    "boundary_envelope", "provider_selection", "provider_export", "external_provider",
    "provider_candidate", "provider_instance_requirements", "callable_descriptor"]
 
-private def policy (source : String) : Option (List String) := do
+private def policy (hosted : Bool) (source : String) : Option (List String) := do
   let decl ← between source "machine uninstalled_declarations(" "\npublic machine admit_local_publication("
   let expr := String.intercalate " && " (fields.map fun name => "counts." ++ name ++ "_count == 0")
   guard (fields.length == 9 && squash decl == "counts: @|catalog|::ModuleSectionCounts ) -> bool { " ++ expr ++ " }")
@@ -35,7 +35,55 @@ private def policy (source : String) : Option (List String) := do
   let fn ← between source "public machine reopen_publication(" "\nmachine write_sync_machines("
   let [setup,rest] := fn.splitOn "            transition {\n" | none
   let [clauses,finish] := rest.splitOn "                _ -> {\n" | none
-  guard (squash setup == squash r#"    bytes: @[u8],
+  let header := if hosted then r#"
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64
+) -> ReopenedPublication {
+    mutable scratch: ReopenWorkspace;
+    reopen_publication_in(bytes, expected, entry, machines, services, requirements, @mutable scratch)
+}
+
+// Publication owns the catalog until the just-written prefix is checked.
+// A subsequent publication can reuse the same storage, including after refusal.
+public data ReopenWorkspace {
+    identities: [|prefix|::IdentitySlot; 8192];
+    declarations: [u8; 65536];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+}
+
+public machine reopen_publication_in(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64,
+    scratch: @mutable ReopenWorkspace
+) -> ReopenedPublication {
+    match |mi|::read(
+            bytes,
+            |closed|::default_load_limits(),
+            @mutable scratch.identities[..],
+            @mutable scratch.declarations[..],
+            @mutable scratch.metadata,
+            @mutable scratch.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let len: u64 = summary.sections.semantic_len;
+            let selected: u64 = match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> id,
+                _ -> 0u64
+            };
+            let identity: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+                vocabulary_marker: summary.identity.vocabulary_marker,
+                program_fingerprint: summary.identity.program_fingerprint
+            };"# else r#"    bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
     entry: u64,
     machines: u64,
@@ -57,7 +105,8 @@ private def policy (source : String) : Option (List String) := do
             let identity: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
                 vocabulary_marker: summary.identity.vocabulary_marker,
                 program_fingerprint: summary.identity.program_fingerprint
-            };"#)
+            };"#
+  guard (squash setup == squash header)
   guard (squash finish == squash r#"let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
                     ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
                 }
@@ -81,7 +130,7 @@ private def policy (source : String) : Option (List String) := do
     once body "stats.out_ok && stats.rows > 0u64 && stats.obligations == expected_calls && stats.has_slots == (expected_calls != 0)")
   return ((clauses.trimAscii.toString.splitOn "\n").map fun line => line.trimAscii.toString)
 
-private def caller (source : String) : Bool :=
+private def caller (hosted : Bool) (source : String) : Bool :=
   let fn := (between source "public machine publish_for_entry(" "\n    machine translate_machines(").getD ""
   once source "result: failed_publish_result(error_code, entry_machine_id, machine_count)," &&
   once source "publish_for_entry(resolved, typed, program, verdict, custody, \"\", workspace, output)" &&
@@ -90,7 +139,7 @@ private def caller (source : String) : Bool :=
   once fn "let entry: u64 = select_entry(resolved, program, entry_name);" &&
   once fn "publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)" &&
   once fn "!|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0)" &&
-  once (squash fn) (squash r#"workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
+  (let expected := r#"workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @workspace.input,
         @mutable workspace.scratch,
@@ -125,7 +174,12 @@ private def caller (source : String) : Bool :=
                         fingerprint: published.fingerprint,
                         closed_module: module
                     }
-            }"#)
+            }"#
+   let expected := if hosted then
+     expected.replace "reopen_publication(" "reopen_publication_in("
+       |>.replace "workspace.input.boundary_machine_count" "workspace.input.boundary_machine_count, @mutable workspace.reopen"
+     else expected
+   once (squash fn) (squash expected))
 
 private def envelope (s : String) : Bool :=
   once s "|stage07_canonical|::publish_canonical_psiart(" &&
@@ -145,21 +199,64 @@ private def envelope (s : String) : Bool :=
 -- The command checks below are drift alarms alongside whole-file pins.
 -- In particular, successful preparation of an explicit Build is *not*
 -- successful compilation. Both hosted commands still refuse that branch.
-private def checkRoute (label source : String) (required : List String)
+-- Form the expected statements for the hosted revision. Always compare
+-- against the actual unmodified source. Preserve the older edition.
+private def revision (label text : String) : String :=
+  match label with
+  | "fresh verdict" =>
+    text.replace "verdict.payload_case[index] = 0;"
+      "verdict.moved_into_local[index] = 0; verdict.payload_case[index] = 0; verdict.literal_domain[index] = 0;"
+  | "Build import qualification" =>
+    text.replace "!|qualifiers|::product_only(" "(imports.capture_only || !|qualifiers|::product_only("
+      |>.replace "generation) &&" "generation)) &&"
+  | "inspection goals" =>
+    text.replace "offset > section.length || n > section.length - offset"
+      "link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false, offset > link.fingerprint_start || n > link.fingerprint_start - offset"
+      |>.replace "n > section.length - offset" "n > link.fingerprint_start - offset"
+  | "command inputs" =>
+    text.replace "compile_batch(rows," "compile_batch(artifact, rows,"
+      |>.replace "plan_target(project, entry, @path[name_start..end]" "plan_target(project, entry, @path[..end], @path[name_start..end]"
+  | "import capture" =>
+    text.replace "start) -> false, _ -> { let loaded" "start) -> Stored::Unavailable, _ -> { let loaded"
+  | "Build source retention" =>
+    text.replace "match result { |batch|::BatchResult::Complete { count } -> { workspace.retained = count; }, _ -> {} }; result"
+      "transition result { |batch|::BatchResult::Complete { count } -> { transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) { false -> |batch|::BatchResult::PageCapacity, true -> { workspace.retained = count; result } } }, _ -> result }"
+  | "Build command" =>
+    text.replace "project.source_check = SourceCheck::Finished { outcome: |frontend|::check_parsed_text(source, @mutable project.workspace) }"
+      "let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable project.workspace); project.source_check = SourceCheck::Finished { outcome: checked, position: |diagnostics|::position(source, checked) }"
+      |>.replace "true -> blocks? retain_build(" "true -> prefix.length < manifest_path.length && blocks? retain_build("
+      |>.replace "@project.workspace.parsed.roots, prefix" "@project.workspace.parsed, @manifest_path[prefix.length..], prefix"
+      |>.replace "roots, prefix, inventory, inputs" "parsed, logical_path, prefix, inventory, inputs"
+      |>.replace "outcome, @project.build_inputs);" "outcome, @project.build_inputs, @project.execution.product_text[..]);"
+      |>.replace "SourceCheck::Finished { outcome }" "SourceCheck::Finished { outcome,.. }"
+      |>.replace "report_check_failure(project.source_check, @project.workspace" "report_check_failure(project.source_check, manifest_path, @project.workspace"
+  | "run" =>
+    text.replace "@scratch.frontend_workspace.parsed.roots, prefix" "@scratch.frontend_workspace.parsed, logical_path, prefix"
+      |>.replace "report_build_input_error(|project|" "report_build_input_error( |project|"
+      |>.replace "outcome, @scratch.build_inputs);" "outcome, @scratch.build_inputs, @scratch.execution.runtime.product_text[..] );"
+  | "default application" =>
+    text.replace "@mutable workspace.backend_workspace, image" "@mutable workspace.backend_workspace, @mutable workspace.verification.inspection, image"
+  | "selected verifier entry" =>
+    text.replace "@workspace.catalog_tables, @workspace.identity_slots" "@workspace.inspection.tables, @workspace.inspection.ids"
+  | _ => text
+
+private def route (hosted : Bool) (label source : String) (required : List String)
     (mutations : List (String × String)) : IO Nat := do
   let text := squash source
-  let phrases := required.map squash
+  let expect := if hosted then revision label else id
+  let phrases := required.map (expect ∘ squash)
   let accepts := fun s => phrases.all (once s)
   for phrase in phrases do
     unless once text phrase do throw (IO.userError s!"Changed {label} route near {phrase.take 80}")
   for (before, after) in mutations do
-    if accepts (text.replace before after) then
+    if accepts (text.replace (expect before) after) then
       throw (IO.userError s!"Accepted {label} change at {before}")
   return mutations.length
 
 -- The report counts both exits and operations as 38. The independent
 -- index consumes only call operations, in machine and block order.
-private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit := do
+private def requestRoutes (hosted : Bool) (source : System.FilePath) (engine : String) : IO Unit := do
+  let checkRoute := route hosted
   let wire := source / "subsystems/compiler/psi/artifact/wire/codecs/sections/structure/machine_body_catalog.omg"
   let rows ← checkRoute "synchronization rows" (← IO.FS.readFile wire)
     ["mode == SYNC_SCAN_STATS -> match state.rows < MAX_U64 {
@@ -270,7 +367,8 @@ private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit
      ("$seen = at + 1;", "$seen = at + 2;"), ("seen == calls.length", "seen <= calls.length")]
   IO.println s!"Refused {rows + sites + services + supply + index} synchronization row and request index changes."
 
-private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Unit := do
+private def selfRoutes (hosted : Bool) (omega : System.FilePath) (front stage : String) : IO Unit := do
+  let checkRoute := route hosted
   let source := omega / "source"
   let commands := source / "application/commands"
   let project := source / "application/project_build"
@@ -482,7 +580,7 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
      ("st == LOAD_OK && m.prep_ok", "st == LOAD_OK"), ("st == LOAD_OK && m.prep_ok", "m.prep_ok"),
      ("CLOSED_ERR_PREP_FAILED, module: m", "CLOSED_OK, module: m")])
   let engine ← IO.FS.readFile (source / "subsystems/interpreter/engine.omg")
-  requestRoutes source engine
+  requestRoutes hosted source engine
   let [_, entries] := engine.splitOn "public machine execute_compilation("
     | throw (IO.userError "Missing or ambiguous compilation execution path")
   -- Ordinary compilation, its Build receiver and saved artifacts all pass
@@ -557,6 +655,7 @@ private def rust (checked output : String) : Bool :=
 -- retention layout. The record is observational. The runtime checks
 -- the actual plan and artifact independently before admitting the call.
 private def providerRoutes (omega : System.FilePath) : IO Unit := do
+  let checkRoute := route false
   let rust := omega / "source-rust"
   let rt := rust / "subsystems/compiler/psi-to-code/verification/runtime-publication"
   let plan ← IO.FS.readFile (rt / "runtime_provisions.rs")
@@ -601,6 +700,7 @@ private def providerRoutes (omega : System.FilePath) : IO Unit := do
 -- A drift check for the Rust package route. The mathematical result is
 -- proved separately in PsiCallbackReview and PsiReceiver.
 private def receiverRoutes (omega : System.FilePath) : IO Unit := do
+  let checkRoute := route false
   let src := omega / "source-rust"
   let compiler := src / "subsystems/compiler"
   let stage := compiler / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/src"
@@ -700,7 +800,8 @@ private def receiverRoutes (omega : System.FilePath) : IO Unit := do
 
 -- Only the inspection of evidence and the separation of native mechanisms
 -- are in scope here. Goal generation and native lowering remain open.
-private def hostChanges (omega : System.FilePath) : IO Unit := do
+private def hostChanges (hosted : Bool) (omega : System.FilePath) : IO Unit := do
+  let checkRoute := route hosted
   let src := omega / "source"
   let psi := src / "subsystems/compiler/psi/artifact"
   let code := omega / "source-rust/subsystems/compiler/psi-to-code"
@@ -776,7 +877,9 @@ private def hostChanges (omega : System.FilePath) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   if let ["--receiver", path] := args then return ← receiverRoutes (System.FilePath.mk path)
-  let [path] := args | throw (IO.userError "Expected an Omega checkout")
+  let hosted := args.head? == some "--hosted"
+  let [path] := (if hosted then args.drop 1 else args) | throw (IO.userError "Expected an Omega checkout")
+  let clauses := if hosted then Reopen.clauses.map (·.replace "@summary, @tables" "@summary, @scratch.tables") else Reopen.clauses
   let omega := System.FilePath.mk path
   let root := omega / "source/subsystems/compiler"
   let compiler := omega / "source-rust/subsystems/compiler"
@@ -786,11 +889,11 @@ def main (args : List String) : IO Unit := do
   let codec ← IO.FS.readFile (root / "psi/artifact/codec/inspection/module_psi_report.omg")
   let stage ← IO.FS.readFile (root / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg")
   let front ← IO.FS.readFile (root / "source-to-psi/source_to_psi_envelope.omg")
-  unless policy codec == some Reopen.clauses do throw (IO.userError "Changed local synchronization policy")
-  unless caller stage do throw (IO.userError "Changed local publication decision")
+  unless policy hosted codec == some clauses do throw (IO.userError "Changed local synchronization policy")
+  unless caller hosted stage do throw (IO.userError "Changed local publication decision")
   unless envelope front do throw (IO.userError "Changed application or source publication")
-  hostChanges omega
-  selfRoutes omega front stage
+  hostChanges hosted omega
+  selfRoutes hosted omega front stage
   providerRoutes omega
   let changes := [
     (0, "counts.provider_candidate_count == 0", "true"),
@@ -840,9 +943,10 @@ def main (args : List String) : IO Unit := do
     (4, "admit_psi_publication(artifact.semantic_module())", "unchecked()"),
     (4, "admit_psi_publication(root.psi_artifact().semantic_module())", "unchecked()")]
   for (i,x,y) in changes do
+    let x := if hosted && i == 0 then x.replace "@summary, @tables" "@summary, @scratch.tables" else x
     let passed := match i with
-      | 0 => policy (codec.replace x y) == some Reopen.clauses
-      | 1 => caller (stage.replace x y)
+      | 0 => policy hosted (codec.replace x y) == some clauses
+      | 1 => caller hosted (stage.replace x y)
       | 2 => envelope (front.replace x y)
       | 3 => rust (checked.replace x y) output
       | _ => rust checked (output.replace x y)
