@@ -1,5 +1,5 @@
 import PsiControl
-import PsiSiteFields
+import PsiSiteTerms
 
 namespace Omega.Synchronization.Compiler.SiteWire
 open ExitWire
@@ -45,11 +45,11 @@ def terminator : Read (Nat × Control.Site) := do
     nonzero
     localCleanup
     return (0,.ret)
-  | 4 => -- Crash, no guard predicates
+  | 4 => -- Crash predicates are propositions, never executable handlers.
     nonzero
     let cause ← byte
     need (cause == 1 || cause == 2) "unknown crash cause"
-    emptyLists 1
+    table siteProposition
     ids
     return (0,.abort)
   | 13 => -- ReturnUnit

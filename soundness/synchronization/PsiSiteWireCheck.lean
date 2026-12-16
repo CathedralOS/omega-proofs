@@ -33,7 +33,7 @@ private def probe (profile : String) (files : List String) : IO Unit := do
 private def scalarRows : IO Unit := do
   let input := fun (i : UInt8) => #[1,i,0,0,0,0,0,0,0,2,2,8,0]
   let inputs : Array UInt8 := #[3,0,0,0] ++ input 1 ++ input 2
-  for op in [4,5,6,7,8,9] do
+  for op in [4,5,6,7,8,9,25,26,27] do
     let b := ByteArray.mk (inputs ++ #[op,2,8,0,0,0,0,0,1,0,0,0])
     let .ok (_,stop) := SiteWire.siteScalarTerm.run ⟨b,0,b.size,0⟩ |
       throw (IO.userError s!"Expected binary scalar term {op}")
@@ -42,6 +42,15 @@ private def scalarRows : IO Unit := do
                 b.set! (inputs.size+4) 1, b.set! (inputs.size+8) 0] do
       if (SiteWire.siteScalarTerm.run ⟨bad,0,bad.size,0⟩).isOk then
         throw (IO.userError s!"Malformed binary scalar term {op}")
+
+  -- A guarded crash contains a proposition and a frontier, no PC.
+  let crash := ByteArray.mk #[4,1,0,0,0,0,0,0,0,1,1,0,0,0,1,0,0,0,1,0,0,0,0]
+  let .ok ((0,.abort),stop) := SiteWire.terminator.run ⟨crash,0,crash.size,0⟩ |
+    throw (IO.userError "Expected guarded crash")
+  unless stop.pos == crash.size do throw (IO.userError "Misaligned guarded crash")
+  for bad in [crash.set! 10 0, crash.set! 14 0, crash.set! 18 255, crash.extract 0 22] do
+    if (SiteWire.terminator.run ⟨bad,0,bad.size,0⟩).isOk then
+      throw (IO.userError "Accepted malformed crash guard")
 
 -- Locate the two kinds in the first dormant caller by consuming complete
 -- records. These positions are only used for negative tests. Never give

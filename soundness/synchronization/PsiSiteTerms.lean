@@ -38,7 +38,7 @@ def siteScalarTerm : Read Unit := postorder do
   | 15 | 16 | 17 => integerType; return 2 -- and, or, xor
   | 18 | 19 => integerType; integerType; return 2 -- wrapping shifts
   | 20 => integerType; return 1 -- bitwise complement
-  | 26 | 27 => integerType; return 2 -- exact subtract and multiply
+  | 25 | 26 | 27 => integerType; return 2 -- exact add, subtract and multiply
   | 35 | 36 => nonzero; fieldPath; integerType -- field or view extent
   | 39 =>
     need ([1,2,4,8].contains (← byte)) "unknown byte predicate"

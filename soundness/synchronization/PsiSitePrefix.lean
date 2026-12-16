@@ -6,7 +6,7 @@ open ExitWire
 
 -- module_wire/calls/calling_signature_wire.rs. Admit resolved applications,
 -- simple ABI storage and runtime formals without generic or callback binders.
-private def callingSignatures : Read Unit := table do
+def callingSignatures : Read Unit := table do
   nonzero; tag 1; nonzero -- boundary, successful application
 
 private def callingAbi : Read Unit := do
@@ -118,6 +118,17 @@ private def selection (spans : Identities) : Read ServiceWire.Selection := do
   return ⟨target,schema,application,declaration,provider,specialization,
     ServiceWire.keyHex key,ServiceWire.keyHex custodian⟩
 
+-- Same ABI, service and custody reader after any checked boundary catalog.
+def selections (spans : Identities) : Read (List ServiceWire.Selection) := do
+  table callingAbi
+  table callingPolicy
+  table serviceSchema
+  table entryContract
+  let mut selected := []
+  for _ in [0:(← count)] do selected := (← selection spans) :: selected
+  emptyLists 2 -- provider exports, opaque representations
+  return selected.reverse
+
 -- Read from byte zero up to the unoptimized behavior table. The empty
 -- catalog already consumed the empty calling-signature count.
 def prefixTables (kind : CallGraph.Profile) :
@@ -137,13 +148,6 @@ def prefixTables (kind : CallGraph.Profile) :
     need (decide (ServiceWire.Fits profile service)) "inconsistent service declarations"
     callingSignatures
     pure (names,false)
-  table callingAbi
-  table callingPolicy
-  table serviceSchema
-  table entryContract
-  let mut selected := []
-  for _ in [0:(← count)] do selected := (← selection spans) :: selected
-  emptyLists 2 -- provider exports, opaque representations
-  return (spans,exitCatalog,selected.reverse)
+  return (spans,exitCatalog,← selections spans)
 
 end Omega.Synchronization.Compiler.SiteWire

@@ -430,7 +430,7 @@ private def intKind (kind width : Nat) : Read Unit := do
   tag kind
   need ((← word16) == width) "unsupported integer width"
 
-private def typeScalarIsU64 (console primitive : Bool) : Read Bool := do
+private def unsignedScalar (console primitive : Bool) (width : Nat) : Read Bool := do
   match ← byte with
   | 1 => return false -- Boolean
   | 2 =>
@@ -439,7 +439,7 @@ private def typeScalarIsU64 (console primitive : Bool) : Read Bool := do
     let extra := (primitive && k == 1 && w == 64) || (k == 2 && (w == 8 || w == 32))
     need ((console && extra) || (k == 1 && w == 32) || ((k == 2 || k == 3) && w == 64))
       "unsupported structural integer"
-    return k == 2 && w == 64
+    return k == 2 && w == width
   | _ => throw "unsupported structural scalar"
 
 -- structural_wire/{structural_type_wire,structural_field_wire}.rs
@@ -450,7 +450,7 @@ private def fields (console : Bool) : Read Unit := orderedRows (pure ()) do
   tag 1 -- relevant
   if ← flag then nonzero -- inline carrier
   match ← byte with
-  | 1 => discard (typeScalarIsU64 console false)
+  | 1 => discard (unsignedScalar console false 64)
   | 2 => nonzero
   | 7 => sharedBytes; tag 1 -- ValidUtf8
   | _ => throw "unsupported structural field"
@@ -519,9 +519,9 @@ private def hasTypeName (spans : Identities) (name : Nat) (expected : String) : 
   let bytes := expected.toUTF8
   return n == bytes.size && (← get).bytes.extract pos (pos+n) == bytes
 
-private def arrayName (n : Nat) := s!"array(named(name(u64)),literal({n}))"
+private def arrayName (width n : Nat) := s!"array(named(name(u{width})),literal({n}))"
 
-private def typeRows (console : Bool) (spans : Identities) : Read (Array Nat) := do
+private def typeRows (console : Bool) (spans : Identities) (width : Nat := 64) : Read (Array Nat) := do
   let mut last := 0
   let mut elements : Array Nat := #[]
   let mut arrays : Array (Nat × Nat) := #[]
@@ -548,23 +548,23 @@ private def typeRows (console : Bool) (spans : Identities) : Read (Array Nat) :=
       tag 0 -- literal extent
       let n ← word64
       if plain && n > 0 && elements.binSearchContains elem (· < ·) then
-        if ← hasTypeName spans name (arrayName n) then arrays := arrays.push (id,n)
+        if ← hasTypeName spans name (arrayName width n) then arrays := arrays.push (id,n)
     | 3 => cases console
     | 4 =>
       tag 1 -- borrowed byte sequence
       let access ← byte
       need (access == 2 || (console && (access == 0 || access == 3))) "unsupported byte view access"
     | 6 =>
-      let u64 ← typeScalarIsU64 console true
-      if decl == 0 && mult == 1 && u64 then
-        if ← hasTypeName spans name "named(name(u64))" then elements := elements.push id
+      let matchesWidth ← unsignedScalar console true width
+      if decl == 0 && mult == 1 && matchesWidth then
+        if ← hasTypeName spans name s!"named(name(u{width}))" then elements := elements.push id
     | 7 =>
       need plain "unsupported structural reference"
       let target ← word64
       tag 2 -- SharedBorrow only
       let some (_,n) := arrays.binSearch (target,0) (fun a b => a.1 < b.1)
         | throw "undeclared or unsupported array referent"
-      need (← hasTypeName spans name s!"ref({arrayName n})") "wrong array reference name"
+      need (← hasTypeName spans name s!"ref({arrayName width n})") "wrong array reference name"
     | 17 => tag 1; fields console; clauses console false
     | 18 => cases console; clauses console true
     | _ => throw "unsupported structural type"
@@ -665,13 +665,20 @@ private def services : Read (List (Nat × Nat × List Nat) × List Nat) := do
 
 -- module_wire/module_wire.rs, structural_types through reborrow_restored_call_uses.
 -- Leave boundary_machines (including its u32 count) to the next reader.
-def structuralWithServices (console : Bool) (referenceNames : Identities := #[]) :
+private def serviceTables (console : Bool) (referenceNames : Identities) (width : Nat) :
     Read (List (Nat × Nat × List Nat) × List Nat) := do
-  discard (typeRows console referenceNames)
+  discard (typeRows console referenceNames width)
   emptyLists 1 -- structural referents
   orderedRows (pure ()) (domainFields console)
   qualificationChanges console
   services
+
+def structuralWithServices (console : Bool) (referenceNames : Identities := #[]) :=
+  serviceTables console referenceNames 64
+
+-- The argument reader borrows a byte array. Do not admit a byte array
+-- reference through the existing console or exit catalog.
+def argumentServices (spans : Identities) := serviceTables true spans 8
 
 def structural : Read Unit := discard (structuralWithServices false)
 
