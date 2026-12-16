@@ -9,7 +9,7 @@ open PageLedger
 -- arguments and diagnostics. These are the additional page inputs.
 def reviewed : List Stamp := [
   ("source/application/read_file.omg",
-    7219,0x726ec4af019c70a68706e5ea335f87cb722eff451cc6ba7248e6cd31fe058e16),
+    7306,0x5329fe197934c54bff6289a1cdeee1eaceedde7db5138bca90c7b5f000a8f574),
   ("source/library/system/virtual_memory.omg",
     3309,0xeb8815438938bb7afca9e58612f42031267c3aa8e81c36d44eeedf663e21eba8),
   ("source/library/system/targets/linux_x86_64/virtual_memory.omg",

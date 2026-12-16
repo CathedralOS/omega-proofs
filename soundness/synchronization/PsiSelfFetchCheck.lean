@@ -22,8 +22,11 @@ private def positive :=
 
 private def wireTags (wire : String) : Option (List Nat) := do
   let [_, rest] := wire.splitOn "machine sync_observe_operation(" | none
-  let [body, _] := rest.splitOn "machine sync_scan_cleanup_actions_for_layout(" | none
+  let [body, _] := rest.splitOn "machine sync_scan_cleanup_actions(" | none
+  let branches := ((body.splitOn "\n").map fun line => line.trimAscii.toString).filter
+    fun line => line.endsWith " -> {" && line.contains "op_tag"
   let arms := (body.splitOn "\n").filter fun line => line.startsWith "                op_tag == "
+  guard (branches == arms.map fun line => line.trimAscii.toString)
   let tags ← arms.mapM fun line => do
     let [tests, ""] := line.trimAscii.toString.splitOn " -> {" | none
     (tests.splitOn " || ").mapM fun test => do
@@ -49,6 +52,38 @@ private def segment (text first last : String) : Option String := do
   let [body, _] := rest.splitOn last | none
   return body
 
+private def flat (s : String) :=
+  String.intercalate " " (((s.splitOn "\n").map fun line => line.trimAscii.toString).filter (· != ""))
+
+-- A request can advance the cursor before the ordinary positive policy.
+-- Check the complete branch through the first charge, and the only other
+-- cursor writes. Reopen.selection excludes this branch for local images.
+private def requests (engine op : String) : Option Unit := do
+  guard ((engine.splitOn "stage_request(").length == 3)
+  guard ((engine.splitOn "exec_with_requests(").length == 4)
+  guard (once engine "let none: [|requests|::Site; 0] = [];")
+  guard (once engine "exec_with_requests(semantic, summary, tables, vm, @none[..], @mutable pending)")
+  let loop ← segment engine "machine step_until_event(" "public machine execute_artifact("
+  guard (once (flat loop) (flat "let outcome: OpOutcome = match ops_rem > 0u64 {
+    true -> exec_with_requests(semantic, summary, tables, vm, calls, pending),
+    false -> exec_terminator(semantic, summary, tables, vm) };
+    transition outcome.kind == 2u8 { true -> outcome.event,
+      false -> step_until_event(semantic, summary, tables, vm, calls, pending) }"))
+  let before ← segment op "let site: OperationSite = read_operation(@mutable r, semantic);" "let charged: OpOutcome ="
+  guard (flat before == flat "transition {
+    frame.ops_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
+    site.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
+    !frame_contains(frame, machines, vm, r.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
+    site.tag == 35u8 && calls.length != 0 -> stage_request(
+      semantic, tables, @tables.structural_types[..stcount], summary.counts.boundary_machine_count,
+      vm, fidx, site, r.offset, calls, pending ),
+    !admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
+    _ -> {")
+  let stage ← segment engine "machine stage_request(" "machine evaluate_boundary_arguments("
+  guard (ordered stage ["!|requests|::selected(calls, key) ||", "charge_result(|meter|::meter_charge_operation(",
+    "vm.frames[fidx].op_offset = after;", "vm.frames[fidx].ops_remaining = remaining - 1;",
+    "$pending = |requests|::Pending {", "available: true,", "site: key,"])
+
 private def guards (engine wire : String) : Option Unit := do
   guard (once engine positive && (← wireTags wire) == effects)
   guard (once engine "site.crossing = trailer.present;")
@@ -66,14 +101,14 @@ private def guards (engine wire : String) : Option Unit := do
     "|| indexed.offset != r.offset", "true -> false,", "false -> {",
     "vm.frames[fidx].block_id = target_block_id;", "vm.frames[fidx].block_offset = off_res.offset;",
     "vm.frames[fidx].op_offset = r.offset;", "vm.frames[fidx].ops_remaining = ocnt.value as u64;"])
-  guard (once engine "!|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused")
+  guard (once engine "!|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused")
   guard (once engine "machine exec_atomic_access_op(" && once engine "exec_atomic_access_op(")
   guard (once engine "machine exec_boundary_call_op(" && once engine "exec_boundary_call_op(")
   guard ((engine.splitOn "exec_op_payload(").length == 3)
-  guard ((engine.splitOn ".op_offset = ").length == 3)
-  guard ((engine.splitOn ".ops_remaining = ").length == 3)
+  guard ((engine.splitOn ".op_offset = ").length == 4)
+  guard ((engine.splitOn ".ops_remaining = ").length == 4)
   guard (once engine "let callee_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);")
-  guard (once engine "push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value,")
+  guard (once engine "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value,")
   guard ((engine.splitOn "exec_call_op(").length == direct.length + 2)
   guard (direct.all fun t => once engine ("\n        " ++ toString t ++ "u8 -> exec_call_op(r, semantic,"))
   let policy ← segment engine "machine admitted_operation(" "machine read_no_normal_callee("
@@ -81,7 +116,8 @@ private def guards (engine wire : String) : Option Unit := do
     "direct_operation(site.tag) -> {", "offset: site.payload", "|wire|::read_id(@mutable call, semantic)",
     "callee.status == |codec|::CODEC_OK && call.offset <= site.trailer_offset && |st|::find_machine_index(machines, callee.value).found",
     "_ -> local_operation(site.tag)"])
-  let op ← segment engine "machine exec_one_op(" "machine exec_op_payload("
+  let op ← segment engine "machine exec_with_requests(" "machine literal_type("
+  requests engine op
   guard (ordered op ["@tables.machines[..count]", "offset: frame.op_offset",
     "read_operation(@mutable r, semantic)", "frame.ops_remaining == 0u64 -> yield_op(",
     "site.status != |codec|::CODEC_OK -> yield_op(",

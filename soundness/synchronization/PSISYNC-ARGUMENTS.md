@@ -59,8 +59,10 @@ serial allowlist, missing-provider refusal, or ARM and native profiles.
 corresponding SDK and Rust selection blocks, the installation branch and
 cursor access sites. It checks the complete ordered lengths and BLAKE3
 digests of 18 reviewed files, including the CLI entry, parser, eight
-argument reader call sites, chosen SDK and Rust implementation. The [source check](PsiArgumentCheck.lean)
-independently mutates the two selectors, changes both together, removes
+reader files, selected SDK and Rust implementation. Those eight files
+make 16 indexed reads. The checker compares the count in each file and
+follows the Linux reader through the file adapter, read and close.
+The [source check](PsiArgumentCheck.lean) independently mutates the two selectors, changes both together, removes
 the bind, changes the target or classification, substitutes a try-lock,
 moves allocation inside the guard, drops close and changes cursor math.
 The ordinary explicit hosted [workload check](PSISYNC-HOSTED-CLI.md)

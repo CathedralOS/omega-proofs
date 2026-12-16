@@ -1,8 +1,8 @@
-import PsiSelfPublication
+import PsiReopen
 
-open Omega.Synchronization.Compiler.LocalPsi
+open Omega.Synchronization.Compiler Omega.Synchronization.Compiler.LocalPsi
 
--- The five refusal expressions are parsed by the proof module. The
+-- Reopen.interpreted fixes the complete ordered branch sequence. The
 -- surrounding source checks are drift alarms, supplemented by whole-file
 -- pins. They do not justify arbitrary syntax or an unreviewed binary.
 private def once (s p : String) : Bool := (s.splitOn p).length == 2
@@ -16,22 +16,32 @@ private def squash (s : String) : String :=
   String.intercalate " " (((s.splitOn "\n").map fun line => line.trimAscii.toString).filter (· != ""))
 
 private def fields : List String :=
-  ["service", "boundary_machine", "boundary_demand", "boundary_candidate",
+  ["boundary_demand", "boundary_candidate",
    "boundary_envelope", "provider_selection", "provider_export", "external_provider",
    "provider_candidate", "provider_instance_requirements", "callable_descriptor"]
 
-private def policy (source : String) : Option (List Test) := do
-  let decl ← between source "machine local_declarations(" "\npublic machine admit_local_publication("
+private def policy (source : String) : Option (List String) := do
+  let decl ← between source "machine uninstalled_declarations(" "\npublic machine admit_local_publication("
   let expr := String.intercalate " && " (fields.map fun name => "counts." ++ name ++ "_count == 0")
-  guard (fields.length == 11 && squash decl == "counts: @|catalog|::ModuleSectionCounts ) -> bool { " ++ expr ++ " }")
-  let fn ← between source "public machine admit_local_publication(" "\nmachine write_sync_layout_machines("
+  guard (fields.length == 9 && squash decl == "counts: @|catalog|::ModuleSectionCounts ) -> bool { " ++ expr ++ " }")
+  let wrapper ← between source "public machine admit_local_publication(" "\npublic data ReopenedPublication"
+  guard (squash wrapper == squash r#"bytes: @[u8], expected: @|closed|::TerminalPsiIdentity,
+    entry: u64, machines: u64 ) -> LocalPublication {
+    match reopen_publication(bytes, expected, entry, machines, 0, 0) {
+      ReopenedPublication::Refused -> LocalPublication::Refused,
+      ReopenedPublication::Checked { module } -> LocalPublication::Admitted { module: module }
+    }
+}"#)
+  let fn ← between source "public machine reopen_publication(" "\nmachine write_sync_machines("
   let [setup,rest] := fn.splitOn "            transition {\n" | none
   let [clauses,finish] := rest.splitOn "                _ -> {\n" | none
   guard (squash setup == squash r#"    bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
     entry: u64,
-    machines: u64
-) -> LocalPublication {
+    machines: u64,
+    services: u64,
+    requirements: u64
+) -> ReopenedPublication {
     mutable identities: [|prefix|::IdentitySlot; 8192];
     mutable declarations: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
@@ -49,19 +59,27 @@ private def policy (source : String) : Option (List Test) := do
                 program_fingerprint: summary.identity.program_fingerprint
             };"#)
   guard (squash finish == squash r#"let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-                    LocalPublication::Admitted { module: |closed|::closed_local(identity, scope, start, len) }
+                    ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
                 }
             }
         },
-        _ -> LocalPublication::Refused
+        _ -> ReopenedPublication::Refused
     }
 }"#)
-  let body ← between source "public machine synchronization_free(" "\n// Stage 07 publishes"
+  let brief ← between source "public machine synchronization_free(" "\n// Each boundary call contributes"
+  guard (squash brief == squash r#"semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    matches_sync_obligation_count(semantic, summary, tables, 0)
+}"#)
+  let body ← between source "public machine matches_sync_obligation_count(" "\n// Stage 07 publishes"
   guard (once body "summary.matched_seal_count != summary.seal_count" &&
     once body "observe_global_sync_rows(summary, machines, @mutable stats," &&
     once body "scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);" &&
-    once body "stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots")
-  parsePolicy ((clauses.trimAscii.toString.splitOn "\n").map fun line => line.trimAscii.toString)
+    once body "count == 0u64 || count > tables.machines.length -> false," &&
+    once body "stats.out_ok && stats.rows > 0u64 && stats.obligations == expected_calls && stats.has_slots == (expected_calls != 0)")
+  return ((clauses.trimAscii.toString.splitOn "\n").map fun line => line.trimAscii.toString)
 
 private def caller (source : String) : Bool :=
   let fn := (between source "public machine publish_for_entry(" "\n    machine translate_machines(").getD ""
@@ -69,7 +87,9 @@ private def caller (source : String) : Bool :=
   once source "publish_for_entry(resolved, typed, program, verdict, custody, \"\", workspace, output)" &&
   once source "let custody_result: CanonicalPsiCustodyPublishResult = publish_canonical_psiart_with_custody(" &&
   once fn "ok: true," && once fn "let machine_count: u64 = program.machine_count as u64;" &&
-  once fn "let entry_id: u64 = select_entry(resolved, program, entry_name);" &&
+  once fn "let entry: u64 = select_entry(resolved, program, entry_name);" &&
+  once fn "publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)" &&
+  once fn "!|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0)" &&
   once (squash fn) (squash r#"workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @workspace.input,
@@ -83,15 +103,17 @@ private def caller (source : String) : Bool :=
                 vocabulary_marker: VOCABULARY_MARKER_V4,
                 program_fingerprint: published.fingerprint
             };
-            match |report|::admit_local_publication(
+            match |report|::reopen_publication(
                     @output[..published.written],
                     @expected,
                     entry_id,
-                    machine_count
+                    machine_count,
+                    workspace.input.service_count,
+                    workspace.input.boundary_machine_count
                 ) {
-                |report|::LocalPublication::Refused ->
+                |report|::ReopenedPublication::Refused ->
                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
-                |report|::LocalPublication::Admitted { module } ->
+                |report|::ReopenedPublication::Checked { module } ->
                     CanonicalPsiCustodyPublishResult {
                         result: CanonicalPsiPublishResult {
                             ok: true,
@@ -108,9 +130,17 @@ private def caller (source : String) : Bool :=
 private def envelope (s : String) : Bool :=
   once s "|stage07_canonical|::publish_canonical_psiart(" &&
   once s "|stage07_canonical|::publish_for_entry(" &&
-  once s "ok: published.result.ok," && once s "written: published.result.written," &&
-  once s "entry_machine_id: published.result.entry_machine_id," &&
-  once s "fingerprint: published.fingerprint"
+  once (squash s) (squash "ApplicationPublication { ok: published.result.ok, written: published.result.written,
+    entry_machine_id: published.result.entry_machine_id, fingerprint: published.fingerprint }") &&
+  once (squash s) (squash r#"transition {
+    !published.result.ok -> BuildPublication::Refused { status: published.result.error_code },
+    published.result.entry_machine_id != (machine_id as u64) ->
+      BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY },
+    published.result.written == 0 || published.result.written > output.length ->
+      BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_ENCODE_FAILED },
+    _ -> BuildPublication::Published { machine_id: machine_id, machine_symbol: machine_symbol,
+        build_plan_symbol: build_plan_symbol, written: published.result.written, fingerprint: published.fingerprint }
+  }"#)
 
 -- The command checks below are drift alarms alongside whole-file pins.
 -- In particular, successful preparation of an explicit Build is *not*
@@ -127,9 +157,65 @@ private def checkRoute (label source : String) (required : List String)
       throw (IO.userError s!"Accepted {label} change at {before}")
   return mutations.length
 
+-- The report counts both exits and operations as 38. The independent
+-- index consumes only call operations, in machine and block order.
+private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit := do
+  let wire := source / "subsystems/compiler/psi/artifact/wire/codecs/sections/structure/machine_body_catalog.omg"
+  let rows ← checkRoute "synchronization rows" (← IO.FS.readFile wire)
+    ["mode == SYNC_SCAN_STATS -> match state.rows < MAX_U64 {
+        false -> { state.out_ok = false; }, true -> { state.rows = state.rows + 1u64;
+        match tag != 0u8 { true -> match state.obligations < MAX_U64 {
+          false -> { state.out_ok = false; }, true -> { state.obligations = state.obligations + 1u64;",
+     "mode == SYNC_SCAN_STATS -> { state.has_slots = true; },",
+     "match mode != SYNC_SCAN_CONTROL { true -> sync_observe_row(state, out, mode, 38u8), false -> {} }",
+     "op_tag == 35u8 -> {
+        mutable id_reader: |wire|::WireReader = |wire|::WireReader { offset: op_tag_offset + 1u64 };
+        let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable id_reader, bytes);
+        match boundary.status != |codec|::CODEC_OK { true -> boundary.status, false -> {
+          sync_observe_boundary(state, out, mode, boundary.value, false);",
+     "sync_observe_boundary(state, out, mode, boundary.value, true);"]
+    [("state.rows < MAX_U64", "true"), ("state.obligations < MAX_U64", "true"),
+     ("match tag != 0u8", "match tag == 38u8"), ("state.has_slots = true", "state.has_slots = false"),
+     ("mode, 38u8)", "mode, 0u8)"), ("boundary.value, false);", "boundary.value, true);"),
+     ("boundary.value, true);", "boundary.value, false);")]
+  let sites ← checkRoute "request selection" (← IO.FS.readFile (source / "subsystems/interpreter/record_requests.omg"))
+    ["site.machine_id != 0 && site.operation_id != 0 && site.boundary_id != 0 && scan(calls, site, 0, false)",
+     "transition index == calls.length { true -> found, false -> { let row: Site = calls[index];
+        transition { row.machine_id != site.machine_id || row.operation_id != site.operation_id ->
+          scan(calls, site, index + 1, found),
+          found || row.boundary_id != site.boundary_id -> false,
+          _ -> scan(calls, site, index + 1, true) }"]
+    [("site.machine_id != 0", "true"), ("site.operation_id != 0", "true"), ("site.boundary_id != 0", "true"),
+     ("true -> found,", "true -> true,"), ("found || row.boundary_id", "false || row.boundary_id"),
+     ("row.operation_id != site.operation_id", "false")]
+  let index ← checkRoute "request index" engine
+    ["let synthetic: bool = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;",
+     "calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+      _ -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, remaining - 1u64)",
+     "let at: u64 = $seen; transition {
+        site.tag != 35u8 || !site.has_place || site.has_scalar || site.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+        at >= calls.length -> false, _ -> { let row: |requests|::Site = calls[at];
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+        let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+        transition { boundary.status != |codec|::CODEC_OK || reader.offset > site.trailer_offset -> false,
+        row.machine_id != machine_id || row.operation_id != site.id || row.boundary_id != boundary.value -> false,
+        !|requests|::selected(calls, row) -> false, _ -> { $seen = at + 1; true }",
+     "mutable seen: u64 = 0;
+        let idx_status: u8 = index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64);
+        transition idx_status == INIT_OK { false -> idx_status, true ->
+          match seen == calls.length {
+          true -> launch_entry(semantic, machines, stypes, id, input, spans, bytes, vm),
+          false -> INIT_ERR_MALFORMED }"]
+    [("calls.length > 0 && synthetic", "false"), ("site.tag != 35u8", "false"), ("calls[at]", "calls[0]"),
+     ("row.machine_id != machine_id", "false"), ("row.operation_id != site.id", "false"),
+     ("row.boundary_id != boundary.value", "false"), ("!|requests|::selected(calls, row)", "false"),
+     ("$seen = at + 1;", "$seen = at + 2;"), ("seen == calls.length", "seen <= calls.length")]
+  IO.println s!"Refused {rows + sites + index} synchronization row and request index changes."
+
 private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Unit := do
   let source := omega / "source"
   let commands := source / "application/commands"
+  let project := source / "application/project_build"
   let verdict ← IO.FS.readFile (source / "subsystems/compiler/source-to-psi/representations/checked-program/checked_program_verdict.omg")
   let mut count ← checkRoute "checked verdict" verdict
     ["public machine is_admitted( verdict: @CheckedProgramVerdict ) -> bool {
@@ -161,7 +247,7 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
      ("false -> ParseThroughCheckResult::CheckRefused", "false -> ParseThroughCheckResult::Complete"),
      ("@workspace.verdict, publish_workspace", "@previous.verdict, publish_workspace"),
      ("@workspace.verdict, @custody", "@previous.verdict, @custody")])
-  count := count + (← checkRoute "command inputs" (← IO.FS.readFile (commands / "compile.omg"))
+  count := count + (← checkRoute "command inputs" (← IO.FS.readFile (commands / "compile/compile.omg"))
     ["match blocks? |inventory|::admit(inputs, result, @path[..]) {
         true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
         false -> false }",
@@ -169,22 +255,22 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
         true -> blocks? |build|::load(inputs, @path[..name_start], @path[..end], entry, request.verbose, project),
         false -> false }",
      "match project.loaded && name_start <= end && end <= path.length {
-        true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], @rows[index], request),
+        true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], arguments, @rows[index], request),
         false -> false }",
      "count > 0 -> false,
         request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, rows, request.psi),"]
     [("|inventory|::admit(inputs, result, @path[..])", "true"),
      ("|build|::load(inputs, @path[..name_start]", "|build|::load(inputs, @path[..0]"),
      ("project.loaded &&", "true &&"), ("count > 0 -> false,", "count > 0 -> true,")])
-  count := count + (← checkRoute "selected imports" (← IO.FS.readFile (commands / "build_inputs.omg"))
+  count := count + (← checkRoute "selected imports" (← IO.FS.readFile (project / "build_inputs.omg"))
     ["inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> false,
         _ -> blocks? lookup(path, start, start, start) in Member::File"]
     [("inventory.count > 0 && !contains", "false && !contains")])
-  count := count + (← checkRoute "import capture" (← IO.FS.readFile (commands / "local_build_imports.omg"))
+  count := count + (← checkRoute "import capture" (← IO.FS.readFile (project / "local_build_imports.omg"))
     ["!blocks? |inventory|::admits_import(inventory, @path[..end], start) -> false,
         _ -> { let loaded: |input|::Result = blocks? |input|::read(@path[..end]);"]
     [("!blocks? |inventory|::admits_import(inventory, @path[..end], start)", "false")])
-  count := count + (← checkRoute "Build source retention" (← IO.FS.readFile (commands / "build_sources.omg"))
+  count := count + (← checkRoute "Build source retention" (← IO.FS.readFile (project / "build_sources.omg"))
     ["workspace.source_length = 0; workspace.retained = 0;",
      "let result: |batch|::BatchResult = blocks? discover(prefix, inventory, workspace, 0);
         match result { |batch|::BatchResult::Complete { count } -> { workspace.retained = count; }, _ -> {} }; result",
@@ -194,48 +280,98 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
         false -> |batch|::BatchResult::InvalidSource, true -> blocks? discover(prefix, inventory, workspace, limit) }"]
     [("workspace.retained = 0;", ""), ("inventory, prefix, @mutable workspace.pool", "other, prefix, @mutable workspace.pool"),
      ("scan_pages(workspace, start, end)", "true")])
-  count := count + (← checkRoute "Build command" (← IO.FS.readFile (commands / "build_command.omg"))
-    ["project.checked = false; let loaded: |input|::Result = blocks? |input|::read(manifest_path);",
+  count := count + (← checkRoute "Build command" (← IO.FS.readFile (project / "project_build.omg"))
+    ["project.source_check = SourceCheck::Pending; let loaded: |input|::Result = blocks? |input|::read(manifest_path);",
      "match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
-        true -> { project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete; }, false -> {} };",
+        true -> { project.source_check = SourceCheck::Finished { outcome: |frontend|::check_parsed_text(source, @mutable project.workspace) }; }, false -> {} };",
      "match parsed && project.roots.free_build_machine_count > 0 {
         true -> blocks? retain_build( SourceCommand::Build { verbose: verbose }, display_path, source,
           @project.workspace.parsed.roots, prefix, inventory, @mutable project.build_inputs ), false -> parsed }",
      "transition blocks? |build_sources|::retain(source, roots, prefix, inventory, inputs) {
         |batch|::BatchResult::Complete { .. } -> true,",
      "plan.stage_selection.has_build_root -> {
-        let outcome: BuildInputResult = prepare_build(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace);
+        let outcome: BuildInputResult = evaluate_build( @plan, logical_path, arguments,
+          @mutable project.build_inputs, @mutable project.workspace, @mutable project.emission.publication,
+          @mutable project.emission.artifact[..], @mutable project.execution );
         report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
         false },",
-     r#"!project.checked -> failure("omega: could not check the selected source"),"#,
-     "let product: |executable|::Outcome = |executable|::emit_default_application(
-        @project.workspace, slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
-        @mutable project.emission, @mutable project.image[..] );
-        blocks? publish_product(product, project, directory, false, false)"]
-    [("project.checked = false;", ""), ("free_build_machine_count == 0", "true"),
+     r#"let check_error: @[u8] = match project.source_check {
+        SourceCheck::Pending -> "omega: could not check the selected source",
+        SourceCheck::Finished { outcome } -> source_check_error(outcome) };"#,
+     r#"match outcome { |frontend|::ParseThroughCheckResult::Complete -> "",
+        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed","#,
+     "check_error.length != 0 -> report_check_failure(project.source_check, @project.workspace, check_error),",
+     r#"request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
+        mutable unused: [u8; 1];
+        let product: |executable|::Outcome = |executable|::emit_default_application(
+        @project.workspace, slot, true, @mutable project.emission, @mutable unused[..0] );
+        blocks? publish_product(product, project, directory, false, false, "") },"#]
+    [("project.source_check = SourceCheck::Pending;", ""), ("free_build_machine_count == 0", "true"),
      ("roots, prefix, inventory, inputs", "roots, prefix, other, inputs"),
      ("outcome, @project.build_inputs); false", "outcome, @project.build_inputs); true"),
-     ("!project.checked ->", "false ->"), ("|executable|::emit_default_application(", "unchecked(")])
-  count := count + (← checkRoute "run" (← IO.FS.readFile (commands / "run.omg"))
-    ["blocks? compile_and_run( @resolved[..name_start], @resolved[..end], @resolved[name_start..end],
-        @storage[..length], target, budget, @mutable slots[0] )",
+     ("check_error.length != 0 ->", "false ->"), ("source_check_error(outcome)", "ignored"), ("|executable|::emit_default_application(", "unchecked(")])
+  count := count + (← checkRoute "Build selection" (← IO.FS.readFile (project / "project_build.omg"))
+    ["(workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
+      |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
+        let admission: |receiver|::Admission = |receiver|::admit(
+          @workspace.parsed.roots, entry, @workspace.resolved, @workspace.typed, symbol as u32 );
+        transition admission { |receiver|::Admission::Admitted { build_symbol } -> {
+          transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) {
+            false -> BuildInputResult::InvalidSelection, true -> {
+            let result: |frontend|::BuildPublication = |frontend|::publish_checked_build(
+              id, symbol as u32, build_symbol as u32, |hosted|::HostTarget::profile(), workspace, publication, artifact );
+            match result {
+              |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
+              |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
+                BuildInputResult::Activation {
+                  result: |activation|::start(artifact, written, fingerprint, machine_id, arguments, runtime) }",
+     "|receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }"]
+    [("!= symbol -> BuildInputResult::MissingBody", "!= symbol -> ignored"),
+     ("|frontend|::check_lowered(", "unchecked("), ("|receiver|::admit(", "unchecked("),
+     ("id, symbol as u32, build_symbol as u32", "id, symbol as u32, 0"),
+     ("written, fingerprint, machine_id", "written, fingerprint, id")])
+  count := count + (← checkRoute "Build invocation" (← IO.FS.readFile (project / "activation.omg"))
+    ["written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
+      count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
+      _ -> { workspace.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+        |receiver|::invoke_compiled_build( @artifact[..written], fingerprint, machine_id as u64,
+        @arguments.spans[..count], @arguments.bytes[..used], INVOCATION_WORK,"]
+    [("written > artifact.length", "false"), ("@artifact[..written]", "artifact"),
+     ("machine_id as u64", "0"), ("@arguments.bytes[..used]", "@arguments.bytes[..]")])
+  count := count + (← checkRoute "Build receiver" (← IO.FS.readFile (project / "entry/receiver_inputs.omg"))
+    ["|prefix|::CallableEntry::Machine { id } -> id == selected && id != 0, _ -> false };
+      transition { !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication,",
+     "receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
+      _ -> { let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
+        artifact, fingerprint, selected, receiver, initial.fields, spans, bytes, work_budget, identities,
+        declaration_scratch, metadata, tables, vm );"]
+    [("id == selected", "true"), ("!bound ||", ""), ("byte_count != bytes.length", "false"),
+     ("artifact, fingerprint, selected, receiver", "artifact, fingerprint, 1, receiver")])
+  count := count + (← checkRoute "run" (← IO.FS.readFile (commands / "run/run.omg"))
+    ["blocks? compile_and_run( inventory, @resolved[..name_start], @resolved[..end], @resolved[name_start..end],
+        @storage[..length], target, budget, tests, @mutable slots[0] )",
      "plan.stage_selection.has_build_root -> {
-        let inventory: |capture|::Inventory = |capture|::Inventory { .. };
         transition blocks? |project|::retain_build( |project|::SourceCommand::Run, display_path, source,
-            @scratch.frontend_workspace.parsed.roots, prefix, @inventory, @mutable scratch.build_inputs ) {
+            @scratch.frontend_workspace.parsed.roots, prefix, inventory, @mutable scratch.build_inputs ) {
           false -> |run_policy|::compile_failure_exit_status(true, false),
-          true -> { let outcome: |project|::BuildInputResult = |project|::prepare_build(
-            @plan, logical_path, @mutable scratch.build_inputs, @mutable scratch.frontend_workspace );
+          true -> { let outcome: |project|::BuildInputResult = |project|::evaluate_build(
+            @plan, logical_path, @inventory.arguments, @mutable scratch.build_inputs, @mutable scratch.frontend_workspace,
+            @mutable scratch.publication_workspace, @mutable scratch.execution.artifact_bytes[..],
+            @mutable scratch.execution.runtime );
             |project|::report_build_input_error(|project|::SourceCommand::Run, display_path, outcome, @scratch.build_inputs);
             |run_policy|::compile_failure_exit_status(true, false) } } },",
      r#"!(|frontend|::check_parsed_text(source, @mutable scratch.frontend_workspace) in |frontend|::ParseThroughCheckResult::Complete) ->
-          source_failure("could not check the selected source"),
+          source_failure("could not check the selected source"),"#,
+     r#"tests -> { transition {
+          scratch.frontend_workspace.parsed.roots.import_count != 0 -> source_failure("checking imported sources is unavailable"),
+          slot.exists && !|executable|::check_default_application(@scratch.frontend_workspace, slot) ->
+          source_failure("unsupported program entry contract"), _ -> 0i32 } },
         _ -> { let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
           "main", target, @scratch.frontend_workspace, @mutable scratch.publication_workspace,
           @mutable scratch.execution.artifact_bytes[..] );
         transition { !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
           source_failure("could not compile the selected program entry to checked Psi"),
-        _ -> { scratch.execution.vm.cpu_observations = cpu_observations(target, false);
+        _ -> { scratch.execution.runtime.vm.cpu_observations = cpu_observations(target, false);
           let event: |engine|::RunEvent = |engine|::execute_compilation(
           @scratch.execution.artifact_bytes[..published.written], published.fingerprint, published.entry_machine_id, budget,"#,
      "|engine|::execute_artifact( @scratch.artifact_bytes[..length], limits, @hex[..manifest_len],
@@ -244,14 +380,16 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
      ("outcome, @scratch.build_inputs); |run_policy|::compile_failure_exit_status(true, false)",
       "outcome, @scratch.build_inputs); 0i32"),
      ("|frontend|::check_parsed_text(", "unchecked("), ("!published.ok", "false"),
+     ("@inventory.arguments, @mutable scratch.build_inputs", "@other, @mutable scratch.build_inputs"),
+     ("tests -> { transition", "false -> { transition"),
      ("[..published.written]", "[..]"), ("published.fingerprint", "other.fingerprint"),
      ("published.entry_machine_id", "0"), ("@hex[..manifest_len]", "@hex[..0]")])
-  count := count + (← checkRoute "default application" (← IO.FS.readFile (source / "application/source_to_native/application_image.omg"))
+  count := count + (← checkRoute "default application" (← IO.FS.readFile (source / "application/project_build/source_to_native/application_image.omg"))
     [r#"let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main", slot.owner, checked, @mutable workspace.publication, @mutable workspace.artifact[..] );
         transition { portable -> verify_portable_application(published, slot.owner, workspace),
         !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
-        _ -> emit_native( @workspace.artifact[..published.written], slot.owner, published.entry_machine_id,
+        _ -> emit_image( @workspace.artifact[..published.written], slot.owner, published.entry_machine_id,
           published.fingerprint, @mutable workspace.backend_workspace, image ) }"#,
      "transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {",
      "transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
@@ -262,25 +400,71 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
      ("verify_portable_application(published, slot.owner", "verify_portable_application(published, 0"),
      ("@workspace.artifact[..published.written]", "@workspace.artifact[..]"),
      ("@summary.program_fingerprint, @published.fingerprint", "@published.fingerprint, @published.fingerprint")])
+  count := count + (← checkRoute "closed module" (← IO.FS.readFile
+      (source / "subsystems/compiler/psi/artifact/codec/publication/closed_module.omg"))
+    ["has_load_account: false, load_account: LoadAccount { limit: 0u64, used: 0u64 },
+        contained: false, prep_ok: true",
+     "has_load_account: true, load_account: account, contained: false, prep_ok: prep_ok",
+     "public machine closed_requires_host_trust( m: @ClosedTerminalModuleMeta ) -> bool {
+        m.has_load_account || m.contained }",
+     "!closed_requires_host_trust(@m) -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+        _ -> admit_prepared(m, prep_units, false)",
+     "m.contained -> ClosedTransitionResult { status: CLOSED_OK, module: m },
+        _ -> admit_prepared(m, prep_units, true)",
+     "match m.has_load_account { true -> { mutable acct: LoadAccount = m.load_account;
+        let st: u8 = load_account_charge(@mutable acct, prep_units);
+        match st == LOAD_OK && m.prep_ok { true -> ClosedTransitionResult { status: CLOSED_OK,
+          module: ClosedTerminalModuleMeta { identity: m.identity, invocation: m.invocation,
+            semantic_start: m.semantic_start, semantic_len: m.semantic_len,
+            has_load_account: false, load_account: acct, contained: contained, prep_ok: true } },
+          _ -> ClosedTransitionResult { status: CLOSED_ERR_PREP_FAILED, module: m } }"]
+    [("prep_ok: prep_ok", "prep_ok: true"), ("has_load_account: true", "has_load_account: false"),
+     ("m.has_load_account || m.contained", "m.contained"),
+     ("!closed_requires_host_trust(@m)", "true"), ("m.contained -> ClosedTransitionResult", "true -> ClosedTransitionResult"),
+     ("st == LOAD_OK && m.prep_ok", "st == LOAD_OK"), ("st == LOAD_OK && m.prep_ok", "m.prep_ok"),
+     ("CLOSED_ERR_PREP_FAILED, module: m", "CLOSED_OK, module: m")])
   let engine ← IO.FS.readFile (source / "subsystems/interpreter/engine.omg")
+  requestRoutes source engine
   let [_, entries] := engine.splitOn "public machine execute_compilation("
     | throw (IO.userError "Missing or ambiguous compilation execution path")
+  -- Ordinary compilation, its Build receiver and saved artifacts all pass
+  -- zero sites. Explicit request embeddings use a different entry contract.
   count := count + (← checkRoute "interpreter entry" entries
-    ["!same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,",
+    [r#"let calls: [|requests|::Site; 0] = [];
+        execute_bound( artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch,
+        metadata, tables, @mutable input, @empty[..0], "", @calls[..], vm )"#,
+     "let calls: [|requests|::Site; 0] = []; match start_record_with_requests(
+        artifact, fingerprint, bound_entry, receiver_type_id, fields, spans, bytes, @calls[..],
+        work_budget, identities, declaration_scratch, metadata, tables, vm ) {
+        RecordStart::Finished { invocation } -> invocation,
+        RecordStart::Requested { .. } -> RecordInvocation { event: RunEvent::SynchronizationRefused, root_id: 0 } }",
+     "let event: RunEvent = match receiver_type_id == 0 { true -> RunEvent::NoTargetEntry, false ->
+        execute_bound( artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch,
+        metadata, tables, @mutable input, spans, bytes, calls, vm ) };",
+     "!same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,
+        input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 -> RunEvent::NoTargetEntry,
+        calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) -> RunEvent::NoTargetEntry,",
      "id != bound_entry -> RunEvent::NoTargetEntry,
-        _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, vm)",
-     "let entry: u64 = |contracts|::entry_for_execution(semantic, @summary.counts, tables, target);
+        _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, calls, vm)",
+     r#"let entry: u64 = |contracts|::entry_for_execution(semantic, @summary.counts, tables, target);
         transition entry == 0u64 { true -> RunEvent::NoTargetEntry, false -> {
           mutable selected: |mi|::ModuleSummary = summary;
           selected.entry = |prefix|::CallableEntry::Machine { id: entry };
-          execute_selected(semantic, @selected, tables, work_budget, vm) } }",
-     "transition { !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
-        init(semantic, selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        _ -> step_until_event(semantic, selected, tables, vm) }"]
+          mutable input: EntryInput = EntryInput { .. }; mutable empty: [|views|::FieldSpan; 1];
+          let calls: [|requests|::Site; 0] = [];
+          execute_selected(semantic, @selected, tables, work_budget, @mutable input, @empty[..0], "", @calls[..], vm) } }"#,
+     "transition { !|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
+        init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        _ -> { let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);"]
     [("program_fingerprint, @fingerprint, 0", "program_fingerprint, @fingerprint, 32"),
      ("id != bound_entry", "false"), ("@artifact[start..start + length]", "@artifact[..]"),
+     ("[|requests|::Site; 0] = []", "[|requests|::Site; 1] = [site]"),
+     ("RecordStart::Requested { .. } -> RecordInvocation", "RecordStart::Requested { .. } -> ignored"),
+     ("bytes, @calls[..], work_budget", "bytes, @sites[..], work_budget"),
+     ("boundary_machine_count != 0 && calls.length == 0", "false"),
      ("execute_selected(semantic, @selected", "execute_selected(semantic, @summary"),
-     ("!|report|::synchronization_free(semantic, selected, tables)", "false")])
+     ("!|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length)", "false"),
+     ("tables, calls.length) -> RunEvent::SynchronizationRefused", "tables, 0) -> RunEvent::SynchronizationRefused")])
   IO.println s!"Checked self-host publication routes and refused {count} command and verdict changes."
 
 -- Both compiler routes have to attach the decision before returning the
@@ -315,7 +499,7 @@ private def rust (checked output : String) : Bool :=
 -- the actual plan and artifact independently before admitting the call.
 private def providerRoutes (omega : System.FilePath) : IO Unit := do
   let rust := omega / "source-rust"
-  let rt := rust / "subsystems/compiler/psi-to-native/verification/runtime-publication"
+  let rt := rust / "subsystems/compiler/psi-to-code/verification/runtime-publication"
   let plan ← IO.FS.readFile (rt / "runtime_provisions.rs")
   let [_,methods] := plan.splitOn "impl<A> NativeRuntimePlan<A> {" |
     throw (IO.userError "Changed runtime plan")
@@ -467,7 +651,7 @@ def main (args : List String) : IO Unit := do
   let codec ← IO.FS.readFile (root / "psi/artifact/codec/inspection/module_psi_report.omg")
   let stage ← IO.FS.readFile (root / "source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg")
   let front ← IO.FS.readFile (root / "source-to-psi/source_to_psi_envelope.omg")
-  unless policy codec == some tests do throw (IO.userError "Changed local synchronization policy")
+  unless policy codec == some Reopen.clauses do throw (IO.userError "Changed local synchronization policy")
   unless caller stage do throw (IO.userError "Changed local publication decision")
   unless envelope front do throw (IO.userError "Changed application or source publication")
   selfRoutes omega front stage
@@ -480,12 +664,23 @@ def main (args : List String) : IO Unit := do
     (0, "summary.counts.machine_count != machines", "false"),
     (0, "psi_identity_eq(@identity, expected)", "psi_identity_eq(@identity, @identity)"),
     (0, "!synchronization_free(@bytes[start..start + len], @summary, @tables)", "false"),
-    (0, "stats.obligations == 0u64", "true"), (0,"!stats.has_slots","true"),
-    (0, "stats.rows > 0u64","true"), (0,"!local_declarations(@summary.counts)","false"),
+    (0, "stats.obligations == expected_calls", "true"), (0,"stats.has_slots == (expected_calls != 0)","true"),
+    (0, "matches_sync_obligation_count(semantic, summary, tables, 0)", "true"),
+    (0, "stats.rows > 0u64","true"), (0,"!uninstalled_declarations(@summary.counts)","false"),
+    (0, "machines, 0, 0)", "machines, 1, 0)"),
+    (0, "summary.counts.service_count != services", "false"),
+    (0, "summary.counts.boundary_machine_count != requirements", "false"),
+    (0, "services != 0 || requirements != 0", "false"),
+    (0, "scope, start, len, work, false)", "scope, start, len, work, true)"),
     (0, "closed_local(identity, scope, start, len)", "closed_local(identity, scope, 0, len)"),
+    (1, "workspace.input.service_count,", "0,"),
+    (1, "workspace.input.boundary_machine_count", "0"),
+    (1, "!|boundary_calls|::publish_reach(", "!other("),
+    (1, "custody, entry, |typed_table|::TYPE_NONE", "custody, 1, |typed_table|::TYPE_NONE"),
     (1, "@output[..published.written]", "@output[..]"),
     (1, "written: published.written,", "written: output.length,"),
     (1, "closed_module: module", "closed_module: empty_closed_module_meta()"),
+    (2, "published.result.entry_machine_id != (machine_id as u64)", "false"),
     (2, "ok: published.result.ok,", "ok: true,"),
     (2, "|stage07_canonical|::publish_for_entry(", "unchecked("),
     (3, "admit_psi_publication(module.module())", "unchecked(module.module())"),
@@ -510,7 +705,7 @@ def main (args : List String) : IO Unit := do
     (4, "admit_psi_publication(root.psi_artifact().semantic_module())", "unchecked()")]
   for (i,x,y) in changes do
     let passed := match i with
-      | 0 => policy (codec.replace x y) == some tests
+      | 0 => policy (codec.replace x y) == some Reopen.clauses
       | 1 => caller (stage.replace x y)
       | 2 => envelope (front.replace x y)
       | 3 => rust (checked.replace x y) output

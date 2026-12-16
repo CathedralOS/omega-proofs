@@ -50,6 +50,36 @@ class HostedWorkloadTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 compiler.review_host_files(self.root, manifest, files)
 
+    def test_construction_controls_are_bound_to_the_original_manifest(self):
+        manifest = Path("PSISYNC-MANDATORY.sha256")
+        snapshot = Path("regression/4829b146")
+        inputs = (manifest, snapshot / "PsiSelfFetchCheck.lean", snapshot / "PsiSelfPublicationCheck.lean")
+        for name in inputs:
+            target = self.root / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes((compiler.SOURCE / name).read_bytes())
+        args = ("lean", {}, self.root, self.root, self.root / "wire.omg")
+        with patch.object(compiler, "SOURCE", self.root), patch.object(compiler, "publication_controls") as run:
+            compiler.review_construction_publication(*args)
+            self.assertEqual(run.call_args.args[5], self.root / snapshot)
+            for name in inputs:
+                with self.subTest(input=name):
+                    path = self.root / name
+                    data = path.read_bytes()
+                    run.reset_mock()
+                    path.write_bytes(data + b"\n")
+                    with self.assertRaisesRegex(RuntimeError, "Changed Construction review input"):
+                        compiler.review_construction_publication(*args)
+                    path.write_bytes(data)
+                    run.assert_not_called()
+
+    def test_current_publication_failure_does_not_retry_a_historical_checker(self):
+        with patch.object(compiler, "publication_controls", side_effect=RuntimeError("refused")) as run:
+            with self.assertRaisesRegex(RuntimeError, "refused"):
+                compiler.review_self_publication("lean", {}, self.root, self.root, self.root / "wire.omg")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[5], compiler.SOURCE)
+
     def test_reviewed_declarations_cannot_authorize_an_installation(self):
         for path in (compiler.HOSTED_MAIN, Path("moved/main.omg")):
             with self.subTest(path=path):

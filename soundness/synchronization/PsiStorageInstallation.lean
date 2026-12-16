@@ -15,7 +15,7 @@ def additional : List Stamp := [
   ("source/library/system/bindings/filesystem_posix.omg",
     34340,0xe4dc69edd8827d7aeef64932ab908eb1203eb14c0ebe5cde68e9e52411374423),
   ("source-rust/subsystems/interpreter/embedding/instance/instance.rs",
-    48089,0x5634eb2dd7861f2576dabdf7290914ee1bdb84353e32995f7302d2a79ac75f43),
+    47082,0x2e28381b7c2f78062af622203ad5a610bfd0999901fe7071bc17c0e05d9fc974),
   ("source-rust/subsystems/interpreter/host/src/execution/serial.rs",
     24801,0xdf6dad53f3e1a9ff4ff58665cccdca1af51d2d581bfdffdcaf622fe2dcd45ea8),
   ("source-rust/subsystems/interpreter/instructions/calls/calls.rs",
@@ -67,6 +67,11 @@ def structural (shared streams pages extra : Inputs) : Bool := Id.run do
     once file "|run|::Run::retire_byte_run::<u8 in Placement>(move buffer.storage)" &&
     once file "|run|::Run::as_slice::<u8 in Placement, u8>(@old.storage)" &&
     once file "|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage)" &&
+    once embedding "pub fn visit_synchronization_bindings(" &&
+    once embedding "terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {" &&
+    once embedding "|| self.unbound_external_completions().next().is_some()" &&
+    once serial "let entry = instance.visit_synchronization_bindings(" &&
+    once serial "&adapters.synchronous," &&
     once embedding "std::ptr::addr_eq(installed, resolver)" &&
     once serial "!instance.uses_local_storage(boundary, adapters.storage())" &&
     once calls "self.byte_run(operation, byte_op, boundary_declaration, handler)?;" &&

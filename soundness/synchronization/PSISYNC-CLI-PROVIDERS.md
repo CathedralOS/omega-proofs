@@ -13,12 +13,18 @@ The checker cannot issue a package lock, install a provider or launch a guest.
 | `metadata_query` | 538 | 5,452 | 74 | 125 newfstatat |
 | `round_trip` | 130 | 1,652 | 15 | 15 mmap, 16 munmap |
 
-At the [tested revision](https://github.com/CathedralOS/Omega/commit/ffda97a686e16167451d9b3fd59805f748cc5ad1),
+At the [tested revision](https://github.com/CathedralOS/Omega/commit/9092c6baffdd484a5bb38321531f96a78cb51150),
 all four Linux x86-64 programs launched both directly and from an
 authorized saved image. Each pair matched the independently published
 bytes. Count each program once across both installations. Together the
 four have 833 machines, 10,047 synchronization report rows and 101
-binding entries.
+binding entries. This revision changes the bundled SDK commitments.
+The catalog checks use the new package and method identities. All four
+images built with the [previous compiler](https://github.com/CathedralOS/Omega/commit/ffda97a686e16167451d9b3fd59805f748cc5ad1)
+failed the new review, even with identical Build and main sources,
+projected rows and control. The receiver must review its host
+installation independently of the guest.
+
 Unbound entries are included in the table sizes. The last two page
 operations use the interpreter's allocation ledger.
 
@@ -103,7 +109,10 @@ It checks 46 distinct inputs across all four service reviews, in addition
 to the four CLI Build files. An absent provider fact alone confers no
 authority. For local byte operations the host checks the sealed contract,
 the identity of the installed storage resolver and the absence of
-competing bindings or providers. There is no new serial effect class.
+competing bindings or providers. The source review follows the live
+binding visitor from the serial host through its synchronous adapter
+list and the check for unbound external completions. There is no new
+serial effect class.
 [StorageProvider.host_call](PsiStorageProvider.lean) applies the existing
 [ledger proof](PSISYNC-PAGES.md) to serial storage outcomes. The metadata
 call can remain outside the program indefinitely.
@@ -131,9 +140,8 @@ call can remain outside the program indefinitely.
 
 ## Reproduce from ordinary Rust launches
 
-Use the [reviewed Omega revision](https://github.com/CathedralOS/Omega/tree/ffda97a686e16167451d9b3fd59805f748cc5ad1)
-from [Omega #18691](https://github.com/CathedralOS/Omega/pull/18691) and
-an absolute path to the compiler built from it. The inspector and program
+Use the [reviewed Omega revision](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150)
+and an absolute path to the compiler built from it. The inspector and program
 must use the same wire revision. Keep the original project paths for
 verification. Copying the files to a new project changes the owner.
 
