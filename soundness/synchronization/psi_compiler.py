@@ -2551,13 +2551,47 @@ def scalar_output(lean, env, compiler):
 
 
 def review_self_publication(lean, env, out, omega, wire):
-    self_fetch(lean, env, out, omega / "source/subsystems/interpreter/engine.omg", wire)
-    publication = [lean, "-DwarningAsError=true", "--run", "PsiSelfPublicationCheck.lean", omega]
-    print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
+    changes = (
+        (0, "site.tag == 35u8 && calls.length != 0", "site.tag == 35u8"),
+        (0, "site.tag == 35u8 && calls.length != 0", "calls.length != 0"),
+        (0, "exec_with_requests(semantic, summary, tables, vm, calls, pending)",
+         "exec_with_requests(semantic, summary, tables, vm, other, pending)"),
+        (0, "false -> step_until_event(semantic, summary, tables, vm, calls, pending)",
+         "false -> step_until_event(semantic, summary, tables, vm, other, pending)"),
+        (0, "!|requests|::selected(calls, key) ||", "false ||"),
+        (0, "vm.frames[fidx].op_offset = after;", "vm.frames[fidx].op_offset = before;"),
+        (0, "matches_sync_obligation_count(semantic, selected, tables, calls.length)",
+         "matches_sync_obligation_count(semantic, selected, tables, 0)"),
+        (0, "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value,",
+         "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, 1u64,"),
+        (1, "op_tag == 35u8 -> {", "op_tag != 35u8 -> {"),
+    )
+    publication_controls(lean, env, out, omega, wire, SOURCE, changes)
 
 
-def self_fetch(lean, env, out, engine, wire):
-    command = [lean, "-DwarningAsError=true", "--run", "PsiSelfFetchCheck.lean"]
+def review_construction_publication(lean, env, out, omega, wire):
+    """Replay the fixed 4829b146 controls only after the 210-file review."""
+    snapshot = SOURCE / "regression/4829b146"
+    # These sources from omega-proofs 12d5c415 predate request-bearing
+    # records. A host update must also replace the publication review.
+    expected = {
+        SOURCE / "PSISYNC-MANDATORY.sha256": "c97159e04b8a59eacd2cc3192d7611e5082d327d31904b244108d367ab0cf575",
+        snapshot / "PsiSelfFetchCheck.lean": "262132d06aec3becd2b607b070109501745772d3aab4d9161fc9f7cc9d5ba018",
+        snapshot / "PsiSelfPublicationCheck.lean": "e871f3c48e35f56a8f31cc1219361fa8c4491786245132f2f32dfaed39400fc5",
+    }
+    for path, digest in expected.items():
+        if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"Changed Construction review input: {path.name}")
+    changes = (
+        (0, "push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value,",
+         "push_call_frame(semantic, @tables.machines[..mcount], vm, 1u64,"),
+    )
+    publication_controls(lean, env, out, omega, wire, snapshot, changes)
+
+
+def publication_controls(lean, env, out, omega, wire, checks, specific):
+    engine = omega / "source/subsystems/interpreter/engine.omg"
+    command = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfFetchCheck.lean"]
     print(verify.run([*command, engine, wire], cwd=SOURCE, env=env).strip(), flush=True)
     changes = (
         (0, "tag == 33u8 || tag == 34u8", "tag == 35u8 || tag == 34u8"),
@@ -2570,24 +2604,12 @@ def self_fetch(lean, env, out, engine, wire):
         (0, "indexed.offset != r.offset", "false"),
         (0, "ops_remaining = ocnt.value as u64;", "ops_remaining = 0u64;"),
         (0, "!admitted_operation(site, semantic, machines) -> yield_op(", "false -> yield_op("),
-        (0, "site.tag == 35u8 && calls.length != 0", "site.tag == 35u8"),
-        (0, "site.tag == 35u8 && calls.length != 0", "calls.length != 0"),
-        (0, "exec_with_requests(semantic, summary, tables, vm, calls, pending)",
-         "exec_with_requests(semantic, summary, tables, vm, other, pending)"),
-        (0, "false -> step_until_event(semantic, summary, tables, vm, calls, pending)",
-         "false -> step_until_event(semantic, summary, tables, vm, other, pending)"),
-        (0, "!|requests|::selected(calls, key) ||", "false ||"),
-        (0, "vm.frames[fidx].op_offset = after;", "vm.frames[fidx].op_offset = before;"),
-        (0, "matches_sync_obligation_count(semantic, selected, tables, calls.length)",
-         "matches_sync_obligation_count(semantic, selected, tables, 0)"),
         (0, "&& !assembly.value", "&& true"),
         (0, "frame.ops_remaining - 1u64;", "frame.ops_remaining;"),
         (0, "r.offset = site.payload;", "r.offset = frame.op_offset;"),
         (0, "ttag.status != |codec|::CODEC_OK -> yield_op(", "false -> yield_op("),
-        (0, "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value,",
-         "push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, 1u64,"),
         (1, "op_tag == 145u8 || op_tag == 158u8 -> {", "op_tag == 1u8 || op_tag == 158u8 -> {"),
-        (1, "op_tag == 35u8 -> {", "op_tag != 35u8 -> {"),
+        *specific,
     )
     for index, old, new in changes:
         paths = [engine, wire]
@@ -2601,6 +2623,8 @@ def self_fetch(lean, env, out, engine, wire):
         if "Changed self-host fetch policy" not in message:
             raise RuntimeError(f"Unexpected fetch rejection: {message}")
     print(f"Rejected {len(changes)} self-host dispatch and wire substitutions.", flush=True)
+    publication = [lean, "-DwarningAsError=true", "--run", checks / "PsiSelfPublicationCheck.lean", omega]
+    print(verify.run(publication, cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def review_host_files(omega, manifest, expected):
@@ -2865,7 +2889,7 @@ def host_projection(lean, env, out, omega, *, split=False, mandatory=False):
     if mandatory:
         digest = [lean, "-DwarningAsError=true", "--run", "PsiSourceDigestCheck.lean"]
         print(verify.run(digest, cwd=SOURCE, env=env).strip(), flush=True)
-        review_self_publication(lean, env, out, omega, policies[2])
+        review_construction_publication(lean, env, out, omega, policies[2])
         scalar_output(lean, env, omega / "source/subsystems/compiler")
         cursor = root / "interpreter/instructions/execution/cursor.rs"
         select = [lean, "-DwarningAsError=true", "--run", "PsiRustCursorCheck.lean", cursor]

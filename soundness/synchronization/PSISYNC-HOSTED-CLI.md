@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/ffda97a686e16167451d9b3fd59805f748cc5ad1/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -76,17 +76,28 @@ give either production compiler credit for the CLI.
 
 The explicit workload command prints `execution=unverified` and the
 nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. All four service source reviews pass. The separate
+revision. The four provider source reviews and the self-host
+[publication and dispatch checks](PSISYNC-MANDATORY.md#mandatory-local-source-publication)
+run before reviewing the whole host. On this revision the checks
+rejected 24 dispatch and wire changes, 22 request index and row changes,
+69 command and verdict changes, 17 provider changes and 48 publication
+changes. They do not run or certify the self-host compiler.
+
+The separate
 [host review](PSISYNC-MANDATORY.sha256) reports
-`changed=24 unavailable=59` across 210 files. The first changed file
+`changed=26 unavailable=59` across 210 files. The first changed file
 is `source-rust/application/src/execution/retained_artifacts.rs`.
 The first unavailable file is `source-rust/application/src/commands/inspect.rs`.
+125 paths and digests still match. Comparing the two Git trees with
+`git diff -M20% --name-status` finds a candidate successor for each
+unavailable file. Eight retain the same bytes and 51 have edits.
+These are leads for source review. A rename never supplies authority.
 The full host manifest has not been repinned. The check refuses before
-compilation and execution. The separate self-host source check also
-refuses the changed local publication policy. That compiler now
-distinguishes reopening a source artifact with pending requirements
-from installing a local executable. This receiver check covers only
-the Rust route.
+compilation and execution. A source artifact may still need providers.
+[Reopening](PsiReopen.lean) it does not install them. The
+[request index](PsiRequestIndex.lean) checks which obligations correspond
+to boundary calls. It grants no permission to handle a request.
+
 Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated
 copy. The original location cannot fall back to a different product.

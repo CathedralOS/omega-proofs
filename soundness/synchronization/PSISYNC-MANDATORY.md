@@ -12,7 +12,7 @@ producer trust or a selected test cannot authorize another launch.
 | v6 source executable | Existing checked compiler and loader | Restricted grammar and host contracts |
 | Rust interpreter | Check the whole module on publication and raw entry. Hosted launches check the exact installation before the first quantum. The VM validates each translation and checks the active machine, block and instruction before use. | Rust correspondence, external adapter contracts and source extraction |
 | Rust native including Wasm output | Check the retained root and components before lowering and reuse. Check compiler builtins during provider admission. | Final code, linking, foreign providers, deployment and hardware |
-| Self-host Psi | The local publisher checks the emitted image. Both runners screen the image and recheck each fetched operation and exit against the active machine table before charging work. | Complete payload decoding, frame and handler correspondence |
+| Self-host Psi | The publisher reopens the emitted image. Ordinary local execution checks for zero obligations and screens each fetch. Request-bearing embeddings need separate authorization. | Complete payload decoding, frame and handler correspondence |
 | Self-host native | The shared scalar decoder checks the whole image for the direct, canonical and full native drivers before native instruction selection or container emission. | Scalar decoding, translation, ABI and deployment |
 | Self-host Wasm | The freestanding, core module and component producers all use the same scalar admission check. | Production byte validation, general lowering and host correspondence |
 
@@ -590,30 +590,35 @@ additional Lean check. No new execution family receives the v6 theorem.
 
 ### Mandatory local source publication
 
-The self-host Stage 07 publisher reopens the exact bytes it just wrote.
-Both the application Build binding and the single-file compiler reach
-`publish_for_entry`. A failed encoder, a zero or oversized result, an
-unreadable module, or an unexpected entry, machine count or identity
-returns failure with zero published bytes. The output buffer remains
-scratch until success. The codec compares the decoded vocabulary and all
-32 fingerprint bytes and uses the decoded section bounds for local custody.
-It requires a published v4 image with no services, provider records,
-boundary machines or indirect call descriptors in this profile.
+The self-host Stage 07 publisher checks the prefix it just wrote. A
+failed encoder, zero or oversized length, unreadable module, unexpected
+entry or machine count, or a different identity causes refusal. The
+decoder must find a published v4 image with a bounded, nonempty semantic
+section. It compares the vocabulary, all 32 fingerprint bytes, the service
+and boundary machine counts, and nine other declaration counts. The last
+nine counts must all be zero.
 
-The full catalog must pass the interpreter's `synchronization_free` before
-the publisher returns success. The interpreter repeats its own decision on
-the input it receives. A low-level encoder that can represent other kinds
-of modules cannot authorize execution. The Rust front end still checks its
-own closed module and defers actual provider binding to installation.
+[PsiReopen](PsiReopen.lean) follows both outcomes of `reopen_publication`.
 
-[PsiSelfPublication](PsiSelfPublication.lean) proves that a successful
-counter scan is exactly the existing self-host rule with an additional
-counter bound. A nonzero observation in any machine, including a dormant
-one, precludes admission. The checker parses the five refusal clauses
-from the implementation. For every input, interpreting an accepted
-clause list is equivalent to the publication contract. The contract
-includes successful decoding of the exact output prefix. No argument
-assumes that equal digests imply equal bytes.
+* An image with services or boundary requirements is received with a
+  load account and `prep_ok = false`. The `pending` theorem binds the
+  exact prefix, identity and declarations. Both outcomes of a preparation
+  charge leave it unprepared. Successful publication can therefore
+  describe a program that still needs providers.
+* The ready case requires both counts to be zero and a successful scan
+  of the whole catalog. The `executable_iff` theorem gives exactly the
+  original [strict local contract](PsiSelfPublication.lean) on that
+  prefix. The zero-count wrapper cannot admit a received result.
+  `no_blocked_group` transfers the existing theorem on its rows.
+
+The local contract requires a complete, nonempty, slot-free scan within
+the checked counter bound. A nonzero observation anywhere, even in a
+dormant machine, precludes local admission. The interpreter repeats the
+count check on its input. The `interpreted` theorem fixes the recognized
+order and outcomes of the reopening branches. This is a restricted
+source model. It assumes faithful decoding and correspondence of the
+surrounding implementation. It does not infer byte equality from equal
+digests.
 
 The `shared` theorem covers a typed Rust input whose ordered tags equal
 the accepted self-host rows. Every input then has the neutral constructor.
@@ -631,18 +636,45 @@ witness in its projection. This statement requires faithful catalog
 decoding, row coverage, payload skipping and interpreter correspondence.
 It makes no claim about arithmetic results or completion.
 
-[The source check](PsiSelfPublicationCheck.lean) also checks the surrounding
-call sites, scan arguments, rejection route and local metadata. Its
-34 publication substitutions cover both producers. They include a different byte
-extent, a false identity comparison, omitted slot or provider checks,
-unconditional publication and dropping the Rust component check.
-Another 40 substitutions check command routing, captured project
-inputs and the lifetime of the checked verdict. A prepared explicit
-Build can still fail before publication. A further 17 substitutions
-cover provider identity, roster and record checks.
-These source checks and pins detect changes to trusted code. The Lean
-checker runs at verification time. The ordinary compiler executes the
-reviewed rules directly without a special mode.
+[The source check](PsiSelfPublicationCheck.lean) exercises 48 publication
+substitutions across both producers. Another 69 check command routing,
+Build selection and activation, the exact written prefix, preparation,
+and the lifetime of the checked verdict. A further 17 cover provider
+identity, roster and record checks. These checks detect changes in
+reviewed source. They run independently of the compiler and cannot
+authorize a stale [host manifest](PSISYNC-MANDATORY.sha256).
+
+### Self-host request admission
+
+Ordinary source execution, the Build receiver and the saved runner pass
+empty request tables. The shared interpreter can stage a request for
+operation tag 35 before reaching its normal dispatch check. For the
+same locally admitted catalog, `Reopen.local_count` derives an empty
+table from the launch check. `selection` proves equality with local
+dispatch at every position, including refusals. `every_step` ties
+each reachable successful selection to the exact published slice, a
+neutral tag and a local target for every direct call. This result has
+no trace or schedule premise.
+
+An embedding can separately supply a list of permitted call sites.
+The counter alone cannot establish which sites occurred. A boundary
+exit and a boundary call both contribute row 38.
+[RequestIndex.exact](PsiRequestIndex.lean) combines the counter and an
+independent ordered walk. Each boundary operation consumes the next
+machine, operation and boundary triple. The selection scan requires
+nonzero identifiers and a unique machine and operation pair. The walk
+must consume the entire table. Each recognized operation accounts for
+one nonzero row, so every other row must be zero. An extra exit or
+callback fails even if the proposed table has the same length as the
+obligation count. The empty-table case is equivalent to the original
+bounded local scan.
+
+The result assumes both scans describe the same complete graph, including
+the globals and all dormant bodies. The source review exercises 22
+substitutions in counting, indexing and selection. A separate 24 cover
+instruction dispatch, request routing and wire tags. No theorem here
+authorizes a nonempty embedding, implements its replies or proves that
+its providers cannot block.
 
 ### Self-host instruction identity
 
@@ -652,10 +684,10 @@ same result declaration, tag, payload, suspension trailer, terminator and
 assembly marker. The binder checks that the operation count and first
 offset match the index decoder. Each fetch checks the live machine and
 block, the machine's extent and the local callee when required. A refused
-fetch cannot consume work or advance a frame. The production dispatcher
-has no host-service, atomic, indirect-call or external-completion arms.
-Synthetic handler tests first require ordinary refusal with unchanged
-work and cursor, then invoke the isolated handler from the test driver.
+local fetch cannot consume work or advance a frame. Only the separate
+request route can stage a host call. Synthetic handler tests first
+require ordinary refusal with unchanged work and cursor, then invoke
+the isolated handler from the test driver.
 
 [PsiSelfFetch](PsiSelfFetch.lean) proves that the count-directed scan
 covers the entire block through its exit. Every reachable frame, including
@@ -998,6 +1030,15 @@ python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN"
 
 The second command checks the 210 source pins and runs
 [PsiRustCursorCheck](PsiRustCursorCheck.lean) on the pinned selector.
+For this historical manifest it verifies the SHA-256 of the manifest and
+both [original source checkers](regression/4829b146) from
+[omega-proofs 12d5c415](https://github.com/CathedralOS/omega-proofs/commit/12d5c4158412e5183ddcf55339932c198d51805f).
+They check the compiler used by Construction, which predates the
+separate package-review and reopening routes. Omit the binary argument
+to check the historical sources and replay controls alone. The current
+[CLI workload](PSISYNC-HOSTED-CLI.md#reproduce) uses the new publication
+and request checks. A failed check never retries the historical policy.
+
 With current Lean imports, the focused check from the synchronization
 directory is
 
