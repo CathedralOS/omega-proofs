@@ -1,4 +1,4 @@
-import PsiCliProduct
+import PsiCliSnapshot
 
 open Omega.Synchronization.Compiler
 
@@ -21,6 +21,48 @@ private def storageControls (pub : ByteArray) : IO Unit := do
     rejected := rejected + wrong.length + bad.length
   IO.println s!"cli-run-declarations={CliRuns.slots.length} rejected={rejected} dispatch-controls=model"
 
+private def dispatchControls (pub : ByteArray) : IO Unit := do
+  let some directory := CliSnapshot.directory? pub |
+    throw (IO.userError "Incomplete published machine directory")
+  let localRows := CliRuns.slots.map fun s => (2*s.id,12,0)
+  let table := localRows ++ (CliSnapshot.methods.map fun m => (2*m.1,m.2,0)) ++ CliNumeric.rows
+  unless CliSnapshot.dispatch table do throw (IO.userError "Invalid CLI dispatch model")
+  let mut rejected := 0
+  for (id,fact) in CliSnapshot.methods do
+    let key := 2*id
+    let row := (key,fact,0)
+    let rest := table.erase row
+    let changed := if fact == 4 then 11 else 4
+    let bad := [rest,row::table,(key,changed,0)::rest,(key,2,1)::rest,
+      (key,12,0)::rest,(key+1,5,0)::rest]
+    if bad.any CliSnapshot.dispatch then throw (IO.userError "Accepted substituted CLI method")
+    rejected := rejected + bad.length
+  if [4,6,12].any (fun extra => CliSnapshot.dispatch ((2*462,extra,0)::table)) then
+    throw (IO.userError "Accepted additional external adapter")
+  IO.println s!"cli-machines={directory.names.length} methods={CliSnapshot.methods.length} rejected={rejected+3} dispatch-controls=model"
+
+private def numericControls (pub : ByteArray) : IO Unit := do
+  let some spans := CliProduct.names? pub | throw (IO.userError "Missing numeric identities")
+  let rows := CliNumeric.rows
+  unless CliNumeric.check pub spans rows do throw (IO.userError "Invalid numeric declarations")
+  let mut rejected := 0
+  for s in CliNumeric.slots do
+    let op := s.op
+    let changed := [{op with name := "other"}, {op with arity := op.arity+1},
+      {op with wide := !op.wide}, {op with encoding := op.encoding.set 0 255}]
+    let wrong := [{s with id := s.id+1}, {s with offset := s.offset+1}] ++
+      changed.map (fun other => {s with op := other})
+    if wrong.any (CliNumeric.matchesSlot pub spans) then
+      throw (IO.userError "Substituted numeric signature or intrinsic")
+    let row := (2*s.id,6,0)
+    let rest := rows.erase row
+    let bad := [rest, row::rows, (2*s.id+1,6,0)::rest, (2*s.id,6,1)::rest,
+      (2*s.id,253,0)::rest, (2*s.id,12,0)::rows]
+    if bad.any (fun t => decide (CliNumeric.selected t = rows)) then
+      throw (IO.userError "Incorrect numeric installation")
+    rejected := rejected + wrong.length + bad.length
+  IO.println s!"cli-numeric={rows.length} rejected={rejected} dispatch-controls=model"
+
 -- Diagnostic only. No provider or execution capability is issued here.
 def main (args : List String) : IO Unit := do
   let [image,host,pin] := args |
@@ -31,6 +73,8 @@ def main (args : List String) : IO Unit := do
   unless CliProduct.review pub lock approved do
     throw (IO.userError "Unreviewed publication or installed Linux adapter inventory")
   storageControls pub
+  dispatchControls pub
+  numericControls pub
   let some (reqs,_) := CliProduct.decode? pub | throw (IO.userError "Unsupported requirements")
   let some rows := CliLock.decode lock | throw (IO.userError "Unsupported receiver")
   let mut checks := 0

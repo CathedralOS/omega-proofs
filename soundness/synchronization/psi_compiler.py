@@ -322,6 +322,8 @@ TARGETS = {
                       for name in ("covered", "no_wait", "at_pc", "exact", "all_runs")},
     "PsiCliLock": {f"Compiler.CliLock.{name}": psi.CLASSICAL for name in ("at_site", "reject_elf", "resolved", "exact")},
     "PsiCliRuns": {"Compiler.CliRuns.local_only": ("propext", "Quot.sound")},
+    "PsiCliNumeric": {"Compiler.CliNumeric.local_only": psi.CLASSICAL},
+    "PsiCliSnapshot": {f"Compiler.CliSnapshot.{name}": psi.CLASSICAL for name in ("ordered", "known", "unique", "bound")},
     "PsiCliProduct": {f"Compiler.CliProduct.{name}": psi.CLASSICAL for name in ("roster", "classified", "exact", "mapped_exact", "local_runs")},
     "PsiRustService": {"Compiler.RustCursor.provider_at": psi.CLASSICAL},
     "PsiConstructionSource": {f"Compiler.Construction.{name}": psi.CLASSICAL for name in (
@@ -429,7 +431,7 @@ HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for na
     "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
     "PsiCliWire", "PsiCliInstallation", "PsiProviderSafety", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiStorageWire", "PsiStorageProvider", "PsiStorageInstallation", "PsiCliSlots",
-    "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct",
+    "PsiCliBinding", "PsiCliLock", "PsiCliRuns", "PsiCliProduct", "PsiCliNumeric", "PsiCliSnapshot",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
@@ -655,20 +657,37 @@ def provider_snapshots(lean, check_theorems, args, *, receiver=False):
                               build, image], cwd=SOURCE, env=env).strip(), flush=True)
 
 
-def publication_review(lean, check_theorems, args):
-    """Audit only a published CLI and a receiver's independently approved package."""
-    if len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
+def publication_review(lean, check_theorems, args, *, snapshot=False):
+    """Audit the pinned CLI and optionally one authorized saved installation."""
+    if snapshot:
+        if len(args) != 5 or not re.fullmatch("[0-9a-f]{64}", args[2]):
+            raise ValueError("Usage: --psi-dispatch --cli-snapshot IMAGE LOCK APPROVED_BLAKE3 INSPECTION SAVED_DIR")
+        inspection = Path(args[3]).read_text()
+        if machine_entry(inspection) != "1":
+            raise ValueError("Expected the CLI publication entry")
+        saved = Path(args[4]).resolve(strict=True)
+    elif len(args) != 3 or not re.fullmatch("[0-9a-f]{64}", args[2]):
         raise ValueError("Usage: --psi-dispatch --cli-publication IMAGE LOCK APPROVED_BLAKE3")
     image, lock = (Path(p).resolve(strict=True) for p in args[:2])
     with psi_extension.checked_host(lean, check_theorems, HOST_MODULES, "PsiCompatibilityCheck") as (
             out, env, _):
         approved = out / "approved"
         approved.write_bytes(bytes.fromhex(args[2]))
+        if snapshot:
+            rows, code = out / "rows", out / "code"
+            rows.write_text(projection(inspection) + "\n")
+            code.write_text(control_projection(inspection.splitlines()) + "\n")
+            entry = replay_entry(lean, env, out)
+            print(verify.run([*entry, "--cli-snapshot", image, rows, code, saved, lock, approved],
+                             cwd=SOURCE, env=env).strip(), flush=True)
+            return
         print(verify.run([lean, "-DwarningAsError=true", "--run", "PsiCliProductCheck.lean",
                           image, lock, approved], cwd=SOURCE, env=env).strip(), flush=True)
 
 
 def check_dispatch(lean, check_theorems, args):
+    if args[:1] == ["--cli-snapshot"]:
+        return publication_review(lean, check_theorems, args[1:], snapshot=True)
     if args[:1] == ["--cli-publication"]:
         return publication_review(lean, check_theorems, args[1:])
     if args[:1] == ["--cli-receiver"]:

@@ -186,6 +186,42 @@ installed storage operation implements `Serial.LocalReply`. It does
 not verify the Rust heap, establish pointer identity from a file, or
 authorize a launch. Both compiler paths remain uncertified.
 
+The [patched host](https://github.com/CathedralOS/Omega/tree/cefd9420bd2e89d5c2e359579d6aca8a52b07f1d)
+ran the original saved CLI with `--help`, a separate receiver and no SDK
+in the image directory. The executed image matches the publication byte
+for byte (SHA-256
+`58f5fcfcc39c0114675287a84a6019229e43721dcf37d28e9c2f25718e030bee`).
+The retained installation contains 422 distinct bindings. The entry
+reaches 9,337 machine bodies in the projected graph. Reachability here
+uses all possible outgoing edges, independent of the help command's trace.
+
+| Installed class | Slots | Check |
+| --- | ---: | --- |
+| Local providers | 82 | 81 ordinary calls and one completion. Preserve declared candidate edges and completion requirements. |
+| Confined descriptor operations | 19 | Includes 330 and 345. Both calls occur in live bodies. |
+| Synchronous host operations | 5 | Check the three argument and two page methods against the service catalog. |
+| Numeric primitives | 58 | Require the exact numeric declarations and installation. |
+| Sealed storage | 34 | Require the exact local Run bindings with no guest target. |
+| Host completion | 1 | Match the public requirement for each exit site. |
+| Absent | 223 | Only in dormant bodies. Includes both ungranted input methods at 333 and 335. |
+
+[CliNumeric](PsiCliNumeric.lean) reads toolchain-owned scalar conversions,
+square roots and arithmetic directly from the publication. It compares
+the exact callable, 24-byte intrinsic including rounding and precision,
+argument order, scalar types and result. Its local step result assumes
+the numeric adapter returns a local reply. It does not prove IEEE
+rounding correctness. These slots do not come from the Linux package.
+
+[CliSnapshot](PsiCliSnapshot.lean) checks the ordered machine directory
+for this layout. Its 69,894 identities exceed the ordinary reader's
+65,536-entry limit. Keep that bound for other images. The CLI reader
+first requires the exact section sizes, vocabulary, entry and identity
+count, then reuses the ordinary metadata and evidence checks. It compares
+the retained bytes, identity and receiver receipt with the independently
+approved publication and lock. Every installed external class must have
+a reviewed key, method and effect or be a checked completion. No additional
+slot can claim the numeric or local storage effect.
+
 [CliBinding.at_pc](PsiCliBinding.lean) checks a proposed full dispatch
 against the machine, block and instruction index of every external
 slot, including repeated and dormant occurrences. It retains completion
@@ -194,7 +230,12 @@ bits and checks method identity, stream and nonwaiting lock flags.
 product with the same bytes, identity, root, code, candidates, descriptors
 and table. The premises include a mandatory certificate, validated
 lowering and independently supplied operand and installation evidence.
-The rejected CLI does not furnish those premises.
+A matching saved installation does not supply the missing source,
+operand, descriptor provenance and host implementation proofs. In
+particular, the snapshot check consumes the inspector's report, control
+and the host's captured dispatch and lowered instructions. It relies on
+faithful extraction, accurate capture, immutable inputs and an independently
+selected pin. It cannot turn retained files into a pre-execution gate.
 
 ### Reproduce the publication review
 
@@ -224,8 +265,32 @@ rows, wrong suppliers, altered symbols, versions, objects and syscall
 substitutions. They also exchange methods and change both copies of a
 callable or schema in the decoded records. The 408 storage controls
 change five declaration coordinates or operation choices and seven
-modeled table entries for each Run. The full workload command below
-remains the test of ordinary certification.
+modeled table entries for each Run. Another 237 controls cover all 39
+method classes and three extra host slots. The 696 numeric controls
+cover six declaration changes and six table changes per operation.
+
+For the saved installation, use the newer host binary referenced above.
+Keep `IMAGE`, `LOCK`, `PIN` and the executable paths absolute. Use an empty
+temporary directory for this one launch. `--max-psi-input-bytes` sets
+the input budget to the actual file size. All semantic checks remain in
+effect.
+
+```bash
+stage=$(mktemp -d)
+cp "$IMAGE" "$stage/cli.psi"
+mkdir "$stage/kept"
+"$PATCHED_OMEGA" psi inspect --artifact "$IMAGE" > "$stage/inspection"
+(
+  cd "$stage"
+  export TMPDIR="$stage/kept" OMEGA_LIBRARY_ROOT="$stage/absent-sdk"
+  export OMEGA_HOST_PACKAGE_LOCK="$LOCK" OMEGA_HOST_PACKAGE_LOCK_BLAKE3="$PIN"
+  "$PATCHED_OMEGA" run --keep --max-psi-input-bytes 185908683 --target linux_x86_64 cli.psi -- --help
+)
+python3 -B verify_soundness.py --psi-dispatch --cli-snapshot \
+  "$IMAGE" "$LOCK" "$PIN" "$stage/inspection" "$stage"/kept/omega-run-*/
+```
+
+The full workload command below remains the test of ordinary certification.
 
 ## Reproduce
 

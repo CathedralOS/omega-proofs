@@ -3,7 +3,7 @@ import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
 import PsiCliAdmission
-import PsiCliLock
+import PsiCliSnapshot
 import PsiCliProvider
 import PsiReceiver
 import PsiStorageProvider
@@ -531,7 +531,33 @@ private def providerReview (root sdk path target image row publication dir : Str
     IO.println s!"service={label} receiver-lock=matched direct-saved=identical native-bindings={(CliSlots.slots k).length}"
   IO.println s!"service={label} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
 
+-- Inventory one authorized saved installation of the reviewed publication.
+-- No launch token, source certification or additional provider is issued.
+private def cliSnapshot (image row publication dir host pin : String) : IO Unit := do
+  let base := System.FilePath.mk dir
+  let saved ← retained base
+  let receipt ← IO.FS.readBinFile (base / "psi.receiver")
+  let lock ← IO.FS.readBinFile host
+  let approved ← IO.FS.readBinFile pin
+  let pub ← IO.FS.readBinFile image
+  unless saved.image == pub && approved.size == 32 && saved.identity.size == 66 &&
+      receipt == saved.identity ++ approved do
+    throw (IO.userError "Saved image or approved receipt differs")
+  let some code := parseControl (← recordLine (← IO.FS.readBinFile publication)) |
+    throw (IO.userError "Unsupported CLI control")
+  let some vm := parseVm (← recordLine saved.vm) | throw (IO.userError "Unsupported CLI VM")
+  let snapshot : Expected := ⟨1,pub,saved.image,some (code,vm),none,none⟩
+  let some g := compareGraph false (← recordLine (← IO.FS.readBinFile row)) (← recordLine saved.dispatch)
+      (some snapshot) | throw (IO.userError "CLI publication, dispatch or VM disagrees")
+  let ids := g.installed.bodies.map Serial.Body.id
+  unless CliSnapshot.check pub lock approved receipt saved g.table ids do
+    throw (IO.userError "CLI identity, method, storage resolver class or directory disagrees")
+  IO.println s!"cli-snapshot machines={ids.length} rows={g.rows} slots={g.table.length} methods={CliSnapshot.methods.length} storage={CliRuns.slots.length} numeric={CliNumeric.slots.length} execution=unverified"
+
+
 def main (args : List String) : IO Unit := do
+  if let ["--cli-snapshot",image,row,control,dir,lock,pin] := args then
+    return ← cliSnapshot image row control dir lock pin
   if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir, saved, lock, pin] := args then
     return ← providerReview root sdk path target image row control dir (some (saved,lock,pin))
   if let ["--cli-provider-review", root, sdk, path, target, image, row, control, dir] := args then

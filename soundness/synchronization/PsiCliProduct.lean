@@ -78,6 +78,12 @@ theorem roster :
 
 -- The declared row numbers are coordinates within this exact manifest,
 -- never supplied by a dispatcher. Compare indexed names, not substrings.
+private def semanticBytes := 93896688
+private def optimizationBytes := 102
+
+-- Fixed only after checking the semantic and optimization sizes below.
+def publicationStart := 35 + semanticBytes + optimizationBytes
+
 private def header : Read Identities := do
   let c ← get
   need (c.bytes.extract 0 10 == ("PSIART".toUTF8.push 0 |>.push 0 |>.push 4 |>.push 0)) "version"
@@ -86,7 +92,7 @@ private def header : Read Identities := do
   let opt ← word64
   tag 0
   let pub ← word64
-  need (35+sem+opt+pub == c.bytes.size && sem == 93896688 && opt == 102) "layout"
+  need (35+sem+opt+pub == c.bytes.size && sem == semanticBytes && opt == optimizationBytes) "layout"
   modify fun st => { st with limit := 35+sem }
   for b in "PSITERM".toUTF8.data do tag b.toNat
   tag 0
