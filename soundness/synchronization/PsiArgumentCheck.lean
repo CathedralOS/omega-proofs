@@ -1,4 +1,5 @@
 import PsiCliInstallation
+import PsiPageInstallation
 
 open Omega.Synchronization.Compiler ArgumentInstallation
 
@@ -27,6 +28,47 @@ private def controls (cli : CliBuild.Inputs) (fs : Inputs) : IO Unit := do
   unless structural changed && !check cli changed do
     throw (IO.userError "Cursor arithmetic escaped the full source review")
   IO.println s!"Argument adapter refused {edits.length} structural changes and a cursor arithmetic edit."
+
+-- Reverse the two acquisitions without changing either mutex or
+-- removing error handling. Check both the charge and refund code.
+private def reversed (block divider : String) : IO String := do
+  let [shared,rest] := block.splitOn divider | throw (IO.userError "Missing lock order")
+  return divider ++ rest ++ "\n" ++ shared
+
+private def pages (cli : CliBuild.Inputs) (shared files : Inputs) : IO Unit := do
+  let target := "linux_x86_64"
+  let op := PageInstallation.operation cli shared files
+  unless op target 9 = some .allocate ∧ op target 11 = some .release do
+    throw (IO.userError "Unreviewed Linux page provider, allocation ledger or accounting lock")
+  if (op "linux_arm64" 9).isSome || (op target 222).isSome then
+    throw (IO.userError "Unreviewed page target or syscall accepted")
+  let swapped : PageInstallation.Numbers := ⟨11,9⟩
+  let linux := PageInstallation.linux
+  let sdk ← replace shared 3 linux.bindings swapped.bindings
+  let adapter ← replace files 4 linux.selector swapped.selector
+  let bind := PageInstallation.bind
+  let install := PageInstallation.install
+  let consume := PageInstallation.reserve
+  let release := PageInstallation.refund
+  let reserveOrder ← reversed (consume.replace "\n        Ok((shared, local))" "") "        let local = self"
+  let refundOrder ← reversed release "        let mut local = self"
+  let edits := [(sdk,files),(shared,adapter),(sdk,adapter),
+    (← replace shared 7 bind (bind.replace "instance.bind_import(*slot, adapter)?;" ""),files),
+    (← replace shared 7 install (install.replace "synchronous" "descriptors"),files),
+    (shared,← replace files 0 "|vm|::VirtualMemoryHost::deallocate(move retired)" ""),
+    (shared,← replace files 4 "validate_signature(&signature, declaration, binding, operation)?;" ""),
+    (shared,← replace files 4 "flags != 34" "flags != 33"),
+    (shared,← replace files 5 "allocation.backing.retire()?;" ""),
+    (shared,← replace files 6 "allocation.backing.byte_count()?" "0"),
+    (shared,← replace files 8 consume (reserveOrder ++ "        Ok((shared, local))")),
+    (shared,← replace files 8 release refundOrder),
+    (shared,← replace files 8 "self.account.release_storage(self.cells, self.payload_bytes);" "")]
+  for (common,other) in edits do
+    if PageInstallation.structural common other then throw (IO.userError "Accepted a page provider edit")
+  let changed ← replace files 5 "self.next_address = next;" "self.next_address = address;"
+  unless PageInstallation.structural shared changed && !PageInstallation.check cli shared changed do
+    throw (IO.userError "Allocation address edit escaped full source review")
+  IO.println s!"Linux OsPageMemory sources checked. Refused {edits.length} structural changes and an address edit. Execution unverified."
 
 def main (args : List String) : IO Unit := do
   let [omega,library] := args | throw (IO.userError "Expected Omega checkout and selected SDK")
@@ -61,3 +103,4 @@ def main (args : List String) : IO Unit := do
   unless CliInstallation.structural files changed && !CliInstallation.check cli files changed do
     throw (IO.userError "Output allocation edit escaped full source review")
   IO.println s!"Linux StandardError sources checked. Refused {edits.length} structural changes and an allocation edit."
+  pages cli files (← CliInstallation.readFiles root (System.FilePath.mk library) PageInstallation.reviewed)

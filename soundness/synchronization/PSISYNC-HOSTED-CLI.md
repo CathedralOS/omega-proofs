@@ -48,6 +48,11 @@ The explicit workload preflight checks the adapter sources against
 the selected SDK. The CLI requests more services and has a different
 machine graph. Neither snapshot authorizes it.
 
+The [page ledger](PSISYNC-PAGES.md) has a separate lock-order proof.
+The explicit preflight checks the Linux page adapter and accounting
+sources. The ordinary page-only probe runs. The CLI also initializes
+and retires byte runs, whose installation remains unverified.
+
 [CliBuild.insufficient](PsiCliAdmission.lean) proves that **every**
 currently accepted `ServiceAdmission.check` plan omits nine services
 declared by this entry. They are `ProcessArguments`, `StandardError`,
