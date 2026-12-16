@@ -1,6 +1,6 @@
 # Hosted Omega CLI and internal deadlock
 
-The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150/source/application)
+The target is the ordinary [Omega CLI](https://github.com/CathedralOS/Omega/tree/0c06361852289de8c48bc051a4701c37a369c587/source/application)
 built by each compiler. **Neither compiler has qualified this workload.**
 [Construction](PSISYNC-CONSTRUCTION.md) remains a separate historical
 regression. Its Linux console certificate cannot authorize the CLI.
@@ -54,8 +54,61 @@ declared by this entry. They are `ProcessArguments`, `StandardError`,
 `FilesystemMetadataMutation`, `FilesystemNamespaceMutation`,
 `DirectoryEnumeration` and `OsPageMemory`. A smaller console profile
 cannot discharge these obligations. The product also requests
-`StandardInput` and `TimeHost` outside the entry list. Their disposition
-must be checked when binding the actual installation.
+`StandardInput` and `TimeHost` outside the entry list. The
+[service plan](PsiCliPlan.lean) keeps those two requests outside the entry's permissions.
+
+## Service contract and limits
+
+[CliServices.coverage](PsiCliServices.lean) accounts for the nine missing
+names using 32 Linux x86-64 methods. They comprise three argument calls,
+one stderr write, two page calls and 26 filesystem calls. Some have
+multiple permissions. Others, including both close operations and file
+locking, declare none. A method with no declared permission can still
+wait. The [source check](PsiCliServicesCheck.lean) compares the SDK's
+filesystem declarations and bindings with 24 Rust filesystem operations
+and two descriptor operations. It checks the provider selections,
+the argument, page and stream declarations, the time methods and the
+exit primitive. It exercises 39 source edits and 19 invalid plans.
+
+The model distinguishes ownership of an open file description from
+ownership of a descriptor number. For every set of other holders,
+an exclusive nonblocking request with flag 6 conflicts exactly when a
+different description holds a lock. The modeled conflict returns
+`WouldBlock`. The package recovery branch rechecks the lease and file
+identity, requires acquisition for `Locked`, and closes the descriptor
+on failure. A successful close after contention can yield `Busy`.
+The source checks follow flag 6 through the SDK wrappers. The plan
+allows nonblocking shared and exclusive requests and unlock (5, 6, 8).
+A blocking flag, unknown flag or absent operand fails. This does not
+change the argument cursor's leaf mutex or prescribe contention failure
+for any other service.
+
+[CliPlan.exact](PsiCliPlan.lean) proves the partition of 13 requests and
+11 entry permissions for the reviewed product. For any accepted list of
+service sites it requires equal published and installed tables, unique
+nonzero slots, the exact method, expected fact and completion bit, and
+the correct stream descriptor where applicable. [CliPlan.all_runs](PsiCliPlan.lean)
+excludes internal blocking and reentry in the serial model under the
+[external descriptor contract](PsiSerialDispatch.lean). The environment
+may wait outside indefinitely, but cannot call the guest or depend on
+another guest worker. This establishes neither termination nor fairness.
+
+[CliSlots](PsiCliSlots.lean) connects the two existing provider
+checkers to the seven external slots of the four service programs.
+It compares each complete table and checks the external projection in
+the correct program scope. The sealed byte operations stay local.
+Direct and authorized saved replay require this comparison in addition
+to the existing image, roster, provider and code checks. The plan's
+catalog of possible methods cannot enable an inactive probe slot.
+
+The full CLI still needs independent extraction of its actual sites,
+operands, descriptor provenance, aliases and provider implementations.
+In particular, the plan checker takes the site list and installation as
+inputs. Its synthetic controls do not demonstrate that these inputs
+describe the full application. Source recognition and file pins are
+review aids under a stable-checkout assumption. They do not prove Build
+evaluation, the Rust or self-host implementation, atomic file reads or
+the identity of a supplied compiler binary.
 
 ## Reproduce
 
@@ -74,29 +127,77 @@ certification. On the [earlier survey revision](https://github.com/CathedralOS/O
 0/392 program samples and 2/1,592 spec samples. None of those figures
 give either production compiler credit for the CLI.
 
-The explicit workload command prints `execution=unverified` and the
-nine uncovered service names. **Expect a nonzero exit** on the linked
-revision. The four provider source reviews and the self-host
-[publication and dispatch checks](PSISYNC-MANDATORY.md#mandatory-local-source-publication)
-run before reviewing the whole host. On this revision the checks
-rejected 24 dispatch and wire changes, 22 request index and row changes,
-69 command and verdict changes, 17 provider changes and 48 publication
-changes. They do not run or certify the self-host compiler.
+The explicit workload command **must exit nonzero** on this revision.
+It checks the 46 provider source inputs, the service plan and storage
+controls, both producers' source paths and the exact inventory before
+refusing. The first nine names are the gap in the existing console
+profile. They are covered in the new source catalog, but they still
+need full executable evidence. The self-host checks include 24 dispatch
+and wire edits, 22 request and row edits, 69 command and verdict edits,
+17 provider edits, 48 publication edits and 30 additional edits to
+scope, evidence handling and restrictions. The Rust receiver check
+exercises 54 changes. These commands do not run the hosted CLI.
 
-The separate
-[host review](PSISYNC-MANDATORY.sha256) reports
-`changed=26 unavailable=59` across 210 files. The first changed file
-is `source-rust/application/src/execution/retained_artifacts.rs`.
-The first unavailable file is `source-rust/application/src/commands/inspect.rs`.
-125 paths and digests still match. Comparing the two Git trees with
-`git diff -M20% --name-status` finds a candidate successor for each
-unavailable file. Eight retain the same bytes and 51 have edits.
-These are leads for source review. A rename never supplies authority.
-The full host manifest has not been repinned. The check refuses before
-compilation and execution. A source artifact may still need providers.
-[Reopening](PsiReopen.lean) it does not install them. The
-[request index](PsiRequestIndex.lean) checks which obligations correspond
-to boundary calls. It grants no permission to handle a request.
+## Host review
+
+[PSISYNC-CLI-HOST.tsv](PSISYNC-CLI-HOST.tsv) joins each one-based row
+of the unchanged [Construction manifest](PSISYNC-MANDATORY.sha256) to
+one current path. The four tab-separated columns give the original
+ordinal (or `+` for support), review group, SHA-256 and current path.
+[The checker](psi_cli_host.py) pins both lists, requires complete
+ordered coverage and rejects duplicate paths, aliased files, missing
+inputs or digest drift. It reads library inputs from the selected SDK.
+It repeats the file check after the controls. The separate 60 support
+rows do not enter the denominator of 210.
+
+Against [the previous revision](https://github.com/CathedralOS/Omega/tree/9092c6baffdd484a5bb38321531f96a78cb51150)
+there were 125 identical paths, 8 unchanged moves and 77 changed inputs.
+Rows 23, 88 and 90 changed since that inventory. The new distribution is
+**123 unchanged, 7 identical moves, 63 reviewed changes, 17 pending**.
+The 63 include 60 of the original 77 and all three new changes.
+Review records the scope of the source comparison. It does not extend
+the compiler theorem to those files.
+
+| Review | Rows | What was checked |
+| --- | --- | --- |
+| Imports and layout | 152, 155, 157, 159, 160, 162, 171, 179, 186, 193, 194, 201 | Compared the old and new bodies after import moves, comments and line wrapping. Every successor is pinned in full. |
+| Removed helpers | 14, 57, 88, 90, 122 | Removal of the integer reader, caller recorder, standalone candidate record helpers, `project_arc_for_machines` and unused backing query. No new dispatch in these deltas. |
+| Runtime provisions | 24 | Removal of the component error constructor. Provider and identity controls check the remaining admission path. |
+| Target restrictions | 21, 23 | Unsupported architecture returns false or no realization. Interrupt settlement requires a native engine, exact boundary and operation. No new backend is admitted. |
+| Receiver and publication | 4, 11, 104, 110 | Checked-program purpose, policy, retained identity and receiver pin through Rust publication and reopen. |
+| Serial execution | 38, 109, 116, 121 | Separate hardware, publication and runtime policies, sealed byte-run class, installed storage identity and exclusion of competing providers. |
+| Storage | 133, 140, 141, 143 | [Prefix equivalence and local access](PsiCliStorage.lean), resident hints on transfer, [15 source changes](PsiCliStorageCheck.lean). |
+| Self-host publication | 151, 153, 154, 156, 158, 184, 189, 195, 203, 205, 206, 208 | [Build preparation, verdict, invocation ownership, request index, checked publication and fetch](PsiSelfPublicationCheck.lean). The explicit Build branch still refuses after preparation. |
+| Evidence inspection | 187, 188, 196 | Parameter boundaries, ambiguity, exhaustion, seal counts, section bounds and comparison with re-encoded goals. Goal generation remains open. |
+| Lowering and interpreter storage | 202, 204, 210 | [Field paths, borrow permissions, stored view owner, identity, overlap and copy depth](PsiCliPlaces.lean), checked against 37 changes to the lowerer, storage code and engine. |
+| Package declarations | 163, 168, 172, 178, 192, 207 | [Restricted package grammar](psi_cli_packages.py), 122 source dependencies and 43 test registrations. |
+| Test fixtures | 165, 166, 170, 174, 182, 198, 209 | Pinned test bodies and their use as test groups in the reviewed Builds. No inference about the tested backend's correctness. |
+
+| Pending scope | Ordinals | Required review |
+| --- | --- | --- |
+| Publication | 183, 185 | Reconcile the new borrowed-view carriers, type coordinates and integer goal encoder with independent decoding of published bytes. |
+| Scalar inspection | 190, 197, 199 | The historical reader checks trapping shifts. The new reader distinguishes trapping integers, safety obligations, local records and crashing calls. Require the complete catalog even when the selected graph is smaller. |
+| Structural operations | 200 | Compare tags 66, 107, 112, 115, 147 and 151 with their complete operands and synchronization effects. They cannot be authorized by the scalar allowlist. |
+| Target selection | 12, 18, 164 | The Rust publisher acquired an Alpha module, the driver split stack and register paths, and the allocation summary exposes admission. Check rejection on every unsupported route. |
+| Native bridge | 167, 169, 173, 176 | Review the changed trapping primitives, return-value derivation and liveness buffers against the selected target, entry and exact input. |
+| Wasm output | 175, 177, 180, 181 | Review the slice bounds, address overflow, memory type constraints and output pool sizes before trusting the saved-image writers. |
+
+Native and Wasm expansion remains frozen. None of the open rows can
+be cleared by selecting another profile or copying a newer digest.
+
+For a successful disjoint copy in the field model, different source
+keys have different destination keys. The copied cell keeps its type
+and opaque identity. Removing rows under the destination keeps every
+source row and all siblings. The model assumes well-formed roots and
+segments. It does not prove the entire heap representation or rollback
+after a partially failed write. The source check requires the engine
+to return malformed event 89 on a failed store. This supplies no
+authorization to resume a failed operation.
+
+A source artifact may still need providers. [Reopening](PsiReopen.lean)
+does not install them. The [request index](PsiRequestIndex.lean) checks
+which obligations correspond to boundary calls. It grants no permission
+to handle a request.
 
 Even with a matching host, the workload checker
 refuses a matching CLI product before publication, including a relocated

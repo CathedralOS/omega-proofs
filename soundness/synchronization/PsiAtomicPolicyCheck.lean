@@ -60,10 +60,76 @@ private def omega (s : String) : Option Matrix := do
   guard (body.contains "3u8 -> 75u8,\n                                4u8 -> 73u8,")
   return (← simple load 71) :: (← simple store 72) :: failures
 
--- These narrow source checks detect changes to the connection between
--- illegal orderings, ordinary refusal and private guest loan construction.
-private def guards (mandatory : Bool) (walker access loans : String) : Option Unit := do
-  if mandatory then
+private def flat (text : String) : String :=
+  String.intercalate " " (((text.splitOn "\n").map fun l => l.trimAscii.toString).filter (· != ""))
+
+private def containsOnce (text : String) (parts : List String) : Bool :=
+  let src := flat text
+  parts.all fun p => (src.splitOn (flat p)).length == 2
+
+-- Review the separation between producing a portable module, checking
+-- native inputs and executing Psi. A hardware approval is never a
+-- runtime grant. The CLI manifest also binds the complete source files.
+private def cliGates (walker irq execution : String) : Bool :=
+  containsOnce walker [
+    "let reentrant = !decl.published_synchronous_entries.is_empty();",
+    "let Some(callable) = &decl.declaration else { return !reentrant; };",
+    "StaticInterruptInstall => interrupts, _ if reentrant => false, OwnedActivation(_) => false,",
+    "| StaticInterruptArrivalFrame => interrupts,",
+    "SynchronizationRow::ProcessExit(_) => true, SynchronizationRow::Other(_) => false,",
+    "reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))",
+    "if boundary.published_synchronous_entries.is_empty() { return false; }",
+    "if interrupts && module .interfaces .installed_interrupt_registrations .iter() .any(|r| {
+      r.registrar_boundary == id && selected_checked_provider_body(module, boundary) == Some(r.machine)
+      && module .boundary_machine(r.installer) .is_some_and(|installer| {
+      installer.published_synchronous_entries == boundary.published_synchronous_entries }) })",
+    "if admission == Admission::Native { return selected_checked_provider_body(module, requirement).is_some(); }",
+    "for candidate in &module.interfaces.provider_candidates {
+      if candidate.boundary == requirement.id { if module.machine(candidate.candidate).is_none() {
+      return false; } found = true; } }",
+    "found && matches!( requirement .declaration .as_ref() .map(|callable| &callable.execution),
+      Some(terminal_psi::CheckedBoundaryExecution::Provider) )",
+    "local(boundary) && boundary .published_synchronous_entries .iter() .all(|&service| {",
+    "module.service(service).is_some() && requirements.peek().is_some()
+      && requirements .all(|leaf| leaf.published_synchronous_entries.is_empty() && local(leaf))",
+    "let interrupts = interrupts::reviewed(module);
+      first_unreviewed_with( module, root, reviewed_for_publication,
+      |id| local_provider_choice(module, id, admission, interrupts), interrupts, )",
+    "let accepted = match row {
+      SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
+      SynchronizationRow::BoundaryCall(id) => { reviewed_boundary(module, id, interrupts)
+      || pending_provider(id) || (module.activation_operation(id).is_some() && *caller) }
+      SynchronizationRow::Other(152 | 153) if interrupts => true, _ => admit_row(row), };
+      if !accepted { rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag())); }",
+    "pub fn first_unreviewed_row( module: &TerminalModule, root: Option<TargetMachineCallable>,
+      ) -> Option<(u64, u8)> { first_unreviewed_with(module, root, reviewed, |_| false, false) }",
+    "first_unreviewed_hardware_row(module, root, Admission::Native)",
+    "let root = module.entry.or_else(|| { module .machines .first()
+      .map(|body| TargetMachineCallable::Machine(body.id)) });
+      if let Some((machine, tag)) = first_unreviewed_hardware_row(module, root, Admission::Publication)
+      { return Err(format!("] &&
+  containsOnce irq [
+    "if registrations.is_empty() || terminal_wire::sealing::validate_installed_interrupts(module).is_err()
+       || !helpers_match(module) { return false; }",
+    "decl == &cb.body && bodies.get(i + 1).is_none_or(|&(next, _)| next != decl)",
+    "terminal_psi::commit_published_write_frame(helper.published_contract, frame.as_deref())
+       != helper.body.contract { return false; }",
+    "if local(cb).is_none() || cb.static_machine_ordinal as usize != ordinal
+       || !entries.next().is_some_and(|arg| selected(arg, cb))
+       || module.identities.text(inbound.identity) != Some(cb.requirement.as_str())",
+    "if entries.next().is_some() { return false; }"] &&
+  containsOnce execution [
+    "self.check_synchronization_rows_with( entry, crate::float_result_policy::FloatEvaluation::Runtime, )",
+    "let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+      let unreviewed = match float_evaluation {
+      crate::float_result_policy::FloatEvaluation::CompileTime => {
+        if self .closed_module() .is_ok_and(|closed| closed.admits_package_policy(entry)) { None } else {
+        terminal_codec::first_unreviewed_publication_row(self.module(), root) } }
+      crate::float_result_policy::FloatEvaluation::Runtime => {
+        terminal_codec::first_unreviewed_row(self.module(), root) } };
+      if unreviewed.is_some() { return Err(TerminalInterpretError::UnsupportedSemanticVariant("]
+
+private def originalPublication (walker : String) : Option Unit := do
     let [_, _] := walker.splitOn r#"fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId) -> bool {
     use terminal_psi::CheckedBoundaryExecution::*;
     let Some(decl) = module.boundary_machine(id) else {
@@ -236,9 +302,16 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
     }
     Ok(())
 }"# | none
+    return ()
+
+-- These narrow source checks detect changes to the connection between
+-- illegal orderings, ordinary refusal and private guest loan construction.
+private def guards (mandatory hosted : Bool) (walker access loans : String) : Option Unit := do
+  if mandatory then
+    if !hosted then originalPublication walker
     -- Direct-call transfer coverage is separate from the caller-owned
     -- activation path. Guard the classifier and every use of its result.
-    let [_, _] := walker.splitOn r#"fn direct_caller_transfers(module: &TerminalModule) -> bool {
+    let [_, _] := walker.splitOn (r#"fn direct_caller_transfers(module: &TerminalModule) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget;
     let execution = &module.execution;
     let plans = &execution.suspension_call_plans;
@@ -341,7 +414,7 @@ pub fn visit_at(
     {
         emit(Other(121));
     }
-    if !interfaces.callback_applications.is_empty() {
+    if !interfaces.callback_applications.is_empty()"# ++ (if hosted then " || has_registrar(module)" else "") ++ r#" {
         emit(Other(152));
     }
     if !interfaces.installed_interrupt_registrations.is_empty() {
@@ -403,7 +476,7 @@ pub fn visit_at(
             emit(MayBlock);
         }
     }
-}"# | none
+}"#) | none
   else
     let [_, _] := walker.splitOn r#"pub fn first_disallowed_ordinary_row(
     module: &TerminalModule,
@@ -473,11 +546,16 @@ pub(crate) fn is_guest_atomic_backing(
   return ()
 
 def main (args : List String) : IO Unit := do
-  let mandatory := args.head? == some "--mandatory"
-  let args := if mandatory then args.drop 1 else args
+  let hosted := args.head? == some "--hosted-cli"
+  let mandatory := hosted || args.head? == some "--mandatory"
+  if hosted then
+    let [_,_,_,_,hostWalker,_,_,irq,execution] := args | throw (IO.userError "Missing CLI atomic order inputs")
+    unless cliGates (← IO.FS.readFile hostWalker) (← IO.FS.readFile irq) (← IO.FS.readFile execution) do
+      throw (IO.userError "Unexpected CLI atomic order or execution policy")
+  let args := if mandatory then (args.drop 1).take (if hosted then 6 else args.length) else args
   let [core, wire, machine, walker, access, loans] := args
     | throw (IO.userError "Expected ordering, wire, projection, walker, access and loan sources")
-  let some () := guards mandatory (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
+  let some () := guards mandatory hosted (← IO.FS.readFile walker) (← IO.FS.readFile access) (← IO.FS.readFile loans)
     | throw (IO.userError "Unexpected atomic order or guest backing guard")
   let some r := rust (← IO.FS.readFile core) (← IO.FS.readFile wire)
     | throw (IO.userError "Unexpected Rust atomic order syntax")

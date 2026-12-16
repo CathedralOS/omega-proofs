@@ -73,7 +73,43 @@ private def hostedBranch := r#"    pub(super) fn prepare_hosted(
 
 "#
 
-private def parse (splitMode legacy : Bool) (source : String) : Option Policy := do
+-- The sealed storage fact needs a matching local adapter and no
+-- competing provider. Check the capture and replay arms together.
+private def storageCapture := r#"        let mut exits = Vec::new();
+        let entry = instance.visit_synchronization_bindings(
+            cohort,
+            &adapters.descriptors,
+            &adapters.numeric,
+            &adapters.timers,
+            &adapters.synchronous,
+            |owner, row, fact, provider| {
+                // An absent ordinary import alone (253) never authorizes a
+                // call. Require the authenticated operation and the very
+                // ledger resolver installed by this host before issuing 12.
+                let module = instance.program().module();
+                let fact = match row {
+                    terminal_codec::SynchronizationRow::BoundaryCall(boundary)
+                        if module
+                            .boundary_machine(boundary)
+                            .is_some_and(|declaration| {
+                                TerminalInstance::is_sealed_byte_run(module, declaration)
+                            }) =>
+                    {
+                        if fact != 253
+                            || provider.is_some()
+                            || !instance.uses_local_storage(boundary, adapters.storage())
+                        {
+                            complete = false;
+                            return;
+                        }
+                        12
+                    }
+                    _ => fact,
+                };
+                let tag = row.tag();
+"#
+
+private def parse (splitMode legacy storage : Bool) (source : String) : Option Policy := do
   let [_, _] := source.splitOn r#"        let catalog = if computed {
             module
                 .execution
@@ -125,6 +161,7 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
                     exits.push((id.get(), required.get()));
                 }
 "#
+  guard (!storage || (source.splitOn (storageCapture ++ capture)).length == 2)
   guard (legacy || ((source.splitOn capture).length == 2 &&
     (source.splitOn "        let mut exits = self.exits.iter();\n").length == 2))
   let [_, _] := source.splitOn r#"                if let Some(key) = row.boundary_slot() {
@@ -166,7 +203,8 @@ private def parse (splitMode legacy : Bool) (source : String) : Option Policy :=
                         if fact == 12
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
-                                    Some(callable) => callable.execution.placement_operation().is_some(),
+                                    Some(callable) => callable.execution.placement_operation().is_some()"# ++
+      (if storage then "\n                                        || TerminalInstance::is_sealed_byte_run(module, boundary)" else "") ++ r#",
                                     None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
                                 }
                             })
@@ -268,7 +306,8 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
 def main (args : List String) : IO Unit := do
   let splitMode := args.head? == some "--split"
   let legacy := splitMode || args.head? == some "--v62"
-  let [path, caller] := if legacy then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
+  let storage := args.head? == some "--hosted-cli"
+  let [path, caller] := if legacy || storage then args.drop 1 else args | throw (IO.userError "Expected the Rust host decision and invocation sources")
   let host ← IO.FS.readFile caller
   let [_, _] := host.splitOn (r#"pub(crate) fn execute_installed_mode(
     host: HostedTerminalProgram<'_>,
@@ -389,7 +428,7 @@ pub fn execute_installed_streaming(
 
 "#
       | throw (IO.userError "Unexpected Rust decision syntax")
-  let some rules := parse splitMode legacy source | throw (IO.userError "Unexpected Rust decision syntax")
+  let some rules := parse splitMode legacy storage source | throw (IO.userError "Unexpected Rust decision syntax")
   let expected := if legacy then reviewed.filter (fun row => row.1 != (38,11) && row.1 != (38,12) && row.1 != (38,13) && row.1 != (127,14)) else reviewed
   unless rules == expected && (legacy || review rules) do throw (IO.userError "Unreviewed Rust admission table")
   IO.println "Reviewed Rust serial admission, ownership and invocation loop."

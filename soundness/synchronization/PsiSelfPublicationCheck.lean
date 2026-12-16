@@ -338,7 +338,7 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
         @arguments.spans[..count], @arguments.bytes[..used], INVOCATION_WORK,"]
     [("written > artifact.length", "false"), ("@artifact[..written]", "artifact"),
      ("machine_id as u64", "0"), ("@arguments.bytes[..used]", "@arguments.bytes[..]")])
-  count := count + (← checkRoute "Build receiver" (← IO.FS.readFile (project / "entry/receiver_inputs.omg"))
+  count := count + (← checkRoute "Build receiver" (← IO.FS.readFile (project / "entry/activation/receiver_inputs.omg"))
     ["|prefix|::CallableEntry::Machine { id } -> id == selected && id != 0, _ -> false };
       transition { !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication,",
      "receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
@@ -639,6 +639,82 @@ private def receiverRoutes (omega : System.FilePath) : IO Unit := do
      ("entry, execution.float_evaluation", "entry, other")])
   IO.println s!"Checked Rust receiver publication and refused {count} route changes."
 
+-- Only the inspection of evidence and the separation of native mechanisms
+-- are in scope here. Goal generation and native lowering remain open.
+private def hostChanges (omega : System.FilePath) : IO Unit := do
+  let src := omega / "source"
+  let psi := src / "subsystems/compiler/psi/artifact"
+  let code := omega / "source-rust/subsystems/compiler/psi-to-code"
+  let mut n ← checkRoute "private invocation" (← IO.FS.readFile (psi / "codec/publication/closed_module.omg"))
+    ["machine valid_scope( scope: InvocationCodeScope ) -> bool { !scope.has_scope || scope.owner_token != 0 }",
+     "true -> valid_scope(a) && a.owner_token == b.owner_token,",
+     "!valid_scope(m.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: m },
+       !closed_requires_host_trust(@m) ->",
+     "!valid_scope(m.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: m },
+       m.contained ->",
+     "match m.invocation.has_scope && valid_scope(m.invocation) { true -> CLOSED_OK,"]
+    [("scope.owner_token != 0","true"),("a.owner_token == b.owner_token","true"),
+     ("!valid_scope(m.invocation) ->","false ->"),("m.invocation.has_scope &&","false ||")]
+  n := n + (← checkRoute "fresh verdict" (← IO.FS.readFile (src /
+    "subsystems/compiler/source-to-psi/representations/checked-program/checked_program_verdict.omg"))
+    ["verdict.index_minimum_length[index] = 0; verdict.exact_arithmetic_proved[index] = false;
+      verdict.moved_into_argument[index] = 0; verdict.payload_case[index] = 0; clear_bounds(verdict, index + 1u64)"]
+    [("index_minimum_length[index] = 0","index_minimum_length[index] = 1"),
+     ("moved_into_argument[index] = 0","moved_into_argument[index] = 1"),("payload_case[index] = 0","payload_case[index] = 1")])
+  n := n + (← checkRoute "Build import qualification" (← IO.FS.readFile (src / "application/project_build/build_sources.omg"))
+    ["!|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation) &&
+       !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
+       false, _ -> page_imports(source, roots, source_id, generation, imports, i + 1)"]
+    [("generation) && !|authored|::request","generation) || !|authored|::request"),
+     ("@roots.members[begin..end]","@roots.members[..]")])
+  n := n + (← checkRoute "inspection goals" (← IO.FS.readFile (psi / "codec/inspection/inspection_records.omg"))
+    ["sites.ambiguous || sites.matched != layout.seal_count -> false, layout.seal_count == 0 -> true,",
+     "start > artifact.length || len > artifact.length - start || size > goals.length -> false,",
+     "verify(@artifact[start..start + len], @goals[..size], @mutable expected, 0)",
+     "link.site.operation == 0 -> verify(section, links, expected, index + 1),
+       !|integer|::encode_goal(expected, link.site) -> false,",
+     "offset > section.length || n > section.length - offset || n > expected.bytes.length -> false,
+       !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false,
+       _ -> verify(section, links, expected, index + 1)"]
+    [("sites.ambiguous ||","false ||"),("sites.matched != layout.seal_count","false"),
+     ("size > goals.length","false"),("@goals[..size]","@goals[..0]"),
+     ("link.site.operation == 0","true"),("!|integer|::encode_goal(expected, link.site)","false"),
+     ("n > section.length - offset","false"),("@expected.bytes[..n]","@section[offset..offset + n]")])
+  n := n + (← checkRoute "inspection caller" (← IO.FS.readFile (psi / "codec/inspection/module_inspection.omg"))
+    ["mutable goals: [|evidence|::GoalLink; 8192];
+       match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, @mutable goals[..]) {",
+     "close_module( bytes, @bytes[start..start + len], @mutable goals[..], layout, charged.account,",
+     "sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+       !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+       ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },"]
+    [("@mutable goals[..]","@mutable goals[..0]"),("sites.exhausted ->","false ->"),
+     ("!|records|::valid_goals(artifact, layout, @sites, goals, size)","false")])
+  n := n + (← checkRoute "module operands" (← IO.FS.readFile (psi / "wire/codecs/sections/structure/module_catalog.omg"))
+    ["|machine_body|::decode_body_with_sites(reader, bytes, @mutable out_machines[machine_index].body, keys, sites, goals, values)",
+     "let status: u8 = |machine_body|::read_values(@mutable parameters, bytes, sites, values); let limit: u64 = goals.length;
+       match { status != |codec|::CODEC_OK || parameters.offset != out_machines[machine_index].contract.parameter_order_start -> {
+       sites.ambiguous = true; }, _ -> |evidence|::bind_operands(@values[..], sites, goals, limit)"]
+    [("keys, sites, goals, values","keys, sites, other, values"),("sites.ambiguous = true;","sites.ambiguous = false;"),
+     ("@values[..], sites, goals, limit","@values[..], sites, goals, 0")])
+  n := n + (← checkRoute "unsupported target" (← IO.FS.readFile (code /
+    "representations/target-operations/target-vocabulary/src/calling/boundary/realizations.rs"))
+    ["match (target.architecture, self.x86_scalar_fma) { (target::Architecture::Alpha, _) => false,",
+     "match target.native_target().architecture { target::Architecture::Alpha => None,"]
+    [("Alpha, _) => false","Alpha, _) => true"),("Alpha => None","Alpha => Some(other)")])
+  n := n + (← checkRoute "interrupt settlement" (← IO.FS.readFile (code / "verification/provider-admission/admit_providers.rs"))
+    ["let expected = native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(operation);
+       mechanisms .binary_search_by_key(&boundary, |row| row.boundary)
+       .is_ok_and(|position| mechanisms[position].mechanism == expected.into())",
+     "request.engine == crate::ExecutionEngine::Native && boundary == settlement.boundary && module
+       .boundary_machine(boundary) .and_then(|decl| decl.declaration.as_ref())
+       .and_then(|call| call.execution.static_interrupt_operation()) == Some(operation)
+       && admitted_interrupt(&interrupt_mechanisms, boundary, operation)",
+     "return (!admitted_interrupt(interrupt_mechanisms, *boundary, kind)).then(|| {"]
+    [("mechanisms[position].mechanism == expected.into()","true"),
+     ("request.engine == crate::ExecutionEngine::Native","true"),("boundary == settlement.boundary","true"),
+     ("== Some(operation)","!= Some(operation)"),("!admitted_interrupt(interrupt_mechanisms, *boundary, kind)","false")])
+  IO.println s!"Checked host scope, evidence and target restrictions. Refused {n} changes."
+
 def main (args : List String) : IO Unit := do
   if let ["--receiver", path] := args then return ← receiverRoutes (System.FilePath.mk path)
   let [path] := args | throw (IO.userError "Expected an Omega checkout")
@@ -654,6 +730,7 @@ def main (args : List String) : IO Unit := do
   unless policy codec == some Reopen.clauses do throw (IO.userError "Changed local synchronization policy")
   unless caller stage do throw (IO.userError "Changed local publication decision")
   unless envelope front do throw (IO.userError "Changed application or source publication")
+  hostChanges omega
   selfRoutes omega front stage
   providerRoutes omega
   let changes := [
