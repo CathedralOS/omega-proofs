@@ -3,7 +3,7 @@ import PsiSiteWire
 import PsiLoopAdmission
 import PsiServiceAdmission
 import PsiCliAdmission
-import PsiCliSlots
+import PsiCliLock
 import PsiCliProvider
 import PsiReceiver
 import PsiStorageProvider
@@ -260,13 +260,9 @@ private structure Compared where
   declared : ExitLinks.Links
   links : ExitLinks.Links
 
-private inductive ServiceReview where
-  | cli (kind : CliWire.Kind)
-  | storage (kind : StorageWire.Kind)
-
 private def compareGraph (legacy : Bool) (report dispatch : String)
     (image : Option Expected)
-    (provider : Option (ServiceReview × ServiceBuild.Project × String × ByteArray) := none) :
+    (provider : Option (CliSlots.Profile × ServiceBuild.Project × String × ByteArray) := none) :
     Option Compared := do
   guard (provider.isNone || (!legacy && (image.bind Expected.control).isSome))
   let (_, xs, published, some layout, slots, offers, declared) ← parseReport report | none
@@ -508,12 +504,12 @@ private def providerReview (root sdk path target image row publication dir : Str
   let (k,label) ← match [StorageWire.Kind.metadata,.buffer].find? (fun t => build.source == t.build) with
     | some kind => do
       StorageInstallation.verify root sdk
-      pure (ServiceReview.storage kind,kind.product)
+      pure (CliSlots.Profile.storage kind,kind.product)
     | none => do
       let some kind := [CliWire.Kind.arguments,.stderr].find? (fun t => build.source == t.build) |
         throw (IO.userError "Unreviewed CLI service Build")
       CliInstallation.verify root sdk
-      pure (ServiceReview.cli kind,kind.service)
+      pure (CliSlots.Profile.cli kind,kind.service)
   let base := System.FilePath.mk dir
   let direct ← retained base
   let some code := parseControl (← recordLine (← IO.FS.readBinFile publication)) |
@@ -529,10 +525,10 @@ private def providerReview (root sdk path target image row publication dir : Str
     let other := System.FilePath.mk saved
     let some digest := bytes pin | throw (IO.userError "Invalid receiver pin")
     let approved := ByteArray.mk (digest.map Nat.toUInt8).toArray
-    unless Receiver.check direct (← retained other) (← IO.FS.readBinFile lock) approved
+    unless CliLock.check k pub code g.table direct (← retained other) (← IO.FS.readBinFile lock) approved
         (← IO.FS.readBinFile (other / "psi.receiver")) do
-      throw (IO.userError "Saved installation or receiver approval differs")
-    IO.println s!"service={label} receiver-lock=matched direct-saved=identical"
+      throw (IO.userError "Saved installation, receiver approval or native adapter differs")
+    IO.println s!"service={label} receiver-lock=matched direct-saved=identical native-bindings={(CliSlots.slots k).length}"
   IO.println s!"service={label} target={target} sources=checked machines={code.length} rows={g.rows} slots={g.table.length} provider-review=checked execution=unverified"
 
 def main (args : List String) : IO Unit := do

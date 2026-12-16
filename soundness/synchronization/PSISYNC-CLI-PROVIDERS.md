@@ -303,6 +303,24 @@ lock and install only its approved bindings. The
 routes. They do not prove the Rust implementation or the contents of a
 host-approved lock. The audit does not use an execution trace.
 
+[CliLock.check](PsiCliLock.lean) adds a mandatory comparison to the paired
+audit. It frames the Linux application lock and reads the Product
+`native_bindings_v1` records. Build records, source text and decisions
+cannot grant an import. It matches the complete executable callable and
+service schema against one approved row, and checks the package, module,
+adapter and syscall. It rejects duplicate names and treats ELF locators
+as a separate variant. `at_site` applies the result to the slot actions
+proved for every current and suspended PC. Sealed byte-run operations
+remain local. The receipt, pin, image and installation are checked in the
+same invocation. The receiver still owns package recovery and policy
+decisions, including the opaque evaluation and preparation metadata.
+
+The four pairs contain seven external slots and 10,047 synchronization
+rows. The [controls](PsiCliLockCheck.lean) reject 414 lock and adapter
+cases, including equal-number swaps, plus 12 changes to a dispatch with
+a repeated slot in a dormant body. This replay grants no execution
+authority to a CLI application.
+
 ### Prepare an independent receiver
 
 Continue the direct recipe above. Keep these files under host control.

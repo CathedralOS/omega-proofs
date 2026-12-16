@@ -235,12 +235,17 @@ private def boundary (k : Kind) (id : Nat) (d : ScopeDecl) (m : Method) : Read U
   ceiling
   emptyLists 1 -- no synchronous entries
 
+-- Full canonical callable and service schema as framed in the image.
+-- The declaration's call contract is a separate commitment.
+abbrev Requirement := String × String
+
 structure Reading where
   owner : ByteArray
   graph : CallGraph.Graph
   flags : List Bool
   providers : ServiceWire.Providers
   calls : Array (List SiteWire.Invocation)
+  requirements : List Requirement
 
 def read (k : Kind) : Read Reading := do
   let (entry,scope,spans) ← serviceEnvelope
@@ -262,17 +267,21 @@ def read (k : Kind) : Read Reading := do
   let services ← raw.mapM fun (id,name,parents) => do pure (id, ← nameAt spans name, parents)
   need (roots == [1] && services == k.hierarchy) "wrong service graph"
   need ((← count) == k.methods.length) "missing or extra boundaries"
+  let mut requirements := #[]
   for (m,i) in k.methods.zipIdx do
     let some owner := k.owners[m.owner-5]? | throw "missing service"
     let some pair := scope.rows[n+i]? | throw "missing boundary declaration"
     checkDecl spans pair systemKey owner m.name m.parameters (some m.contract) false
     boundary k (i+1) pair.1 m
+    let name ← nameAt spans pair.1.fields.callable
+    let some schema := (CliWire.services k)[m.owner-5]? | throw "missing service schema"
+    requirements := requirements.push (name,schema)
   SiteWire.callingSignatures
   let selections ← SiteWire.selections spans
   let calls ← SiteWire.behaviors
   let candidates ← SiteWire.candidates spans
   let flags := (scope.rows.toList.take n).map fun (d,_) => d.mayBlock
-  return ⟨pkg,CallGraph.project scope.plan,flags,⟨selections,candidates⟩,calls⟩
+  return ⟨pkg,CallGraph.project scope.plan,flags,⟨selections,candidates⟩,calls,requirements.toList⟩
 
 private def selection (k : Kind) (target provider : String) : ServiceWire.Selection :=
   let pkg := "package:" ++ systemKey ++ "::"
@@ -308,12 +317,13 @@ structure Image where
   flags : List Bool
   providers : ServiceWire.Providers
   code : List Control.Description
+  requirements : List Requirement
 
 def image (k : Kind) : Read Image := do
   let r ← read k
   SiteWire.machineTables
   need ((← count) == r.calls.size) "different number of executable machines"
-  return ⟨r.owner,r.graph,r.flags,r.providers,← SiteWire.descriptions r.calls⟩
+  return ⟨r.owner,r.graph,r.flags,r.providers,← SiteWire.descriptions r.calls,r.requirements⟩
 
 def decode? (k : Kind) (pub : ByteArray) : Option Image :=
   match (image k).run ⟨pub,0,pub.size,0⟩ with

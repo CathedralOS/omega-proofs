@@ -85,8 +85,8 @@ class HostInventoryTest(unittest.TestCase):
 
     def test_complete_output_controls(self):
         lines = self.output()
-        self.assertEqual((len(host.CODEC), len(host.CODEGEN), len(host.REFERENCES)), (6, 11, 12))
-        self.assertEqual(len(lines), 29)
+        self.assertEqual((len(host.CODEC), len(host.CODEGEN), len(host.REFERENCES)), (7, 11, 13))
+        self.assertEqual(len(lines), 31)
         with patch("builtins.print"):
             host.check_output("\n".join(lines) + "\n")
         for wrong in ([], lines[::-1], lines + lines[:1],
@@ -121,6 +121,34 @@ class HostInventoryTest(unittest.TestCase):
                 host.finish(counts, "")
             with self.assertRaisesRegex(RuntimeError, "installed-provider evidence"):
                 host.finish(counts, "\n".join(self.output()))
+
+    def test_publication_requires_an_independent_canonical_pin(self):
+        pair = [str(self.path), str(self.sdk / "build.omg")]
+        for args in ([], pair, pair + [""], pair + ["a" * 63], pair + ["00 " * 32],
+                     pair + ["A" * 64], pair + ["a" * 64, "extra"]):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "APPROVED_BLAKE3"):
+                compiler.check_dispatch(None, None, ["--cli-publication", *args])
+
+    def test_publication_inventory_cannot_issue_a_launch(self):
+        image, lock = self.path, self.sdk / "build.omg"
+        pin = bytes(range(32))
+        with patch.object(compiler.psi_extension, "checked_host") as stage, \
+                patch.object(compiler.verify, "run", return_value="installation=unverified") as run, \
+                patch.object(compiler, "paired_workload") as launch, patch("builtins.print"):
+            stage.return_value.__enter__.return_value = (self.root, {}, None)
+            result = compiler.check_dispatch("lean", None, [
+                "--cli-publication", str(image), str(lock), pin.hex()])
+            self.assertIsNone(result)
+            launch.assert_not_called()
+            self.assertEqual(run.call_count, 1)
+            entry, sent, selected, approved = run.call_args.args[0][-4:]
+            self.assertEqual((entry, sent, selected), ("PsiCliProductCheck.lean", image, lock))
+            self.assertEqual(approved.read_bytes(), pin)
+            run.side_effect = RuntimeError("Unreviewed publication")
+            with self.assertRaisesRegex(RuntimeError, "Unreviewed publication"):
+                compiler.check_dispatch("lean", None, [
+                    "--cli-publication", str(image), str(lock), pin.hex()])
+            launch.assert_not_called()
 
     def test_registered_theorems_follow_their_imports(self):
         for modules in (compiler.TARGETS, compiler.HOST_MODULES):

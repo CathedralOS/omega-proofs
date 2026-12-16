@@ -23,12 +23,15 @@ private def structureNames : List String :=
    "OP_ELEMENT_VIEW_LENGTH", "OP_BYTE_SEQUENCE_LENGTH", "OP_FIXED_ARRAY_LENGTH",
    "OP_BYTE_SEQUENCE_READ"]
 
+private def scalarPrimitives := ["TRAP_ADD","TRAP_SUB","TRAP_MUL","TRAP_DIV",
+  "TRAP_REM","TRAP_SHL","TRAP_SHR","TRAP_CONVERT"]
+
 private def declarations (row : Nat) : List (String × Nat) :=
   match row with
   | 176 => primitiveNames.zip binaries
   | 197 => scalarNames.zip (List.range' 1 20 ++ [33, 34]) ++ [("CRASH_MASK_TRAP", 1)]
-  | 200 => [("OP_TRAPPING_INTEGER", 91), ("TRAPPING_CONVERT", 8)] ++
-      primitiveNames.zip binaries ++ structureNames.zip structural
+  | 200 => [("OP_TRAPPING_INTEGER", 91)] ++ structureNames.zip structural
+  | 273 => scalarPrimitives.zip (binaries ++ [8])
   | 271 => [("TAG_CARRIER_BORROWED_VIEW", 1), ("TAG_ACCESS_SHARED_BORROW", 2),
       ("TAG_ACCESS_MUTABLE_BORROW", 3)]
   | 272 => [("TAG_BYTE_SEQUENCE", 4)]
@@ -77,6 +80,16 @@ private def review (root : System.FilePath) (row : Nat) (path : String)
     unless declared lines start n && !declared changed start n do
       throw (IO.userError s!"Unexpected wire value {path} {name}")
     checks := checks + 1
+  if row == 200 then
+    let alias := "use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;"
+    unless (lines.filter (·.endsWith " as scalar;")) == [alias] do
+      throw (IO.userError "Expected the shared scalar module")
+    for (tag,actual) in (primitiveNames ++ ["TRAPPING_CONVERT"]).zip scalarPrimitives do
+      let start := "public const " ++ tag ++ ": u8 = "
+      let exact := fun (s : List String) => (s.filter (·.startsWith start)) == [start ++ "|scalar|::" ++ actual ++ ";"]
+      unless exact lines && !exact (lines.map fun l => if l.startsWith start then start ++ "0;" else l) do
+        throw (IO.userError s!"Unexpected alias {path} {tag}")
+      checks := checks + 1
   for (head, changes) in scopes do
     let some body := scopeBody source head | throw (IO.userError s!"Missing {path} {head}")
     unless !changes.isEmpty && ordered body changes do
@@ -129,11 +142,20 @@ private def codec (root : System.FilePath) : IO Unit := do
       (r#"transition order_off == order_count && scalar_off == spec.param_count && struct_off ==
         (spec.structural_param_count as u64) { true -> {}, false -> { writer.ok = false;"#,
        "scalar_off ==", "scalar_off <=")]),
-    ("    machine validate_field_slice(", [
+    ("    machine shared_byte_field(", [
       (r#"carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access ==
-        |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0u64 && f.inline_carrier < owner &&
-        valid_field_link(input, f.inline_carrier, true, 0u64),"#,
-       "f.inline_carrier < owner", "f.inline_carrier <= owner")]),
+        |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0 && link < owner
+        && valid_field_link(input, link, true, 0)"#,
+       "link < owner", "link <= owner")]),
+    ("    machine validate_field_slice(", [
+      ("|sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, f.inline_carrier, carrier),",
+       "f.inline_carrier", "owner"),
+      (r#"|sfield|::FieldType::PredicateByteSequence { value } ->
+        |sfield|::is_valid_nonempty_predicate_bits(value.predicate_bits) &&
+        match value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
+        true -> shared_byte_field(input, owner, f.inline_carrier, value.carrier),
+        false -> f.inline_carrier == 0"#,
+       "false -> f.inline_carrier == 0", "false -> true")]),
     ("    machine walk_machines(", [
       (r#"scratch.coverage_owners[machine_index] = match scratch.crash_count[machine_index] != 0 ||
         machine_calls_crashing( input, spec, spec.block_count ) { true -> 1, false -> 0"#,
@@ -298,6 +320,19 @@ private def codec (root : System.FilePath) : IO Unit := do
         callee.body.crash_mask; transition crashes_covered && (!recursive ||
         !graph.rows[source].decl.envelope_terminates) && callee.first_parameter <= params.length"#,
        "crashes_covered &&", "true &&")])]
+  review root 191
+    "source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg" [
+    ("public machine skip_fixed_bytes(", [
+      (r#"match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END, true -> {
+        reader.offset = start_offset + byte_count;"#, "<= bytes.length - start_offset", "<= bytes.length")]),
+    ("public machine read_u32_list_count(", [
+      (r#"let n: ReadU64Result = read_bounded_count(reader, bytes, 4);
+        transition { n.status != |err|::CODEC_OK -> n,
+        n.value > U32_MAX_U64 -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0 },"#,
+       "U32_MAX_U64", "bytes.length"),
+      (r#"let status: u8 = skip_fixed_bytes(reader, bytes, n.value * 4);
+        ReadU64Result { status: status, value: n.value }"#, "* 4", "* 2")])]
   review root 197
     "source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg" [
     ("public machine local_record_operation(", [
@@ -374,6 +409,17 @@ private def codec (root : System.FilePath) : IO Unit := do
        "owner - 1", "owner")])]
   review root 200
     "source/subsystems/compiler/psi/artifact/wire/codecs/structural/structural_operation_encode.omg" [
+    ("public machine encode_trapping_integer(", [
+      (r#"let row: |scalar|::ProofBearingRow = |scalar|::trapping_row(op.primitive);
+        let unary: bool = row.operands == |scalar|::OPERANDS_EXACT_CAST;
+        let size: u64 = match unary { true -> 10, false -> 18 };"#, "10", "9"),
+      (r#"!row.valid -> |codec|::CODEC_ERR_INVALID_TAG,
+        op.first == 0 || (!unary && op.second == 0) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, size) -> |codec|::CODEC_ERR_UNEXPECTED_END,"#,
+       "!row.valid", "row.valid"),
+      ("true -> |wire|::write_id(@mutable cursor, buf, op.first),", "op.first", "op.second"),
+      (r#"let status: u8 = match left == |codec|::CODEC_OK && !unary {
+        true -> |wire|::write_id(@mutable cursor, buf, op.second),"#, "!unary", "unary")]),
     ("public machine encode_establish_array(", [
       (r#"let structural: bool = operation == OP_ESTABLISH_STRUCTURAL_ARRAY; let payload: SizeCheck =
         validate_ids_size(elements); let extra: u64 = match structural { true -> elements.length *| 5, false
@@ -841,6 +887,19 @@ private def references (root : System.FilePath) : IO Unit := do
        "r0.offset", "offset")])]
   review root 272
     "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire/structural_type_wire.omg" []
+  review root 273
+    "source/subsystems/compiler/psi/semantics/scalars/proof-bearing-scalar/proof_bearing_scalar.omg" [
+    ("public machine trapping_row(", [
+      (r#"operation == TRAP_ADD -> TAG_EXACT_ADD,
+        operation == TRAP_SUB -> TAG_EXACT_SUB,
+        operation == TRAP_MUL -> TAG_EXACT_MUL,
+        operation == TRAP_DIV -> TAG_EXACT_DIV,
+        operation == TRAP_REM -> TAG_EXACT_REM,
+        operation == TRAP_SHL -> TAG_EXACT_SHL,
+        operation == TRAP_SHR -> TAG_EXACT_SHR,
+        operation == TRAP_CONVERT -> TAG_INTEGER_EXACT_CAST,
+        _ -> TAG_NONE"#, "TAG_INTEGER_EXACT_CAST", "TAG_EXACT_ADD"),
+      ("row_for_tag(exact)", "exact", "operation")])]
 
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "Expected Omega root")

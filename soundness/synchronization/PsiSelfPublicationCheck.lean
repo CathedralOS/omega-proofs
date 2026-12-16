@@ -178,6 +178,38 @@ private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit
      ("match tag != 0u8", "match tag == 38u8"), ("state.has_slots = true", "state.has_slots = false"),
      ("mode, 38u8)", "mode, 0u8)"), ("boundary.value, false);", "boundary.value, true);"),
      ("boundary.value, true);", "boundary.value, false);")]
+  let policies := source / "subsystems/compiler/psi/artifact/wire/foundation_validation/values/declaration_foundations"
+  let entries ← checkRoute "entry identity" (← IO.FS.readFile (policies / "entry_contracts.omg"))
+    ["slot >= count || slot >= tables.program_entry_contracts.length || identity_count > names.length -> 0,",
+     "match |policy|::admitted(semantic, counts, tables, @names[..identity_count], selected.schema_declaration, selected.schema_application)"]
+    [("identity_count > names.length", "false"), ("@names[..identity_count]", "names")]
+  let schemas ← checkRoute "service schema" (← IO.FS.readFile (policies / "entry_policy.omg"))
+    ["counts.service_schema_count > tables.service_schemas.length -> false,",
+     "let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);",
+     "rows[index].declaration == declaration && rows[index].application == application ->
+        Arrivals { first: rows[index].first_requirement, second: rows[index].second_requirement }",
+     "name.start < name.end && name.end <= semantic.length && name.end - name.start == expected.len &&
+        |surface|::spans_equal_loop( semantic, name.start, expected.start, expected.len )",
+     "transition remaining == 0 { true -> first_found && second_found,",
+     "let requirement: u64 = signatures[slot].requirement_identity as u64;
+        transition requirement < names.length { false -> false, true -> {
+          let first: bool = matches(semantic, names[requirement], requirements.first);
+          let second: bool = matches(semantic, names[requirement], requirements.second);
+          seen[slot] = true;
+          transition (first && first_found) || (second && second_found) { true -> false,"]
+    [("counts.service_schema_count > tables.service_schemas.length", "false"),
+     ("rows[index].application == application", "true"),
+     ("second: rows[index].second_requirement", "second: rows[index].first_requirement"),
+     ("name.end - name.start == expected.len", "true"), ("expected.start, expected.len", "name.start, expected.len"),
+     ("first_found && second_found", "first_found || second_found"),
+     ("requirement < names.length", "true"), ("names[requirement], requirements.second", "names[0], requirements.second"),
+     ("(first && first_found) || (second && second_found)", "false")]
+  let selected ← checkRoute "selected verifier entry"
+    (← IO.FS.readFile (source / "subsystems/compiler/psi/verify/verify.omg"))
+    ["|contracts|::entry_for_execution( @artifact_bytes[start..start + size], @summary.counts,
+        @workspace.catalog_tables, @workspace.identity_slots[..], summary.identity_count, @name[..length] ) == entry_machine_id"]
+    [("summary.identity_count, @name", "0, @name"), ("== entry_machine_id", "!= 0")]
+  IO.println s!"Refused {entries + schemas + selected} entry identity and service schema changes."
   let sites ← checkRoute "request selection" (← IO.FS.readFile (source / "subsystems/interpreter/record_requests.omg"))
     ["site.machine_id != 0 && site.operation_id != 0 && site.boundary_id != 0 && scan(calls, site, 0, false)",
      "transition index == calls.length { true -> found, false -> { let row: Site = calls[index];
@@ -188,6 +220,32 @@ private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit
     [("site.machine_id != 0", "true"), ("site.operation_id != 0", "true"), ("site.boundary_id != 0", "true"),
      ("true -> found,", "true -> true,"), ("found || row.boundary_id", "false || row.boundary_id"),
      ("row.operation_id != site.operation_id", "false")]
+  let services ← checkRoute "record service supply"
+    (← IO.FS.readFile (source / "subsystems/interpreter/record_requests.omg"))
+    ["reach == 0 && entries == 0 -> true,
+        reach > calls.length || entries > calls.length || reach > boundaries.length || entries > boundaries.length -> false,
+        start < contract.start || start >= contract.end || contract.end > semantic.length -> false,",
+     "let bytes: @[u8] = @semantic[..contract.end];
+        supplied(@mutable reader, bytes, boundaries, calls, reach) && supplied(@mutable reader, bytes, boundaries, calls, entries)",
+     "count.status == |codec|::CODEC_OK && count.value == expected && services(reader, bytes, boundaries, calls, expected, 0)",
+     "service.status != |codec|::CODEC_OK || service.value <= prior -> false,
+        !present(boundaries, calls, service.value, 0) -> false,",
+     "!found.found || found.index >= boundaries.length -> false,
+        !boundaries[found.index].has_owning_service || boundaries[found.index].owning_service != service ->
+        present(boundaries, calls, service, index + 1),",
+     "boundaries[found.index].role == |calling|::BOUNDARY_ROLE_CALLABLE &&
+        boundaries[found.index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT"]
+    [("reach == 0 && entries == 0", "reach == 0"), ("start >= contract.end", "false"),
+     ("calls, reach) && supplied", "calls, reach) || supplied"), ("count.value == expected", "true"),
+     ("service.value <= prior", "false"), ("!present(boundaries, calls, service.value, 0)", "false"),
+     ("owning_service != service", "false"), ("BOUNDARY_ROLE_CALLABLE", "BOUNDARY_ROLE_VALUE")]
+  let supply ← checkRoute "entry service check" engine
+    ["!|requests|::supplies_services(semantic, @entry.contract, boundaries, calls) -> false,",
+     "match count <= tables.boundary_machines.length {
+        true -> accepts_record_entry(semantic, stypes, entry_m, input.record_type, @tables.boundary_machines[..count], calls),
+        false -> false"]
+    [("!|requests|::supplies_services", "|requests|::supplies_services"),
+     ("@tables.boundary_machines[..count], calls)", "@tables.boundary_machines[..], calls)")]
   let index ← checkRoute "request index" engine
     ["let synthetic: bool = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;",
      "calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -210,7 +268,7 @@ private def requestRoutes (source : System.FilePath) (engine : String) : IO Unit
      ("row.machine_id != machine_id", "false"), ("row.operation_id != site.id", "false"),
      ("row.boundary_id != boundary.value", "false"), ("!|requests|::selected(calls, row)", "false"),
      ("$seen = at + 1;", "$seen = at + 2;"), ("seen == calls.length", "seen <= calls.length")]
-  IO.println s!"Refused {rows + sites + index} synchronization row and request index changes."
+  IO.println s!"Refused {rows + sites + services + supply + index} synchronization row and request index changes."
 
 private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Unit := do
   let source := omega / "source"
@@ -446,7 +504,7 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
         calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) -> RunEvent::NoTargetEntry,",
      "id != bound_entry -> RunEvent::NoTargetEntry,
         _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, calls, vm)",
-     r#"let entry: u64 = |contracts|::entry_for_execution(semantic, @summary.counts, tables, target);
+     r#"let entry: u64 = |contracts|::entry_for_execution(semantic, @summary.counts, tables, @identities[..], summary.identity_count, target);
         transition entry == 0u64 { true -> RunEvent::NoTargetEntry, false -> {
           mutable selected: |mi|::ModuleSummary = summary;
           selected.entry = |prefix|::CallableEntry::Machine { id: entry };
@@ -456,7 +514,8 @@ private def selfRoutes (omega : System.FilePath) (front stage : String) : IO Uni
      "transition { !|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> { let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);"]
-    [("program_fingerprint, @fingerprint, 0", "program_fingerprint, @fingerprint, 32"),
+    [("@identities[..], summary.identity_count, target);", "@identities[..], 0, target);"),
+     ("program_fingerprint, @fingerprint, 0", "program_fingerprint, @fingerprint, 32"),
      ("id != bound_entry", "false"), ("@artifact[start..start + length]", "@artifact[..]"),
      ("[|requests|::Site; 0] = []", "[|requests|::Site; 1] = [site]"),
      ("RecordStart::Requested { .. } -> RecordInvocation", "RecordStart::Requested { .. } -> ignored"),

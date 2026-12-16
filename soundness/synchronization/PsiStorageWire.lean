@@ -139,11 +139,13 @@ private def operation (localRun : Bool) (id : Nat) : Read Unit := do
     emptyLists 1; tag 0
   tag 0
 
-private def boundaries (k : Kind) (scope : ServiceScope) : Read Unit := do
+private def boundaries (k : Kind) (scope : ServiceScope) (spans : Identities) :
+    Read (List CliWire.Requirement) := do
   let spec := catalog k
   let c ← get
   need ((← count) == spec.signatures.length) "wrong boundary count"
   let mut encoded := c.bytes.extract c.pos (c.pos+spec.boundaries.1)
+  let mut requirements := #[]
   for (size,i) in spec.signatures.zipIdx do
     let id := i+1
     let some (d,_) := scope.rows[scope.plan.calls.length+i]? | throw "missing boundary"
@@ -152,6 +154,8 @@ private def boundaries (k : Kind) (scope : ServiceScope) : Read Unit := do
     let schema := (← get).pos
     digest
     let start := (← get).pos
+    let name ← ServiceWire.nameAt spans d.fields.callable
+    requirements := requirements.push (name,keyHex (c.bytes.extract schema start))
     skip d.encoded.size
     need (c.bytes.extract start (← get).pos == d.encoded) "boundary differs from proof scope"
     let localRun := k == .buffer && 5 ≤ id && id ≤ 8
@@ -172,6 +176,7 @@ private def boundaries (k : Kind) (scope : ServiceScope) : Read Unit := do
     skip (size-used)
   need ((← get).pos == c.pos + spec.boundaries.1 && exactBytes spec.boundaries encoded)
     "unreviewed boundary signature"
+  return requirements.toList
 
 def image (k : Kind) : Read CliWire.Image := do
   let spec := catalog k
@@ -187,7 +192,7 @@ def image (k : Kind) : Read CliWire.Image := do
   need (first.evaluation == ServiceWire.callName (CliWire.nominal (keyHex pkg) "main.omg::entry_start") []) "wrong entry declaration"
   identities spans pkg spec.names
   fixed spec.types "unreviewed types, service graph or authority roots"
-  boundaries k scope
+  let requirements ← boundaries k scope spans
   fixed spec.abi "unreviewed ABI or service schema"
   let selections ← reviewed spec.selections "unreviewed selections" (SiteWire.selectionRows spans)
   let calls ← SiteWire.behaviors
@@ -196,7 +201,7 @@ def image (k : Kind) : Read CliWire.Image := do
   need ((← count) == n && calls.size == n) "incomplete executable roster"
   let code ← SiteWire.descriptionsFor true calls
   let flags := (scope.rows.toList.take n).map fun (d,_) => d.mayBlock
-  return ⟨pkg,CallGraph.project scope.plan,flags,⟨selections,candidates⟩,code⟩
+  return ⟨pkg,CallGraph.project scope.plan,flags,⟨selections,candidates⟩,code,requirements⟩
 
 def decode? (k : Kind) (pub : ByteArray) : Option CliWire.Image :=
   match (image k).run ⟨pub,0,pub.size,0⟩ with
