@@ -107,30 +107,32 @@ private def conformance : Read Unit := do
     if ← flag then ident
   discard word64; digest -- report fingerprint and commitment
 
-private def scalarPredicate : Read Unit := do
+private def scalarPredicate (cli : Bool) : Read Unit := do
   let declaration ← word32
   need (declaration > 0 && declaration < (← get).names) "unsupported predicate declaration"
   table valueDecl
-  siteProposition
+  propositionWith cli cli
 
 -- module_wire/module_wire.rs, provider instance requirements through
 -- declaration_contracts. Stop immediately before the machine count.
-def machineTablesFor (storage : Bool) : Read Unit := do
+def machineTablesWith (cli storage : Bool) : Read Unit := do
   emptyLists 3 -- instance requirements, callable contracts and descriptors
   table do tag 1; callableEnvelope -- named machines
   table do tag 1; callableEnvelope -- boundaries
   table callableEnvelope -- declarations
   emptyLists 3 -- float projections, float equalities and proposition declarations
-  table scalarPredicate
+  table (scalarPredicate cli)
   emptyLists 5 -- proposition applications, evidence, lanes, output calls and recursion
   table conformance
   emptyLists 3 -- suspension count, sites and plans
   table do -- scalar block invariants
     nonzero; nonzero
-    siteProposition
+    propositionWith cli cli
     table do nonzero; nonzero -- incoming edge and obligation
   emptyLists 1 -- operation crash contracts
-  table (discard (contractFor storage))
+  table (discard (contractWith cli storage))
+
+def machineTablesFor := machineTablesWith false
 
 def machineTables := machineTablesFor false
 

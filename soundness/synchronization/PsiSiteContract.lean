@@ -32,15 +32,21 @@ private def dispatch : Read Unit := do
   nonzero
 
 -- declaration-encoding/src/crash_routes.rs. At most one unconditional
--- route per cause, in increasing cause order. No guarded alternatives.
-def crashRoutes : Read Unit := do
+-- route per cause, in increasing cause order. Only the CLI allows a
+-- single, explicitly decoded predicate guard in place of truth.
+def crashRoutesWith (cli : Bool) : Read Unit := do
   let mut prior := 0
   for _ in [0:(← count)] do
     let cause ← byte
     need (prior < cause && cause ≤ 2) "unsupported crash route"
     prior := cause
     need ((← count) == 1) "expected a single crash guard"
-    tag 0
+    match ← byte with
+    | 0 => pure ()
+    | 1 => need cli "unexpected crash guard"; propositionWith true true
+    | _ => throw "unknown crash guard"
+
+def crashRoutes := crashRoutesWith false
 
 private def functionResult : Read Unit := do
   match ← byte with
@@ -137,11 +143,15 @@ private def closedReach : Read Unit := do
 
 -- callable-encoding/src/contracts.rs. The result is the published flag,
 -- independently checked against the inner declaration when present.
-def contractFor (storage : Bool) : Read Bool := do
+def contractHeader : Read Bool := do
   nonzero
   tag 1
   let declared ← checkedDeclaration
   if ← flag then dispatch
+  return declared
+
+def contractWith (cli storage : Bool) : Read Bool := do
+  let declared ← contractHeader
   table valueDecl
   table (discard flag) -- parameter order
   table structuralParameter
@@ -150,7 +160,7 @@ def contractFor (storage : Bool) : Read Bool := do
   table do nonzero; nonzero; path -- entry claims
   if ← flag then ids
   if ← flag then ids
-  if ← flag then crashRoutes
+  if ← flag then crashRoutesWith cli
   if ← flag then tag 0
   if ← flag then discard flag
   tag 0; tag 0; tag 0 -- no required suspension, blocking or crash
@@ -162,18 +172,20 @@ def contractFor (storage : Bool) : Read Bool := do
   if ← flag then writes
   discard flag -- termination
   table (contentClaim storage)
-  crashRoutes
+  crashRoutesWith cli
   emptyLists 2 -- erased scalar and proof formals
   if storage then
     -- contracts.rs, structural membership on the current version only.
     for _ in [0:3] do table do tag 2; nonzero; fieldPath; tag 2; nonzero
   else emptyLists 3
-  table (propositionFor storage)
-  table (propositionFor storage)
-  table do nonzero; propositionFor storage
+  table (propositionWith cli storage)
+  table (propositionWith cli storage)
+  table do nonzero; propositionWith cli storage
   emptyLists 1 -- outcome specific ensures
   return mayBlock
 
+
+def contractFor := contractWith false
 def machineContract := contractFor false
 
 end Omega.Synchronization.Compiler.SiteWire

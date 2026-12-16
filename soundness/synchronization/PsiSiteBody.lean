@@ -105,35 +105,37 @@ structure Invocation where
   action : Control.Site
   deriving DecidableEq
 
-private def block : Read (Control.BlockData × List Invocation) := do
+private def blockWith (readOp : Read Control.Site) (cli : Bool) : Read (Control.BlockData × List Invocation) := do
   let (blockId,n) ← blockHeader
   let mut sites := []
   let mut calls := []
   for _ in [0:n] do
     let id ← operationHeader
-    let site ← operationKind
+    let site ← readOp
     tag 0 -- no suspension crossing
     match site with
     | .call _ | .slot _ _ => calls := ⟨blockId,id,site⟩ :: calls
     | _ => pure ()
     sites := site :: sites
-  let (edge,term) ← terminator
+  let (edge,term) ← terminatorFor cli
   tag 0 -- no assembly exit
   match term with
   | .slot _ _ | .abort => calls := ⟨blockId,edge,term⟩ :: calls
   | _ => pure ()
   return (⟨blockId, (term :: sites).reverse⟩, calls.reverse)
 
-def machineFor (storage : Bool) (id : Nat) : Read (Control.Description × List Invocation) := do
+def machineWith (readOp : Read Control.Site) (cli : Bool) (storage : Bool) (id : Nat) : Read (Control.Description × List Invocation) := do
   let (entry,n) ← machineHeader id
   let mut blocks := []
   let mut calls := []
   for _ in [0:n] do
-    let (body,invocations) ← block
+    let (body,invocations) ← blockWith readOp cli
     blocks := body :: blocks
     calls := invocations :: calls
-  let mayBlock ← contractFor storage
+  let mayBlock ← contractWith cli storage
   return (⟨id,entry,mayBlock,blocks.reverse⟩, calls.reverse.flatten)
+
+def machineFor := machineWith operationKind false
 
 def machine := machineFor false
 

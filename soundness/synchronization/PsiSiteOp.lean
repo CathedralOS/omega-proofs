@@ -132,7 +132,7 @@ private def localPayload (kind : Nat) : Read Unit := do
 private def claimRows : Read Unit := table do
   nonzero; discard word32; path
 
-private def directCall (kind : Nat) : Read Control.Site := do
+def directCall (kind : Nat) (cli : Bool := false) : Read Control.Site := do
   let callee ← word64
   need (callee > 0) "zero callee"
   if kind != 41 then
@@ -142,7 +142,7 @@ private def directCall (kind : Nat) : Read Control.Site := do
     arguments
     claimRows
   ids -- requirement obligations
-  crashRoutes
+  crashRoutesWith cli
   if kind == 41 || kind == 50 then emptyLists 1 -- selected evidence
   return .call callee
 
