@@ -260,6 +260,10 @@ TARGETS = {
                           for name in ("decreases", "serial", "dispatch")},
     "PsiArgumentInstallation": {f"Compiler.ArgumentInstallation.{name}": psi.CLASSICAL
                                 for name in ("exact", "changed")},
+    "PsiPageLedger": {f"Compiler.PageLedger.{name}": psi.CLASSICAL
+                      for name in ("prepend", "admitted", "no_closed_wait", "progress", "serial", "dispatch")},
+    "PsiPageInstallation": {f"Compiler.PageInstallation.{name}": psi.CLASSICAL
+                            for name in ("exact", "changed", "dispatch")},
     "PsiCliInstallation": {f"Compiler.CliInstallation.{name}": psi.CLASSICAL
                            for name in ("exact", "changed")},
     "PsiCliProvider": {f"Compiler.CliProvider.{name}": psi.CLASSICAL
@@ -355,7 +359,7 @@ TARGETS = {
 }
 
 
-HOST_MODULES = {name: TARGETS[name] for name in (
+HOST_MODULES = {"Workers": psi.MODULES["Workers"]} | {name: TARGETS[name] for name in (
     "PsiCompatibility", "PsiSerialDispatch", "PsiHostedAdmission", "PsiHostedExecution", "PsiHostedLink",
     "PsiHostedGate", "PsiProviderIdentity", "PsiGuestLoans", "PsiNativeInput", "PsiHostedRows", "PsiAtomicPolicy", "PsiMandatory",
     "PsiSelfFetch", "PsiSelfBytes", "PsiSelfPublication", "PsiDirectTransfer", "PsiPortableProvider",
@@ -365,7 +369,7 @@ HOST_MODULES = {name: TARGETS[name] for name in (
     "PsiSiteFields", "PsiSiteTerms", "PsiSiteContract", "PsiSiteOp", "PsiSiteCall", "PsiSiteTerminator",
     "PsiSiteBody", "PsiSitePrefix", "PsiSiteTables", "PsiSiteWire", "PsiSiteExecution", "PsiServiceAdmission",
     "PsiCliBuild", "PsiCliAdmission", "PsiArgumentCursor", "PsiArgumentSerial", "PsiArgumentInstallation",
-    "PsiCliWire", "PsiCliInstallation", "PsiCliProvider",
+    "PsiCliWire", "PsiCliInstallation", "PsiCliProvider", "PsiPageLedger", "PsiPageInstallation",
     "PsiRustCursor", "PsiRustDispatch", "PsiRustService",
     "PsiConstructionSource", "PsiConstructionProject", "PsiConstructionNames", "PsiConstructionLoops",
     "PsiConstructionRuntime", "PsiConstructionSlots", "PsiConstructionGraph", "PsiConstructionAdmission",
